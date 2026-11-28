@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env } from "cloudflare:test";
+import type { SimplefinAccount } from "@saldima/importers";
 import { FakeSimplefin } from "@saldima/testkit";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { totpCode } from "../../../../apps/web/src/auth.ts";
@@ -231,5 +232,179 @@ describe("SimpleFIN bank-account linking: claim and link flow", () => {
       await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
     ).text();
     expect(list).not.toContain("Checking");
+  });
+});
+
+async function claimAndLink(
+  stub: { fetch(request: Request): Promise<Response> },
+  cookie: string,
+  fake: FakeSimplefin,
+  targetGuid: string,
+  simplefinAccounts: SimplefinAccount[],
+): Promise<{ linkId: string; accessUrl: string }> {
+  const { setupToken, accessUrl } = fake.addConnection(simplefinAccounts);
+  const claimed = await form(stub, "/app/settings/bank-accounts/new", cookie, {
+    setup_token: setupToken,
+  });
+  const claimedHtml = await claimed.text();
+  const connectionId = /name="connection_id" value="([0-9a-f]{32})"/.exec(
+    claimedHtml,
+  )?.[1];
+  const simplefinAccountId = /name="simplefin_account_id" value="([^"]+)"/.exec(
+    claimedHtml,
+  )?.[1];
+  if (!connectionId || !simplefinAccountId) {
+    throw new Error("missing claimed-connection fields in response");
+  }
+  const linked = await form(stub, "/app/settings/bank-accounts/new", cookie, {
+    connection_id: connectionId,
+    simplefin_account_id: simplefinAccountId,
+    simplefin_account_name: simplefinAccounts[0]?.name ?? "",
+    target_account: targetGuid,
+  });
+  if (linked.status !== 302) throw new Error("linking the account failed");
+  const listHtml = await (
+    await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
+  ).text();
+  const linkId = /\/app\/settings\/bank-accounts\/([0-9a-f]{32})\/delete/.exec(
+    listHtml,
+  )?.[1];
+  if (!linkId) throw new Error("missing link id in list page");
+  return { linkId, accessUrl };
+}
+
+describe("SimpleFIN bank-account linking: sync now", () => {
+  let originalFetch: typeof fetch;
+  let fake: FakeSimplefin;
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    fake = new FakeSimplefin();
+    globalThis.fetch = fake.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("syncs onto the real import mapping screen, skips pending rows, and commits a correctly-mapped transaction", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-sync"));
+    const { cookie, checking } = await setupTenant(stub);
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const sales = accountGuid(accountsHtml, "Sales");
+
+    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "500.00",
+        transactions: [
+          {
+            id: "txn-1",
+            posted: 1_705_320_000,
+            amount: "-42.50",
+            description: "Coffee shop",
+          },
+          {
+            id: "txn-pending",
+            posted: 0,
+            amount: "-5.00",
+            description: "Pending charge",
+          },
+        ],
+      },
+    ]);
+
+    const synced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(synced.status).toBe(302);
+    const location = synced.headers.get("location") ?? "";
+    expect(location).toMatch(/^\/app\/import\/transactions\/[0-9a-f]{32}$/);
+
+    const mapping = await request(stub, location, { headers: { cookie } });
+    expect(mapping.status).toBe(200);
+    const mappingHtml = await mapping.text();
+    expect(mappingHtml).toContain("Coffee shop");
+    expect(mappingHtml).not.toContain("Pending charge");
+    expect(mappingHtml).toContain("SIMPLEFIN");
+
+    const committed = await form(stub, location, cookie, {
+      default_account: sales,
+      category_0: sales,
+    });
+    expect(committed.status).toBe(302);
+    expect(committed.headers.get("location")).toBe("/app/journal");
+
+    const journalHtml = await (
+      await request(stub, "/app/journal", { headers: { cookie } })
+    ).text();
+    expect(journalHtml).toContain("Coffee shop");
+    const reportsHtml = await (
+      await request(stub, "/app/reports", { headers: { cookie } })
+    ).text();
+    expect(reportsHtml).toContain("42.50");
+
+    const listHtml = await (
+      await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
+    ).text();
+    expect(listHtml).not.toContain("Never");
+  });
+
+  it("reports an error and does not stage a batch when SimpleFIN no longer lists the linked account", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-sync-gone"));
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "0.00",
+        transactions: [],
+      },
+    ]);
+    fake.setAccounts(accessUrl, []);
+
+    const synced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(synced.status).toBe(200);
+    expect(await synced.text()).toContain("no longer lists");
+
+    const listHtml = await (
+      await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
+    ).text();
+    expect(listHtml).toContain("Never");
+  });
+
+  it("reports an error when the linked Saldima account no longer exists", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-sync-no-target"));
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "0.00",
+        transactions: [],
+      },
+    ]);
+    const deleted = await form(stub, `/app/accounts/${checking}/delete`, cookie, {});
+    expect(deleted.status).toBe(302);
+
+    const synced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(synced.status).toBe(200);
+    expect(await synced.text()).toContain("no longer exists");
   });
 });
