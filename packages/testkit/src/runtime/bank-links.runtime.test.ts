@@ -200,6 +200,31 @@ describe("SimpleFIN bank-account linking: claim and link flow", () => {
     expect(await secondClaim.text()).toContain("could not be claimed");
   });
 
+  it("refuses to claim a setup token when there is no BANK account to link it to, so the one-time token is never wasted", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-no-targets"));
+    const { cookie, checking } = await setupTenant(stub);
+    const deleted = await form(stub, `/app/accounts/${checking}/delete`, cookie, {});
+    expect(deleted.status).toBe(302);
+
+    const newPage = await request(stub, "/app/settings/bank-accounts/new", {
+      headers: { cookie },
+    });
+    expect(newPage.status).toBe(200);
+    const newHtml = await newPage.text();
+    expect(newHtml).toContain("Add a bank account first");
+    expect(newHtml).not.toContain("Setup token");
+
+    const { setupToken } = fake.addConnection([
+      { id: "acct-1", name: "Checking", balance: "0.00", transactions: [] },
+    ]);
+    const claimed = await form(stub, "/app/settings/bank-accounts/new", cookie, {
+      setup_token: setupToken,
+    });
+    expect(claimed.status).toBe(200);
+    expect(await claimed.text()).toContain("Add a bank account first");
+    expect(fake.claims).toHaveLength(0);
+  });
+
   it("rejects a target account that is not a BANK-type account", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-non-bank"));
     const { cookie } = await setupTenant(stub);
