@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@saldima/gnucash": "workspace:*"
+    "@saldima/gnucash": "workspace:*",
+    "@saldima/importers": "workspace:*"
   }
 }
