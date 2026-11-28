@@ -89,6 +89,7 @@ import { balanceSheet, incomeStatement, trialBalance } from "./reports.ts";
 import {
   ACCOUNT_TYPES,
   type AccountType,
+  accountTypeLabel,
   type BookTemplate,
   flattenTemplate,
   isTemplateId,
@@ -98,11 +99,6 @@ import {
 } from "./templates.ts";
 import { epochMs, isoAfterSeconds, nowIso } from "./time/system-clock.ts";
 import { VaultStore } from "./vault-store.ts";
-
-/** GnuCash shows "Bank", not "BANK"; keep the wire format uppercase. */
-function typeLabel(type: string): string {
-  return type.charAt(0) + type.slice(1).toLowerCase();
-}
 
 // MARK: - Report period presets
 //
@@ -1061,7 +1057,7 @@ ${setupBlock}
         const balance = balances.get(node.guid);
         const amount = balance ? formatMoney(balance, 100n) : "0.00";
         const row = `<a href="/app/accounts/${escapeHtml(node.guid)}/edit"><strong>${escapeHtml(node.name)}</strong></a>
-<span class="chip type-${escapeHtml(node.account_type.toLowerCase())}">${escapeHtml(typeLabel(node.account_type))}</span>${flags ? `<span class="muted">${flags}</span>` : ""}<span class="amount">${amount}</span>`;
+<span class="chip type-${escapeHtml(node.account_type.toLowerCase())}">${escapeHtml(accountTypeLabel(node.account_type))}</span>${flags ? `<span class="muted">${flags}</span>` : ""}<span class="amount">${amount}</span>`;
         const open = `<li data-account-guid="${escapeHtml(node.guid)}" data-account-name="${escapeHtml(node.name)}">
 ${row}
 ${this.renderAccountTree(node.children, depth + 1, balances)}
@@ -1086,7 +1082,7 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
       nodes
         .map((node) => {
           if (exclude.has(node.guid)) return "";
-          const label = `${"  ".repeat(depth)}${node.name} (${node.account_type})`;
+          const label = `${"  ".repeat(depth)}${node.name} (${accountTypeLabel(node.account_type)})`;
           const chosen = node.guid === selected ? " selected" : "";
           return `<option value="${escapeHtml(node.guid)}"${chosen}>${escapeHtml(label)}</option>${visit(node.children, depth + 1)}`;
         })
@@ -1247,7 +1243,7 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
       .filter((account) => account.guid !== exclude)
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}"${account.guid === selected ? " selected" : ""}>${escapeHtml(account.name)} (${escapeHtml(typeLabel(account.account_type))})</option>`,
+          `<option value="${escapeHtml(account.guid)}"${account.guid === selected ? " selected" : ""}>${escapeHtml(account.name)} (${escapeHtml(accountTypeLabel(account.account_type))})</option>`,
       )
       .join("");
   }
@@ -1278,7 +1274,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(account.name)}">
 <label for="type">Type</label>
-<select id="type" name="type">${ACCOUNT_TYPES.map((type) => `<option value="${type}"${type === account.account_type ? " selected" : ""}>${type}</option>`).join("")}</select>
+<select id="type" name="type">${ACCOUNT_TYPES.map((type) => `<option value="${type}"${type === account.account_type ? " selected" : ""}>${escapeHtml(accountTypeLabel(type))}</option>`).join("")}</select>
 <label for="parent">Parent</label>
 <select id="parent" name="parent">${parentOptions}</select>
 <label for="code">Code</label>
@@ -1622,7 +1618,7 @@ ${
     : `<form method="post" action="/app/import/transactions" enctype="multipart/form-data">
 <label for="target">Statement account</label>
 <select id="target" name="target" required>
-${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)} (${escapeHtml(typeLabel(account.account_type))})</option>`).join("")}
+${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)} (${escapeHtml(accountTypeLabel(account.account_type))})</option>`).join("")}
 </select>
 <label for="statement">Statement file</label>
 <input id="statement" name="file" type="file" required accept=".qif,.csv,.ofx,.qfx,text/csv,application/x-ofx,application/vnd.intu.qfx">
@@ -2016,7 +2012,7 @@ ${
     const trialRows = trial.rows
       .map(
         (row) =>
-          `<li><span>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.type.toLowerCase())}">${escapeHtml(typeLabel(row.type))}</span></span><span class="amount">${formatMoney(row.debit.num === 0n ? row.credit : row.debit, 100n)}</span></li>`,
+          `<li><span>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.type.toLowerCase())}">${escapeHtml(accountTypeLabel(row.type))}</span></span><span class="amount">${formatMoney(row.debit.num === 0n ? row.credit : row.debit, 100n)}</span></li>`,
       )
       .join("");
     const presetLink = (
@@ -3500,7 +3496,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200">
 <label for="type">Type</label>
-<select id="type" name="type">${ACCOUNT_TYPES.map((type) => `<option value="${type}">${type}</option>`).join("")}</select>
+<select id="type" name="type">${ACCOUNT_TYPES.map((type) => `<option value="${type}">${escapeHtml(accountTypeLabel(type))}</option>`).join("")}</select>
 <label for="parent">Parent</label>
 <select id="parent" name="parent">${parentOptions}</select>
 <button type="submit">Add account</button>

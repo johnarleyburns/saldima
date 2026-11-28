@@ -41,6 +41,40 @@ export const ACCOUNT_TYPES: readonly AccountType[] = [
   "PAYABLE",
 ];
 
+/**
+ * Desktop GnuCash's own display strings for account type codes
+ * (`xaccAccountGetTypeStr`'s `account_type_name` table in
+ * `libgnucash/engine/Account.cpp`). This is the source of truth for the
+ * wording — never re-derive or invent labels here. Display only: the
+ * stored/serialized type code (`CREDIT`, `RECEIVABLE`, ...) never changes.
+ */
+const ACCOUNT_TYPE_LABELS: Readonly<Record<string, string>> = {
+  BANK: "Bank",
+  CASH: "Cash",
+  ASSET: "Asset",
+  CREDIT: "Credit Card",
+  LIABILITY: "Liability",
+  STOCK: "Stock",
+  MUTUAL: "Mutual Fund",
+  CURRENCY: "Currency",
+  INCOME: "Income",
+  EXPENSE: "Expense",
+  EQUITY: "Equity",
+  RECEIVABLE: "A/Receivable",
+  PAYABLE: "A/Payable",
+  TRADING: "Trading",
+  ROOT: "Root",
+};
+
+/**
+ * Friendly label for an account type code, for display only. Falls back to
+ * the raw code for anything not in the table so an unrecognised or future
+ * type never crashes a view.
+ */
+export function accountTypeLabel(type: string): string {
+  return ACCOUNT_TYPE_LABELS[type] ?? type;
+}
+
 export const TEMPLATE_IDS = ["personal", "small-business", "insurance-agency"] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
 
