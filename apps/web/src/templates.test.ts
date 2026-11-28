@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  accountTypeLabel,
   flattenTemplate,
   isTemplateId,
   TEMPLATE_IDS,
@@ -60,5 +61,31 @@ describe("book templates", () => {
     expect(paths).toContain("Assets/Bank/Checking");
     expect(paths).toContain("Expenses/Groceries");
     expect(paths).not.toContain("Assets/Trust/Premium Trust");
+  });
+
+  it("labels account type codes the way desktop GnuCash does", () => {
+    // Exact strings from desktop GnuCash's own xaccAccountGetTypeStr
+    // (account_type_name in libgnucash/engine/Account.cpp). Never the wire
+    // code itself — that stays untouched wherever it's stored or submitted.
+    expect(accountTypeLabel("BANK")).toBe("Bank");
+    expect(accountTypeLabel("CASH")).toBe("Cash");
+    expect(accountTypeLabel("ASSET")).toBe("Asset");
+    expect(accountTypeLabel("CREDIT")).toBe("Credit Card");
+    expect(accountTypeLabel("LIABILITY")).toBe("Liability");
+    expect(accountTypeLabel("STOCK")).toBe("Stock");
+    expect(accountTypeLabel("MUTUAL")).toBe("Mutual Fund");
+    expect(accountTypeLabel("CURRENCY")).toBe("Currency");
+    expect(accountTypeLabel("INCOME")).toBe("Income");
+    expect(accountTypeLabel("EXPENSE")).toBe("Expense");
+    expect(accountTypeLabel("EQUITY")).toBe("Equity");
+    expect(accountTypeLabel("RECEIVABLE")).toBe("A/Receivable");
+    expect(accountTypeLabel("PAYABLE")).toBe("A/Payable");
+    expect(accountTypeLabel("TRADING")).toBe("Trading");
+    expect(accountTypeLabel("ROOT")).toBe("Root");
+  });
+
+  it("falls back to the raw code for an unrecognised account type", () => {
+    expect(accountTypeLabel("FUTURETYPE")).toBe("FUTURETYPE");
+    expect(accountTypeLabel("")).toBe("");
   });
 });

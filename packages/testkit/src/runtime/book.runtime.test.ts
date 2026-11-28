@@ -137,7 +137,21 @@ describe("Book auth in workerd", () => {
 
     const accounts = await request(stub, "/app/accounts", { headers: { cookie } });
     expect(accounts.status).toBe(200);
-    expect(await accounts.text()).toContain("Premium Trust");
+    const accountsHtml = await accounts.text();
+    expect(accountsHtml).toContain("Premium Trust");
+    // Account types show desktop GnuCash's own display strings, not the
+    // raw wire codes (RECEIVABLE/PAYABLE), from the insurance-agency
+    // template's "Commissions Receivable"/"Commissions Payable" accounts.
+    expect(accountsHtml).toContain("A/Receivable");
+    expect(accountsHtml).toContain("A/Payable");
+
+    const newAccountPage = await request(stub, "/app/accounts/new", {
+      headers: { cookie },
+    });
+    expect(newAccountPage.status).toBe(200);
+    const newAccountHtml = await newAccountPage.text();
+    expect(newAccountHtml).toContain('<option value="CREDIT">Credit Card</option>');
+    expect(newAccountHtml).not.toContain('<option value="CREDIT">CREDIT</option>');
 
     const created = await request(stub, "/app/accounts", {
       method: "POST",
@@ -159,6 +173,15 @@ describe("Book auth in workerd", () => {
       headers: { cookie },
     });
     expect(editPage.status).toBe(200);
+    const editHtml = await editPage.text();
+    // The type <select>'s option VALUE stays the raw wire code, but its
+    // visible text is the friendly label — never the other way around.
+    expect(editHtml).toContain('<option value="CREDIT">Credit Card</option>');
+    expect(editHtml).not.toContain('<option value="CREDIT">CREDIT</option>');
+    expect(editHtml).toContain('<option value="BANK"');
+    // The parent-account picker shows the same friendly label alongside
+    // each candidate's name, not the raw code.
+    expect(editHtml).toContain("Commissions Payable (A/Payable)");
 
     const updated = await request(stub, `/app/accounts/${pettyGuid}`, {
       method: "POST",
