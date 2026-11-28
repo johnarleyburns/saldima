@@ -37,6 +37,7 @@ import {
   type ImportResult,
   type ImportRow,
   isLikelyDuplicate,
+  mapSimplefinTransactionsToImportRows,
   parseImportFile,
   planImport,
   type SimplefinAccount,
@@ -47,6 +48,7 @@ import {
 import { type Context, Hono } from "hono";
 import {
   clearedSessionCookie,
+  decryptSimplefinAccessUrl,
   decryptTotpSecret,
   encryptSimplefinAccessUrl,
   encryptTotpSecret,
@@ -85,6 +87,8 @@ import {
   deleteSimplefinConnectionIfOrphaned,
   insertBankLink,
   insertSimplefinConnection,
+  type SimplefinConnection,
+  updateBankLinkSyncedAt,
 } from "./data-access/bank-links.ts";
 import { deleteBook } from "./data-access/books.ts";
 import {
@@ -444,6 +448,9 @@ export class Book {
     app.get("/app/settings/bank-accounts", (c) => this.bankAccountsPage(c));
     app.get("/app/settings/bank-accounts/new", (c) => this.newBankAccountPage(c));
     app.post("/app/settings/bank-accounts/new", (c) => this.claimOrLinkBankAccount(c));
+    app.post("/app/settings/bank-accounts/:id/sync", (c) =>
+      this.syncBankAccountLink(c),
+    );
     app.post("/app/settings/bank-accounts/:id/delete", (c) =>
       this.deleteBankAccountLink(c),
     );
@@ -3961,6 +3968,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
         return `<li class="card" style="margin-bottom:1rem" data-link-id="${escapeHtml(link.id)}">
 <strong>${escapeHtml(link.simplefinAccountName)}</strong> &rarr; ${escapeHtml(target?.name ?? "(account removed)")}
 <p class="muted">Last synced: ${link.lastSyncedAt ? escapeHtml(link.lastSyncedAt) : "Never"}</p>
+<form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/sync"><button type="submit">Sync now</button></form>
 <form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/delete"><button type="submit" class="danger">Unlink</button></form>
 </li>`;
       }),
@@ -4164,6 +4172,108 @@ ${
       createdAt: nowIso(),
     });
     return c.redirect("/app/settings/bank-accounts");
+  }
+
+  private simplefinConnectionById(id: string): SimplefinConnection | null {
+    const row = this.rows<{
+      id: string;
+      encrypted_access_url: string;
+      created_at: string;
+    }>(
+      "SELECT id, encrypted_access_url, created_at FROM gcw_simplefin_connections WHERE id = ? LIMIT 1",
+      id,
+    )[0];
+    return row
+      ? {
+          id: row.id,
+          encryptedAccessUrl: row.encrypted_access_url,
+          createdAt: row.created_at,
+        }
+      : null;
+  }
+
+  /**
+   * The only route that ever calls SimpleFIN for transactions, and only
+   * because a logged-in user tapped "Sync now" on this exact request --
+   * never scheduled, never a DO alarm, never a Cron Trigger. Stages the
+   * mapped rows into the same, unmodified `gcw_import_batches` pipeline a
+   * file-based statement import uses, so they land on the real mapping/
+   * preview/commit screen.
+   */
+  private async syncBankAccountLink(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const link = this.bankLinksForBook(bookId).find((row) => row.id === id);
+    if (!link) return c.text("Bank link not found", 404);
+    const target = await this.accountByGuid(link.targetAccountGuid, bookId);
+    if (!target) {
+      return this.bankAccountsPage(
+        c,
+        "",
+        "That linked account no longer exists. Unlink and link a new one.",
+      );
+    }
+    const connection = this.simplefinConnectionById(link.connectionId);
+    if (!connection) {
+      return this.bankAccountsPage(
+        c,
+        "",
+        "That connection no longer exists. Unlink and relink.",
+      );
+    }
+    let accessUrl: string;
+    try {
+      accessUrl = await decryptSimplefinAccessUrl(
+        this.env.MASTER_KEY ?? "",
+        this.state.id.toString(),
+        connection.encryptedAccessUrl,
+      );
+    } catch {
+      return this.bankAccountsPage(
+        c,
+        "",
+        "That connection's credential could not be read. Unlink and relink.",
+      );
+    }
+    const fetchImpl = c.env.FETCH ?? fetch;
+    let accounts: readonly SimplefinAccount[];
+    try {
+      accounts = await fetchSimplefinAccounts(fetchImpl, accessUrl);
+    } catch {
+      return this.bankAccountsPage(
+        c,
+        "",
+        "Could not reach SimpleFIN to sync right now. Try again shortly.",
+      );
+    }
+    const account = accounts.find(
+      (candidate) => candidate.id === link.simplefinAccountId,
+    );
+    if (!account) {
+      return this.bankAccountsPage(
+        c,
+        "",
+        "SimpleFIN no longer lists that account for this connection.",
+      );
+    }
+    const rows = mapSimplefinTransactionsToImportRows(account);
+    const batchId = newGuid();
+    const createdAt = nowIso();
+    deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
+    insertImportBatch(this.sql, {
+      id: batchId,
+      bookId,
+      targetAccountGuid: target.guid,
+      source: "simplefin",
+      payload: encodeImportRows(rows),
+      createdAt,
+    });
+    updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt);
+    return c.redirect(`/app/import/transactions/${batchId}`);
   }
 
   private async deleteBankAccountLink(c: BookContext): Promise<Response> {
