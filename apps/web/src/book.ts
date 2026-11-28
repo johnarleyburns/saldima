@@ -3996,17 +3996,24 @@ ${
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const targets = await this.bankLinkTargetAccounts(bookId);
     return c.html(
       this.appPage(
         "Link a bank account",
         `<h1>Link a bank account</h1>
-<p class="muted">Paste the one-time Setup Token from your SimpleFIN Bridge account (simplefin.org). It can only be claimed once, so if you've used it elsewhere already, generate a new one.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${
+  targets.length === 0
+    ? `<p class="error">Add a bank account first, so there's somewhere to link it to.</p>
+<p><a href="/app/accounts/new">Add account</a></p>`
+    : `<p class="muted">Paste the one-time Setup Token from your SimpleFIN Bridge account (simplefin.org). It can only be claimed once, so if you've used it elsewhere already, generate a new one.</p>
 <form method="post" action="/app/settings/bank-accounts/new">
 <label for="setup-token">Setup token</label>
 <textarea id="setup-token" name="setup_token" rows="3" required></textarea>
 <button type="submit">Claim setup token</button>
-</form>
+</form>`
+}
 <p><a href="/app/settings/bank-accounts">Back to linked bank accounts</a></p>`,
       ),
       200,
@@ -4092,6 +4099,14 @@ ${
     const setupToken = formValue(body, "setup_token").trim();
     if (!setupToken) {
       return this.newBankAccountPage(c, "Paste a setup token.");
+    }
+    const targets = await this.bankLinkTargetAccounts(c.get("bookId"));
+    if (targets.length === 0) {
+      // Checked before claiming: SimpleFIN setup tokens are one-time-claim
+      // only, so there is no point spending the user's token on a
+      // connection that has nowhere to link to yet. newBankAccountPage
+      // renders its own "Add a bank account first" guidance for this case.
+      return this.newBankAccountPage(c);
     }
     const fetchImpl = c.env.FETCH ?? fetch;
     let accessUrl: string;
