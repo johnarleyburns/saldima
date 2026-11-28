@@ -29,14 +29,18 @@ import {
 } from "@saldima/gnucash";
 import {
   categoryKey,
+  claimSetupToken,
   decodeImportRows,
   encodeImportRows,
+  fetchSimplefinAccounts,
   ImportFormatError,
   type ImportResult,
   type ImportRow,
   isLikelyDuplicate,
   parseImportFile,
   planImport,
+  type SimplefinAccount,
+  SimplefinError,
   serializeCsv,
   serializeQif,
 } from "@saldima/importers";
@@ -44,6 +48,7 @@ import { type Context, Hono } from "hono";
 import {
   clearedSessionCookie,
   decryptTotpSecret,
+  encryptSimplefinAccessUrl,
   encryptTotpSecret,
   escapeHtml,
   hashPassword,
@@ -74,6 +79,13 @@ import {
   resolveBookId,
 } from "./books.ts";
 import { deleteSession, deleteSetupToken } from "./data-access/auth-store.ts";
+import {
+  type BankLink,
+  deleteBankLink,
+  deleteSimplefinConnectionIfOrphaned,
+  insertBankLink,
+  insertSimplefinConnection,
+} from "./data-access/bank-links.ts";
 import { deleteBook } from "./data-access/books.ts";
 import {
   deleteImportBatch,
@@ -150,6 +162,7 @@ export interface BookEnv {
   SETUP_TOKEN?: string;
   PROVISION_SECRET?: string;
   MASTER_KEY?: string;
+  FETCH?: typeof fetch;
   R2: R2BucketLike;
 }
 
@@ -241,6 +254,12 @@ const IMPORT_TARGET_TYPES = new Set([
   "RECEIVABLE",
   "PAYABLE",
 ]);
+/**
+ * SimpleFIN linking is bank accounts only this round (owner's explicit
+ * decision) -- no credit-card linking, unlike the broader file-based
+ * importer above.
+ */
+const SIMPLEFIN_TARGET_TYPES = new Set(["BANK"]);
 
 function page(title: string, body: string): string {
   return `<!doctype html>
@@ -422,6 +441,12 @@ export class Book {
     app.get("/app/settings", (c) => this.settingsPage(c));
     app.get("/app/settings/versions", (c) => this.versionsPage(c));
     app.post("/app/settings/versions/:id/restore", (c) => this.restoreVersion(c));
+    app.get("/app/settings/bank-accounts", (c) => this.bankAccountsPage(c));
+    app.get("/app/settings/bank-accounts/new", (c) => this.newBankAccountPage(c));
+    app.post("/app/settings/bank-accounts/new", (c) => this.claimOrLinkBankAccount(c));
+    app.post("/app/settings/bank-accounts/:id/delete", (c) =>
+      this.deleteBankAccountLink(c),
+    );
     app.get("/app/books", (c) => this.booksPage(c));
     app.post("/app/books", (c) => this.createBook(c));
     app.post("/app/books/:id/select", (c) => this.selectBook(c));
@@ -3725,6 +3750,7 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
 <button type="submit" class="secondary">Rename company</button>
 </form>
 <p><a href="/app/settings/versions">Backups and version history</a></p>
+<p><a href="/app/settings/bank-accounts">Linked bank accounts</a></p>
 <p>Two-factor authentication is enabled.</p>
 <form method="post" action="/app/logout"><button type="submit">Sign out</button></form>`,
       ),
@@ -3880,6 +3906,277 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
     const restored = await this.store.restore(bookId, id, nowIso());
     if (!restored) return c.text("That version no longer exists", 404);
     return c.redirect("/app/settings/versions");
+  }
+
+  // MARK: - Bank-account linking (SimpleFIN)
+
+  private bankLinksForBook(bookId: string): BankLink[] {
+    return this.rows<{
+      id: string;
+      book_id: string;
+      connection_id: string;
+      simplefin_account_id: string;
+      simplefin_account_name: string;
+      target_account_guid: string;
+      last_synced_at: string | null;
+      created_at: string;
+    }>(
+      `SELECT id, book_id, connection_id, simplefin_account_id, simplefin_account_name,
+              target_account_guid, last_synced_at, created_at
+       FROM gcw_bank_links WHERE book_id = ? ORDER BY created_at ASC`,
+      bookId,
+    ).map((row) => ({
+      id: row.id,
+      bookId: row.book_id,
+      connectionId: row.connection_id,
+      simplefinAccountId: row.simplefin_account_id,
+      simplefinAccountName: row.simplefin_account_name,
+      targetAccountGuid: row.target_account_guid,
+      lastSyncedAt: row.last_synced_at,
+      createdAt: row.created_at,
+    }));
+  }
+
+  /** BANK-type accounts only, same visibility rules as a statement import target. */
+  private async bankLinkTargetAccounts(bookId: string): Promise<AccountRow[]> {
+    const accounts = await this.importAccounts(bookId);
+    return accounts.filter((account) =>
+      SIMPLEFIN_TARGET_TYPES.has(account.account_type),
+    );
+  }
+
+  private async bankAccountsPage(
+    c: BookContext,
+    notice = "",
+    error = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const links = this.bankLinksForBook(bookId);
+    const rows = await Promise.all(
+      links.map(async (link) => {
+        const target = await this.accountByGuid(link.targetAccountGuid, bookId);
+        return `<li class="card" style="margin-bottom:1rem" data-link-id="${escapeHtml(link.id)}">
+<strong>${escapeHtml(link.simplefinAccountName)}</strong> &rarr; ${escapeHtml(target?.name ?? "(account removed)")}
+<p class="muted">Last synced: ${link.lastSyncedAt ? escapeHtml(link.lastSyncedAt) : "Never"}</p>
+<form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/delete"><button type="submit" class="danger">Unlink</button></form>
+</li>`;
+      }),
+    );
+    return c.html(
+      this.appPage(
+        "Linked bank accounts",
+        `<h1>Linked bank accounts</h1>
+<p class="muted">SimpleFIN Bridge connects your own bank login directly to your books -- you pay SimpleFIN directly for your own access (not Saldima), the same bring-your-own-credential pattern Actual Budget and Firefly III use. Bank accounts only this round. Syncing is always something you tap below; nothing syncs automatically.</p>
+${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${
+  rows.length === 0
+    ? `<p class="muted">No bank accounts linked yet.</p>`
+    : `<ul class="journal">${rows.join("")}</ul>`
+}
+<p><a href="/app/settings/bank-accounts/new">Link a bank account</a></p>
+<p><a href="/app/settings">Back to settings</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async newBankAccountPage(c: BookContext, error = ""): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    return c.html(
+      this.appPage(
+        "Link a bank account",
+        `<h1>Link a bank account</h1>
+<p class="muted">Paste the one-time Setup Token from your SimpleFIN Bridge account (simplefin.org). It can only be claimed once, so if you've used it elsewhere already, generate a new one.</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/app/settings/bank-accounts/new">
+<label for="setup-token">Setup token</label>
+<textarea id="setup-token" name="setup_token" rows="3" required></textarea>
+<button type="submit">Claim setup token</button>
+</form>
+<p><a href="/app/settings/bank-accounts">Back to linked bank accounts</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async pickBankAccountPage(
+    c: BookContext,
+    connectionId: string,
+    accounts: readonly SimplefinAccount[],
+    error = "",
+  ): Promise<Response> {
+    const bookId = c.get("bookId");
+    const targets = await this.bankLinkTargetAccounts(bookId);
+    const targetOptions = targets
+      .map(
+        (account) =>
+          `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)}</option>`,
+      )
+      .join("");
+    const rows = accounts
+      .map(
+        (account) => `<li class="card" style="margin-bottom:1rem">
+<strong>${escapeHtml(account.name)}</strong>
+<form method="post" action="/app/settings/bank-accounts/new">
+<input type="hidden" name="connection_id" value="${escapeHtml(connectionId)}">
+<input type="hidden" name="simplefin_account_id" value="${escapeHtml(account.id)}">
+<input type="hidden" name="simplefin_account_name" value="${escapeHtml(account.name)}">
+<label for="target-${escapeHtml(account.id)}">Saldima account</label>
+<select id="target-${escapeHtml(account.id)}" name="target_account" required>
+<option value="">Choose a bank account</option>
+${targetOptions}
+</select>
+<button type="submit">Link this account</button>
+</form>
+</li>`,
+      )
+      .join("");
+    return c.html(
+      this.appPage(
+        "Choose an account",
+        `<h1>Choose an account to link</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${
+  targets.length === 0
+    ? `<p class="error">Add a bank account first.</p><p><a href="/app/accounts/new">Add account</a></p>`
+    : accounts.length === 0
+      ? `<p class="muted">SimpleFIN returned no accounts for this connection.</p>`
+      : `<ul class="journal">${rows}</ul>`
+}
+<p><a href="/app/settings/bank-accounts">Back to linked bank accounts</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async claimOrLinkBankAccount(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const body = (await c.req.parseBody()) as Record<string, unknown>;
+    const connectionId = formValue(body, "connection_id");
+    if (connectionId) {
+      return this.linkBankAccount(c, c.get("bookId"), connectionId, body);
+    }
+    return this.claimBankSetupToken(c, body);
+  }
+
+  /**
+   * Claims a one-time Setup Token right now (SimpleFIN invalidates it on
+   * first claim, so there is no "try again with the same token" path),
+   * stores the resulting Access URL encrypted at rest, then lists the
+   * accounts it covers so the user can pick which ones to link. This is
+   * the only place besides `syncBankAccount` (added with the sync-now
+   * route) that ever talks to SimpleFIN, and only because a logged-in
+   * user is actively submitting this form right now.
+   */
+  private async claimBankSetupToken(
+    c: BookContext,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    const setupToken = formValue(body, "setup_token").trim();
+    if (!setupToken) {
+      return this.newBankAccountPage(c, "Paste a setup token.");
+    }
+    const fetchImpl = c.env.FETCH ?? fetch;
+    let accessUrl: string;
+    try {
+      accessUrl = await claimSetupToken(fetchImpl, setupToken);
+    } catch (error) {
+      const message =
+        error instanceof SimplefinError
+          ? error.message
+          : "That setup token could not be read.";
+      return this.newBankAccountPage(
+        c,
+        `That setup token could not be claimed: ${message}`,
+      );
+    }
+    let accounts: readonly SimplefinAccount[];
+    try {
+      accounts = await fetchSimplefinAccounts(fetchImpl, accessUrl);
+    } catch {
+      return this.newBankAccountPage(
+        c,
+        "The setup token was claimed, but its accounts could not be listed. Try again with a new setup token.",
+      );
+    }
+    const encryptedAccessUrl = await encryptSimplefinAccessUrl(
+      this.env.MASTER_KEY ?? "",
+      this.state.id.toString(),
+      accessUrl,
+    );
+    const connectionId = newGuid();
+    insertSimplefinConnection(this.sql, {
+      id: connectionId,
+      encryptedAccessUrl,
+      createdAt: nowIso(),
+    });
+    return this.pickBankAccountPage(c, connectionId, accounts);
+  }
+
+  private async linkBankAccount(
+    c: BookContext,
+    bookId: string,
+    connectionId: string,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    const simplefinAccountId = formValue(body, "simplefin_account_id");
+    const simplefinAccountName = formValue(body, "simplefin_account_name");
+    const targetGuid = formValue(body, "target_account");
+    const target = targetGuid ? await this.accountByGuid(targetGuid, bookId) : null;
+    if (
+      !simplefinAccountId ||
+      !target ||
+      target.placeholder ||
+      target.hidden ||
+      !SIMPLEFIN_TARGET_TYPES.has(target.account_type)
+    ) {
+      return this.pickBankAccountPage(
+        c,
+        connectionId,
+        [
+          {
+            id: simplefinAccountId,
+            name: simplefinAccountName || simplefinAccountId,
+            balance: "0",
+            transactions: [],
+          },
+        ],
+        "Choose a bank account to link this SimpleFIN account to.",
+      );
+    }
+    insertBankLink(this.sql, {
+      id: newGuid(),
+      bookId,
+      connectionId,
+      simplefinAccountId,
+      simplefinAccountName,
+      targetAccountGuid: target.guid,
+      lastSyncedAt: null,
+      createdAt: nowIso(),
+    });
+    return c.redirect("/app/settings/bank-accounts");
+  }
+
+  private async deleteBankAccountLink(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const link = this.bankLinksForBook(bookId).find((row) => row.id === id);
+    if (id) deleteBankLink(this.sql, id, bookId);
+    if (link) deleteSimplefinConnectionIfOrphaned(this.sql, link.connectionId);
+    return c.redirect("/app/settings/bank-accounts");
   }
 
   // MARK: - Clients (GncCustomer)

@@ -81,6 +81,9 @@ importers:
       '@saldima/gnucash':
         specifier: workspace:*
         version: link:../gnucash
+      '@saldima/importers':
+        specifier: workspace:*
+        version: link:../importers
 
 packages:
 

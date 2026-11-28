@@ -9,4 +9,5 @@ export * from "./encode.ts";
 export * from "./ofx.ts";
 export * from "./plan.ts";
 export * from "./qif.ts";
+export * from "./simplefin.ts";
 export * from "./types.ts";

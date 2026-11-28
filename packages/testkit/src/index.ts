@@ -5,3 +5,4 @@ export type { FakePorts } from "./create-fake-ports.ts";
 export { createFakePorts } from "./create-fake-ports.ts";
 export { FaultInjector } from "./faults.ts";
 export type * from "./ports.ts";
+export { FakeSimplefin } from "./simplefin/fake-simplefin.ts";
