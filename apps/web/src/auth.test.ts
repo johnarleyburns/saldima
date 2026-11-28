@@ -7,7 +7,9 @@ import {
   base64UrlToBytes,
   bytesToBase64Url,
   clearedSessionCookie,
+  decryptSimplefinAccessUrl,
   decryptTotpSecret,
+  encryptSimplefinAccessUrl,
   encryptTotpSecret,
   hashPassword,
   isSameOrigin,
@@ -85,6 +87,32 @@ describe("TOTP secret encryption", () => {
 
   it("rejects malformed payloads", async () => {
     await expect(decryptTotpSecret(master, "t", "nope")).rejects.toThrow();
+  });
+});
+
+describe("SimpleFIN access URL encryption", () => {
+  const master = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const accessUrl = "https://user:pass@bridge.simplefin.org/simplefin";
+
+  it("round-trips for the same tenant only", async () => {
+    const payload = await encryptSimplefinAccessUrl(master, "tenant-alice", accessUrl);
+    await expect(
+      decryptSimplefinAccessUrl(master, "tenant-alice", payload),
+    ).resolves.toBe(accessUrl);
+    await expect(
+      decryptSimplefinAccessUrl(master, "tenant-bob", payload),
+    ).rejects.toThrow();
+  });
+
+  it("rejects malformed payloads", async () => {
+    await expect(decryptSimplefinAccessUrl(master, "t", "nope")).rejects.toThrow();
+  });
+
+  it("derives a key distinct from the TOTP secret key", async () => {
+    const totpPayload = await encryptTotpSecret(master, "tenant-alice", accessUrl);
+    await expect(
+      decryptSimplefinAccessUrl(master, "tenant-alice", totpPayload),
+    ).rejects.toThrow();
   });
 });
 

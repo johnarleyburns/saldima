@@ -285,6 +285,70 @@ export async function decryptTotpSecret(
   return decoder.decode(plaintext);
 }
 
+async function simplefinEncryptionKey(
+  masterKeyBase64: string,
+  tenantId: string,
+): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    bufferSource(base64UrlToBytes(masterKeyBase64)),
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: bufferSource(encoder.encode(tenantId)),
+      info: bufferSource(encoder.encode("saldima/simplefin/v1")),
+    },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+export async function encryptSimplefinAccessUrl(
+  masterKeyBase64: string,
+  tenantId: string,
+  accessUrl: string,
+): Promise<string> {
+  const key = await simplefinEncryptionKey(masterKeyBase64, tenantId);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: bufferSource(iv) },
+      key,
+      bufferSource(encoder.encode(accessUrl)),
+    ),
+  );
+  return `v1.${bytesToBase64Url(iv)}.${bytesToBase64Url(ciphertext)}`;
+}
+
+export async function decryptSimplefinAccessUrl(
+  masterKeyBase64: string,
+  tenantId: string,
+  payload: string,
+): Promise<string> {
+  const parts = payload.split(".");
+  if (parts.length !== 3 || parts[0] !== "v1")
+    throw new RangeError("invalid access url payload");
+  const ivPart = parts[1];
+  const ciphertextPart = parts[2];
+  if (!ivPart || !ciphertextPart) throw new RangeError("invalid access url payload");
+  const key = await simplefinEncryptionKey(masterKeyBase64, tenantId);
+  const iv = base64UrlToBytes(ivPart);
+  const ciphertext = base64UrlToBytes(ciphertextPart);
+  const plaintext = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: bufferSource(iv) },
+    key,
+    bufferSource(ciphertext),
+  );
+  return decoder.decode(plaintext);
+}
+
 export function sessionCookieName(secure: boolean): string {
   return secure ? "__Host-saldima_session" : "saldima_session";
 }

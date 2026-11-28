@@ -355,6 +355,31 @@ export class Book {
       "CREATE INDEX IF NOT EXISTS import_batches_book_idx ON gcw_import_batches(book_id)",
     );
     this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_simplefin_connections (
+        id TEXT PRIMARY KEY,
+        encrypted_access_url TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_bank_links (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        simplefin_account_id TEXT NOT NULL,
+        simplefin_account_name TEXT NOT NULL,
+        target_account_guid TEXT NOT NULL,
+        last_synced_at TEXT,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS bank_links_book_idx ON gcw_bank_links(book_id)",
+    );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS bank_links_connection_idx ON gcw_bank_links(connection_id)",
+    );
+    this.sql.exec(
       `INSERT INTO gcw_books (id, name, template_id, currency, created_at)
        SELECT ?, ?, 'personal', 'USD', ?
        WHERE NOT EXISTS (SELECT 1 FROM gcw_books)`,

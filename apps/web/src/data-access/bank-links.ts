@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+interface ExecLike {
+  exec(query: string, ...bindings: Array<string | number | null>): unknown;
+}
+
+export interface SimplefinConnection {
+  readonly id: string;
+  readonly encryptedAccessUrl: string;
+  readonly createdAt: string;
+}
+
+export interface BankLink {
+  readonly id: string;
+  readonly bookId: string;
+  readonly connectionId: string;
+  readonly simplefinAccountId: string;
+  readonly simplefinAccountName: string;
+  readonly targetAccountGuid: string;
+  readonly lastSyncedAt: string | null;
+  readonly createdAt: string;
+}
+
+/** One claimed SimpleFIN Access URL, encrypted at rest. */
+export function insertSimplefinConnection(
+  sql: ExecLike,
+  connection: SimplefinConnection,
+): void {
+  sql.exec(
+    `INSERT INTO gcw_simplefin_connections (id, encrypted_access_url, created_at)
+     VALUES (?, ?, ?)`,
+    connection.id,
+    connection.encryptedAccessUrl,
+    connection.createdAt,
+  );
+}
+
+export function deleteSimplefinConnection(sql: ExecLike, id: string): void {
+  sql.exec("DELETE FROM gcw_simplefin_connections WHERE id = ?", id);
+}
+
+/** Removes a connection only if no link still references it. */
+export function deleteSimplefinConnectionIfOrphaned(sql: ExecLike, id: string): void {
+  sql.exec(
+    `DELETE FROM gcw_simplefin_connections
+     WHERE id = ? AND NOT EXISTS (
+       SELECT 1 FROM gcw_bank_links WHERE connection_id = ?
+     )`,
+    id,
+    id,
+  );
+}
+
+/** One (connection, SimpleFIN account) -> target Saldima account pairing. */
+export function insertBankLink(sql: ExecLike, link: BankLink): void {
+  sql.exec(
+    `INSERT INTO gcw_bank_links
+     (id, book_id, connection_id, simplefin_account_id, simplefin_account_name,
+      target_account_guid, last_synced_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    link.id,
+    link.bookId,
+    link.connectionId,
+    link.simplefinAccountId,
+    link.simplefinAccountName,
+    link.targetAccountGuid,
+    link.lastSyncedAt,
+    link.createdAt,
+  );
+}
+
+export function deleteBankLink(sql: ExecLike, id: string, bookId: string): void {
+  sql.exec("DELETE FROM gcw_bank_links WHERE id = ? AND book_id = ?", id, bookId);
+}
+
+export function updateBankLinkSyncedAt(
+  sql: ExecLike,
+  id: string,
+  bookId: string,
+  lastSyncedAt: string,
+): void {
+  sql.exec(
+    "UPDATE gcw_bank_links SET last_synced_at = ? WHERE id = ? AND book_id = ?",
+    lastSyncedAt,
+    id,
+    bookId,
+  );
+}
