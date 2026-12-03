@@ -7,6 +7,7 @@ import {
   equalsMoney,
   formatMoney,
   type GncXmlDocument,
+  GncXmlError,
   isZeroMoney,
   type Money,
   money,
@@ -104,10 +105,31 @@ import {
   deletePendingAuthorization,
 } from "./data-access/oauth-store.ts";
 import { designCss } from "./design.ts";
+import {
+  MCP_TOOL_DEFINITIONS,
+  toolBalanceSheet,
+  toolFindAccount,
+  toolGetAccountBalance,
+  toolGetBudget,
+  toolGetStatement,
+  toolIncomeStatement,
+  toolListAccounts,
+  toolListBudgets,
+  toolListPrices,
+  toolListScheduledTransactions,
+  toolListStatements,
+  toolSearchTransactions,
+  toolTrialBalance,
+} from "./mcp-tools.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { totpQrSvg } from "./qr.ts";
 import { ReceiptStore } from "./receipt-store.ts";
-import { balanceSheet, incomeStatement, trialBalance } from "./reports.ts";
+import {
+  balanceSheet,
+  incomeStatement,
+  type ReportAccount,
+  trialBalance,
+} from "./reports.ts";
 import {
   ACCOUNT_TYPES,
   type AccountType,
@@ -120,6 +142,7 @@ import {
   templateLabel,
 } from "./templates.ts";
 import { epochMs, isoAfterSeconds, nowIso } from "./time/system-clock.ts";
+import { searchTransactions } from "./transaction-search.ts";
 import { VaultStore } from "./vault-store.ts";
 
 // MARK: - Report period presets
@@ -272,14 +295,33 @@ interface OauthTokenRow {
 
 /**
  * A minimal JSON-RPC 2.0 request/notification shape -- just enough of the
- * MCP wire format to drive `initialize`/`tools/list` for a zero-tool
- * server. Not a general JSON-RPC parser.
+ * MCP wire format to drive `initialize`/`tools/list`/`tools/call`. Not a
+ * general JSON-RPC parser.
  */
 interface JsonRpcRequest {
   jsonrpc?: unknown;
   id?: string | number | null;
   method?: unknown;
   params?: Record<string, unknown>;
+}
+
+/** A `tools/call` request named a tool `tools/list` never advertised. */
+class UnknownMcpToolError extends Error {}
+
+function stringArg(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+function requiredStringArg(args: Record<string, unknown>, key: string): string {
+  const value = stringArg(args, key);
+  if (value === undefined) throw new GncXmlError(`missing required argument "${key}"`);
+  return value;
+}
+
+function numberArg(args: Record<string, unknown>, key: string): number | undefined {
+  const value = args[key];
+  return typeof value === "number" ? value : undefined;
 }
 
 interface AccountRow {
@@ -1587,7 +1629,54 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     }
 
     if (method === "tools/list") {
-      return c.json({ jsonrpc: "2.0", id: request.id ?? null, result: { tools: [] } });
+      return c.json({
+        jsonrpc: "2.0",
+        id: request.id ?? null,
+        result: { tools: MCP_TOOL_DEFINITIONS },
+      });
+    }
+
+    if (method === "tools/call") {
+      if (!hasId) return new Response(null, { status: 202 });
+      const params = request.params ?? {};
+      const toolName = typeof params.name === "string" ? params.name : "";
+      const rawArguments = params.arguments;
+      const args: Record<string, unknown> =
+        typeof rawArguments === "object" && rawArguments !== null
+          ? (rawArguments as Record<string, unknown>)
+          : {};
+      if (!toolName) {
+        return c.json({
+          jsonrpc: "2.0",
+          id: request.id,
+          error: { code: -32602, message: "Missing tool name" },
+        });
+      }
+      try {
+        const value = await this.callMcpTool(c, toolName, args);
+        return c.json({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] },
+        });
+      } catch (error) {
+        if (error instanceof UnknownMcpToolError) {
+          return c.json({
+            jsonrpc: "2.0",
+            id: request.id,
+            error: { code: -32602, message: `Unknown tool: ${toolName}` },
+          });
+        }
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        return c.json({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            content: [{ type: "text", text: `Error: ${errorMessage}` }],
+            isError: true,
+          },
+        });
+      }
     }
 
     if (!hasId) return new Response(null, { status: 202 });
@@ -1596,6 +1685,130 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       id: request.id,
       error: { code: -32601, message: `Method not found: ${method}` },
     });
+  }
+
+  /**
+   * Dispatches one `tools/call` to the same private data-access methods
+   * the `/app/*` routes already use (`visibleAccountRows`, `splitRows`,
+   * `budgetableAccountRows`, `this.store.get`), delegating the actual
+   * data-shaping to the pure functions in `mcp-tools.ts` so there is only
+   * one implementation of each report/search/listing, not a third copy
+   * duplicated for MCP.
+   */
+  private async callMcpTool(
+    c: BookContext,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const bookId = this.currentBookId(c);
+    const document = await this.store.get(bookId);
+    if (!document) throw new GncXmlError("book not found");
+    switch (name) {
+      case "list_accounts": {
+        const options: { type?: string } = {};
+        const type = stringArg(args, "type");
+        if (type !== undefined) options.type = type;
+        return toolListAccounts(
+          document,
+          await this.visibleAccountRows(bookId),
+          options,
+        );
+      }
+      case "find_account":
+        return toolFindAccount(document, await this.visibleAccountRows(bookId), {
+          query: requiredStringArg(args, "query"),
+        });
+      case "search_transactions": {
+        const options: {
+          query?: string;
+          account_id?: string;
+          from?: string;
+          to?: string;
+          limit?: number;
+        } = {};
+        const query = stringArg(args, "query");
+        if (query !== undefined) options.query = query;
+        const accountId = stringArg(args, "account_id");
+        if (accountId !== undefined) options.account_id = accountId;
+        const from = stringArg(args, "from");
+        if (from !== undefined) options.from = from;
+        const to = stringArg(args, "to");
+        if (to !== undefined) options.to = to;
+        const limit = numberArg(args, "limit");
+        if (limit !== undefined) options.limit = limit;
+        return toolSearchTransactions(document, options);
+      }
+      case "get_account_balance": {
+        const options: { account_id: string; as_of?: string } = {
+          account_id: requiredStringArg(args, "account_id"),
+        };
+        const asOf = stringArg(args, "as_of");
+        if (asOf !== undefined) options.as_of = asOf;
+        return toolGetAccountBalance(document, await this.splitRows(bookId), options);
+      }
+      case "trial_balance": {
+        const options: { as_of?: string } = {};
+        const asOf = stringArg(args, "as_of");
+        if (asOf !== undefined) options.as_of = asOf;
+        return toolTrialBalance(
+          await this.reportAccountRows(bookId),
+          await this.splitRows(bookId),
+          options,
+        );
+      }
+      case "balance_sheet": {
+        const options: { as_of?: string } = {};
+        const asOf = stringArg(args, "as_of");
+        if (asOf !== undefined) options.as_of = asOf;
+        return toolBalanceSheet(
+          await this.reportAccountRows(bookId),
+          await this.splitRows(bookId),
+          options,
+        );
+      }
+      case "income_statement": {
+        const options: { from?: string; to?: string } = {};
+        const from = stringArg(args, "from");
+        if (from !== undefined) options.from = from;
+        const to = stringArg(args, "to");
+        if (to !== undefined) options.to = to;
+        return toolIncomeStatement(
+          await this.reportAccountRows(bookId),
+          await this.splitRows(bookId),
+          options,
+        );
+      }
+      case "list_statements": {
+        const options: { account_id?: string } = {};
+        const accountId = stringArg(args, "account_id");
+        if (accountId !== undefined) options.account_id = accountId;
+        return toolListStatements(document, options);
+      }
+      case "get_statement":
+        return toolGetStatement(document, {
+          statement_id: requiredStringArg(args, "statement_id"),
+        });
+      case "list_budgets":
+        return toolListBudgets(document);
+      case "get_budget": {
+        const options: { budget_id: string; account_id?: string } = {
+          budget_id: requiredStringArg(args, "budget_id"),
+        };
+        const accountId = stringArg(args, "account_id");
+        if (accountId !== undefined) options.account_id = accountId;
+        return toolGetBudget(
+          document,
+          await this.budgetableAccountRows(bookId),
+          options,
+        );
+      }
+      case "list_prices":
+        return toolListPrices(document);
+      case "list_scheduled_transactions":
+        return toolListScheduledTransactions(document);
+      default:
+        throw new UnknownMcpToolError(name);
+    }
   }
 
   private bookRows(): BookRow[] {
@@ -1679,6 +1892,16 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       mark(templateRoot);
     }
     return rows.filter((row) => row.account_type !== "ROOT" && !excluded.has(row.guid));
+  }
+
+  /** The visible accounts, shaped for `./reports.ts`'s report functions -- shared by `reportsPage` and the MCP report tools. */
+  private async reportAccountRows(bookId: string): Promise<ReportAccount[]> {
+    const visible = await this.visibleAccountRows(bookId);
+    return visible.map((row) => ({
+      guid: row.guid,
+      name: row.name,
+      account_type: row.account_type,
+    }));
   }
 
   private async splitRows(
@@ -2719,12 +2942,7 @@ ${
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
-    const visible = await this.visibleAccountRows(bookId);
-    const accounts = visible.map((row) => ({
-      guid: row.guid,
-      name: row.name,
-      account_type: row.account_type,
-    }));
+    const accounts = await this.reportAccountRows(bookId);
     const splits = await this.splitRows(bookId);
 
     const today = nowIso().slice(0, 10);
@@ -2904,21 +3122,7 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
       [...accountRows.entries()].map(([guid, row]) => [guid, row.name]),
     );
     const query = (c.req.query("q") ?? "").trim();
-    const needle = query.toLowerCase();
-    const matches = (tx: XmlTransaction): boolean =>
-      needle === "" ||
-      tx.description.toLowerCase().includes(needle) ||
-      tx.splits.some((split) => split.memo.toLowerCase().includes(needle)) ||
-      tx.splits.some((split) =>
-        (accounts.get(split.accountGuid) ?? "").toLowerCase().includes(needle),
-      );
-    const txs = (document?.transactions() ?? [])
-      .filter(matches)
-      .sort((left, right) =>
-        left.datePosted === right.datePosted
-          ? left.guid.localeCompare(right.guid)
-          : right.datePosted.localeCompare(left.datePosted),
-      );
+    const txs = document ? searchTransactions(document, { query }) : [];
     const items = txs
       .slice(0, 200)
       .map((tx) => {

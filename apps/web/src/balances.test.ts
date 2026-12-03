@@ -2,7 +2,12 @@
 
 import { equalsMoney, money } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
-import { bookTotals, rolledUpTotals, sumSplitBalances } from "./balances";
+import {
+  accountBalanceAsOf,
+  bookTotals,
+  rolledUpTotals,
+  sumSplitBalances,
+} from "./balances";
 
 describe("account balances", () => {
   it("sums split values per account exactly", () => {
@@ -56,5 +61,32 @@ describe("account balances", () => {
     const totals = bookTotals(accounts, balances);
     expect(equalsMoney(totals.netAssets, money(135_000n, 100n))).toBe(true);
     expect(equalsMoney(totals.profit, money(15_000n, 100n))).toBe(true);
+  });
+});
+
+describe("accountBalanceAsOf", () => {
+  const splits = [
+    { accountGuid: "bank", value: money(100_000n, 100n), date: "2026-01-01" },
+    { accountGuid: "bank", value: money(20_000n, 100n), date: "2026-02-10" },
+    { accountGuid: "sales", value: money(-20_000n, 100n), date: "2026-02-10" },
+  ];
+
+  it("sums only the named account's splits, all time when asOf is omitted", () => {
+    expect(equalsMoney(accountBalanceAsOf(splits, "bank"), money(120_000n, 100n))).toBe(
+      true,
+    );
+  });
+
+  it("excludes splits posted after the asOf date", () => {
+    expect(
+      equalsMoney(
+        accountBalanceAsOf(splits, "bank", "2026-01-31"),
+        money(100_000n, 100n),
+      ),
+    ).toBe(true);
+  });
+
+  it("returns zero for an account with no splits", () => {
+    expect(equalsMoney(accountBalanceAsOf(splits, "unknown"), money(0n))).toBe(true);
   });
 });

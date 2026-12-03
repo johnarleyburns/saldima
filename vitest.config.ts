@@ -27,6 +27,10 @@ export default defineConfig({
         // Low-level SQLite binary parser: the fixture test covers the real
         // path; the remaining branches are defensive format checks.
         "packages/gnucash/src/sqlite.ts",
+        // workerd-only runtime-test support (stubs, OAuth/HTTP driving
+        // helpers): exercised exclusively by `pnpm test:runtime`'s
+        // `cloudflare:test` environment, never by this Node unit run.
+        "packages/testkit/src/runtime/**",
       ],
       thresholds: { lines: 90, functions: 90, branches: 90, statements: 90 },
     },

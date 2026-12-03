@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { GncXmlDocument, money, newGuid, writeGnuCashXml } from "@saldima/gnucash";
+import { describe, expect, it } from "vitest";
+import {
+  toolBalanceSheet,
+  toolFindAccount,
+  toolGetAccountBalance,
+  toolGetBudget,
+  toolGetStatement,
+  toolIncomeStatement,
+  toolListAccounts,
+  toolListBudgets,
+  toolListPrices,
+  toolListScheduledTransactions,
+  toolListStatements,
+  toolSearchTransactions,
+  toolTrialBalance,
+} from "./mcp-tools.ts";
+
+const USD = { space: "CURRENCY", id: "USD" };
+
+interface Fixture {
+  readonly document: GncXmlDocument;
+  readonly bankGuid: string;
+  readonly salesGuid: string;
+  readonly rentGuid: string;
+}
+
+function buildFixture(): Fixture {
+  const document = GncXmlDocument.parse(
+    writeGnuCashXml({
+      bookGuid: "a".repeat(32),
+      currencyCode: "USD",
+      fraction: 100,
+      accounts: [],
+      transactions: [],
+    }),
+  );
+  const root = document.accounts().find((account) => account.type === "ROOT");
+  if (!root) throw new Error("bootstrap document has no root account");
+  const bank = document.createAccount(
+    { name: "Checking", type: "BANK", parentGuid: root.guid, commodity: USD },
+    newGuid(),
+  );
+  const sales = document.createAccount(
+    { name: "Sales", type: "INCOME", parentGuid: root.guid, commodity: USD },
+    newGuid(),
+  );
+  const rent = document.createAccount(
+    { name: "Rent", type: "EXPENSE", parentGuid: root.guid, commodity: USD },
+    newGuid(),
+  );
+  document.postTransaction(
+    {
+      currency: USD,
+      datePosted: "2026-01-05 00:00:00 +0000",
+      dateEntered: "2026-01-05 00:00:00 +0000",
+      description: "Invoice payment",
+      splits: [
+        { accountGuid: bank.guid, value: money(10_000n, 100n) },
+        { accountGuid: sales.guid, value: money(-10_000n, 100n) },
+      ],
+    },
+    { transaction: newGuid(), splits: [newGuid(), newGuid()] },
+  );
+  document.postTransaction(
+    {
+      currency: USD,
+      datePosted: "2026-02-10 00:00:00 +0000",
+      dateEntered: "2026-02-10 00:00:00 +0000",
+      description: "February rent",
+      splits: [
+        { accountGuid: rent.guid, value: money(2_000n, 100n) },
+        { accountGuid: bank.guid, value: money(-2_000n, 100n) },
+      ],
+    },
+    { transaction: newGuid(), splits: [newGuid(), newGuid()] },
+  );
+  return { document, bankGuid: bank.guid, salesGuid: sales.guid, rentGuid: rent.guid };
+}
+
+function visibleRows(document: GncXmlDocument) {
+  return document
+    .accounts()
+    .filter((account) => account.type !== "ROOT")
+    .map((account) => ({ guid: account.guid, account_type: account.type }));
+}
+
+function splitRows(document: GncXmlDocument) {
+  return document.transactions().flatMap((tx) =>
+    tx.splits.map((split) => ({
+      accountGuid: split.accountGuid,
+      value: split.value,
+      date: tx.datePosted,
+    })),
+  );
+}
+
+function reportAccounts(document: GncXmlDocument) {
+  return document
+    .accounts()
+    .filter((account) => account.type !== "ROOT")
+    .map((account) => ({
+      guid: account.guid,
+      name: account.name,
+      account_type: account.type,
+    }));
+}
+
+describe("toolListAccounts / toolFindAccount", () => {
+  it("lists every visible account with its full path", () => {
+    const { document } = buildFixture();
+    const { accounts } = toolListAccounts(document, visibleRows(document), {});
+    expect(accounts.map((a) => a.path).sort()).toEqual(["Checking", "Rent", "Sales"]);
+  });
+
+  it("filters by type", () => {
+    const { document } = buildFixture();
+    const { accounts } = toolListAccounts(document, visibleRows(document), {
+      type: "EXPENSE",
+    });
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.name).toBe("Rent");
+  });
+
+  it("returns an empty list for a book with no visible accounts", () => {
+    const { accounts } = toolListAccounts(
+      GncXmlDocument.parse(
+        writeGnuCashXml({
+          bookGuid: "a".repeat(32),
+          currencyCode: "USD",
+          fraction: 100,
+          accounts: [],
+          transactions: [],
+        }),
+      ),
+      [],
+      {},
+    );
+    expect(accounts).toEqual([]);
+  });
+
+  it("find_account matches a case-insensitive substring of name, path or code", () => {
+    const { document } = buildFixture();
+    expect(
+      toolFindAccount(document, visibleRows(document), { query: "check" }).accounts,
+    ).toHaveLength(1);
+    expect(
+      toolFindAccount(document, visibleRows(document), { query: "nonexistent" })
+        .accounts,
+    ).toEqual([]);
+  });
+});
+
+describe("toolSearchTransactions", () => {
+  it("returns matching transactions with formatted splits", () => {
+    const { document } = buildFixture();
+    const { transactions } = toolSearchTransactions(document, { query: "invoice" });
+    expect(transactions).toHaveLength(1);
+    expect(transactions[0]).toMatchObject({
+      description: "Invoice payment",
+      date: "2026-01-05",
+      splits: [
+        { accountPath: "Checking", amount: "100.00" },
+        { accountPath: "Sales", amount: "-100.00" },
+      ],
+    });
+  });
+
+  it("returns an empty list when nothing matches", () => {
+    const { document } = buildFixture();
+    expect(
+      toolSearchTransactions(document, { query: "nonexistent" }).transactions,
+    ).toEqual([]);
+  });
+
+  it("respects limit", () => {
+    const { document } = buildFixture();
+    expect(toolSearchTransactions(document, { limit: 1 }).transactions).toHaveLength(1);
+  });
+});
+
+describe("toolGetAccountBalance", () => {
+  it("returns the account's cumulative balance and currency", () => {
+    const { document, bankGuid } = buildFixture();
+    const result = toolGetAccountBalance(document, splitRows(document), {
+      account_id: bankGuid,
+    });
+    expect(result).toEqual({ account_id: bankGuid, currency: "USD", balance: "80.00" });
+  });
+
+  it("throws for an unknown account_id", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolGetAccountBalance(document, splitRows(document), {
+        account_id: "f".repeat(32),
+      }),
+    ).toThrow(/unknown account_id/);
+  });
+});
+
+describe("report tools", () => {
+  it("trial_balance ties out", () => {
+    const { document } = buildFixture();
+    const result = toolTrialBalance(reportAccounts(document), splitRows(document), {});
+    expect(result.balanced).toBe(true);
+    expect(result.totalDebits).toBe("100.00");
+  });
+
+  it("balance_sheet balances", () => {
+    const { document } = buildFixture();
+    const result = toolBalanceSheet(reportAccounts(document), splitRows(document), {});
+    expect(result.assets).toBe("80.00");
+    expect(result.balanced).toBe(true);
+  });
+
+  it("income_statement nets revenue and expenses", () => {
+    const { document } = buildFixture();
+    const result = toolIncomeStatement(
+      reportAccounts(document),
+      splitRows(document),
+      {},
+    );
+    expect(result).toEqual({
+      revenue: "100.00",
+      expenses: "20.00",
+      netIncome: "80.00",
+    });
+  });
+
+  it("report tools return a balanced, all-zero shape for a book with no postings", () => {
+    const empty = toolTrialBalance([], [], {});
+    expect(empty).toEqual({
+      rows: [],
+      totalDebits: "0.00",
+      totalCredits: "0.00",
+      balanced: true,
+    });
+  });
+});
+
+describe("toolListStatements / toolGetStatement", () => {
+  it("lists every statement, shaped and formatted", () => {
+    const { document, bankGuid } = buildFixture();
+    document.createStatement(
+      {
+        accountGuid: bankGuid,
+        periodStart: "2026-01-01",
+        periodEnd: "2026-01-31",
+        beginningBalance: money(0n),
+        endingBalance: money(10_000n, 100n),
+        source: "mcp",
+        createdAt: "2026-02-01T00:00:00.000Z",
+      },
+      newGuid(),
+    );
+    const { statements } = toolListStatements(document, {});
+    expect(statements).toHaveLength(1);
+    expect(statements[0]).toMatchObject({
+      account_id: bankGuid,
+      beginning_balance: "0.00",
+      ending_balance: "100.00",
+    });
+
+    const got = toolGetStatement(document, {
+      statement_id: statements[0]?.statement_id ?? "",
+    });
+    expect(got).toEqual(statements[0]);
+  });
+
+  it("returns an empty list when the book has no statements", () => {
+    const { document } = buildFixture();
+    expect(toolListStatements(document, {}).statements).toEqual([]);
+  });
+
+  it("get_statement throws for an unknown statement_id", () => {
+    const { document } = buildFixture();
+    expect(() => toolGetStatement(document, { statement_id: "f".repeat(32) })).toThrow(
+      /unknown statement_id/,
+    );
+  });
+});
+
+describe("toolListBudgets / toolGetBudget", () => {
+  it("lists budgets and get_budget reports budgeted vs. actual per period", () => {
+    const { document, rentGuid } = buildFixture();
+    const budget = document.createBudget(
+      {
+        name: "2026 household",
+        periodCount: 2,
+        recurrence: {
+          periodType: "month",
+          multiplier: 1,
+          start: "2026-01-01",
+          weekendAdjust: "none",
+        },
+      },
+      newGuid(),
+    );
+    document.setBudgetAmount(budget.guid, rentGuid, 1, money(2_500n, 100n));
+
+    const { budgets } = toolListBudgets(document);
+    expect(budgets).toEqual([
+      {
+        budget_id: budget.guid,
+        name: "2026 household",
+        description: "",
+        period_count: 2,
+        recurrence: budget.recurrence,
+      },
+    ]);
+
+    const result = toolGetBudget(document, [{ guid: rentGuid }], {
+      budget_id: budget.guid,
+      account_id: rentGuid,
+    });
+    expect(result.periods).toHaveLength(2);
+    expect(result.accounts).toEqual([
+      {
+        account_id: rentGuid,
+        account_path: "Rent",
+        amounts: [
+          { period_index: 0, budgeted: null, actual: "0.00" },
+          { period_index: 1, budgeted: "25.00", actual: "20.00" },
+        ],
+      },
+    ]);
+  });
+
+  it("lists no budgets for a book with none", () => {
+    const { document } = buildFixture();
+    expect(toolListBudgets(document).budgets).toEqual([]);
+  });
+
+  it("get_budget throws for an unknown budget_id", () => {
+    const { document } = buildFixture();
+    expect(() => toolGetBudget(document, [], { budget_id: "f".repeat(32) })).toThrow(
+      /unknown budget_id/,
+    );
+  });
+});
+
+describe("toolListPrices", () => {
+  it("lists manual prices, formatted", () => {
+    const { document } = buildFixture();
+    document.createPrice(
+      {
+        commodity: { space: "CURRENCY", id: "EUR" },
+        currency: USD,
+        time: "2026-01-01 00:00:00 +0000",
+        type: "last",
+        value: money(108n, 100n),
+      },
+      newGuid(),
+    );
+    const { prices } = toolListPrices(document);
+    expect(prices).toEqual([
+      {
+        price_id: prices[0]?.price_id,
+        commodity: "CURRENCY:EUR",
+        currency: "CURRENCY:USD",
+        time: "2026-01-01 00:00:00 +0000",
+        source: "user:price-editor",
+        type: "last",
+        value: "1.08",
+      },
+    ]);
+  });
+
+  it("returns an empty list for a book with no prices", () => {
+    const { document } = buildFixture();
+    expect(toolListPrices(document).prices).toEqual([]);
+  });
+});
+
+describe("toolListScheduledTransactions", () => {
+  it("lists scheduled transactions with their template splits", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    document.createScheduledTransaction(
+      {
+        name: "Rent",
+        description: "Monthly rent",
+        currency: USD,
+        enabled: true,
+        start: "2026-03-01",
+        recurrence: {
+          periodType: "month",
+          multiplier: 1,
+          start: "2026-03-01",
+          weekendAdjust: "none",
+        },
+        templateSplits: [
+          { accountGuid: rentGuid, value: money(2_000n, 100n) },
+          { accountGuid: bankGuid, value: money(-2_000n, 100n) },
+        ],
+      },
+      {
+        scheduledTransaction: newGuid(),
+        templateAccount: newGuid(),
+        templateTransaction: newGuid(),
+        templateSplits: [newGuid(), newGuid()],
+        templateRoot: newGuid(),
+      },
+    );
+    const { scheduled_transactions } = toolListScheduledTransactions(document);
+    expect(scheduled_transactions).toHaveLength(1);
+    expect(scheduled_transactions[0]).toMatchObject({
+      name: "Rent",
+      enabled: true,
+      template_splits: [
+        { account_id: rentGuid, account_path: "Rent", amount: "20.00" },
+        { account_id: bankGuid, account_path: "Checking", amount: "-20.00" },
+      ],
+    });
+  });
+
+  it("returns an empty list for a book with no scheduled transactions", () => {
+    const { document } = buildFixture();
+    expect(toolListScheduledTransactions(document).scheduled_transactions).toEqual([]);
+  });
+});

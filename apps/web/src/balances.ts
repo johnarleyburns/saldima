@@ -7,6 +7,11 @@ export interface SplitAmount {
   readonly value: Money;
 }
 
+export interface DatedSplitAmount extends SplitAmount {
+  /** The owning transaction's posted date, `YYYY-MM-DD...`. */
+  readonly date: string;
+}
+
 export interface AccountTypeRow {
   readonly guid: string;
   readonly account_type: string;
@@ -54,6 +59,27 @@ export function rolledUpTotals(
   };
   for (const account of accounts) visit(account.guid);
   return totals;
+}
+
+/**
+ * One account's cumulative balance since the book's inception, optionally
+ * as of a given date -- the `get_account_balance` MCP tool's underlying
+ * computation, built the same way `sumSplitBalances` is (sum split values,
+ * exact rationals throughout) but scoped to one account and one point in
+ * time instead of every account's all-time total.
+ */
+export function accountBalanceAsOf(
+  splits: readonly DatedSplitAmount[],
+  accountGuid: string,
+  asOf?: string,
+): Money {
+  let total = money(0n);
+  for (const split of splits) {
+    if (split.accountGuid !== accountGuid) continue;
+    if (asOf && split.date.slice(0, 10) > asOf) continue;
+    total = addMoney(total, split.value);
+  }
+  return total;
 }
 
 const ASSET_TYPES = new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]);

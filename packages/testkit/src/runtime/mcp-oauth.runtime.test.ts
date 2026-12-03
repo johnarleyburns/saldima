@@ -3,11 +3,14 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { sha256Base64Url, totpCode } from "../../../../apps/web/src/auth.ts";
-
-interface BookStubLike {
-  fetch(request: Request): Promise<Response>;
-}
+import { sha256Base64Url } from "../../../../apps/web/src/auth.ts";
+import {
+  authorizeAndApprove,
+  type BookStubLike,
+  registerClient,
+  request,
+  setUpVerifiedOwner,
+} from "./mcp-oauth-helpers.ts";
 
 interface BookNamespaceLike {
   idFromName(name: string): unknown;
@@ -20,152 +23,10 @@ declare module "cloudflare:test" {
   }
 }
 
-function cookieFrom(response: Response): string {
-  const header = response.headers.get("set-cookie");
-  if (!header) throw new Error("missing session cookie");
-  return header.split(";")[0] ?? "";
-}
-
-async function request(
-  stub: BookStubLike,
-  path: string,
-  init: RequestInit = {},
-  host = "alice.localhost",
-): Promise<Response> {
-  return stub.fetch(
-    new Request(`https://${host}${path}`, {
-      redirect: "manual",
-      ...init,
-      headers: {
-        Origin: `https://${host}`,
-        ...(init.headers ?? {}),
-      },
-    }),
-  );
-}
-
-/** Owner provisioning + TOTP enrollment, matching book.runtime.test.ts's flow. */
-async function setUpVerifiedOwner(
-  stub: BookStubLike,
-  email: string,
-  host = "alice.localhost",
-): Promise<string> {
-  const setup = await request(
-    stub,
-    "/app/setup",
-    {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        token: "local-setup-token",
-        name: "MCP Owner",
-        email,
-        password: "correct horse battery staple",
-        template: "personal",
-      }),
-    },
-    host,
-  );
-  expect(setup.status).toBe(302);
-  const cookie = cookieFrom(setup);
-  const totpPage = await request(
-    stub,
-    "/app/security/totp",
-    { headers: { cookie } },
-    host,
-  );
-  const secret = /data-secret="([A-Z2-7]+)"/.exec(await totpPage.text())?.[1];
-  if (!secret) throw new Error("missing TOTP secret");
-  const verified = await request(
-    stub,
-    "/app/security/totp",
-    {
-      method: "POST",
-      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
-    },
-    host,
-  );
-  expect(verified.status).toBe(302);
-  return cookie;
-}
-
-async function registerClient(
-  stub: BookStubLike,
-  redirectUri: string,
-  host = "alice.localhost",
-): Promise<string> {
-  const response = await request(
-    stub,
-    "/oauth/register",
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        client_name: "Test MCP Client",
-        redirect_uris: [redirectUri],
-      }),
-    },
-    host,
-  );
-  expect(response.status).toBe(201);
-  const body = (await response.json()) as { client_id: string };
-  expect(body.client_id).toBeTruthy();
-  return body.client_id;
-}
-
-/** Drives GET+POST /oauth/authorize to a freshly-issued, unredeemed code. */
-async function authorizeAndApprove(
-  stub: BookStubLike,
-  cookie: string,
-  clientId: string,
-  redirectUri: string,
-  codeChallenge: string,
-  state: string,
-  host = "alice.localhost",
-): Promise<string> {
-  const query = new URLSearchParams({
-    response_type: "code",
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    scope: "mcp",
-    state,
-    code_challenge: codeChallenge,
-    code_challenge_method: "S256",
-  }).toString();
-
-  const consentPage = await request(
-    stub,
-    `/oauth/authorize?${query}`,
-    { headers: { cookie } },
-    host,
-  );
-  expect(consentPage.status).toBe(200);
-  const handle = /name="handle" value="([^"]+)"/.exec(await consentPage.text())?.[1];
-  if (!handle) throw new Error("missing consent handle");
-
-  const decision = await request(
-    stub,
-    "/oauth/authorize",
-    {
-      method: "POST",
-      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ handle, decision: "approve" }),
-    },
-    host,
-  );
-  expect(decision.status).toBe(302);
-  const redirectUrl = new URL(decision.headers.get("location") ?? "");
-  expect(redirectUrl.searchParams.get("state")).toBe(state);
-  const code = redirectUrl.searchParams.get("code");
-  if (!code) throw new Error("missing authorization code");
-  return code;
-}
-
 describe("MCP OAuth 2.1 authorization server (workerd)", () => {
   it("completes DCR -> authorize (reusing login/TOTP) -> code exchange -> refresh -> MCP handshake", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-happy-path"));
-    const cookie = await setUpVerifiedOwner(stub, "owner@example.test");
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
 
     const asMetadata = (await (
       await request(stub, "/.well-known/oauth-authorization-server")
@@ -355,11 +216,31 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
     });
     expect(toolsList.status).toBe(200);
-    expect(await toolsList.json()).toEqual({
-      jsonrpc: "2.0",
-      id: 2,
-      result: { tools: [] },
-    });
+    const toolsListBody = (await toolsList.json()) as {
+      jsonrpc: string;
+      id: number;
+      result: { tools: Array<{ name: string }> };
+    };
+    expect(toolsListBody.jsonrpc).toBe("2.0");
+    expect(toolsListBody.id).toBe(2);
+    const toolNames = toolsListBody.result.tools.map((tool) => tool.name).sort();
+    expect(toolNames).toEqual(
+      [
+        "balance_sheet",
+        "find_account",
+        "get_account_balance",
+        "get_budget",
+        "get_statement",
+        "income_statement",
+        "list_accounts",
+        "list_budgets",
+        "list_prices",
+        "list_scheduled_transactions",
+        "list_statements",
+        "search_transactions",
+        "trial_balance",
+      ].sort(),
+    );
 
     const unknownMethod = await request(stub, "/mcp", {
       method: "POST",
@@ -372,11 +253,94 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
     expect(unknownMethod.status).toBe(200);
     const unknownBody = (await unknownMethod.json()) as { error: { code: number } };
     expect(unknownBody.error.code).toBe(-32601);
+
+    // A real tools/call round trip: list_accounts against the "personal"
+    // template this owner was seeded with on setup, end to end through the
+    // rotated access token -- the same token the handshake above has been
+    // using throughout.
+    const toolCall = await request(stub, "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${rotated.access_token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "list_accounts", arguments: { type: "BANK" } },
+      }),
+    });
+    expect(toolCall.status).toBe(200);
+    const toolCallBody = (await toolCall.json()) as {
+      jsonrpc: string;
+      id: number;
+      result: { content: Array<{ type: string; text: string }>; isError?: boolean };
+    };
+    expect(toolCallBody.jsonrpc).toBe("2.0");
+    expect(toolCallBody.id).toBe(4);
+    expect(toolCallBody.result.isError).toBeUndefined();
+    const accounts = (
+      JSON.parse(toolCallBody.result.content[0]?.text ?? "{}") as {
+        accounts: Array<{ path: string; type: string }>;
+      }
+    ).accounts;
+    expect(accounts.map((account) => account.path).sort()).toEqual([
+      "Assets:Bank",
+      "Assets:Bank:Checking",
+      "Assets:Bank:Savings",
+    ]);
+    expect(accounts.every((account) => account.type === "BANK")).toBe(true);
+
+    // An unknown tool is a protocol-level error, the same -32602 family as
+    // a malformed request -- never a thrown/500 response.
+    const unknownTool = await request(stub, "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${rotated.access_token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "delete_everything", arguments: {} },
+      }),
+    });
+    expect(unknownTool.status).toBe(200);
+    const unknownToolBody = (await unknownTool.json()) as { error: { code: number } };
+    expect(unknownToolBody.error.code).toBe(-32602);
+
+    // A tool execution error (unknown account_id) comes back as a normal
+    // JSON-RPC success carrying `isError: true` in the result, matching
+    // MCP's own CallToolResult convention -- never a JSON-RPC error.
+    const notFound = await request(stub, "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${rotated.access_token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: {
+          name: "get_account_balance",
+          arguments: { account_id: "f".repeat(32) },
+        },
+      }),
+    });
+    expect(notFound.status).toBe(200);
+    const notFoundBody = (await notFound.json()) as {
+      result: { content: Array<{ text: string }>; isError: boolean };
+    };
+    expect(notFoundBody.result.isError).toBe(true);
+    expect(notFoundBody.result.content[0]?.text).toContain("unknown account_id");
   });
 
   it("rejects a code exchange with the wrong PKCE verifier, and the code is spent either way", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-pkce"));
-    const cookie = await setUpVerifiedOwner(stub, "owner2@example.test");
+    const cookie = await setUpVerifiedOwner(stub, "owner2@example.test", Date.now());
     const clientId = await registerClient(stub, "https://mcp-client.example/callback");
     const verifier = "right-verifier-0123456789abcdefghijklmnopqrstuvwxyz";
     const challenge = await sha256Base64Url(verifier);
@@ -465,9 +429,41 @@ describe("MCP endpoint auth gate (workerd)", () => {
     expect(badToken.status).toBe(401);
   });
 
+  it("rejects an unauthenticated tools/call the same way it rejects every other /mcp method", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-tools-call-auth-gate"));
+
+    const noAuth = await request(stub, "/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "list_accounts", arguments: {} },
+      }),
+    });
+    expect(noAuth.status).toBe(401);
+    expect(noAuth.headers.get("www-authenticate")).toContain("Bearer");
+
+    const badToken = await request(stub, "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer not-a-real-token",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "list_accounts", arguments: {} },
+      }),
+    });
+    expect(badToken.status).toBe(401);
+  });
+
   it("rejects GET/DELETE with 405 even when authenticated", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-method-gate"));
-    const cookie = await setUpVerifiedOwner(stub, "owner3@example.test");
+    const cookie = await setUpVerifiedOwner(stub, "owner3@example.test", Date.now());
     const clientId = await registerClient(stub, "https://mcp-client.example/callback");
     const verifier = "method-gate-verifier-0123456789abcdefghijklmno";
     const challenge = await sha256Base64Url(verifier);
@@ -508,12 +504,18 @@ describe("MCP OAuth tenant isolation (workerd)", () => {
     const cookieA = await setUpVerifiedOwner(
       stubA,
       "owner-a@example.test",
+      Date.now(),
       "alice.localhost",
     );
     // Give tenant B its own owner too, so its Book DO is fully provisioned
     // (same as any real second tenant) -- the isolation claim is about the
     // *token*, not about tenant B being unprovisioned.
-    await setUpVerifiedOwner(stubB, "owner-b@example.test", "bob.localhost");
+    await setUpVerifiedOwner(
+      stubB,
+      "owner-b@example.test",
+      Date.now(),
+      "bob.localhost",
+    );
 
     const clientId = await registerClient(
       stubA,

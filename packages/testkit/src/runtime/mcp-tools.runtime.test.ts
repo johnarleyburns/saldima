@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/// <reference types="@cloudflare/vitest-plugin/types" />
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+import { sha256Base64Url } from "../../../../apps/web/src/auth.ts";
+import {
+  authorizeAndApprove,
+  type BookStubLike,
+  mintAccessToken,
+  registerClient,
+  request,
+  setUpVerifiedOwner,
+} from "./mcp-oauth-helpers.ts";
+
+interface BookNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): BookStubLike;
+}
+
+declare module "cloudflare:test" {
+  interface ProvidedEnv {
+    BOOK: BookNamespaceLike;
+  }
+}
+
+interface ToolCallResult {
+  readonly result: {
+    readonly content: ReadonlyArray<{ readonly type: string; readonly text: string }>;
+    readonly isError?: boolean;
+  };
+}
+
+/** Calls one MCP tool over the real `/mcp` endpoint and returns its parsed JSON payload. */
+async function callTool(
+  stub: BookStubLike,
+  accessToken: string,
+  name: string,
+  args: Record<string, unknown> = {},
+  // biome-ignore lint/suspicious/noExplicitAny: each tool's result shape differs; callers narrow it.
+): Promise<any> {
+  const response = await request(stub, "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as ToolCallResult;
+  expect(body.result.isError).toBeUndefined();
+  return JSON.parse(body.result.content[0]?.text ?? "null");
+}
+
+async function callToolExpectingError(
+  stub: BookStubLike,
+  accessToken: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<string> {
+  const response = await request(stub, "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as ToolCallResult;
+  expect(body.result.isError).toBe(true);
+  return body.result.content[0]?.text ?? "";
+}
+
+describe("MCP read-only tools (workerd)", () => {
+  it("covers list/find/search/balance/report tools end to end over a seeded book", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-tools-happy-path"));
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
+
+    const journal = await request(stub, "/app/journal", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        date: "2026-01-05",
+        description: "January salary",
+        "split-account-0": await accountGuid(stub, cookie, "Assets:Bank:Checking"),
+        "split-amount-0": "2000.00",
+        "split-account-1": await accountGuid(stub, cookie, "Income:Salary"),
+        "split-amount-1": "-2000.00",
+      }),
+    });
+    expect(journal.status).toBe(302);
+
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+
+    const { accounts } = await callTool(stub, accessToken, "list_accounts", {
+      type: "BANK",
+    });
+    expect(accounts.map((a: { path: string }) => a.path).sort()).toEqual([
+      "Assets:Bank",
+      "Assets:Bank:Checking",
+      "Assets:Bank:Savings",
+    ]);
+
+    const checkingGuid = accounts.find(
+      (a: { path: string }) => a.path === "Assets:Bank:Checking",
+    ).guid;
+
+    const found = await callTool(stub, accessToken, "find_account", {
+      query: "checking",
+    });
+    expect(found.accounts).toHaveLength(1);
+    expect(found.accounts[0].guid).toBe(checkingGuid);
+
+    const emptyFind = await callTool(stub, accessToken, "find_account", {
+      query: "nonexistent",
+    });
+    expect(emptyFind.accounts).toEqual([]);
+
+    const search = await callTool(stub, accessToken, "search_transactions", {
+      query: "salary",
+    });
+    expect(search.transactions).toHaveLength(1);
+    expect(search.transactions[0].description).toBe("January salary");
+
+    const emptySearch = await callTool(stub, accessToken, "search_transactions", {
+      query: "nonexistent",
+    });
+    expect(emptySearch.transactions).toEqual([]);
+
+    const balance = await callTool(stub, accessToken, "get_account_balance", {
+      account_id: checkingGuid,
+    });
+    expect(balance).toEqual({
+      account_id: checkingGuid,
+      currency: "USD",
+      balance: "2000.00",
+    });
+
+    const balanceError = await callToolExpectingError(
+      stub,
+      accessToken,
+      "get_account_balance",
+      {
+        account_id: "f".repeat(32),
+      },
+    );
+    expect(balanceError).toContain("unknown account_id");
+
+    const trial = await callTool(stub, accessToken, "trial_balance", {});
+    expect(trial.balanced).toBe(true);
+
+    const sheet = await callTool(stub, accessToken, "balance_sheet", {});
+    expect(sheet.balanced).toBe(true);
+    expect(sheet.assets).toBe("2000.00");
+
+    const pnl = await callTool(stub, accessToken, "income_statement", {});
+    expect(pnl.revenue).toBe("2000.00");
+  });
+
+  it("reports empty results for a freshly seeded book with no statements, budgets, prices or schedules", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-tools-empty"));
+    const accessToken = await mintAccessToken(
+      stub,
+      "owner-empty@example.test",
+      Date.now(),
+      "bob.localhost",
+    );
+
+    expect(
+      (await callTool(stub, accessToken, "list_statements", {})).statements,
+    ).toEqual([]);
+    expect((await callTool(stub, accessToken, "list_budgets", {})).budgets).toEqual([]);
+    expect((await callTool(stub, accessToken, "list_prices", {})).prices).toEqual([]);
+    expect(
+      (await callTool(stub, accessToken, "list_scheduled_transactions", {}))
+        .scheduled_transactions,
+    ).toEqual([]);
+
+    const statementError = await callToolExpectingError(
+      stub,
+      accessToken,
+      "get_statement",
+      {
+        statement_id: "f".repeat(32),
+      },
+    );
+    expect(statementError).toContain("unknown statement_id");
+
+    const budgetError = await callToolExpectingError(stub, accessToken, "get_budget", {
+      budget_id: "f".repeat(32),
+    });
+    expect(budgetError).toContain("unknown budget_id");
+  });
+
+  it("creates and reads a budget, a price and a scheduled transaction through the real /app routes", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-tools-budget-price-sx"));
+    const cookie = await setUpVerifiedOwner(
+      stub,
+      "owner@example.test",
+      Date.now(),
+      "carol.localhost",
+    );
+    const rentGuid = await accountGuid(
+      stub,
+      cookie,
+      "Expenses:Rent",
+      "carol.localhost",
+    );
+    const checkingGuid = await accountGuid(
+      stub,
+      cookie,
+      "Assets:Bank:Checking",
+      "carol.localhost",
+    );
+
+    const budgetCreated = await request(
+      stub,
+      "/app/budgets",
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          name: "2026 household",
+          description: "",
+          start: "2026-01-01",
+          period_type: "month",
+          multiplier: "1",
+          weekend_adjust: "none",
+          period_count: "2",
+        }),
+      },
+      "carol.localhost",
+    );
+    expect(budgetCreated.status).toBe(302);
+    const budgetsPage = await request(
+      stub,
+      "/app/budgets",
+      { headers: { cookie } },
+      "carol.localhost",
+    );
+    const budgetGuid = /\/app\/budgets\/([0-9a-f]{32})">Open<\/a>/.exec(
+      await budgetsPage.text(),
+    )?.[1];
+    if (!budgetGuid) throw new Error("missing budget guid in /app/budgets");
+
+    const amountsSet = await request(
+      stub,
+      `/app/budgets/${budgetGuid}`,
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ [`amount-${rentGuid}-1`]: "25.00" }),
+      },
+      "carol.localhost",
+    );
+    expect(amountsSet.status).toBe(302);
+
+    const priceCreated = await request(
+      stub,
+      "/app/prices",
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          commodity_space: "CURRENCY",
+          commodity_id: "EUR",
+          currency_space: "CURRENCY",
+          currency_id: "USD",
+          date: "2026-01-01",
+          type: "last",
+          value: "1.08",
+        }),
+      },
+      "carol.localhost",
+    );
+    expect(priceCreated.status).toBe(302);
+
+    const scheduledCreated = await request(
+      stub,
+      "/app/scheduled",
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          name: "Rent",
+          description: "Monthly rent",
+          start: "2026-03-01",
+          period_type: "month",
+          multiplier: "1",
+          weekend_adjust: "none",
+          end_type: "",
+          "split-account-0": rentGuid,
+          "split-amount-0": "20.00",
+          "split-account-1": checkingGuid,
+          "split-amount-1": "-20.00",
+        }),
+      },
+      "carol.localhost",
+    );
+    expect(scheduledCreated.status).toBe(302);
+
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+
+    const { budgets } = await callTool(stub, accessToken, "list_budgets", {});
+    expect(budgets).toHaveLength(1);
+    expect(budgets[0].name).toBe("2026 household");
+
+    const budget = await callTool(stub, accessToken, "get_budget", {
+      budget_id: budgets[0].budget_id,
+      account_id: rentGuid,
+    });
+    expect(budget.accounts).toEqual([
+      {
+        account_id: rentGuid,
+        account_path: "Expenses:Rent",
+        amounts: [
+          { period_index: 0, budgeted: null, actual: "0.00" },
+          { period_index: 1, budgeted: "25.00", actual: "0.00" },
+        ],
+      },
+    ]);
+
+    const { prices } = await callTool(stub, accessToken, "list_prices", {});
+    expect(prices).toEqual([
+      {
+        price_id: prices[0].price_id,
+        commodity: "CURRENCY:EUR",
+        currency: "CURRENCY:USD",
+        time: "2026-01-01 00:00:00 +0000",
+        source: "user:price-editor",
+        type: "last",
+        value: "1.08",
+      },
+    ]);
+
+    const { scheduled_transactions } = await callTool(
+      stub,
+      accessToken,
+      "list_scheduled_transactions",
+      {},
+    );
+    expect(scheduled_transactions).toHaveLength(1);
+    expect(scheduled_transactions[0]).toMatchObject({
+      name: "Rent",
+      enabled: true,
+      template_splits: [
+        { account_id: rentGuid, account_path: "Expenses:Rent", amount: "20.00" },
+        {
+          account_id: checkingGuid,
+          account_path: "Assets:Bank:Checking",
+          amount: "-20.00",
+        },
+      ],
+    });
+  });
+});
+
+/** Looks an account's guid up by its full path via the real `/app/accounts` page -- no direct DB access. */
+async function accountGuid(
+  stub: BookStubLike,
+  cookie: string,
+  path: string,
+  host = "alice.localhost",
+): Promise<string> {
+  const page = await request(stub, "/app/accounts", { headers: { cookie } }, host);
+  const html = await page.text();
+  const leaf = path.split(":").pop() ?? path;
+  const match = new RegExp(
+    `data-account-guid="([0-9a-f]{32})" data-account-name="${leaf}"`,
+  ).exec(html);
+  if (!match?.[1]) throw new Error(`account not found in /app/accounts: ${path}`);
+  return match[1];
+}
+
+/** Mints a fresh OAuth token for an owner who has already completed setup+TOTP (skips re-provisioning). */
+async function mintAccessTokenForExistingOwner(
+  stub: BookStubLike,
+  cookie: string,
+): Promise<string> {
+  const clientId = await registerClient(stub, "https://mcp-client.example/callback");
+  const verifier = "mcp-tools-existing-owner-verifier-0123456789abcdefg";
+  const challenge = await sha256Base64Url(verifier);
+  const code = await authorizeAndApprove(
+    stub,
+    cookie,
+    clientId,
+    "https://mcp-client.example/callback",
+    challenge,
+    "s1",
+  );
+  const tokenResponse = await request(stub, "/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: "https://mcp-client.example/callback",
+      client_id: clientId,
+      code_verifier: verifier,
+    }),
+  });
+  expect(tokenResponse.status).toBe(200);
+  const { access_token } = (await tokenResponse.json()) as { access_token: string };
+  return access_token;
+}
