@@ -6,7 +6,7 @@ import {
   type DueScheduledInstance,
   equalsMoney,
   formatMoney,
-  type GncXmlDocument,
+  GncXmlDocument,
   GncXmlError,
   isZeroMoney,
   type Money,
@@ -121,6 +121,21 @@ import {
   toolSearchTransactions,
   toolTrialBalance,
 } from "./mcp-tools.ts";
+import {
+  toolApproveScheduledInstance,
+  toolCompleteStatementReconciliation,
+  toolConvertMoney,
+  toolCreateAccount,
+  toolCreateBudget,
+  toolCreatePrice,
+  toolCreateScheduledTransaction,
+  toolCreateStatement,
+  toolCreateTransaction,
+  toolImportTransaction,
+  toolReconcileSplit,
+  toolSetBudgetAmount,
+  toolSkipScheduledInstance,
+} from "./mcp-write-tools.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { totpQrSvg } from "./qr.ts";
 import { ReceiptStore } from "./receipt-store.ts";
@@ -322,6 +337,54 @@ function requiredStringArg(args: Record<string, unknown>, key: string): string {
 function numberArg(args: Record<string, unknown>, key: string): number | undefined {
   const value = args[key];
   return typeof value === "number" ? value : undefined;
+}
+
+function requiredNumberArg(args: Record<string, unknown>, key: string): number {
+  const value = numberArg(args, key);
+  if (value === undefined) throw new GncXmlError(`missing required argument "${key}"`);
+  return value;
+}
+
+function booleanArg(args: Record<string, unknown>, key: string): boolean | undefined {
+  const value = args[key];
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/** `amount: string | null` (`set_budget_amount`): present and either a string or an explicit `null`. */
+function nullableStringArg(args: Record<string, unknown>, key: string): string | null {
+  const value = args[key];
+  if (value === null) return null;
+  if (typeof value === "string") return value;
+  throw new GncXmlError(`missing required argument "${key}"`);
+}
+
+/** A tool's `splits` array argument: each entry needs at least a string `account_id` and `amount`. */
+function splitArgs(
+  args: Record<string, unknown>,
+  key: string,
+): Array<{ account_id: string; amount: string; memo?: string }> {
+  const value = args[key];
+  if (!Array.isArray(value))
+    throw new GncXmlError(`missing required argument "${key}"`);
+  return value.map((item, index) => {
+    if (typeof item !== "object" || item === null) {
+      throw new GncXmlError(`${key}[${index}] must be an object`);
+    }
+    const record = item as Record<string, unknown>;
+    const accountId = record.account_id;
+    const amount = record.amount;
+    if (typeof accountId !== "string" || typeof amount !== "string") {
+      throw new GncXmlError(
+        `${key}[${index}] must have a string account_id and amount`,
+      );
+    }
+    const memo = record.memo;
+    return {
+      account_id: accountId,
+      amount,
+      ...(typeof memo === "string" ? { memo } : {}),
+    };
+  });
 }
 
 interface AccountRow {
@@ -1806,9 +1869,330 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         return toolListPrices(document);
       case "list_scheduled_transactions":
         return toolListScheduledTransactions(document);
+      case "create_account": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const name = requiredStringArg(args, "name");
+        const type = requiredStringArg(args, "type");
+        const parentId = stringArg(args, "parent_id");
+        const currency = stringArg(args, "currency");
+        const code = stringArg(args, "code");
+        const description = stringArg(args, "description");
+        const placeholder = booleanArg(args, "placeholder");
+        const visible = await this.visibleAccountRows(bookId);
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolCreateAccount(doc, visible, ACCOUNT_TYPES, defaultCurrency, {
+            name,
+            type,
+            ...(parentId !== undefined ? { parent_id: parentId } : {}),
+            ...(currency !== undefined ? { currency } : {}),
+            ...(code !== undefined ? { code } : {}),
+            ...(description !== undefined ? { description } : {}),
+            ...(placeholder !== undefined ? { placeholder } : {}),
+          }),
+        );
+      }
+      case "create_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const date = requiredStringArg(args, "date");
+        const description = requiredStringArg(args, "description");
+        const currency = stringArg(args, "currency");
+        const num = stringArg(args, "num");
+        const splits = splitArgs(args, "splits");
+        const visible = await this.visibleAccountRows(bookId);
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolCreateTransaction(
+            doc,
+            visible,
+            defaultCurrency,
+            {
+              date,
+              description,
+              splits,
+              ...(currency !== undefined ? { currency } : {}),
+              ...(num !== undefined ? { num } : {}),
+            },
+            dryRun,
+          ),
+        );
+      }
+      case "import_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const statementId = requiredStringArg(args, "statement_id");
+        const date = requiredStringArg(args, "date");
+        const description = requiredStringArg(args, "description");
+        const currency = stringArg(args, "currency");
+        const num = stringArg(args, "num");
+        const splits = splitArgs(args, "splits");
+        const visible = await this.visibleAccountRows(bookId);
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolImportTransaction(
+            doc,
+            visible,
+            defaultCurrency,
+            {
+              statement_id: statementId,
+              date,
+              description,
+              splits,
+              ...(currency !== undefined ? { currency } : {}),
+              ...(num !== undefined ? { num } : {}),
+            },
+            dryRun,
+          ),
+        );
+      }
+      case "reconcile_split": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const transactionId = requiredStringArg(args, "transaction_id");
+        const accountId = requiredStringArg(args, "account_id");
+        const state = requiredStringArg(args, "state");
+        if (state !== "n" && state !== "c" && state !== "y") {
+          throw new GncXmlError(`state must be "n", "c" or "y", got "${state}"`);
+        }
+        const reconcileDate = stringArg(args, "reconcile_date");
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolReconcileSplit(doc, {
+            transaction_id: transactionId,
+            account_id: accountId,
+            state,
+            ...(reconcileDate !== undefined ? { reconcile_date: reconcileDate } : {}),
+          }),
+        );
+      }
+      case "create_statement": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const accountId = requiredStringArg(args, "account_id");
+        const periodStart = requiredStringArg(args, "period_start");
+        const periodEnd = requiredStringArg(args, "period_end");
+        const beginningBalance = requiredStringArg(args, "beginning_balance");
+        const endingBalance = requiredStringArg(args, "ending_balance");
+        const source = stringArg(args, "source");
+        const createdAt = nowIso();
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolCreateStatement(doc, createdAt, {
+            account_id: accountId,
+            period_start: periodStart,
+            period_end: periodEnd,
+            beginning_balance: beginningBalance,
+            ending_balance: endingBalance,
+            ...(source !== undefined ? { source } : {}),
+          }),
+        );
+      }
+      case "complete_statement_reconciliation": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const statementId = requiredStringArg(args, "statement_id");
+        const today = nowIso().slice(0, 10);
+        const reconciledAt = nowIso();
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolCompleteStatementReconciliation(doc, today, reconciledAt, {
+            statement_id: statementId,
+          }),
+        );
+      }
+      case "create_budget": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const name = requiredStringArg(args, "name");
+        const description = stringArg(args, "description");
+        const start = requiredStringArg(args, "start");
+        const periodType = requiredStringArg(args, "period_type");
+        const multiplier = numberArg(args, "multiplier");
+        const weekendAdjust = stringArg(args, "weekend_adjust") as
+          | WeekendAdjust
+          | undefined;
+        const periodCount = requiredNumberArg(args, "period_count");
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolCreateBudget(doc, {
+            name,
+            start,
+            period_type: periodType,
+            period_count: periodCount,
+            ...(description !== undefined ? { description } : {}),
+            ...(multiplier !== undefined ? { multiplier } : {}),
+            ...(weekendAdjust !== undefined ? { weekend_adjust: weekendAdjust } : {}),
+          }),
+        );
+      }
+      case "set_budget_amount": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const budgetId = requiredStringArg(args, "budget_id");
+        const accountId = requiredStringArg(args, "account_id");
+        const periodIndex = requiredNumberArg(args, "period_index");
+        const amount = nullableStringArg(args, "amount");
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolSetBudgetAmount(doc, {
+            budget_id: budgetId,
+            account_id: accountId,
+            period_index: periodIndex,
+            amount,
+          }),
+        );
+      }
+      case "create_price": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const commoditySpace = requiredStringArg(args, "commodity_space");
+        const commodityId = requiredStringArg(args, "commodity_id");
+        const currencySpace = requiredStringArg(args, "currency_space");
+        const currencyId = requiredStringArg(args, "currency_id");
+        const time = requiredStringArg(args, "time");
+        const type = stringArg(args, "type");
+        const value = requiredStringArg(args, "value");
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolCreatePrice(doc, {
+            commodity_space: commoditySpace,
+            commodity_id: commodityId,
+            currency_space: currencySpace,
+            currency_id: currencyId,
+            time,
+            value,
+            ...(type !== undefined ? { type } : {}),
+          }),
+        );
+      }
+      case "convert_money": {
+        const amount = requiredStringArg(args, "amount");
+        const fromSpace = requiredStringArg(args, "from_space");
+        const fromId = requiredStringArg(args, "from_id");
+        const toSpace = requiredStringArg(args, "to_space");
+        const toId = requiredStringArg(args, "to_id");
+        const asOf = requiredStringArg(args, "as_of");
+        return toolConvertMoney(document, {
+          amount,
+          from_space: fromSpace,
+          from_id: fromId,
+          to_space: toSpace,
+          to_id: toId,
+          as_of: asOf,
+        });
+      }
+      case "create_scheduled_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const name = requiredStringArg(args, "name");
+        const description = requiredStringArg(args, "description");
+        const currency = stringArg(args, "currency");
+        const start = requiredStringArg(args, "start");
+        const periodType = requiredStringArg(args, "period_type");
+        const multiplier = numberArg(args, "multiplier");
+        const weekendAdjust = stringArg(args, "weekend_adjust") as
+          | WeekendAdjust
+          | undefined;
+        const endOccurrences = numberArg(args, "end_occurrences");
+        const endDate = stringArg(args, "end_date");
+        const autoCreate = booleanArg(args, "auto_create");
+        const autoCreateNotify = booleanArg(args, "auto_create_notify");
+        const advanceCreateDays = numberArg(args, "advance_create_days");
+        const advanceRemindDays = numberArg(args, "advance_remind_days");
+        const splits = splitArgs(args, "splits");
+        const visible = await this.visibleAccountRows(bookId);
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolCreateScheduledTransaction(doc, visible, defaultCurrency, {
+            name,
+            description,
+            start,
+            period_type: periodType,
+            splits: splits.map((split) => ({
+              account_id: split.account_id,
+              amount: split.amount,
+            })),
+            ...(currency !== undefined ? { currency } : {}),
+            ...(multiplier !== undefined ? { multiplier } : {}),
+            ...(weekendAdjust !== undefined ? { weekend_adjust: weekendAdjust } : {}),
+            ...(endOccurrences !== undefined
+              ? { end_occurrences: endOccurrences }
+              : {}),
+            ...(endDate !== undefined ? { end_date: endDate } : {}),
+            ...(autoCreate !== undefined ? { auto_create: autoCreate } : {}),
+            ...(autoCreateNotify !== undefined
+              ? { auto_create_notify: autoCreateNotify }
+              : {}),
+            ...(advanceCreateDays !== undefined
+              ? { advance_create_days: advanceCreateDays }
+              : {}),
+            ...(advanceRemindDays !== undefined
+              ? { advance_remind_days: advanceRemindDays }
+              : {}),
+          }),
+        );
+      }
+      case "check_due_scheduled_transactions": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const asOf = stringArg(args, "as_of") ?? nowIso().slice(0, 10);
+        const targetDocument = dryRun
+          ? GncXmlDocument.parse(document.serialize())
+          : document;
+        const result = await this.processDueScheduledTransactions(
+          targetDocument,
+          bookId,
+          {
+            asOf,
+            dryRun,
+          },
+        );
+        return {
+          auto_posted: result.autoPosted,
+          needs_review: result.review,
+          dry_run: dryRun,
+        };
+      }
+      case "approve_scheduled_instance": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const scheduledTransactionId = requiredStringArg(
+          args,
+          "scheduled_transaction_id",
+        );
+        const date = requiredStringArg(args, "date");
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolApproveScheduledInstance(doc, {
+            scheduled_transaction_id: scheduledTransactionId,
+            date,
+          }),
+        );
+      }
+      case "skip_scheduled_instance": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const scheduledTransactionId = requiredStringArg(
+          args,
+          "scheduled_transaction_id",
+        );
+        const date = requiredStringArg(args, "date");
+        return this.mcpWrite(bookId, document, dryRun, (doc) =>
+          toolSkipScheduledInstance(doc, {
+            scheduled_transaction_id: scheduledTransactionId,
+            date,
+          }),
+        );
+      }
       default:
         throw new UnknownMcpToolError(name);
     }
+  }
+
+  /**
+   * Runs `fn` against either the live, cached document (saved back
+   * afterward) or, when `dryRun`, a disposable clone parsed fresh from its
+   * own serialized XML -- the same guarantee saldima-mcp's own
+   * `withBookWrite` gives a `dry_run` write its own throwaway parse for
+   * (see that repo's `with-book.ts`): a dry run must never be able to
+   * leave a stray mutation in the document every other MCP call and
+   * `/app/*` route shares for the life of this Book DO.
+   */
+  private async mcpWrite<T extends object>(
+    bookId: string,
+    liveDocument: GncXmlDocument,
+    dryRun: boolean,
+    fn: (document: GncXmlDocument) => T,
+  ): Promise<T & { dry_run: boolean }> {
+    if (dryRun) {
+      const clone = GncXmlDocument.parse(liveDocument.serialize());
+      return { ...fn(clone), dry_run: true };
+    }
+    const result = fn(liveDocument);
+    await this.store.save(bookId, liveDocument, nowIso());
+    return { ...result, dry_run: false };
   }
 
   private bookRows(): BookRow[] {
@@ -3071,13 +3455,18 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
    * visibility); `needsApproval`/`reminder` ones are returned for the
    * page to render as a review banner the owner acts on by hand. This
    * never runs on a schedule or in the background -- only when a human
-   * opens this page.
+   * opens this page. The MCP `check_due_scheduled_transactions` tool reuses
+   * this exact method -- never a second implementation of "what's due" --
+   * passing its own `as_of` override and, for `dry_run`, a disposable
+   * document clone plus `dryRun: true` so the final save is skipped (the
+   * clone is about to be discarded either way).
    */
   private async processDueScheduledTransactions(
     document: GncXmlDocument,
     bookId: string,
+    options?: { asOf?: string; dryRun?: boolean },
   ): Promise<{ autoPosted: number; review: DueScheduledInstance[] }> {
-    const today = nowIso().slice(0, 10);
+    const today = options?.asOf ?? nowIso().slice(0, 10);
     const due = document.dueScheduledInstances(today);
     let autoPosted = 0;
     const review: DueScheduledInstance[] = [];
@@ -3099,7 +3488,9 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
         review.push(instance);
       }
     }
-    if (autoPosted > 0) await this.store.save(bookId, document, nowIso());
+    if (autoPosted > 0 && !options?.dryRun) {
+      await this.store.save(bookId, document, nowIso());
+    }
     return { autoPosted, review };
   }
 

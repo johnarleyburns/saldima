@@ -1,0 +1,784 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { GncXmlDocument, money, newGuid, writeGnuCashXml } from "@saldima/gnucash";
+import { describe, expect, it } from "vitest";
+import {
+  toolApproveScheduledInstance,
+  toolCompleteStatementReconciliation,
+  toolConvertMoney,
+  toolCreateAccount,
+  toolCreateBudget,
+  toolCreatePrice,
+  toolCreateScheduledTransaction,
+  toolCreateStatement,
+  toolCreateTransaction,
+  toolImportTransaction,
+  toolReconcileSplit,
+  toolSetBudgetAmount,
+  toolSkipScheduledInstance,
+} from "./mcp-write-tools.ts";
+
+const USD = { space: "CURRENCY", id: "USD" };
+const ACCOUNT_TYPES = [
+  "ASSET",
+  "BANK",
+  "CASH",
+  "RECEIVABLE",
+  "LIABILITY",
+  "CREDIT",
+  "PAYABLE",
+  "EQUITY",
+  "INCOME",
+  "EXPENSE",
+];
+
+interface Fixture {
+  readonly document: GncXmlDocument;
+  readonly bankGuid: string;
+  readonly salesGuid: string;
+  readonly rentGuid: string;
+}
+
+function buildFixture(): Fixture {
+  const document = GncXmlDocument.parse(
+    writeGnuCashXml({
+      bookGuid: "a".repeat(32),
+      currencyCode: "USD",
+      fraction: 100,
+      accounts: [],
+      transactions: [],
+    }),
+  );
+  const root = document.accounts().find((account) => account.type === "ROOT");
+  if (!root) throw new Error("bootstrap document has no root account");
+  const bank = document.createAccount(
+    { name: "Checking", type: "BANK", parentGuid: root.guid, commodity: USD },
+    newGuid(),
+  );
+  const sales = document.createAccount(
+    { name: "Sales", type: "INCOME", parentGuid: root.guid, commodity: USD },
+    newGuid(),
+  );
+  const rent = document.createAccount(
+    { name: "Rent", type: "EXPENSE", parentGuid: root.guid, commodity: USD },
+    newGuid(),
+  );
+  document.postTransaction(
+    {
+      currency: USD,
+      datePosted: "2026-01-05 00:00:00 +0000",
+      dateEntered: "2026-01-05 00:00:00 +0000",
+      description: "Invoice payment",
+      splits: [
+        { accountGuid: bank.guid, value: money(10_000n, 100n) },
+        { accountGuid: sales.guid, value: money(-10_000n, 100n) },
+      ],
+    },
+    { transaction: newGuid(), splits: [newGuid(), newGuid()] },
+  );
+  document.postTransaction(
+    {
+      currency: USD,
+      datePosted: "2026-02-10 00:00:00 +0000",
+      dateEntered: "2026-02-10 00:00:00 +0000",
+      description: "February rent",
+      splits: [
+        { accountGuid: rent.guid, value: money(2_000n, 100n) },
+        { accountGuid: bank.guid, value: money(-2_000n, 100n) },
+      ],
+    },
+    { transaction: newGuid(), splits: [newGuid(), newGuid()] },
+  );
+  return { document, bankGuid: bank.guid, salesGuid: sales.guid, rentGuid: rent.guid };
+}
+
+function visibleRows(document: GncXmlDocument) {
+  return document
+    .accounts()
+    .filter((account) => account.type !== "ROOT")
+    .map((account) => ({ guid: account.guid, account_type: account.type }));
+}
+
+/** The same disposable-clone trick `book.ts`'s `mcpWrite` uses for `dry_run`. */
+function cloneOf(document: GncXmlDocument): GncXmlDocument {
+  return GncXmlDocument.parse(document.serialize());
+}
+
+describe("toolCreateAccount", () => {
+  it("creates a top-level account and returns its id and path", () => {
+    const { document } = buildFixture();
+    const result = toolCreateAccount(
+      document,
+      visibleRows(document),
+      ACCOUNT_TYPES,
+      "USD",
+      {
+        name: "Utilities",
+        type: "EXPENSE",
+      },
+    );
+    expect(result.path).toBe("Utilities");
+    expect(document.account(result.account_id)?.name).toBe("Utilities");
+  });
+
+  it("creates a nested account under a known parent", () => {
+    const { document, bankGuid } = buildFixture();
+    const result = toolCreateAccount(
+      document,
+      visibleRows(document),
+      ACCOUNT_TYPES,
+      "USD",
+      {
+        name: "Payroll",
+        type: "BANK",
+        parent_id: bankGuid,
+      },
+    );
+    expect(result.path).toBe("Checking:Payroll");
+  });
+
+  it("is safe to run on a disposable clone (dry_run) -- the original is untouched", () => {
+    const { document } = buildFixture();
+    const before = document.accounts().length;
+    toolCreateAccount(cloneOf(document), visibleRows(document), ACCOUNT_TYPES, "USD", {
+      name: "Utilities",
+      type: "EXPENSE",
+    });
+    expect(document.accounts()).toHaveLength(before);
+  });
+
+  it("rejects an invalid account type", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolCreateAccount(document, visibleRows(document), ACCOUNT_TYPES, "USD", {
+        name: "Utilities",
+        type: "NOT_A_TYPE",
+      }),
+    ).toThrow(/valid account type/);
+  });
+
+  it("rejects an unknown parent_id", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolCreateAccount(document, visibleRows(document), ACCOUNT_TYPES, "USD", {
+        name: "Utilities",
+        type: "EXPENSE",
+        parent_id: "f".repeat(32),
+      }),
+    ).toThrow(/parent no longer exists/);
+  });
+});
+
+describe("toolCreateTransaction", () => {
+  it("posts a balanced transaction", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const before = document.transactions().length;
+    const result = toolCreateTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        date: "2026-03-01",
+        description: "Water bill",
+        splits: [
+          { account_id: rentGuid, amount: "40.00" },
+          { account_id: bankGuid, amount: "-40.00" },
+        ],
+      },
+      false,
+    );
+    expect("transaction_id" in result).toBe(true);
+    expect(document.transactions()).toHaveLength(before + 1);
+  });
+
+  it("dry_run returns a preview and never mutates the document", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const before = document.transactions().length;
+    const result = toolCreateTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        date: "2026-03-01",
+        description: "Water bill",
+        splits: [
+          { account_id: rentGuid, amount: "40.00" },
+          { account_id: bankGuid, amount: "-40.00" },
+        ],
+      },
+      true,
+    );
+    expect(result).toEqual({
+      preview: {
+        currency: "USD",
+        balanced: true,
+        splits: [
+          { accountPath: "Rent", amount: "40.00" },
+          { accountPath: "Checking", amount: "-40.00" },
+        ],
+      },
+    });
+    expect(document.transactions()).toHaveLength(before);
+  });
+
+  it("rejects unbalanced splits", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    expect(() =>
+      toolCreateTransaction(
+        document,
+        visibleRows(document),
+        "USD",
+        {
+          date: "2026-03-01",
+          description: "Water bill",
+          splits: [
+            { account_id: rentGuid, amount: "40.00" },
+            { account_id: bankGuid, amount: "-30.00" },
+          ],
+        },
+        false,
+      ),
+    ).toThrow(/sum to zero/);
+  });
+
+  it("rejects an unknown account", () => {
+    const { document, bankGuid } = buildFixture();
+    expect(() =>
+      toolCreateTransaction(
+        document,
+        visibleRows(document),
+        "USD",
+        {
+          date: "2026-03-01",
+          description: "Water bill",
+          splits: [
+            { account_id: "f".repeat(32), amount: "40.00" },
+            { account_id: bankGuid, amount: "-40.00" },
+          ],
+        },
+        false,
+      ),
+    ).toThrow(/unknown account_id/);
+  });
+});
+
+describe("toolImportTransaction", () => {
+  function createStatement(document: GncXmlDocument, accountGuid: string): string {
+    return toolCreateStatement(document, "2026-03-01T00:00:00.000Z", {
+      account_id: accountGuid,
+      period_start: "2026-03-01",
+      period_end: "2026-03-31",
+      beginning_balance: "80.00",
+      ending_balance: "40.00",
+    }).statement_id;
+  }
+
+  it("posts a transaction and tags it with the statement", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const statementId = createStatement(document, bankGuid);
+    const result = toolImportTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        statement_id: statementId,
+        date: "2026-03-05",
+        description: "Water bill",
+        splits: [
+          { account_id: rentGuid, amount: "40.00" },
+          { account_id: bankGuid, amount: "-40.00" },
+        ],
+      },
+      false,
+    );
+    expect(result).toMatchObject({ statement_id: statementId });
+    expect("transaction_id" in result).toBe(true);
+    const transactionId = (result as { transaction_id: string }).transaction_id;
+    expect(document.transaction(transactionId)?.statementGuid).toBe(statementId);
+  });
+
+  it("dry_run never posts or tags anything", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const statementId = createStatement(document, bankGuid);
+    const before = document.transactions().length;
+    const result = toolImportTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        statement_id: statementId,
+        date: "2026-03-05",
+        description: "Water bill",
+        splits: [
+          { account_id: rentGuid, amount: "40.00" },
+          { account_id: bankGuid, amount: "-40.00" },
+        ],
+      },
+      true,
+    );
+    expect("preview" in result).toBe(true);
+    expect(document.transactions()).toHaveLength(before);
+  });
+
+  it("rejects an unknown statement_id", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    expect(() =>
+      toolImportTransaction(
+        document,
+        visibleRows(document),
+        "USD",
+        {
+          statement_id: "f".repeat(32),
+          date: "2026-03-05",
+          description: "Water bill",
+          splits: [
+            { account_id: rentGuid, amount: "40.00" },
+            { account_id: bankGuid, amount: "-40.00" },
+          ],
+        },
+        false,
+      ),
+    ).toThrow(/unknown statement_id/);
+  });
+});
+
+describe("toolReconcileSplit", () => {
+  it("sets a split's reconcile state", () => {
+    const { document, bankGuid } = buildFixture();
+    const [transaction] = document.transactions();
+    if (!transaction) throw new Error("fixture has no transactions");
+    const result = toolReconcileSplit(document, {
+      transaction_id: transaction.guid,
+      account_id: bankGuid,
+      state: "c",
+    });
+    expect(result).toEqual({
+      transaction_id: transaction.guid,
+      account_id: bankGuid,
+      state: "c",
+    });
+    const split = document
+      .transaction(transaction.guid)
+      ?.splits.find((candidate) => candidate.accountGuid === bankGuid);
+    expect(split?.reconcileState).toBe("c");
+  });
+
+  it("rejects an unknown transaction_id", () => {
+    const { document, bankGuid } = buildFixture();
+    expect(() =>
+      toolReconcileSplit(document, {
+        transaction_id: "f".repeat(32),
+        account_id: bankGuid,
+        state: "c",
+      }),
+    ).toThrow(/unknown transaction_id/);
+  });
+
+  it("rejects an account the transaction has no split on", () => {
+    const { document } = buildFixture();
+    const [transaction] = document.transactions();
+    if (!transaction) throw new Error("fixture has no transactions");
+    expect(() =>
+      toolReconcileSplit(document, {
+        transaction_id: transaction.guid,
+        account_id: "f".repeat(32),
+        state: "c",
+      }),
+    ).toThrow(/has no split on account/);
+  });
+
+  it('still enforces the engine\'s own reconcile-date requirement for state "y"', () => {
+    const { document, bankGuid } = buildFixture();
+    const [transaction] = document.transactions();
+    if (!transaction) throw new Error("fixture has no transactions");
+    expect(() =>
+      toolReconcileSplit(document, {
+        transaction_id: transaction.guid,
+        account_id: bankGuid,
+        state: "y",
+      }),
+    ).toThrow(/reconcile date is required/);
+  });
+});
+
+describe("toolCreateStatement", () => {
+  it("creates a statement with formatted balances", () => {
+    const { document, bankGuid } = buildFixture();
+    const result = toolCreateStatement(document, "2026-02-01T00:00:00.000Z", {
+      account_id: bankGuid,
+      period_start: "2026-01-01",
+      period_end: "2026-01-31",
+      beginning_balance: "0.00",
+      ending_balance: "100.00",
+    });
+    expect(result).toMatchObject({
+      account_id: bankGuid,
+      beginning_balance: "0.00",
+      ending_balance: "100.00",
+      source: "mcp",
+    });
+  });
+
+  it("rejects an unknown account_id", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolCreateStatement(document, "2026-02-01T00:00:00.000Z", {
+        account_id: "f".repeat(32),
+        period_start: "2026-01-01",
+        period_end: "2026-01-31",
+        beginning_balance: "0.00",
+        ending_balance: "100.00",
+      }),
+    ).toThrow(/unknown account_id/);
+  });
+
+  it("rejects a period_end before period_start (the engine's own invariant)", () => {
+    const { document, bankGuid } = buildFixture();
+    expect(() =>
+      toolCreateStatement(document, "2026-02-01T00:00:00.000Z", {
+        account_id: bankGuid,
+        period_start: "2026-01-31",
+        period_end: "2026-01-01",
+        beginning_balance: "0.00",
+        ending_balance: "100.00",
+      }),
+    ).toThrow(/period end cannot be before/);
+  });
+});
+
+describe("toolCompleteStatementReconciliation", () => {
+  it("reconciles every tagged split when the live balance matches exactly", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    // Bank's live balance as of 2026-02-10 (fixture's last posting) is 80.00.
+    const statementId = toolCreateStatement(document, "2026-02-11T00:00:00.000Z", {
+      account_id: bankGuid,
+      period_start: "2026-01-01",
+      period_end: "2026-02-10",
+      beginning_balance: "0.00",
+      ending_balance: "80.00",
+    }).statement_id;
+    const posted = toolImportTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        statement_id: statementId,
+        date: "2026-02-10",
+        description: "Already-cleared rent",
+        splits: [
+          { account_id: rentGuid, amount: "0.01" },
+          { account_id: bankGuid, amount: "-0.01" },
+        ],
+      },
+      false,
+    ) as { transaction_id: string };
+    // Re-create the statement to match the new live balance (80.00 - 0.01) exactly.
+    document.updateStatement(statementId, { endingBalance: money(7999n, 100n) });
+
+    const result = toolCompleteStatementReconciliation(
+      document,
+      "2026-02-11",
+      "2026-02-11T00:00:00.000Z",
+      { statement_id: statementId },
+    );
+    expect(result).toEqual({
+      reconciled: true,
+      statement_id: statementId,
+      transactions_reconciled: 1,
+      splits_reconciled: 2,
+    });
+    const transaction = document.transaction(posted.transaction_id);
+    expect(transaction?.splits.every((split) => split.reconcileState === "y")).toBe(
+      true,
+    );
+    expect(document.statement(statementId)?.reconciledAt).toBe(
+      "2026-02-11T00:00:00.000Z",
+    );
+  });
+
+  it("reconciles nothing and leaves every split and the statement untouched when balances don't match", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const statementId = toolCreateStatement(document, "2026-02-11T00:00:00.000Z", {
+      account_id: bankGuid,
+      period_start: "2026-01-01",
+      period_end: "2026-02-10",
+      beginning_balance: "0.00",
+      ending_balance: "999.00", // deliberately wrong -- live balance is 80.00
+    }).statement_id;
+    const posted = toolImportTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        statement_id: statementId,
+        date: "2026-02-10",
+        description: "Not yet cleared",
+        splits: [
+          { account_id: rentGuid, amount: "5.00" },
+          { account_id: bankGuid, amount: "-5.00" },
+        ],
+      },
+      false,
+    ) as { transaction_id: string };
+    const beforeStates = document
+      .transaction(posted.transaction_id)
+      ?.splits.map((split) => split.reconcileState);
+
+    const result = toolCompleteStatementReconciliation(
+      document,
+      "2026-02-11",
+      "2026-02-11T00:00:00.000Z",
+      { statement_id: statementId },
+    );
+    expect(result).toMatchObject({ reconciled: false, statement_id: statementId });
+
+    // Nothing was touched: every split's reconcile state is exactly what it
+    // was before the call, and the statement is still unreconciled.
+    expect(
+      document
+        .transaction(posted.transaction_id)
+        ?.splits.map((split) => split.reconcileState),
+    ).toEqual(beforeStates);
+    expect(document.statement(statementId)?.reconciledAt).toBeNull();
+  });
+
+  it("rejects an unknown statement_id", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolCompleteStatementReconciliation(
+        document,
+        "2026-02-11",
+        "2026-02-11T00:00:00.000Z",
+        {
+          statement_id: "f".repeat(32),
+        },
+      ),
+    ).toThrow(/unknown statement_id/);
+  });
+});
+
+describe("toolCreateBudget / toolSetBudgetAmount", () => {
+  it("creates a budget and sets then clears a per-period amount", () => {
+    const { document, rentGuid } = buildFixture();
+    const created = toolCreateBudget(document, {
+      name: "2026 household",
+      start: "2026-01-01",
+      period_type: "month",
+      period_count: 12,
+    });
+    expect(document.budget(created.budget_id)?.name).toBe("2026 household");
+
+    const set = toolSetBudgetAmount(document, {
+      budget_id: created.budget_id,
+      account_id: rentGuid,
+      period_index: 0,
+      amount: "25.00",
+    });
+    expect(set.amount).toBe("25.00");
+    expect(document.budgetAmount(created.budget_id, rentGuid, 0)).toEqual(
+      money(2_500n, 100n),
+    );
+
+    const cleared = toolSetBudgetAmount(document, {
+      budget_id: created.budget_id,
+      account_id: rentGuid,
+      period_index: 0,
+      amount: null,
+    });
+    expect(cleared.amount).toBeNull();
+    expect(document.budgetAmount(created.budget_id, rentGuid, 0)).toBeNull();
+  });
+
+  it("rejects a budget with an invalid period_type", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolCreateBudget(document, {
+        name: "Bad",
+        start: "2026-01-01",
+        period_type: "once",
+        period_count: 1,
+      }),
+    ).toThrow(/how each period recurs/);
+  });
+
+  it("rejects set_budget_amount for an unknown budget or account", () => {
+    const { document, rentGuid } = buildFixture();
+    const created = toolCreateBudget(document, {
+      name: "2026 household",
+      start: "2026-01-01",
+      period_type: "month",
+      period_count: 12,
+    });
+    expect(() =>
+      toolSetBudgetAmount(document, {
+        budget_id: "f".repeat(32),
+        account_id: rentGuid,
+        period_index: 0,
+        amount: "1.00",
+      }),
+    ).toThrow(/unknown budget_id/);
+    expect(() =>
+      toolSetBudgetAmount(document, {
+        budget_id: created.budget_id,
+        account_id: "f".repeat(32),
+        period_index: 0,
+        amount: "1.00",
+      }),
+    ).toThrow(/unknown account_id/);
+  });
+});
+
+describe("toolCreatePrice / toolConvertMoney", () => {
+  it("creates a price and converts money using it", () => {
+    const { document } = buildFixture();
+    const created = toolCreatePrice(document, {
+      commodity_space: "CURRENCY",
+      commodity_id: "EUR",
+      currency_space: "CURRENCY",
+      currency_id: "USD",
+      time: "2026-01-01",
+      value: "1.08",
+    });
+    expect(document.price(created.price_id)?.value).toEqual(money(108n, 100n));
+
+    const converted = toolConvertMoney(document, {
+      amount: "50.00",
+      from_space: "CURRENCY",
+      from_id: "EUR",
+      to_space: "CURRENCY",
+      to_id: "USD",
+      as_of: "2026-01-01",
+    });
+    expect(converted).toEqual({ amount: "54.00", commodity: "CURRENCY:USD" });
+  });
+
+  it("rejects create_price with a missing commodity", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolCreatePrice(document, {
+        commodity_space: "",
+        commodity_id: "",
+        currency_space: "CURRENCY",
+        currency_id: "USD",
+        time: "2026-01-01",
+        value: "1.08",
+      }),
+    ).toThrow(/Enter the commodity/);
+  });
+
+  it("convert_money throws rather than guessing when no price exists", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolConvertMoney(document, {
+        amount: "50.00",
+        from_space: "CURRENCY",
+        from_id: "GBP",
+        to_space: "CURRENCY",
+        to_id: "USD",
+        as_of: "2026-01-01",
+      }),
+    ).toThrow(/no price found/);
+  });
+});
+
+describe("toolCreateScheduledTransaction / approve / skip", () => {
+  it("creates a schedule, approves a due instance and then skips the next one", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const created = toolCreateScheduledTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        name: "Rent",
+        description: "Monthly rent",
+        start: "2026-03-01",
+        period_type: "month",
+        splits: [
+          { account_id: rentGuid, amount: "20.00" },
+          { account_id: bankGuid, amount: "-20.00" },
+        ],
+      },
+    );
+    expect(document.scheduledTransaction(created.scheduled_transaction_id)?.name).toBe(
+      "Rent",
+    );
+
+    const before = document.transactions().length;
+    const approved = toolApproveScheduledInstance(document, {
+      scheduled_transaction_id: created.scheduled_transaction_id,
+      date: "2026-03-01",
+    });
+    expect(document.transactions()).toHaveLength(before + 1);
+    expect(document.transaction(approved.transaction_id)?.description).toBe(
+      "Monthly rent",
+    );
+
+    const skipped = toolSkipScheduledInstance(document, {
+      scheduled_transaction_id: created.scheduled_transaction_id,
+      date: "2026-04-01",
+    });
+    expect(skipped).toEqual({
+      scheduled_transaction_id: created.scheduled_transaction_id,
+      date: "2026-04-01",
+    });
+    expect(
+      document.scheduledTransaction(created.scheduled_transaction_id)?.lastOccurred,
+    ).toBe("2026-04-01");
+    // Skipping never posts a transaction.
+    expect(document.transactions()).toHaveLength(before + 1);
+  });
+
+  it("rejects unbalanced template splits", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    expect(() =>
+      toolCreateScheduledTransaction(document, visibleRows(document), "USD", {
+        name: "Rent",
+        description: "Monthly rent",
+        start: "2026-03-01",
+        period_type: "month",
+        splits: [
+          { account_id: rentGuid, amount: "20.00" },
+          { account_id: bankGuid, amount: "-10.00" },
+        ],
+      }),
+    ).toThrow(/sum to zero/);
+  });
+
+  it("rejects end_occurrences and end_date both set", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    expect(() =>
+      toolCreateScheduledTransaction(document, visibleRows(document), "USD", {
+        name: "Rent",
+        description: "Monthly rent",
+        start: "2026-03-01",
+        period_type: "month",
+        end_occurrences: 3,
+        end_date: "2027-01-01",
+        splits: [
+          { account_id: rentGuid, amount: "20.00" },
+          { account_id: bankGuid, amount: "-20.00" },
+        ],
+      }),
+    ).toThrow(/mutually exclusive/);
+  });
+
+  it("approve_scheduled_instance rejects an unknown schedule", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolApproveScheduledInstance(document, {
+        scheduled_transaction_id: "f".repeat(32),
+        date: "2026-03-01",
+      }),
+    ).toThrow(/unknown scheduled transaction/);
+  });
+
+  it("skip_scheduled_instance rejects an unknown schedule (the engine's own check)", () => {
+    const { document } = buildFixture();
+    expect(() =>
+      toolSkipScheduledInstance(document, {
+        scheduled_transaction_id: "f".repeat(32),
+        date: "2026-03-01",
+      }),
+    ).toThrow(/unknown scheduled transaction/);
+  });
+});

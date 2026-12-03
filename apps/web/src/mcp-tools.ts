@@ -224,6 +224,558 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       "List recurring/scheduled transactions (desktop GnuCash's Scheduled Transactions) and their template splits.",
     inputSchema: schema({}),
   },
+  {
+    name: "create_account",
+    description: "Create a new account in the book's chart of accounts.",
+    inputSchema: schema(
+      {
+        name: {
+          type: "string",
+          description: "The account's own name, not its full path.",
+        },
+        type: {
+          type: "string",
+          enum: [
+            "ASSET",
+            "BANK",
+            "CASH",
+            "RECEIVABLE",
+            "LIABILITY",
+            "CREDIT",
+            "PAYABLE",
+            "EQUITY",
+            "INCOME",
+            "EXPENSE",
+          ],
+          description: "GnuCash account type.",
+        },
+        parent_id: {
+          type: "string",
+          description: "Parent account's guid; omit to create a top-level account.",
+        },
+        currency: {
+          type: "string",
+          description:
+            'ISO 4217 code, e.g. "USD"; defaults to the book\'s own currency.',
+        },
+        code: { type: "string", description: "Account code / number." },
+        description: { type: "string" },
+        placeholder: {
+          type: "boolean",
+          description: "A placeholder account holds no transactions, only children.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate and preview without saving. Default false.",
+        },
+      },
+      ["name", "type"],
+    ),
+  },
+  {
+    name: "create_transaction",
+    description:
+      "Post a new transaction (e.g. a bank statement or credit card line item) to the book. Splits must balance to zero; if you aren't sure of an account, call find_account first rather than guessing.",
+    inputSchema: schema(
+      {
+        date: { type: "string", description: "Posting date, YYYY-MM-DD." },
+        description: {
+          type: "string",
+          description:
+            "The transaction's payee/description line, e.g. \"Trader Joe's\".",
+        },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code; defaults to the book's own currency.",
+        },
+        num: { type: "string", description: "Check or reference number." },
+        splits: {
+          type: "array",
+          minItems: 2,
+          description:
+            "At least two splits whose amounts sum to zero in the transaction's currency.",
+          items: {
+            type: "object",
+            properties: {
+              account_id: {
+                type: "string",
+                description: "The account's guid (see list_accounts or find_account).",
+              },
+              amount: {
+                type: "string",
+                description:
+                  'Signed decimal amount in the transaction\'s currency, e.g. "-42.50" or "42.50".',
+              },
+              memo: { type: "string" },
+            },
+            required: ["account_id", "amount"],
+          },
+        },
+        dry_run: {
+          type: "boolean",
+          description:
+            "If true, validate the splits balance and return a preview without saving. Default false. Use this first when unsure, then call again with dry_run omitted once confirmed.",
+        },
+      },
+      ["date", "description", "splits"],
+    ),
+  },
+  {
+    name: "reconcile_split",
+    description:
+      'Set one split\'s reconcile state ("n"/"c"/"y"), the same action as checking a row off in GnuCash\'s Reconcile window.',
+    inputSchema: schema(
+      {
+        transaction_id: {
+          type: "string",
+          description: "The transaction's guid (see search_transactions).",
+        },
+        account_id: {
+          type: "string",
+          description:
+            "Which of the transaction's splits to update, by its account guid.",
+        },
+        state: {
+          type: "string",
+          enum: ["n", "c", "y"],
+          description: '"n" not reconciled, "c" cleared, "y" reconciled.',
+        },
+        reconcile_date: {
+          type: "string",
+          description: 'Required when state is "y": YYYY-MM-DD.',
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["transaction_id", "account_id", "state"],
+    ),
+  },
+  {
+    name: "create_statement",
+    description:
+      "Records a bank/credit-card statement's period and beginning/ending balance against an account (Saldima-specific -- not a real GnuCash concept), so transactions can later be imported under it with import_transaction and reconciled against it with complete_statement_reconciliation.",
+    inputSchema: schema(
+      {
+        account_id: {
+          type: "string",
+          description:
+            "The account this statement belongs to (see list_accounts or find_account).",
+        },
+        period_start: { type: "string", description: "YYYY-MM-DD." },
+        period_end: {
+          type: "string",
+          description: "YYYY-MM-DD; cannot be before period_start.",
+        },
+        beginning_balance: {
+          type: "string",
+          description:
+            'The statement\'s beginning balance, a decimal string, e.g. "1234.56".',
+        },
+        ending_balance: {
+          type: "string",
+          description:
+            'The statement\'s ending balance, a decimal string, e.g. "1200.00".',
+        },
+        source: {
+          type: "string",
+          description: 'Free text, e.g. a filename; defaults to "mcp".',
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      [
+        "account_id",
+        "period_start",
+        "period_end",
+        "beginning_balance",
+        "ending_balance",
+      ],
+    ),
+  },
+  {
+    name: "import_transaction",
+    description:
+      "Posts a transaction from an already-parsed statement line (the MCP client itself extracts the date/description/amounts, e.g. via OCR on a PDF -- this tool does none of that) and tags it as belonging to one statement (see create_statement), the same way create_transaction posts one, so complete_statement_reconciliation can later find every transaction imported under that statement.",
+    inputSchema: schema(
+      {
+        statement_id: {
+          type: "string",
+          description:
+            "Tags the posted transaction as imported under this statement (see create_statement), so complete_statement_reconciliation can later find it.",
+        },
+        date: { type: "string", description: "Posting date, YYYY-MM-DD." },
+        description: {
+          type: "string",
+          description:
+            "The transaction's payee/description line, e.g. \"Trader Joe's\".",
+        },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code; defaults to the book's own currency.",
+        },
+        num: { type: "string", description: "Check or reference number." },
+        splits: {
+          type: "array",
+          minItems: 2,
+          description:
+            "At least two splits whose amounts sum to zero in the transaction's currency.",
+          items: {
+            type: "object",
+            properties: {
+              account_id: {
+                type: "string",
+                description: "The account's guid (see list_accounts or find_account).",
+              },
+              amount: {
+                type: "string",
+                description:
+                  'Signed decimal amount in the transaction\'s currency, e.g. "-42.50" or "42.50".',
+              },
+              memo: { type: "string" },
+            },
+            required: ["account_id", "amount"],
+          },
+        },
+        dry_run: {
+          type: "boolean",
+          description:
+            "If true, validate the splits balance and return a preview without saving or tagging anything. Default false.",
+        },
+      },
+      ["statement_id", "date", "description", "splits"],
+    ),
+  },
+  {
+    name: "complete_statement_reconciliation",
+    description:
+      "Reconciles a recorded statement (see create_statement): if the account's live balance as of the statement's period_end matches the statement's ending_balance exactly, marks every split of every transaction imported under it (see import_transaction) reconciled and marks the statement itself reconciled. If the balances don't match, returns the difference and reconciles nothing -- never a partial reconciliation.",
+    inputSchema: schema(
+      {
+        statement_id: {
+          type: "string",
+          description: "The statement's guid (see list_statements).",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["statement_id"],
+    ),
+  },
+  {
+    name: "create_budget",
+    description:
+      "Create a budget (desktop GnuCash's Budgets): a recurrence plus a number of periods. Use set_budget_amount afterward to budget specific accounts.",
+    inputSchema: schema(
+      {
+        name: { type: "string", description: 'A short name, e.g. "2026 household".' },
+        description: { type: "string" },
+        start: {
+          type: "string",
+          description: "First period's start date, YYYY-MM-DD.",
+        },
+        period_type: {
+          type: "string",
+          enum: [
+            "day",
+            "week",
+            "month",
+            "end_of_month",
+            "nth_weekday",
+            "last_weekday",
+            "year",
+          ],
+          description:
+            'How often a period recurs (e.g. "month" for a monthly budget). "once" is not valid for a budget.',
+        },
+        multiplier: {
+          type: "integer",
+          minimum: 1,
+          description: "Every N periods, e.g. 2 for every 2 weeks. Default 1.",
+        },
+        weekend_adjust: {
+          type: "string",
+          enum: ["none", "back", "forward"],
+          description: "Default none.",
+        },
+        period_count: {
+          type: "integer",
+          minimum: 1,
+          description: "Number of periods, e.g. 12 for a year of months.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["name", "start", "period_type", "period_count"],
+    ),
+  },
+  {
+    name: "set_budget_amount",
+    description:
+      "Sets (or, with amount: null, clears) one account's budgeted amount for one period of a budget. An unset period is simply absent -- never a zero -- matching desktop GnuCash.",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        account_id: {
+          type: "string",
+          description: "The account's guid (see list_accounts or find_account).",
+        },
+        period_index: {
+          type: "integer",
+          minimum: 0,
+          description: "0-based period index (see get_budget).",
+        },
+        amount: {
+          type: ["string", "null"],
+          description:
+            'A decimal amount, e.g. "500.00", or null to clear this period\'s budgeted amount.',
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["budget_id", "account_id", "period_index", "amount"],
+    ),
+  },
+  {
+    name: "create_price",
+    description:
+      'Adds a manual price (exchange rate or security price) to the price database, source always "user:price-editor" -- there is no online quote fetching.',
+    inputSchema: schema(
+      {
+        commodity_space: {
+          type: "string",
+          description:
+            'e.g. "ISO4217" or "CURRENCY" for a currency, "NASDAQ" for a stock.',
+        },
+        commodity_id: { type: "string", description: 'e.g. "EUR" or "AAPL".' },
+        currency_space: {
+          type: "string",
+          description: "The currency the value is denominated in.",
+        },
+        currency_id: { type: "string", description: 'e.g. "USD".' },
+        time: {
+          type: "string",
+          description:
+            'When this price applies, "YYYY-MM-DD" or a full "YYYY-MM-DD HH:MM:SS +ZZZZ" timestamp.',
+        },
+        type: { type: "string", description: 'Free text, e.g. "last".' },
+        value: {
+          type: "string",
+          description: 'How much currency per unit of commodity, e.g. "1.08".',
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      [
+        "commodity_space",
+        "commodity_id",
+        "currency_space",
+        "currency_id",
+        "time",
+        "value",
+      ],
+    ),
+  },
+  {
+    name: "convert_money",
+    description:
+      "Converts an amount between two commodities using the price database's nearest-in-time price (desktop GnuCash's own lookup algorithm). Returns an error -- never a silent 1:1 guess -- when no price exists for that pair; use create_price first.",
+    inputSchema: schema(
+      {
+        amount: {
+          type: "string",
+          description: 'A decimal amount in the "from" commodity, e.g. "50.00".',
+        },
+        from_space: { type: "string", description: 'e.g. "ISO4217" or "CURRENCY".' },
+        from_id: { type: "string", description: 'e.g. "EUR".' },
+        to_space: { type: "string", description: 'e.g. "ISO4217" or "CURRENCY".' },
+        to_id: { type: "string", description: 'e.g. "USD".' },
+        as_of: {
+          type: "string",
+          description: "Use the price nearest this date, YYYY-MM-DD.",
+        },
+      },
+      ["amount", "from_space", "from_id", "to_space", "to_id", "as_of"],
+    ),
+  },
+  {
+    name: "create_scheduled_transaction",
+    description:
+      "Create a recurring/scheduled transaction (desktop GnuCash's Scheduled Transactions) that posts automatically or on approval when due.",
+    inputSchema: schema(
+      {
+        name: {
+          type: "string",
+          description: 'A short name for the schedule, e.g. "Rent".',
+        },
+        description: {
+          type: "string",
+          description: "Description each posted transaction will carry.",
+        },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code; defaults to the book's own currency.",
+        },
+        start: { type: "string", description: "First due date, YYYY-MM-DD." },
+        period_type: {
+          type: "string",
+          enum: [
+            "once",
+            "day",
+            "week",
+            "month",
+            "end_of_month",
+            "nth_weekday",
+            "last_weekday",
+            "year",
+          ],
+          description:
+            '"once" fires only on start. Others repeat every multiplier periods: day/week/month/year, "end_of_month" (always the last day), "nth_weekday"/"last_weekday" (same weekday-of-month as start).',
+        },
+        multiplier: {
+          type: "integer",
+          minimum: 1,
+          description: "Every N periods, e.g. 2 for every 2 weeks. Default 1.",
+        },
+        weekend_adjust: {
+          type: "string",
+          enum: ["none", "back", "forward"],
+          description:
+            "Move a weekend due date to Friday (back) or Monday (forward). Default none.",
+        },
+        end_occurrences: {
+          type: "integer",
+          minimum: 1,
+          description: "Stop after this many occurrences.",
+        },
+        end_date: {
+          type: "string",
+          description:
+            "Stop after this date, YYYY-MM-DD. At most one of end_occurrences/end_date.",
+        },
+        auto_create: {
+          type: "boolean",
+          description:
+            "Post each due instance automatically with no review. Default false.",
+        },
+        auto_create_notify: {
+          type: "boolean",
+          description:
+            "Only with auto_create: still flag the posted instance for review.",
+        },
+        advance_create_days: {
+          type: "integer",
+          minimum: 0,
+          description: "Create this many days before due. Default 0.",
+        },
+        advance_remind_days: {
+          type: "integer",
+          minimum: 0,
+          description: "Show as a reminder this many days before that. Default 0.",
+        },
+        splits: {
+          type: "array",
+          minItems: 2,
+          description:
+            "The template's splits; must sum to zero in the schedule's currency.",
+          items: {
+            type: "object",
+            properties: {
+              account_id: {
+                type: "string",
+                description: "The account's guid (see list_accounts or find_account).",
+              },
+              amount: {
+                type: "string",
+                description:
+                  'Signed decimal amount in the schedule\'s currency, e.g. "-42.50" or "42.50".',
+              },
+            },
+            required: ["account_id", "amount"],
+          },
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["name", "description", "start", "period_type", "splits"],
+    ),
+  },
+  {
+    name: "check_due_scheduled_transactions",
+    description:
+      "Desktop GnuCash's \"check on open\": finds due scheduled transactions, silently posting the ones set to auto-create (optionally flagged for review) and returning the rest for you to act on with approve_scheduled_instance or skip_scheduled_instance. Call this before trusting the book's balances are current.",
+    inputSchema: schema({
+      as_of: {
+        type: "string",
+        description:
+          "Check for due instances as of this date, YYYY-MM-DD; defaults to today.",
+      },
+      dry_run: {
+        type: "boolean",
+        description:
+          "If true, report what would happen without posting anything. Default false.",
+      },
+    }),
+  },
+  {
+    name: "approve_scheduled_instance",
+    description:
+      "Posts a due scheduled-transaction instance that needed manual approval (one returned by check_due_scheduled_transactions with needsApproval), the same way desktop GnuCash's review dialog does.",
+    inputSchema: schema(
+      {
+        scheduled_transaction_id: {
+          type: "string",
+          description: "From check_due_scheduled_transactions.",
+        },
+        date: {
+          type: "string",
+          description:
+            "The due instance's date, YYYY-MM-DD (from check_due_scheduled_transactions).",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without posting. Default false.",
+        },
+      },
+      ["scheduled_transaction_id", "date"],
+    ),
+  },
+  {
+    name: "skip_scheduled_instance",
+    description:
+      'Skips a due scheduled-transaction instance without posting it. This permanently advances past that instance -- it is never resurfaced later (desktop GnuCash\'s "postpone" is not supported).',
+    inputSchema: schema(
+      {
+        scheduled_transaction_id: {
+          type: "string",
+          description: "From check_due_scheduled_transactions.",
+        },
+        date: {
+          type: "string",
+          description:
+            "The due instance's date, YYYY-MM-DD (from check_due_scheduled_transactions).",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without advancing. Default false.",
+        },
+      },
+      ["scheduled_transaction_id", "date"],
+    ),
+  },
 ];
 
 export function toolListAccounts(
