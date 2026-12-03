@@ -367,6 +367,167 @@ describe("MCP read-only tools (workerd)", () => {
   });
 });
 
+describe("MCP write tools (workerd)", () => {
+  it("posts a transaction via create_transaction and reconciles one of its splits", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-write-tools-round-trip"));
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
+    const checkingGuid = await accountGuid(stub, cookie, "Assets:Bank:Checking");
+    const salaryGuid = await accountGuid(stub, cookie, "Income:Salary");
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+
+    const dryRun = await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-04-01",
+      description: "April salary",
+      splits: [
+        { account_id: checkingGuid, amount: "3000.00" },
+        { account_id: salaryGuid, amount: "-3000.00" },
+      ],
+      dry_run: true,
+    });
+    expect(dryRun).toMatchObject({ dry_run: true, preview: { balanced: true } });
+    const afterDryRun = await callTool(stub, accessToken, "search_transactions", {
+      query: "April salary",
+    });
+    expect(afterDryRun.transactions).toEqual([]);
+
+    const posted = await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-04-01",
+      description: "April salary",
+      splits: [
+        { account_id: checkingGuid, amount: "3000.00" },
+        { account_id: salaryGuid, amount: "-3000.00" },
+      ],
+    });
+    expect(posted.dry_run).toBe(false);
+    const transactionId: string = posted.transaction_id;
+    expect(transactionId).toMatch(/^[0-9a-f]{32}$/);
+
+    const reconciled = await callTool(stub, accessToken, "reconcile_split", {
+      transaction_id: transactionId,
+      account_id: checkingGuid,
+      state: "y",
+      reconcile_date: "2026-04-02",
+    });
+    expect(reconciled).toEqual({
+      dry_run: false,
+      transaction_id: transactionId,
+      account_id: checkingGuid,
+      state: "y",
+    });
+  });
+
+  it("creates a statement, imports a transaction under it, and completes reconciliation end to end", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-mcp-write-tools-statement-chain"),
+    );
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
+    const checkingGuid = await accountGuid(stub, cookie, "Assets:Bank:Checking");
+    const rentGuid = await accountGuid(stub, cookie, "Expenses:Rent");
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+
+    // Checking starts at 0.00 (a fresh seeded book, no postings yet), so an
+    // ending balance of -50.00 is exactly what it will be once the 50.00
+    // rent payment below posts -- the statement already matches the live
+    // balance it describes, so reconciliation can succeed on the first try.
+    const statement = await callTool(stub, accessToken, "create_statement", {
+      account_id: checkingGuid,
+      period_start: "2026-05-01",
+      period_end: "2026-05-31",
+      beginning_balance: "0.00",
+      ending_balance: "-50.00",
+    });
+    expect(statement).toMatchObject({
+      dry_run: false,
+      account_id: checkingGuid,
+      beginning_balance: "0.00",
+      ending_balance: "-50.00",
+      reconciled_at: null,
+    });
+    const statementId: string = statement.statement_id;
+
+    const imported = await callTool(stub, accessToken, "import_transaction", {
+      statement_id: statementId,
+      date: "2026-05-15",
+      description: "May rent",
+      splits: [
+        { account_id: rentGuid, amount: "50.00" },
+        { account_id: checkingGuid, amount: "-50.00" },
+      ],
+    });
+    expect(imported).toEqual({
+      dry_run: false,
+      transaction_id: imported.transaction_id,
+      statement_id: statementId,
+    });
+
+    const reconciliation = await callTool(
+      stub,
+      accessToken,
+      "complete_statement_reconciliation",
+      { statement_id: statementId },
+    );
+    expect(reconciliation).toEqual({
+      dry_run: false,
+      reconciled: true,
+      statement_id: statementId,
+      transactions_reconciled: 1,
+      splits_reconciled: 2,
+    });
+
+    const afterReconciliation = await callTool(stub, accessToken, "get_statement", {
+      statement_id: statementId,
+    });
+    expect(afterReconciliation.reconciled_at).not.toBeNull();
+
+    const search = await callTool(stub, accessToken, "search_transactions", {
+      query: "May rent",
+    });
+    expect(
+      search.transactions[0].splits.every(
+        (split: { reconcileState: string }) => split.reconcileState === "y",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects an unauthenticated create_account call the same way it rejects every read tool", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-write-tools-auth-gate"));
+
+    const noAuth = await request(stub, "/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "create_account",
+          arguments: { name: "Should never exist", type: "EXPENSE" },
+        },
+      }),
+    });
+    expect(noAuth.status).toBe(401);
+    expect(noAuth.headers.get("www-authenticate")).toContain("Bearer");
+
+    const badToken = await request(stub, "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer not-a-real-token",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "create_account",
+          arguments: { name: "Should never exist", type: "EXPENSE" },
+        },
+      }),
+    });
+    expect(badToken.status).toBe(401);
+  });
+});
+
 /** Looks an account's guid up by its full path via the real `/app/accounts` page -- no direct DB access. */
 async function accountGuid(
   stub: BookStubLike,
