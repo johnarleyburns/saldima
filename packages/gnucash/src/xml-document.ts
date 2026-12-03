@@ -30,6 +30,7 @@ import {
   type Money,
   multiplyMoney,
   negateMoney,
+  normalizeMoney,
 } from "./money.ts";
 import {
   addDays,
@@ -257,6 +258,55 @@ export interface UpdatePriceInput {
   /** `""` removes it. */
   readonly type?: string;
   readonly value?: Money;
+}
+
+/**
+ * A Saldima statement: **not a real GnuCash concept**. Desktop GnuCash's own
+ * Reconcile dialog takes a statement date and ending balance but never
+ * persists them past that one session. Saldima needs them to survive --
+ * started by an MCP-connected assistant doing its own statement reading,
+ * finished by a later reconciliation pass -- so this engine persists them
+ * itself, as a KVP slot frame on the account the statement belongs to
+ * (`saldima/statement/<guid>`, namespaced so it can never collide with a
+ * real GnuCash key). Any platform that doesn't understand this slot still
+ * round-trips it untouched, matching the "keep what we don't model"
+ * invariant every other slot in this file relies on.
+ */
+export interface XmlStatement {
+  readonly guid: string;
+  readonly accountGuid: string;
+  /** `YYYY-MM-DD`. */
+  readonly periodStart: string;
+  /** `YYYY-MM-DD`; never before `periodStart`. */
+  readonly periodEnd: string;
+  readonly beginningBalance: Money;
+  readonly endingBalance: Money;
+  /** Free text, e.g. `"mcp"`. */
+  readonly source: string;
+  /** ISO 8601 timestamp. */
+  readonly createdAt: string;
+  /** ISO 8601 timestamp, or `null` while reconciliation against this statement is still open. */
+  readonly reconciledAt: string | null;
+}
+
+export interface CreateStatementInput {
+  readonly accountGuid: string;
+  readonly periodStart: string;
+  readonly periodEnd: string;
+  readonly beginningBalance: Money;
+  readonly endingBalance: Money;
+  readonly source?: string;
+  readonly createdAt: string;
+}
+
+export interface UpdateStatementInput {
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+  readonly beginningBalance?: Money;
+  readonly endingBalance?: Money;
+  readonly source?: string;
+  /** `null` clears it back to "not yet reconciled". */
+  readonly reconciledAt?: string | null;
 }
 
 /** A GnuCash `GncCustomer` business object: a billing contact for invoices. */
@@ -789,6 +839,40 @@ function readFrameSlotEntries(owner: XmlNode, frameKey: string): Map<string, str
     if (key && valueNode) entries.set(key, decoded(valueNode));
   }
   return entries;
+}
+
+/** Finds one entry's own `<slot>` node (not its parent frame) inside a frame value. */
+function findFrameEntry(frame: XmlNode, key: string): XmlNode | undefined {
+  return children(frame, "slot").find((slot) => decoded(first(slot, "key")) === key);
+}
+
+/**
+ * Sets one entry inside an already-located frame value, editing only its own
+ * `<slot:value>` leaf when it exists -- the same "find the leaf, don't
+ * confuse it with its own parent" discipline `setLeafText` enforces
+ * everywhere else, so an update never clobbers the entry's `slot:key`.
+ */
+function setFrameEntry(frame: XmlNode, key: string, type: string, value: string): void {
+  const existing = findFrameEntry(frame, key);
+  if (existing) {
+    setLeafText(existing, "slot:value", value);
+    return;
+  }
+  frame.children.push(
+    node("slot", {}, [leaf("slot:key", key), leaf("slot:value", value, { type })]),
+  );
+}
+
+function removeFrameEntry(frame: XmlNode, key: string): void {
+  const existing = findFrameEntry(frame, key);
+  if (existing) removeChild(frame, existing);
+}
+
+/** Every Saldima-owned slot key lives under this prefix -- see {@linkcode XmlStatement}. */
+const STATEMENT_SLOT_PREFIX = "saldima/statement/";
+
+function statementSlotKey(guid: string): string {
+  return `${STATEMENT_SLOT_PREFIX}${guid}`;
 }
 
 /**
@@ -2100,6 +2184,241 @@ export class GncXmlDocument {
     const price = this.nearestPrice(from, to, asOf);
     if (!price) return null;
     return multiplyMoney(value, price.value);
+  }
+
+  // MARK: statements (Saldima-specific; see XmlStatement)
+
+  /**
+   * Locates a statement's own `<slot>` (keyed `saldima/statement/<guid>`)
+   * and the account node carrying it, searching every account since a
+   * statement's guid alone doesn't say which one it lives on. `undefined`
+   * if no statement with this guid exists anywhere in the book.
+   */
+  private locateStatementSlot(
+    guid: string,
+  ): { accountNode: XmlNode; slot: XmlNode } | undefined {
+    const key = statementSlotKey(guid);
+    for (const accountNode of this.accountNodes.values()) {
+      const slots = first(accountNode, "slots");
+      const slot = slots ? findSlot(slots, key) : undefined;
+      if (slot) return { accountNode, slot };
+    }
+    return undefined;
+  }
+
+  private statementFrame(
+    guid: string,
+  ): { accountNode: XmlNode; frame: XmlNode } | undefined {
+    const located = this.locateStatementSlot(guid);
+    if (!located) return undefined;
+    const frame = first(located.slot, "value");
+    if (!frame) return undefined;
+    return { accountNode: located.accountNode, frame };
+  }
+
+  private readStatement(
+    accountGuid: string,
+    guid: string,
+    frame: XmlNode,
+  ): XmlStatement {
+    const get = (key: string): string | undefined => {
+      const entry = findFrameEntry(frame, key);
+      const valueNode = entry ? first(entry, "value") : undefined;
+      return valueNode ? decoded(valueNode) : undefined;
+    };
+    const reconciledAt = get("reconciledAt");
+    return {
+      guid,
+      accountGuid,
+      periodStart: get("periodStart") ?? "",
+      periodEnd: get("periodEnd") ?? "",
+      beginningBalance: rational(get("beginningBalance") ?? "0/1"),
+      endingBalance: rational(get("endingBalance") ?? "0/1"),
+      source: get("source") ?? "",
+      createdAt: get("createdAt") ?? "",
+      reconciledAt: reconciledAt ?? null,
+    };
+  }
+
+  /**
+   * `value`'s denominator must divide evenly into the account's commodity
+   * fraction (`act:commodity-scu`, default 100) -- i.e. it must be
+   * expressible exactly in that commodity's smallest unit, the same
+   * constraint a real split's `quantity` is held to.
+   */
+  private assertMoneyMatchesAccountFraction(
+    value: Money,
+    accountGuid: string,
+    label: string,
+  ): void {
+    const account = this.account(accountGuid);
+    if (!account) throw new GncXmlError(`unknown account ${accountGuid}`);
+    const fraction = BigInt(account.commodityScu ?? 100);
+    const normalized = normalizeMoney(value);
+    if (fraction % normalized.denom !== 0n) {
+      throw new GncXmlError(
+        `statement ${label} does not match account ${accountGuid}'s commodity fraction`,
+      );
+    }
+  }
+
+  /**
+   * Records a statement's beginning/ending balance against one account, as
+   * a KVP slot frame on that account (see {@linkcode XmlStatement}). Not a
+   * real GnuCash object: there is no `gnc:statement` element, no indexed
+   * node map, just this one namespaced slot.
+   */
+  createStatement(input: CreateStatementInput, guid: Guid): XmlStatement {
+    const accountNode = this.accountNodes.get(input.accountGuid);
+    if (!accountNode) throw new GncXmlError(`unknown account ${input.accountGuid}`);
+    if (this.locateStatementSlot(guid)) {
+      throw new GncXmlError(`duplicate statement ${guid}`);
+    }
+    if (input.periodEnd < input.periodStart) {
+      throw new GncXmlError(
+        "a statement's period end cannot be before its period start",
+      );
+    }
+    this.assertMoneyMatchesAccountFraction(
+      input.beginningBalance,
+      input.accountGuid,
+      "beginning balance",
+    );
+    this.assertMoneyMatchesAccountFraction(
+      input.endingBalance,
+      input.accountGuid,
+      "ending balance",
+    );
+
+    const slots = findOrCreateSlots(accountNode, "act");
+    slots.children.push(
+      node("slot", {}, [
+        leaf("slot:key", statementSlotKey(guid)),
+        frameSlotValue([
+          { key: "accountGuid", type: "guid", text: input.accountGuid },
+          { key: "periodStart", type: "string", text: input.periodStart },
+          { key: "periodEnd", type: "string", text: input.periodEnd },
+          {
+            key: "beginningBalance",
+            type: "numeric",
+            text: rationalText(input.beginningBalance),
+          },
+          {
+            key: "endingBalance",
+            type: "numeric",
+            text: rationalText(input.endingBalance),
+          },
+          { key: "source", type: "string", text: input.source ?? "" },
+          { key: "createdAt", type: "string", text: input.createdAt },
+        ]),
+      ]),
+    );
+    const statement = this.statement(guid);
+    if (!statement) throw new GncXmlError("failed to build statement");
+    return statement;
+  }
+
+  /** Every statement in the book, or (with `accountGuid`) only that account's. */
+  statements(accountGuid?: string): XmlStatement[] {
+    const accountNodes = accountGuid
+      ? [this.accountNodes.get(accountGuid)].filter(
+          (candidate): candidate is XmlNode => candidate !== undefined,
+        )
+      : [...this.accountNodes.values()];
+    const results: XmlStatement[] = [];
+    for (const accountNode of accountNodes) {
+      const slots = first(accountNode, "slots");
+      if (!slots) continue;
+      const ownerGuid = decoded(first(accountNode, "id"));
+      for (const slot of children(slots, "slot")) {
+        const key = decoded(first(slot, "key"));
+        if (!key.startsWith(STATEMENT_SLOT_PREFIX)) continue;
+        const frame = first(slot, "value");
+        if (!frame) continue;
+        const statementGuid = key.slice(STATEMENT_SLOT_PREFIX.length);
+        results.push(this.readStatement(ownerGuid, statementGuid, frame));
+      }
+    }
+    return results;
+  }
+
+  statement(guid: string): XmlStatement | undefined {
+    const located = this.statementFrame(guid);
+    if (!located) return undefined;
+    const accountGuid = decoded(first(located.accountNode, "id"));
+    return this.readStatement(accountGuid, guid, located.frame);
+  }
+
+  /** Mutates the one leaf that changed; e.g. setting `reconciledAt` touches nothing else. */
+  updateStatement(guid: string, patch: UpdateStatementInput): XmlStatement {
+    const located = this.statementFrame(guid);
+    if (!located) throw new GncXmlError(`unknown statement ${guid}`);
+    const { accountNode, frame } = located;
+    const accountGuid = decoded(first(accountNode, "id"));
+    const current = this.readStatement(accountGuid, guid, frame);
+
+    const periodStart = patch.periodStart ?? current.periodStart;
+    const periodEnd = patch.periodEnd ?? current.periodEnd;
+    if (periodEnd < periodStart) {
+      throw new GncXmlError(
+        "a statement's period end cannot be before its period start",
+      );
+    }
+    if (patch.beginningBalance !== undefined) {
+      this.assertMoneyMatchesAccountFraction(
+        patch.beginningBalance,
+        accountGuid,
+        "beginning balance",
+      );
+    }
+    if (patch.endingBalance !== undefined) {
+      this.assertMoneyMatchesAccountFraction(
+        patch.endingBalance,
+        accountGuid,
+        "ending balance",
+      );
+    }
+
+    if (patch.periodStart !== undefined) {
+      setFrameEntry(frame, "periodStart", "string", patch.periodStart);
+    }
+    if (patch.periodEnd !== undefined) {
+      setFrameEntry(frame, "periodEnd", "string", patch.periodEnd);
+    }
+    if (patch.beginningBalance !== undefined) {
+      setFrameEntry(
+        frame,
+        "beginningBalance",
+        "numeric",
+        rationalText(patch.beginningBalance),
+      );
+    }
+    if (patch.endingBalance !== undefined) {
+      setFrameEntry(
+        frame,
+        "endingBalance",
+        "numeric",
+        rationalText(patch.endingBalance),
+      );
+    }
+    if (patch.source !== undefined) {
+      setFrameEntry(frame, "source", "string", patch.source);
+    }
+    if (patch.reconciledAt !== undefined) {
+      if (patch.reconciledAt === null) removeFrameEntry(frame, "reconciledAt");
+      else setFrameEntry(frame, "reconciledAt", "string", patch.reconciledAt);
+    }
+
+    return this.readStatement(accountGuid, guid, frame);
+  }
+
+  deleteStatement(guid: string): void {
+    const located = this.locateStatementSlot(guid);
+    if (!located) return;
+    const slots = first(located.accountNode, "slots");
+    if (!slots) return;
+    removeChild(slots, located.slot);
+    if (slots.children.length === 0) removeChild(located.accountNode, slots);
   }
 
   // MARK: customers
