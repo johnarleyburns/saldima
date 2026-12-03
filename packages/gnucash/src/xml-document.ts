@@ -102,6 +102,12 @@ export interface XmlTransaction {
    * on where that storage physically lives), but reads whatever is there.
    */
   readonly docLink: string | null;
+  /**
+   * The guid of the {@linkcode XmlStatement} this transaction was imported
+   * under, if any (Saldima-specific, not a real GnuCash concept) -- see
+   * {@linkcode GncXmlDocument.setTransactionStatementGuid}.
+   */
+  readonly statementGuid: string | null;
   /** True once `voidTransaction` has run; every split's value/quantity is zeroed. */
   readonly voided: boolean;
   readonly voidReason: string | null;
@@ -876,6 +882,15 @@ function statementSlotKey(guid: string): string {
 }
 
 /**
+ * A top-level (not frame-nested) transaction slot tagging which
+ * {@linkcode XmlStatement} a transaction was imported under -- see
+ * {@linkcode GncXmlDocument.setTransactionStatementGuid}. Deliberately
+ * outside `STATEMENT_SLOT_PREFIX`, which namespaces slots stored on an
+ * *account*, not a transaction.
+ */
+const STATEMENT_GUID_SLOT_KEY = "saldima/statement-guid";
+
+/**
  * A live, mutable GnuCash XML book. Known objects (accounts, transactions,
  * splits) are read from and written back to their own element in the parsed
  * tree; everything else in the document is left untouched.
@@ -1131,6 +1146,7 @@ export class GncXmlDocument {
       description: decoded(first(transactionNode, "description")),
       splits,
       docLink: docLinkSlot ? decoded(first(docLinkSlot, "value")) : null,
+      statementGuid: readStringSlot(transactionNode, STATEMENT_GUID_SLOT_KEY),
       voided: readStringSlot(transactionNode, "void-time") !== null,
       voidReason: readStringSlot(transactionNode, "void-reason"),
       voidTime: readStringSlot(transactionNode, "void-time"),
@@ -1266,6 +1282,28 @@ export class GncXmlDocument {
     } else if (existing) {
       removeChild(slots, existing);
     }
+    if (slots.children.length === 0) removeChild(transactionNode, slots);
+  }
+
+  /**
+   * Tags (or, with `statementGuid: null`, untags) a transaction as imported
+   * under one {@linkcode XmlStatement}, by setting a `saldima/statement-guid`
+   * slot -- Saldima-specific, not a real GnuCash concept, mirroring
+   * {@linkcode setTransactionDocLink}'s shape. Built for saldima-mcp's
+   * `import_transaction` tool, so a later reconciliation pass can find
+   * every transaction imported under one statement via `transactions()`
+   * without duplicating this slot logic in a sibling repo.
+   */
+  setTransactionStatementGuid(
+    transactionGuid: string,
+    statementGuid: string | null,
+  ): void {
+    const transactionNode = this.transactionNodes.get(transactionGuid);
+    if (!transactionNode) {
+      throw new GncXmlError(`unknown transaction ${transactionGuid}`);
+    }
+    const slots = findOrCreateSlots(transactionNode, "trn");
+    setStringSlot(slots, STATEMENT_GUID_SLOT_KEY, statementGuid);
     if (slots.children.length === 0) removeChild(transactionNode, slots);
   }
 
