@@ -1,0 +1,564 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Pure, DO-free data-shaping for every MCP read-only tool (see `Book.mcp`'s
+ * `tools/call` dispatch in `book.ts`). Each `toolXxx` function takes plain
+ * data `Book` already has (the live `GncXmlDocument`, plus whichever of its
+ * own private helper outputs -- `visibleAccountRows`, `splitRows`,
+ * `budgetableAccountRows` -- the operation needs) and returns the plain
+ * object to serialize as the tool's JSON result. No Cloudflare, Hono or
+ * Durable Object dependency, so every function here is unit-testable with a
+ * `GncXmlDocument` built directly in Node.
+ *
+ * Field names and tool names deliberately mirror `saldima-mcp`'s own tool
+ * surface (see the Phase 2 plan) wherever the underlying operation is the
+ * same, minus `book_id` -- an MCP OAuth token here is already scoped to one
+ * tenant's one book, so there is nothing for that field to select between.
+ * Money is formatted at this app's fixed 100 (cents) display fraction, the
+ * same convention `book.ts` already uses everywhere (`formatMoney(_,
+ * 100n)`), rather than resolving each commodity's own fraction.
+ */
+
+import { formatMoney, type GncXmlDocument, GncXmlError } from "@saldima/gnucash";
+import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
+import { accountBalanceAsOf, type DatedSplitAmount } from "./balances.ts";
+import {
+  balanceSheet,
+  incomeStatement,
+  type ReportAccount,
+  type ReportSplit,
+  trialBalance,
+} from "./reports.ts";
+import { type StatementView, toStatementView } from "./statement-view.ts";
+import { searchTransactions } from "./transaction-search.ts";
+
+/** This app's fixed display fraction for every amount an MCP tool returns. */
+const FRACTION = 100n;
+
+/** The subset of `Book`'s own `AccountRow` every tool here actually needs. */
+export interface AccountRowLike {
+  readonly guid: string;
+  readonly account_type: string;
+}
+
+export interface McpToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: {
+    readonly type: "object";
+    readonly properties: Record<string, Record<string, unknown>>;
+    readonly required?: readonly string[];
+  };
+}
+
+function schema(
+  properties: Record<string, Record<string, unknown>>,
+  required: readonly string[] = [],
+): McpToolDefinition["inputSchema"] {
+  return required.length > 0
+    ? { type: "object", properties, required }
+    : { type: "object", properties };
+}
+
+export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
+  {
+    name: "list_accounts",
+    description:
+      'List every account in the book with its full path (e.g. "Assets:Bank:Checking"), type and currency.',
+    inputSchema: schema({
+      type: {
+        type: "string",
+        description:
+          "Filter to one account type, e.g. BANK, CASH, CREDIT, ASSET, LIABILITY, EQUITY, INCOME, EXPENSE.",
+      },
+    }),
+  },
+  {
+    name: "find_account",
+    description:
+      'Find accounts whose name, path or code contains a substring. Use this to resolve a vague account reference ("checking", "groceries") -- if more than one account matches, ask which one before acting.',
+    inputSchema: schema(
+      {
+        query: {
+          type: "string",
+          description:
+            'A substring to match against account name, path or code, e.g. "checking".',
+        },
+      },
+      ["query"],
+    ),
+  },
+  {
+    name: "search_transactions",
+    description:
+      "Search the book's posted transactions by description/memo text, account, and/or date range. Returns each transaction's splits with account paths and signed amounts.",
+    inputSchema: schema({
+      query: {
+        type: "string",
+        description: "Substring to match against description, memo or check number.",
+      },
+      account_id: {
+        type: "string",
+        description: "Only transactions touching this account guid.",
+      },
+      from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
+      to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: 500,
+        description: "Default 50, newest first.",
+      },
+    }),
+  },
+  {
+    name: "get_account_balance",
+    description:
+      "Cumulative balance of one account since the book's inception, optionally as of a given date.",
+    inputSchema: schema(
+      {
+        account_id: {
+          type: "string",
+          description: "The account's guid (see list_accounts or find_account).",
+        },
+        as_of: {
+          type: "string",
+          description:
+            "Cumulative balance as of this date (YYYY-MM-DD); defaults to all time.",
+        },
+      },
+      ["account_id"],
+    ),
+  },
+  {
+    name: "trial_balance",
+    description:
+      "Desktop GnuCash's Trial Balance report: every nonzero account, debit and credit columns, as of a date.",
+    inputSchema: schema({
+      as_of: { type: "string", description: "YYYY-MM-DD; defaults to all time." },
+    }),
+  },
+  {
+    name: "balance_sheet",
+    description:
+      "Assets, liabilities, equity and retained earnings as of a single date.",
+    inputSchema: schema({
+      as_of: {
+        type: "string",
+        description:
+          "YYYY-MM-DD; defaults to now. A balance sheet is always a snapshot, never a range.",
+      },
+    }),
+  },
+  {
+    name: "income_statement",
+    description:
+      "Revenue and expenses over a date range (a profit & loss report; always a range, never a snapshot).",
+    inputSchema: schema({
+      from: {
+        type: "string",
+        description: "Inclusive lower bound, YYYY-MM-DD; omit for no bound.",
+      },
+      to: {
+        type: "string",
+        description: "Inclusive upper bound, YYYY-MM-DD; omit for no bound.",
+      },
+    }),
+  },
+  {
+    name: "list_statements",
+    description:
+      "List recorded statements (Saldima-specific; see the saldima-mcp create_statement tool), optionally filtered to one account.",
+    inputSchema: schema({
+      account_id: {
+        type: "string",
+        description:
+          "Only this account's statements; omit for every statement in the book.",
+      },
+    }),
+  },
+  {
+    name: "get_statement",
+    description: "One recorded statement by id (Saldima-specific).",
+    inputSchema: schema(
+      {
+        statement_id: {
+          type: "string",
+          description: "The statement's guid (see list_statements).",
+        },
+      },
+      ["statement_id"],
+    ),
+  },
+  {
+    name: "list_budgets",
+    description:
+      "List budgets (desktop GnuCash's Budgets) in the book. Use get_budget for a budget's amounts.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "get_budget",
+    description:
+      "A budget's periods and, per account, the budgeted amount and the live-computed actual for each period (never stored -- summed from posted transactions each time).",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        account_id: {
+          type: "string",
+          description:
+            "Only this account's periods. If omitted, every budgetable account with at least one budgeted period.",
+        },
+      },
+      ["budget_id"],
+    ),
+  },
+  {
+    name: "list_prices",
+    description:
+      "List the price database (desktop GnuCash's Price Editor): manual exchange rates and security prices.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "list_scheduled_transactions",
+    description:
+      "List recurring/scheduled transactions (desktop GnuCash's Scheduled Transactions) and their template splits.",
+    inputSchema: schema({}),
+  },
+];
+
+export function toolListAccounts(
+  document: GncXmlDocument,
+  visibleRows: readonly AccountRowLike[],
+  args: { readonly type?: string },
+): { accounts: AccountView[] } {
+  const accounts = visibleRows
+    .filter((row) => !args.type || row.account_type === args.type)
+    .map((row) => document.account(row.guid))
+    .filter((account): account is NonNullable<typeof account> => account !== undefined)
+    .map((account) => toAccountView(document, account));
+  return { accounts };
+}
+
+export function toolFindAccount(
+  document: GncXmlDocument,
+  visibleRows: readonly AccountRowLike[],
+  args: { readonly query: string },
+): { accounts: AccountView[] } {
+  const needle = args.query.trim().toLowerCase();
+  if (!needle) return { accounts: [] };
+  const { accounts } = toolListAccounts(document, visibleRows, {});
+  return {
+    accounts: accounts.filter(
+      (account) =>
+        account.name.toLowerCase().includes(needle) ||
+        account.path.toLowerCase().includes(needle) ||
+        account.code.toLowerCase().includes(needle),
+    ),
+  };
+}
+
+export interface TransactionSplitView {
+  readonly accountGuid: string;
+  readonly accountPath: string;
+  readonly memo: string;
+  readonly amount: string;
+  readonly reconcileState: string;
+}
+
+export interface TransactionView {
+  readonly guid: string;
+  readonly date: string;
+  readonly description: string;
+  readonly num: string;
+  readonly currency: string | null;
+  readonly voided: boolean;
+  readonly splits: readonly TransactionSplitView[];
+}
+
+export function toolSearchTransactions(
+  document: GncXmlDocument,
+  args: {
+    readonly query?: string;
+    readonly account_id?: string;
+    readonly from?: string;
+    readonly to?: string;
+    readonly limit?: number;
+  },
+): { transactions: TransactionView[] } {
+  const matched = searchTransactions(document, {
+    ...(args.query !== undefined ? { query: args.query } : {}),
+    ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+    ...(args.from !== undefined ? { from: args.from } : {}),
+    ...(args.to !== undefined ? { to: args.to } : {}),
+  });
+  const limit = args.limit ?? 50;
+  const transactions = matched.slice(0, limit).map((tx) => ({
+    guid: tx.guid,
+    date: tx.datePosted.slice(0, 10),
+    description: tx.description,
+    num: tx.num,
+    currency: tx.currency?.id ?? null,
+    voided: tx.voided,
+    splits: tx.splits.map((split) => ({
+      accountGuid: split.accountGuid,
+      accountPath: accountPathOrGuid(document, split.accountGuid),
+      memo: split.memo,
+      amount: formatMoney(split.value, FRACTION),
+      reconcileState: split.reconcileState,
+    })),
+  }));
+  return { transactions };
+}
+
+export function toolGetAccountBalance(
+  document: GncXmlDocument,
+  splits: readonly DatedSplitAmount[],
+  args: { readonly account_id: string; readonly as_of?: string },
+): { account_id: string; currency: string | null; balance: string } {
+  const account = document.account(args.account_id);
+  if (!account) throw new GncXmlError(`unknown account_id "${args.account_id}"`);
+  const balance = accountBalanceAsOf(splits, args.account_id, args.as_of);
+  return {
+    account_id: args.account_id,
+    currency: account.commodity?.id ?? null,
+    balance: formatMoney(balance, FRACTION),
+  };
+}
+
+export function toolTrialBalance(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: { readonly as_of?: string },
+): {
+  rows: Array<{ name: string; type: string; debit: string; credit: string }>;
+  totalDebits: string;
+  totalCredits: string;
+  balanced: boolean;
+} {
+  const trial = trialBalance(accounts, splits, args.as_of);
+  return {
+    rows: trial.rows.map((row) => ({
+      name: row.name,
+      type: row.type,
+      debit: formatMoney(row.debit, FRACTION),
+      credit: formatMoney(row.credit, FRACTION),
+    })),
+    totalDebits: formatMoney(trial.totalDebits, FRACTION),
+    totalCredits: formatMoney(trial.totalCredits, FRACTION),
+    balanced: trial.balanced,
+  };
+}
+
+export function toolBalanceSheet(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: { readonly as_of?: string },
+): {
+  assets: string;
+  liabilities: string;
+  equity: string;
+  retainedEarnings: string;
+  total: string;
+  balanced: boolean;
+} {
+  const sheet = balanceSheet(accounts, splits, args.as_of);
+  return {
+    assets: formatMoney(sheet.assets, FRACTION),
+    liabilities: formatMoney(sheet.liabilities, FRACTION),
+    equity: formatMoney(sheet.equity, FRACTION),
+    retainedEarnings: formatMoney(sheet.retainedEarnings, FRACTION),
+    total: formatMoney(sheet.total, FRACTION),
+    balanced: sheet.balanced,
+  };
+}
+
+export function toolIncomeStatement(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: { readonly from?: string; readonly to?: string },
+): { revenue: string; expenses: string; netIncome: string } {
+  const period = {
+    ...(args.from !== undefined ? { from: args.from } : {}),
+    ...(args.to !== undefined ? { to: args.to } : {}),
+  };
+  const pnl = incomeStatement(accounts, splits, period);
+  return {
+    revenue: formatMoney(pnl.revenue, FRACTION),
+    expenses: formatMoney(pnl.expenses, FRACTION),
+    netIncome: formatMoney(pnl.netIncome, FRACTION),
+  };
+}
+
+export function toolListStatements(
+  document: GncXmlDocument,
+  args: { readonly account_id?: string },
+): { statements: StatementView[] } {
+  return { statements: document.statements(args.account_id).map(toStatementView) };
+}
+
+export function toolGetStatement(
+  document: GncXmlDocument,
+  args: { readonly statement_id: string },
+): StatementView {
+  const statement = document.statement(args.statement_id);
+  if (!statement) {
+    throw new GncXmlError(`unknown statement_id "${args.statement_id}"`);
+  }
+  return toStatementView(statement);
+}
+
+export function toolListBudgets(document: GncXmlDocument): {
+  budgets: Array<{
+    budget_id: string;
+    name: string;
+    description: string;
+    period_count: number;
+    recurrence: unknown;
+  }>;
+} {
+  return {
+    budgets: document.budgets().map((budget) => ({
+      budget_id: budget.guid,
+      name: budget.name,
+      description: budget.description,
+      period_count: budget.periodCount,
+      recurrence: budget.recurrence,
+    })),
+  };
+}
+
+export function toolGetBudget(
+  document: GncXmlDocument,
+  budgetableRows: readonly { readonly guid: string }[],
+  args: { readonly budget_id: string; readonly account_id?: string },
+): {
+  budget: {
+    budget_id: string;
+    name: string;
+    description: string;
+    period_count: number;
+    recurrence: unknown;
+  };
+  periods: Array<{ period_index: number; start: string; end: string }>;
+  accounts: Array<{
+    account_id: string;
+    account_path: string;
+    amounts: Array<{ period_index: number; budgeted: string | null; actual: string }>;
+  }>;
+} {
+  const budget = document.budget(args.budget_id);
+  if (!budget) throw new GncXmlError(`unknown budget_id "${args.budget_id}"`);
+  const periods = Array.from({ length: budget.periodCount }, (_, index) => {
+    const range = document.periodRange(budget, index);
+    return { period_index: index, start: range.start, end: range.end };
+  });
+  const candidateAccountIds = args.account_id
+    ? [args.account_id]
+    : budgetableRows.map((row) => row.guid);
+  const accounts = candidateAccountIds
+    .map((accountGuid) => {
+      const amounts = periods.map((period) => {
+        const budgeted = document.budgetAmount(
+          budget.guid,
+          accountGuid,
+          period.period_index,
+        );
+        const actual = document.budgetActual(
+          budget.guid,
+          accountGuid,
+          period.period_index,
+        );
+        return {
+          period_index: period.period_index,
+          budgeted: budgeted ? formatMoney(budgeted, FRACTION) : null,
+          actual: formatMoney(actual, FRACTION),
+        };
+      });
+      return {
+        account_id: accountGuid,
+        account_path: accountPathOrGuid(document, accountGuid),
+        amounts,
+      };
+    })
+    .filter(
+      (account) =>
+        args.account_id || account.amounts.some((amount) => amount.budgeted !== null),
+    );
+  return {
+    budget: {
+      budget_id: budget.guid,
+      name: budget.name,
+      description: budget.description,
+      period_count: budget.periodCount,
+      recurrence: budget.recurrence,
+    },
+    periods,
+    accounts,
+  };
+}
+
+export function toolListPrices(document: GncXmlDocument): {
+  prices: Array<{
+    price_id: string;
+    commodity: string;
+    currency: string;
+    time: string;
+    source: string;
+    type: string;
+    value: string;
+  }>;
+} {
+  return {
+    prices: document.prices().map((price) => ({
+      price_id: price.guid,
+      commodity: `${price.commodity.space}:${price.commodity.id}`,
+      currency: `${price.currency.space}:${price.currency.id}`,
+      time: price.time,
+      source: price.source,
+      type: price.type,
+      value: formatMoney(price.value, FRACTION),
+    })),
+  };
+}
+
+export function toolListScheduledTransactions(document: GncXmlDocument): {
+  scheduled_transactions: Array<{
+    scheduled_transaction_id: string;
+    name: string;
+    description: string;
+    currency: string;
+    enabled: boolean;
+    auto_create: boolean;
+    auto_create_notify: boolean;
+    start: string;
+    last_occurred: string | null;
+    recurrence: unknown;
+    end: unknown;
+    template_splits: Array<{
+      account_id: string;
+      account_path: string;
+      amount: string;
+    }>;
+  }>;
+} {
+  return {
+    scheduled_transactions: document.scheduledTransactions().map((sx) => ({
+      scheduled_transaction_id: sx.guid,
+      name: sx.name,
+      description: sx.description,
+      currency: sx.currency.id,
+      enabled: sx.enabled,
+      auto_create: sx.autoCreate,
+      auto_create_notify: sx.autoCreateNotify,
+      start: sx.start,
+      last_occurred: sx.lastOccurred,
+      recurrence: sx.recurrence,
+      end: sx.end,
+      template_splits: sx.templateSplits.map((split) => ({
+        account_id: split.accountGuid,
+        account_path: accountPathOrGuid(document, split.accountGuid),
+        amount: formatMoney(split.value, FRACTION),
+      })),
+    })),
+  };
+}

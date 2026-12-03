@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/// <reference types="@cloudflare/vitest-plugin/types" />
+
+/**
+ * Shared workerd-runtime helpers for driving a `Book` Durable Object
+ * through the MCP OAuth 2.1 flow (DCR -> authorize -> code exchange),
+ * reused by both `mcp-oauth.runtime.test.ts` (the authorization server
+ * itself) and `mcp-tools.runtime.test.ts` (the `tools/call` surface it
+ * gates) -- one implementation of the flow, not two drifting copies.
+ */
+
+import { expect } from "vitest";
+import { sha256Base64Url, totpCode } from "../../../../apps/web/src/auth.ts";
+
+export interface BookStubLike {
+  fetch(request: Request): Promise<Response>;
+}
+
+export function cookieFrom(response: Response): string {
+  const header = response.headers.get("set-cookie");
+  if (!header) throw new Error("missing session cookie");
+  return header.split(";")[0] ?? "";
+}
+
+export async function request(
+  stub: BookStubLike,
+  path: string,
+  init: RequestInit = {},
+  host = "alice.localhost",
+): Promise<Response> {
+  return stub.fetch(
+    new Request(`https://${host}${path}`, {
+      redirect: "manual",
+      ...init,
+      headers: {
+        Origin: `https://${host}`,
+        ...(init.headers ?? {}),
+      },
+    }),
+  );
+}
+
+/**
+ * Owner provisioning + TOTP enrollment, matching `book.runtime.test.ts`'s
+ * flow. `now` is the caller's own `Date.now()` (this file is not a clock
+ * adapter and must not read wall-clock time itself -- the AST gate
+ * enforces that even in test support code), used only to compute the TOTP
+ * code this step submits.
+ */
+export async function setUpVerifiedOwner(
+  stub: BookStubLike,
+  email: string,
+  now: number,
+  host = "alice.localhost",
+): Promise<string> {
+  const setup = await request(
+    stub,
+    "/app/setup",
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        token: "local-setup-token",
+        name: "MCP Owner",
+        email,
+        password: "correct horse battery staple",
+        template: "personal",
+      }),
+    },
+    host,
+  );
+  expect(setup.status).toBe(302);
+  const cookie = cookieFrom(setup);
+  const totpPage = await request(
+    stub,
+    "/app/security/totp",
+    { headers: { cookie } },
+    host,
+  );
+  const secret = /data-secret="([A-Z2-7]+)"/.exec(await totpPage.text())?.[1];
+  if (!secret) throw new Error("missing TOTP secret");
+  const verified = await request(
+    stub,
+    "/app/security/totp",
+    {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code: await totpCode(secret, now) }),
+    },
+    host,
+  );
+  expect(verified.status).toBe(302);
+  return cookie;
+}
+
+export async function registerClient(
+  stub: BookStubLike,
+  redirectUri: string,
+  host = "alice.localhost",
+): Promise<string> {
+  const response = await request(
+    stub,
+    "/oauth/register",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Test MCP Client",
+        redirect_uris: [redirectUri],
+      }),
+    },
+    host,
+  );
+  expect(response.status).toBe(201);
+  const body = (await response.json()) as { client_id: string };
+  expect(body.client_id).toBeTruthy();
+  return body.client_id;
+}
+
+/** Drives GET+POST /oauth/authorize to a freshly-issued, unredeemed code. */
+export async function authorizeAndApprove(
+  stub: BookStubLike,
+  cookie: string,
+  clientId: string,
+  redirectUri: string,
+  codeChallenge: string,
+  state: string,
+  host = "alice.localhost",
+): Promise<string> {
+  const query = new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    scope: "mcp",
+    state,
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
+  }).toString();
+
+  const consentPage = await request(
+    stub,
+    `/oauth/authorize?${query}`,
+    { headers: { cookie } },
+    host,
+  );
+  expect(consentPage.status).toBe(200);
+  const handle = /name="handle" value="([^"]+)"/.exec(await consentPage.text())?.[1];
+  if (!handle) throw new Error("missing consent handle");
+
+  const decision = await request(
+    stub,
+    "/oauth/authorize",
+    {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ handle, decision: "approve" }),
+    },
+    host,
+  );
+  expect(decision.status).toBe(302);
+  const redirectUrl = new URL(decision.headers.get("location") ?? "");
+  expect(redirectUrl.searchParams.get("state")).toBe(state);
+  const code = redirectUrl.searchParams.get("code");
+  if (!code) throw new Error("missing authorization code");
+  return code;
+}
+
+/** Full DCR -> authorize -> code exchange, returning a ready-to-use access token. */
+export async function mintAccessToken(
+  stub: BookStubLike,
+  email: string,
+  now: number,
+  host = "alice.localhost",
+): Promise<string> {
+  const cookie = await setUpVerifiedOwner(stub, email, now, host);
+  const clientId = await registerClient(
+    stub,
+    "https://mcp-client.example/callback",
+    host,
+  );
+  const verifier = "mcp-tools-runtime-test-verifier-0123456789abcdefghijk";
+  const challenge = await sha256Base64Url(verifier);
+  const code = await authorizeAndApprove(
+    stub,
+    cookie,
+    clientId,
+    "https://mcp-client.example/callback",
+    challenge,
+    "s1",
+    host,
+  );
+  const tokenResponse = await request(
+    stub,
+    "/oauth/token",
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: "https://mcp-client.example/callback",
+        client_id: clientId,
+        code_verifier: verifier,
+      }),
+    },
+    host,
+  );
+  expect(tokenResponse.status).toBe(200);
+  const { access_token } = (await tokenResponse.json()) as { access_token: string };
+  return access_token;
+}
