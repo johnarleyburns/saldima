@@ -108,6 +108,14 @@ export interface XmlTransaction {
    * {@linkcode GncXmlDocument.setTransactionStatementGuid}.
    */
   readonly statementGuid: string | null;
+  /**
+   * The id of the SimpleFIN transaction this transaction was imported from,
+   * if any (Saldima-specific, not a real GnuCash concept) -- see
+   * {@linkcode GncXmlDocument.setTransactionSimplefinId}. Lets a later sync
+   * pass skip a SimpleFIN transaction it already posted, without relying on
+   * an amount/date heuristic.
+   */
+  readonly simplefinId: string | null;
   /** True once `voidTransaction` has run; every split's value/quantity is zeroed. */
   readonly voided: boolean;
   readonly voidReason: string | null;
@@ -891,6 +899,14 @@ function statementSlotKey(guid: string): string {
 const STATEMENT_GUID_SLOT_KEY = "saldima/statement-guid";
 
 /**
+ * A top-level transaction slot recording the id of the SimpleFIN
+ * transaction a transaction was imported from -- see
+ * {@linkcode GncXmlDocument.setTransactionSimplefinId}. Same shape as
+ * `STATEMENT_GUID_SLOT_KEY`; not a real GnuCash concept.
+ */
+const SIMPLEFIN_ID_SLOT_KEY = "saldima/simplefin-id";
+
+/**
  * A live, mutable GnuCash XML book. Known objects (accounts, transactions,
  * splits) are read from and written back to their own element in the parsed
  * tree; everything else in the document is left untouched.
@@ -1147,6 +1163,7 @@ export class GncXmlDocument {
       splits,
       docLink: docLinkSlot ? decoded(first(docLinkSlot, "value")) : null,
       statementGuid: readStringSlot(transactionNode, STATEMENT_GUID_SLOT_KEY),
+      simplefinId: readStringSlot(transactionNode, SIMPLEFIN_ID_SLOT_KEY),
       voided: readStringSlot(transactionNode, "void-time") !== null,
       voidReason: readStringSlot(transactionNode, "void-reason"),
       voidTime: readStringSlot(transactionNode, "void-time"),
@@ -1304,6 +1321,25 @@ export class GncXmlDocument {
     }
     const slots = findOrCreateSlots(transactionNode, "trn");
     setStringSlot(slots, STATEMENT_GUID_SLOT_KEY, statementGuid);
+    if (slots.children.length === 0) removeChild(transactionNode, slots);
+  }
+
+  /**
+   * Tags (or, with `simplefinId: null`, untags) a transaction with the id
+   * of the SimpleFIN transaction it was imported from, by setting a
+   * `saldima/simplefin-id` slot -- Saldima-specific, not a real GnuCash
+   * concept, mirroring `setTransactionStatementGuid`'s shape. Built for
+   * saldima-mcp's SimpleFIN import tool, so a later sync pass can dedup
+   * against `transactions()` by a stable id instead of an amount/date
+   * heuristic, without duplicating this slot logic in a sibling repo.
+   */
+  setTransactionSimplefinId(transactionGuid: string, simplefinId: string | null): void {
+    const transactionNode = this.transactionNodes.get(transactionGuid);
+    if (!transactionNode) {
+      throw new GncXmlError(`unknown transaction ${transactionGuid}`);
+    }
+    const slots = findOrCreateSlots(transactionNode, "trn");
+    setStringSlot(slots, SIMPLEFIN_ID_SLOT_KEY, simplefinId);
     if (slots.children.length === 0) removeChild(transactionNode, slots);
   }
 
