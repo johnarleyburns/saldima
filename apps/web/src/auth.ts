@@ -59,6 +59,11 @@ export async function sha256Hex(value: string): Promise<string> {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** RFC 7636 S256 code_challenge derivation: BASE64URL(SHA256(code_verifier)). */
+export async function sha256Base64Url(value: string): Promise<string> {
+  return bytesToBase64Url(await sha256(value));
+}
+
 export async function newSessionToken(): Promise<string> {
   return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }

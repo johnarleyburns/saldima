@@ -61,6 +61,7 @@ import {
   readCookie,
   sessionCookie,
   sessionCookieName,
+  sha256Base64Url,
   sha256Hex,
   timingSafeStringEqual,
   totpUri,
@@ -97,6 +98,11 @@ import {
   insertImportBatch,
   type StagedImport,
 } from "./data-access/imports.ts";
+import {
+  deleteOauthCode,
+  deleteOauthToken,
+  deletePendingAuthorization,
+} from "./data-access/oauth-store.ts";
 import { designCss } from "./design.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { totpQrSvg } from "./qr.ts";
@@ -221,6 +227,61 @@ interface SetupTokenRow {
   expires_at: string;
 }
 
+interface OauthClientRow {
+  client_id: string;
+  client_name: string;
+  redirect_uris: string;
+}
+
+interface OauthClient {
+  client_id: string;
+  client_name: string;
+  redirectUris: string[];
+}
+
+interface PendingAuthorizationRow {
+  handle_hash: string;
+  client_id: string;
+  redirect_uri: string;
+  scope: string;
+  state: string | null;
+  code_challenge: string;
+  user_id: string;
+  expires_at: string;
+}
+
+interface OauthCodeRow {
+  code_hash: string;
+  client_id: string;
+  redirect_uri: string;
+  code_challenge: string;
+  user_id: string;
+  scope: string;
+  expires_at: string;
+}
+
+interface OauthTokenRow {
+  access_token_hash: string;
+  refresh_token_hash: string;
+  client_id: string;
+  user_id: string;
+  scope: string;
+  access_expires_at: string;
+  refresh_expires_at: string;
+}
+
+/**
+ * A minimal JSON-RPC 2.0 request/notification shape -- just enough of the
+ * MCP wire format to drive `initialize`/`tools/list` for a zero-tool
+ * server. Not a general JSON-RPC parser.
+ */
+interface JsonRpcRequest {
+  jsonrpc?: unknown;
+  id?: string | number | null;
+  method?: unknown;
+  params?: Record<string, unknown>;
+}
+
 interface AccountRow {
   guid: string;
   name: string;
@@ -264,6 +325,89 @@ const IMPORT_TARGET_TYPES = new Set([
  * importer above.
  */
 const SIMPLEFIN_TARGET_TYPES = new Set(["BANK"]);
+
+/**
+ * MCP connector OAuth 2.1 (RFC 6749/7636/7591/8414/9728), hand-rolled per
+ * owner decision rather than a third-party OAuth/MCP package -- this repo's
+ * crypto is already hand-rolled (see auth.ts), and `agents`/`@cloudflare/
+ * workers-oauth-provider` either don't fit this Hono-in-a-Durable-Object
+ * shape cleanly or (confirmed empirically via `pnpm check:licenses`) pull in
+ * non-allowlisted transitive licenses (MPL-2.0 `lightningcss`, CC-BY-4.0
+ * `caniuse-lite`) through `agents`' required `@rolldown/plugin-babel`
+ * dependency. These tables and routes live entirely inside this tenant's
+ * own Book DO SQLite, so tokens/codes/clients for one tenant are physically
+ * unreachable from another tenant's Book DO instance -- there is no shared
+ * KV or cross-tenant storage to isolate.
+ */
+const OAUTH_PENDING_AUTHORIZATION_SECONDS = 10 * 60;
+const OAUTH_CODE_SECONDS = 60;
+const OAUTH_ACCESS_TOKEN_SECONDS = 60 * 60;
+const OAUTH_REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
+const MCP_PROTOCOL_VERSION = "2026-07-28";
+const MCP_PROTOCOL_VERSIONS = new Set(["2026-07-28", "2025-06-18", "2025-03-26"]);
+
+/** Only a same-host `/oauth/authorize?...` target may ride the `continue` param. */
+export function oauthContinueTarget(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return raw.startsWith("/oauth/authorize?") && !raw.includes("\n") ? raw : "";
+}
+
+/** MCP/OAuth public clients: https always, loopback http for local tools only. */
+export function isAllowedOauthRedirectUri(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol === "https:") return true;
+  if (url.protocol !== "http:") return false;
+  return (
+    url.hostname === "localhost" ||
+    url.hostname === "127.0.0.1" ||
+    url.hostname === "[::1]"
+  );
+}
+
+export function oauthErrorRedirect(
+  redirectUri: string,
+  error: string,
+  state: string | null,
+  description?: string,
+): string | null {
+  let url: URL;
+  try {
+    url = new URL(redirectUri);
+  } catch {
+    return null;
+  }
+  url.searchParams.set("error", error);
+  if (description) url.searchParams.set("error_description", description);
+  if (state) url.searchParams.set("state", state);
+  return url.toString();
+}
+
+function oauthConsentBody(
+  clientName: string,
+  scope: string,
+  redirectUri: string,
+  handle: string,
+): string {
+  let redirectHost = redirectUri;
+  try {
+    redirectHost = new URL(redirectUri).host;
+  } catch {
+    // redirectUri was already checked against the registered client's list.
+  }
+  return `<h1>Approve MCP access</h1>
+<p><strong>${escapeHtml(clientName)}</strong> wants to connect to your Saldima book over MCP.</p>
+<p class="muted">Requested access: ${escapeHtml(scope)}. Approving redirects to <code>${escapeHtml(redirectHost)}</code>.</p>
+<form method="post" action="/oauth/authorize">
+<input type="hidden" name="handle" value="${escapeHtml(handle)}">
+<button type="submit" name="decision" value="approve">Approve</button>
+<button type="submit" name="decision" value="deny">Deny</button>
+</form>`;
+}
 
 function page(title: string, body: string): string {
   return `<!doctype html>
@@ -403,6 +547,54 @@ export class Book {
       "CREATE INDEX IF NOT EXISTS bank_links_connection_idx ON gcw_bank_links(connection_id)",
     );
     this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_oauth_clients (
+        client_id TEXT PRIMARY KEY,
+        client_name TEXT NOT NULL,
+        redirect_uris TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_oauth_pending_authorizations (
+        handle_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        state TEXT,
+        code_challenge TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_oauth_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        code_challenge TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_oauth_tokens (
+        access_token_hash TEXT PRIMARY KEY,
+        refresh_token_hash TEXT NOT NULL UNIQUE,
+        client_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        access_expires_at TEXT NOT NULL,
+        refresh_expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS oauth_tokens_refresh_idx ON gcw_oauth_tokens(refresh_token_hash)",
+    );
+    this.sql.exec(
       `INSERT INTO gcw_books (id, name, template_id, currency, created_at)
        SELECT ?, ?, 'personal', 'USD', ?
        WHERE NOT EXISTS (SELECT 1 FROM gcw_books)`,
@@ -437,7 +629,9 @@ export class Book {
       }),
     );
     app.get("/app", (c) => c.redirect("/app/books"));
-    app.get("/app/login", (c) => this.loginPage(c));
+    app.get("/app/login", (c) =>
+      this.loginPage(c, "", "", oauthContinueTarget(c.req.query("continue"))),
+    );
     app.post("/app/login", (c) => this.login(c));
     app.post("/app/logout", (c) => this.logout(c));
     app.get("/app/setup", (c) => this.setupPage(c, "", c.req.query("token") ?? ""));
@@ -573,8 +767,27 @@ export class Book {
     );
     app.post("/app/prices/:guid/edit", (c) => this.updatePriceRoute(c));
     app.post("/app/prices/:guid/delete", (c) => this.deletePriceRoute(c));
-    app.get("/app/security/totp", (c) => this.totpPage(c));
+    app.get("/app/security/totp", (c) =>
+      this.totpPage(c, "", oauthContinueTarget(c.req.query("continue"))),
+    );
     app.post("/app/security/totp", (c) => this.totp(c));
+
+    // OAuth 2.1 authorization server + MCP endpoint for the remote MCP
+    // connector (Claude/ChatGPT). These never use the TOTP session cookie
+    // as the resource-access credential -- only as the identity-proving
+    // step inside /oauth/authorize. /mcp itself is gated entirely by its
+    // own bearer-token check in `mcp()`.
+    app.get("/.well-known/oauth-authorization-server", (c) =>
+      this.oauthAuthorizationServerMetadata(c),
+    );
+    app.get("/.well-known/oauth-protected-resource", (c) =>
+      this.oauthProtectedResourceMetadata(c),
+    );
+    app.get("/oauth/authorize", (c) => this.oauthAuthorizePage(c));
+    app.post("/oauth/authorize", (c) => this.oauthAuthorizeDecision(c));
+    app.post("/oauth/register", (c) => this.oauthRegisterClient(c));
+    app.post("/oauth/token", (c) => this.oauthToken(c));
+    app.all("/mcp", (c) => this.mcp(c));
     return app;
   }
 
@@ -661,7 +874,12 @@ export class Book {
     return token ? sha256Hex(token) : null;
   }
 
-  private loginPage(c: BookContext, error = "", email = ""): Response {
+  private loginPage(
+    c: BookContext,
+    error = "",
+    email = "",
+    continueTarget = "",
+  ): Response {
     return c.html(
       page(
         "Sign in",
@@ -669,6 +887,7 @@ export class Book {
 <p class="muted">Book ${escapeHtml(c.get("tenantId"))}</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/app/login">
+${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(continueTarget)}">` : ""}
 <label for="email">Email</label>
 <input id="email" name="email" type="email" autocomplete="username" required value="${escapeHtml(email)}">
 <label for="password">Password</label>
@@ -685,12 +904,22 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const body = await c.req.parseBody();
     const email = formValue(body, "email").toLowerCase();
     const password = formValue(body, "password");
+    const continueTarget = oauthContinueTarget(formValue(body, "continue"));
     const user = this.userByEmail(email);
     if (!user || !(await verifyPassword(password, user.password_hash))) {
-      return this.loginPage(c, "Email or password is incorrect.", email);
+      return this.loginPage(
+        c,
+        "Email or password is incorrect.",
+        email,
+        continueTarget,
+      );
     }
     await this.startSession(c, user.id);
-    return c.redirect("/app/security/totp");
+    return c.redirect(
+      continueTarget
+        ? `/app/security/totp?continue=${encodeURIComponent(continueTarget)}`
+        : "/app/security/totp",
+    );
   }
 
   private async internalProvision(c: BookContext): Promise<Response> {
@@ -830,10 +1059,20 @@ ${TEMPLATE_IDS.map((id) => `<option value="${id}">${escapeHtml(templateById(id).
     return c.redirect("/app/security/totp");
   }
 
-  private async totpPage(c: BookContext, error = ""): Promise<Response> {
+  private async totpPage(
+    c: BookContext,
+    error = "",
+    continueTarget = "",
+  ): Promise<Response> {
     const session = await this.currentSession(c);
-    if (!session) return c.redirect("/app/login");
-    if (session.totp_verified === 1) return c.redirect("/app/books");
+    if (!session) {
+      return c.redirect(
+        continueTarget
+          ? `/app/login?continue=${encodeURIComponent(continueTarget)}`
+          : "/app/login",
+      );
+    }
+    if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
     if (!this.env.MASTER_KEY) return c.text("Server is not configured for TOTP.", 503);
 
     const credential = this.credential(session.user_id);
@@ -875,6 +1114,7 @@ ${TEMPLATE_IDS.map((id) => `<option value="${id}">${escapeHtml(templateById(id).
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${setupBlock}
 <form method="post" action="/app/security/totp">
+${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(continueTarget)}">` : ""}
 <label for="code">6-digit code</label>
 <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required>
 <button type="submit">${credential ? "Verify" : "Enable two-factor"}</button>
@@ -886,12 +1126,19 @@ ${setupBlock}
 
   private async totp(c: BookContext): Promise<Response> {
     if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const body = await c.req.parseBody();
+    const continueTarget = oauthContinueTarget(formValue(body, "continue"));
     const session = await this.currentSession(c);
-    if (!session) return c.redirect("/app/login");
-    if (session.totp_verified === 1) return c.redirect("/app/books");
+    if (!session) {
+      return c.redirect(
+        continueTarget
+          ? `/app/login?continue=${encodeURIComponent(continueTarget)}`
+          : "/app/login",
+      );
+    }
+    if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
     if (!this.env.MASTER_KEY) return c.text("Server is not configured for TOTP.", 503);
 
-    const body = await c.req.parseBody();
     const code = formValue(body, "code");
     const credential = this.credential(session.user_id);
     let secret: string;
@@ -911,7 +1158,11 @@ ${setupBlock}
     }
 
     if (!(await verifyTotp(secret, code, epochMs()))) {
-      return this.totpPage(c, "That code is not valid. Try the next one.");
+      return this.totpPage(
+        c,
+        "That code is not valid. Try the next one.",
+        continueTarget,
+      );
     }
 
     if (!credential) {
@@ -925,7 +1176,426 @@ ${setupBlock}
       );
     }
     this.finishSession(session.token_hash);
-    return c.redirect("/app/books");
+    return c.redirect(continueTarget || "/app/books");
+  }
+
+  private oauthClientById(clientId: string): OauthClient | null {
+    const row = this.rows<OauthClientRow>(
+      "SELECT client_id, client_name, redirect_uris FROM gcw_oauth_clients WHERE client_id = ? LIMIT 1",
+      clientId,
+    )[0];
+    if (!row) return null;
+    let redirectUris: string[];
+    try {
+      redirectUris = JSON.parse(row.redirect_uris) as string[];
+    } catch {
+      redirectUris = [];
+    }
+    return { client_id: row.client_id, client_name: row.client_name, redirectUris };
+  }
+
+  private oauthAuthorizationServerMetadata(c: BookContext): Response {
+    const origin = new URL(c.req.url).origin;
+    return c.json({
+      issuer: origin,
+      authorization_endpoint: `${origin}/oauth/authorize`,
+      token_endpoint: `${origin}/oauth/token`,
+      registration_endpoint: `${origin}/oauth/register`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+    });
+  }
+
+  private oauthProtectedResourceMetadata(c: BookContext): Response {
+    const origin = new URL(c.req.url).origin;
+    return c.json({
+      resource: `${origin}/mcp`,
+      authorization_servers: [origin],
+      bearer_methods_supported: ["header"],
+    });
+  }
+
+  private async oauthAuthorizePage(c: BookContext): Promise<Response> {
+    const responseType = c.req.query("response_type") ?? "";
+    const clientId = c.req.query("client_id") ?? "";
+    const redirectUri = c.req.query("redirect_uri") ?? "";
+    const scope = c.req.query("scope") || "mcp";
+    const state = c.req.query("state") ?? "";
+    const codeChallenge = c.req.query("code_challenge") ?? "";
+    const codeChallengeMethod = c.req.query("code_challenge_method") ?? "";
+    const resource = c.req.query("resource") ?? "";
+
+    const client = this.oauthClientById(clientId);
+    if (!client?.redirectUris.includes(redirectUri)) {
+      return c.text(
+        "Unknown MCP client or redirect address. Reconnect from your MCP client.",
+        400,
+      );
+    }
+    if (responseType !== "code") {
+      const redirect = oauthErrorRedirect(
+        redirectUri,
+        "unsupported_response_type",
+        state || null,
+      );
+      return redirect
+        ? c.redirect(redirect)
+        : c.text("Unsupported response_type.", 400);
+    }
+    if (codeChallengeMethod !== "S256" || !codeChallenge) {
+      const redirect = oauthErrorRedirect(
+        redirectUri,
+        "invalid_request",
+        state || null,
+        "PKCE with S256 is required.",
+      );
+      return redirect
+        ? c.redirect(redirect)
+        : c.text("PKCE with S256 is required.", 400);
+    }
+    const resourceUrl = `${new URL(c.req.url).origin}/mcp`;
+    if (resource && resource !== resourceUrl) {
+      const redirect = oauthErrorRedirect(redirectUri, "invalid_target", state || null);
+      return redirect ? c.redirect(redirect) : c.text("Unknown resource.", 400);
+    }
+
+    const session = await this.currentSession(c);
+    if (session?.totp_verified !== 1) {
+      const continueTarget = `/oauth/authorize${new URL(c.req.url).search}`;
+      return c.redirect(`/app/login?continue=${encodeURIComponent(continueTarget)}`);
+    }
+
+    const handle = await newSessionToken();
+    const handleHash = await sha256Hex(handle);
+    this.sql.exec(
+      `INSERT INTO gcw_oauth_pending_authorizations
+       (handle_hash, client_id, redirect_uri, scope, state, code_challenge, user_id, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      handleHash,
+      clientId,
+      redirectUri,
+      scope,
+      state || null,
+      codeChallenge,
+      session.user_id,
+      isoAfterSeconds(OAUTH_PENDING_AUTHORIZATION_SECONDS),
+      nowIso(),
+    );
+
+    return c.html(
+      page(
+        "Approve MCP access",
+        oauthConsentBody(client.client_name, scope, redirectUri, handle),
+      ),
+      200,
+    );
+  }
+
+  private async oauthAuthorizeDecision(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (session?.totp_verified !== 1) return c.redirect("/app/login");
+
+    const body = await c.req.parseBody();
+    const handle = formValue(body, "handle");
+    const decision = formValue(body, "decision");
+    const handleHash = await sha256Hex(handle);
+    const pending = this.rows<PendingAuthorizationRow>(
+      `SELECT handle_hash, client_id, redirect_uri, scope, state, code_challenge, user_id, expires_at
+       FROM gcw_oauth_pending_authorizations WHERE handle_hash = ? LIMIT 1`,
+      handleHash,
+    )[0];
+    if (pending) deletePendingAuthorization(this.sql, handleHash);
+    if (!pending || pending.expires_at <= nowIso()) {
+      return c.text(
+        "This approval request has expired. Reconnect from your MCP client.",
+        400,
+      );
+    }
+
+    if (decision !== "approve") {
+      const redirect = oauthErrorRedirect(
+        pending.redirect_uri,
+        "access_denied",
+        pending.state,
+      );
+      return redirect ? c.redirect(redirect) : c.text("Access denied.", 200);
+    }
+
+    const code = await newSessionToken();
+    const codeHash = await sha256Hex(code);
+    this.sql.exec(
+      `INSERT INTO gcw_oauth_codes
+       (code_hash, client_id, redirect_uri, code_challenge, user_id, scope, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      codeHash,
+      pending.client_id,
+      pending.redirect_uri,
+      pending.code_challenge,
+      pending.user_id,
+      pending.scope,
+      isoAfterSeconds(OAUTH_CODE_SECONDS),
+      nowIso(),
+    );
+
+    let redirect: URL;
+    try {
+      redirect = new URL(pending.redirect_uri);
+    } catch {
+      return c.text("Stored redirect address is invalid.", 500);
+    }
+    redirect.searchParams.set("code", code);
+    if (pending.state) redirect.searchParams.set("state", pending.state);
+    return c.redirect(redirect.toString());
+  }
+
+  private async oauthRegisterClient(c: BookContext): Promise<Response> {
+    let payload: Record<string, unknown>;
+    try {
+      payload = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json(
+        { error: "invalid_client_metadata", error_description: "Body must be JSON." },
+        400,
+      );
+    }
+    const redirectUris = Array.isArray(payload.redirect_uris)
+      ? payload.redirect_uris.filter(
+          (value): value is string => typeof value === "string",
+        )
+      : [];
+    if (redirectUris.length === 0 || !redirectUris.every(isAllowedOauthRedirectUri)) {
+      return c.json(
+        {
+          error: "invalid_redirect_uri",
+          error_description:
+            "redirect_uris must be a non-empty array of https (or loopback http) URIs.",
+        },
+        400,
+      );
+    }
+    const clientName =
+      typeof payload.client_name === "string" && payload.client_name.trim()
+        ? payload.client_name.trim().slice(0, 200)
+        : "MCP client";
+    const clientId = newGuid();
+    this.sql.exec(
+      `INSERT INTO gcw_oauth_clients (client_id, client_name, redirect_uris, created_at)
+       VALUES (?, ?, ?, ?)`,
+      clientId,
+      clientName,
+      JSON.stringify(redirectUris),
+      nowIso(),
+    );
+    // DCR registers a client; it never itself grants a token -- the client
+    // still has to go through /oauth/authorize + /oauth/token like any
+    // other client, pre-registered or not.
+    return c.json(
+      {
+        client_id: clientId,
+        client_name: clientName,
+        redirect_uris: redirectUris,
+        token_endpoint_auth_method: "none",
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        client_id_issued_at: Math.floor(epochMs() / 1000),
+      },
+      201,
+    );
+  }
+
+  private async oauthToken(c: BookContext): Promise<Response> {
+    const body = (await c.req.parseBody()) as Record<string, unknown>;
+    const grantType = formValue(body, "grant_type");
+    if (grantType === "authorization_code") return this.oauthTokenFromCode(c, body);
+    if (grantType === "refresh_token") return this.oauthTokenFromRefresh(c, body);
+    return c.json({ error: "unsupported_grant_type" }, 400);
+  }
+
+  private async oauthTokenFromCode(
+    c: BookContext,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    const code = formValue(body, "code");
+    const redirectUri = formValue(body, "redirect_uri");
+    const clientId = formValue(body, "client_id");
+    const verifier = formValue(body, "code_verifier");
+    if (!code || !redirectUri || !clientId || !verifier) {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    const codeHash = await sha256Hex(code);
+    const row = this.rows<OauthCodeRow>(
+      `SELECT code_hash, client_id, redirect_uri, code_challenge, user_id, scope, expires_at
+       FROM gcw_oauth_codes WHERE code_hash = ? LIMIT 1`,
+      codeHash,
+    )[0];
+    // Single-use regardless of outcome: once presented, a code is spent.
+    if (row) deleteOauthCode(this.sql, codeHash);
+    if (
+      !row ||
+      row.expires_at <= nowIso() ||
+      row.client_id !== clientId ||
+      row.redirect_uri !== redirectUri
+    ) {
+      return c.json({ error: "invalid_grant" }, 400);
+    }
+    const challenge = await sha256Base64Url(verifier);
+    if (!timingSafeStringEqual(challenge, row.code_challenge)) {
+      return c.json({ error: "invalid_grant" }, 400);
+    }
+    return this.issueOauthTokens(c, row.client_id, row.user_id, row.scope);
+  }
+
+  private async oauthTokenFromRefresh(
+    c: BookContext,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    const refreshToken = formValue(body, "refresh_token");
+    const clientId = formValue(body, "client_id");
+    if (!refreshToken || !clientId) return c.json({ error: "invalid_request" }, 400);
+    const refreshHash = await sha256Hex(refreshToken);
+    const row = this.rows<OauthTokenRow>(
+      `SELECT access_token_hash, refresh_token_hash, client_id, user_id, scope, refresh_expires_at
+       FROM gcw_oauth_tokens WHERE refresh_token_hash = ? LIMIT 1`,
+      refreshHash,
+    )[0];
+    // Rotate: the old access/refresh pair is dead either way once presented.
+    if (row) deleteOauthToken(this.sql, row.access_token_hash);
+    if (!row || row.refresh_expires_at <= nowIso() || row.client_id !== clientId) {
+      return c.json({ error: "invalid_grant" }, 400);
+    }
+    return this.issueOauthTokens(c, row.client_id, row.user_id, row.scope);
+  }
+
+  private async issueOauthTokens(
+    c: BookContext,
+    clientId: string,
+    userId: string,
+    scope: string,
+  ): Promise<Response> {
+    const accessToken = await newSessionToken();
+    const refreshToken = await newSessionToken();
+    const accessHash = await sha256Hex(accessToken);
+    const refreshHash = await sha256Hex(refreshToken);
+    this.sql.exec(
+      `INSERT INTO gcw_oauth_tokens
+       (access_token_hash, refresh_token_hash, client_id, user_id, scope,
+        access_expires_at, refresh_expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      accessHash,
+      refreshHash,
+      clientId,
+      userId,
+      scope,
+      isoAfterSeconds(OAUTH_ACCESS_TOKEN_SECONDS),
+      isoAfterSeconds(OAUTH_REFRESH_TOKEN_SECONDS),
+      nowIso(),
+    );
+    return c.json({
+      access_token: accessToken,
+      token_type: "Bearer",
+      expires_in: OAUTH_ACCESS_TOKEN_SECONDS,
+      refresh_token: refreshToken,
+      scope,
+    });
+  }
+
+  private oauthBearerChallenge(resourceMetadataUrl: string): Response {
+    return new Response(JSON.stringify({ error: "invalid_token" }), {
+      status: 401,
+      headers: {
+        "content-type": "application/json",
+        "www-authenticate": `Bearer realm="saldima-mcp", error="invalid_token", resource_metadata="${resourceMetadataUrl}"`,
+      },
+    });
+  }
+
+  /**
+   * The MCP Streamable HTTP endpoint, hand-rolled for the zero-tool case
+   * (see the OAuth comment above for why not `createMcpHandler`). Bearer-
+   * token gated only -- never the TOTP session cookie. `initialize` and
+   * `tools/list` are the entire surface a zero-tool server needs; later
+   * phases add real tool dispatch here.
+   */
+  private async mcp(c: BookContext): Promise<Response> {
+    const resourceMetadataUrl = `${new URL(c.req.url).origin}/.well-known/oauth-protected-resource`;
+    const header = c.req.header("authorization") ?? "";
+    const match = /^Bearer\s+(.+)$/i.exec(header);
+    if (!match) return this.oauthBearerChallenge(resourceMetadataUrl);
+    const presented = (match[1] ?? "").trim();
+    if (!presented) return this.oauthBearerChallenge(resourceMetadataUrl);
+    const tokenHash = await sha256Hex(presented);
+    const row = this.rows<{ access_expires_at: string }>(
+      "SELECT access_expires_at FROM gcw_oauth_tokens WHERE access_token_hash = ? LIMIT 1",
+      tokenHash,
+    )[0];
+    if (!row || row.access_expires_at <= nowIso()) {
+      return this.oauthBearerChallenge(resourceMetadataUrl);
+    }
+
+    if (c.req.method !== "POST") {
+      return c.text("Method Not Allowed", 405, { Allow: "POST" });
+    }
+
+    let message: unknown;
+    try {
+      message = await c.req.json();
+    } catch {
+      return c.json(
+        { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
+        400,
+      );
+    }
+    if (
+      typeof message !== "object" ||
+      message === null ||
+      (message as Record<string, unknown>).jsonrpc !== "2.0" ||
+      typeof (message as Record<string, unknown>).method !== "string"
+    ) {
+      return c.json(
+        {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32600, message: "Invalid Request" },
+        },
+        400,
+      );
+    }
+    const request = message as JsonRpcRequest;
+    const method = request.method as string;
+    const hasId = request.id !== undefined && request.id !== null;
+
+    if (method === "initialize") {
+      const requested =
+        typeof request.params?.protocolVersion === "string"
+          ? request.params.protocolVersion
+          : "";
+      const protocolVersion = MCP_PROTOCOL_VERSIONS.has(requested)
+        ? requested
+        : MCP_PROTOCOL_VERSION;
+      return c.json({
+        jsonrpc: "2.0",
+        id: request.id ?? null,
+        result: {
+          protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: "Saldima", version: "1.0.0" },
+        },
+      });
+    }
+
+    if (method === "tools/list") {
+      return c.json({ jsonrpc: "2.0", id: request.id ?? null, result: { tools: [] } });
+    }
+
+    if (!hasId) return new Response(null, { status: 202 });
+    return c.json({
+      jsonrpc: "2.0",
+      id: request.id,
+      error: { code: -32601, message: `Method not found: ${method}` },
+    });
   }
 
   private bookRows(): BookRow[] {
