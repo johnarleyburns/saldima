@@ -245,6 +245,48 @@ describe("GncXmlDocument", () => {
     );
   });
 
+  it("tags, reads and clears a transaction's statement guid (Saldima-specific, not real GnuCash)", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    const txId = guidFrom("2".repeat(32));
+    const splitIds = [guidFrom("3".repeat(32)), guidFrom("4".repeat(32))];
+    doc.postTransaction(
+      {
+        currency: USD,
+        datePosted: "2026-02-01 00:00:00 +0000",
+        dateEntered: "2026-02-01 00:00:00 +0000",
+        description: "Office supplies",
+        splits: [
+          { accountGuid: BANK, value: money(-4200n, 100n) },
+          { accountGuid: SALARY, value: money(4200n, 100n) },
+        ],
+      },
+      { transaction: txId, splits: splitIds },
+    );
+    expect(doc.transaction(txId)?.statementGuid).toBeNull();
+
+    const statementGuid = guidFrom("5".repeat(32));
+    doc.setTransactionStatementGuid(txId, statementGuid);
+    expect(doc.transaction(txId)?.statementGuid).toBe(statementGuid);
+
+    // Coexists with an unrelated doc-link slot on the same transaction.
+    doc.setTransactionDocLink(txId, "receipts/one.jpg");
+    expect(doc.transaction(txId)).toMatchObject({
+      statementGuid,
+      docLink: "receipts/one.jpg",
+    });
+
+    const reparsed = GncXmlDocument.parse(doc.serialize());
+    expect(reparsed.transaction(txId)?.statementGuid).toBe(statementGuid);
+
+    doc.setTransactionStatementGuid(txId, null);
+    expect(doc.transaction(txId)?.statementGuid).toBeNull();
+    expect(doc.transaction(txId)?.docLink).toBe("receipts/one.jpg");
+
+    expect(() =>
+      doc.setTransactionStatementGuid(guidFrom("f".repeat(32)), statementGuid),
+    ).toThrow(GncXmlError);
+  });
+
   it("voids a transaction, zeroing its effect on balances without deleting it, then unvoids it", async () => {
     const doc = GncXmlDocument.parse(await loadFixtureXml());
     const txId = guidFrom("2".repeat(32));
