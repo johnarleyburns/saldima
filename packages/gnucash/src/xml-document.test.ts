@@ -1725,6 +1725,364 @@ describe("GncXmlDocument", () => {
     });
   });
 
+  describe("statements", () => {
+    function createBankStatement(doc: GncXmlDocument, guid: string) {
+      return doc.createStatement(
+        {
+          accountGuid: BANK,
+          periodStart: "2026-01-01",
+          periodEnd: "2026-01-31",
+          beginningBalance: money(10000n, 100n),
+          endingBalance: money(12345n, 100n),
+          source: "mcp",
+          createdAt: "2026-02-01T00:00:00.000Z",
+        },
+        guidFrom(guid),
+      );
+    }
+
+    it("creates a statement as a slot frame on the account, and reads it back", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const statement = createBankStatement(doc, "1".repeat(32));
+
+      expect(statement).toEqual({
+        guid: "1".repeat(32),
+        accountGuid: BANK,
+        periodStart: "2026-01-01",
+        periodEnd: "2026-01-31",
+        beginningBalance: money(10000n, 100n),
+        endingBalance: money(12345n, 100n),
+        source: "mcp",
+        createdAt: "2026-02-01T00:00:00.000Z",
+        reconciledAt: null,
+      });
+      expect(doc.statement(statement.guid)).toEqual(statement);
+
+      // Namespaced so it can never collide with a real GnuCash key.
+      const serialized = doc.serialize();
+      expect(serialized).toContain(
+        `<slot:key>saldima/statement/${"1".repeat(32)}</slot:key>`,
+      );
+      expect(serialized).toContain('<slot:value type="frame">');
+    });
+
+    it("rejects a period end before the period start", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expect(() =>
+        doc.createStatement(
+          {
+            accountGuid: BANK,
+            periodStart: "2026-02-01",
+            periodEnd: "2026-01-01",
+            beginningBalance: money(0n, 100n),
+            endingBalance: money(0n, 100n),
+            createdAt: "2026-02-01T00:00:00.000Z",
+          },
+          guidFrom("2".repeat(32)),
+        ),
+      ).toThrow(GncXmlError);
+    });
+
+    it("rejects a balance whose denominator doesn't fit the account's commodity fraction", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expect(() =>
+        doc.createStatement(
+          {
+            accountGuid: BANK,
+            periodStart: "2026-01-01",
+            periodEnd: "2026-01-31",
+            beginningBalance: money(1n, 3n),
+            endingBalance: money(0n, 100n),
+            createdAt: "2026-02-01T00:00:00.000Z",
+          },
+          guidFrom("3".repeat(32)),
+        ),
+      ).toThrow(GncXmlError);
+    });
+
+    it("rejects a duplicate statement guid", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      createBankStatement(doc, "1".repeat(32));
+      expect(() => createBankStatement(doc, "1".repeat(32))).toThrow(GncXmlError);
+    });
+
+    it("rejects creating a statement on an unknown account", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expect(() =>
+        doc.createStatement(
+          {
+            accountGuid: "f".repeat(32),
+            periodStart: "2026-01-01",
+            periodEnd: "2026-01-31",
+            beginningBalance: money(0n, 100n),
+            endingBalance: money(0n, 100n),
+            createdAt: "2026-02-01T00:00:00.000Z",
+          },
+          guidFrom("4".repeat(32)),
+        ),
+      ).toThrow(GncXmlError);
+    });
+
+    it("updates reconciledAt on an existing statement, mutating the right leaf", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const statement = createBankStatement(doc, "1".repeat(32));
+      expect(statement.reconciledAt).toBeNull();
+
+      const reconciled = doc.updateStatement(statement.guid, {
+        reconciledAt: "2026-02-05T09:00:00.000Z",
+      });
+      expect(reconciled.reconciledAt).toBe("2026-02-05T09:00:00.000Z");
+      // Every other field survives untouched -- this was a real mutation of
+      // one leaf, not a rewrite of the whole frame.
+      expect(reconciled).toEqual({
+        ...statement,
+        reconciledAt: "2026-02-05T09:00:00.000Z",
+      });
+      // Reading back from the document (not just the returned object) confirms
+      // the leaf itself changed, catching the "edited a no-op copy" class of bug.
+      expect(doc.statement(statement.guid)?.reconciledAt).toBe(
+        "2026-02-05T09:00:00.000Z",
+      );
+
+      // Setting it again overwrites in place rather than duplicating the slot.
+      const reReconciled = doc.updateStatement(statement.guid, {
+        reconciledAt: "2026-02-06T09:00:00.000Z",
+      });
+      expect(reReconciled.reconciledAt).toBe("2026-02-06T09:00:00.000Z");
+      expect(doc.serialize().match(/saldima\/statement\//g)?.length).toBe(1);
+
+      // null clears it back to "not yet reconciled".
+      const cleared = doc.updateStatement(statement.guid, { reconciledAt: null });
+      expect(cleared.reconciledAt).toBeNull();
+      expect(doc.serialize()).not.toContain("<slot:key>reconciledAt</slot:key>");
+    });
+
+    it("updates every field independently of reconciledAt", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const statement = createBankStatement(doc, "1".repeat(32));
+
+      const updated = doc.updateStatement(statement.guid, {
+        periodStart: "2026-01-02",
+        periodEnd: "2026-02-01",
+        beginningBalance: money(10500n, 100n),
+        endingBalance: money(15000n, 100n),
+        source: "manual",
+      });
+      expect(updated).toEqual({
+        ...statement,
+        periodStart: "2026-01-02",
+        periodEnd: "2026-02-01",
+        beginningBalance: money(10500n, 100n),
+        endingBalance: money(15000n, 100n),
+        source: "manual",
+      });
+    });
+
+    it("rejects updating an unknown statement", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expect(() =>
+        doc.updateStatement("f".repeat(32), {
+          reconciledAt: "2026-01-01T00:00:00.000Z",
+        }),
+      ).toThrow(GncXmlError);
+    });
+
+    it("rejects an update that would move the period end before the period start", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const statement = createBankStatement(doc, "1".repeat(32));
+      expect(() =>
+        doc.updateStatement(statement.guid, { periodEnd: "2025-01-01" }),
+      ).toThrow(GncXmlError);
+    });
+
+    it("deletes a statement, leaving other slots and statements on the same account untouched", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      doc.updateAccount(BANK, { hidden: true }); // an unrelated boolean slot on the same account
+      const firstStatement = createBankStatement(doc, "1".repeat(32));
+      const secondStatement = doc.createStatement(
+        {
+          accountGuid: BANK,
+          periodStart: "2026-02-01",
+          periodEnd: "2026-02-28",
+          beginningBalance: money(12345n, 100n),
+          endingBalance: money(13000n, 100n),
+          createdAt: "2026-03-01T00:00:00.000Z",
+        },
+        guidFrom("2".repeat(32)),
+      );
+
+      doc.deleteStatement(firstStatement.guid);
+      expect(doc.statement(firstStatement.guid)).toBeUndefined();
+      expect(doc.statement(secondStatement.guid)).toEqual(secondStatement);
+      expect(doc.account(BANK)?.hidden).toBe(true);
+
+      // Deleting an unknown statement is a silent no-op, matching deleteAccount/deletePrice.
+      expect(() => doc.deleteStatement("f".repeat(32))).not.toThrow();
+    });
+
+    it("removes the account's whole <act:slots> wrapper once its last statement is deleted", () => {
+      const soloAccountGuid = "e".repeat(32);
+      const xml = `<?xml version="1.0" encoding="utf-8" ?>
+<gnc-v2 xmlns:gnc="http://www.gnucash.org/XML/gnc" xmlns:book="http://www.gnucash.org/XML/book" xmlns:act="http://www.gnucash.org/XML/act" xmlns:cmdty="http://www.gnucash.org/XML/cmdty">
+<gnc:book version="2.0.0">
+<book:id type="guid">${"b".repeat(32)}</book:id>
+<gnc:account version="2.0.0">
+  <act:name>Solo</act:name>
+  <act:id type="guid">${soloAccountGuid}</act:id>
+  <act:type>BANK</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+</gnc:account>
+</gnc:book>
+</gnc-v2>`;
+      const doc = GncXmlDocument.parse(xml);
+      const statement = doc.createStatement(
+        {
+          accountGuid: soloAccountGuid,
+          periodStart: "2026-01-01",
+          periodEnd: "2026-01-31",
+          beginningBalance: money(0n, 100n),
+          endingBalance: money(500n, 100n),
+          createdAt: "2026-02-01T00:00:00.000Z",
+        },
+        guidFrom("1".repeat(32)),
+      );
+      expect(doc.serialize()).toContain("act:slots");
+
+      doc.deleteStatement(statement.guid);
+      expect(doc.serialize()).not.toContain("act:slots");
+      expect(doc.serialize()).not.toContain("saldima/statement");
+    });
+
+    it("defaults the account's commodity fraction to 100 when commodity-scu is absent", () => {
+      const noScuAccountGuid = "f".repeat(32);
+      const xml = `<?xml version="1.0" encoding="utf-8" ?>
+<gnc-v2 xmlns:gnc="http://www.gnucash.org/XML/gnc" xmlns:book="http://www.gnucash.org/XML/book" xmlns:act="http://www.gnucash.org/XML/act" xmlns:cmdty="http://www.gnucash.org/XML/cmdty">
+<gnc:book version="2.0.0">
+<book:id type="guid">${"b".repeat(32)}</book:id>
+<gnc:account version="2.0.0">
+  <act:name>NoScu</act:name>
+  <act:id type="guid">${noScuAccountGuid}</act:id>
+  <act:type>BANK</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+</gnc:account>
+</gnc:book>
+</gnc-v2>`;
+      const doc = GncXmlDocument.parse(xml);
+      expect(doc.account(noScuAccountGuid)?.commodityScu).toBeNull();
+
+      const statement = doc.createStatement(
+        {
+          accountGuid: noScuAccountGuid,
+          periodStart: "2026-01-01",
+          periodEnd: "2026-01-31",
+          beginningBalance: money(0n, 100n),
+          endingBalance: money(500n, 100n),
+          createdAt: "2026-02-01T00:00:00.000Z",
+        },
+        guidFrom("1".repeat(32)),
+      );
+      expect(statement.endingBalance).toEqual(money(500n, 100n));
+    });
+
+    it("skips an unrelated slot and a malformed (value-less) statement slot when reading", () => {
+      const soloAccountGuid = "e".repeat(32);
+      const malformedGuid = "1".repeat(32);
+      const emptyFrameGuid = "2".repeat(32);
+      const xml = `<?xml version="1.0" encoding="utf-8" ?>
+<gnc-v2 xmlns:gnc="http://www.gnucash.org/XML/gnc" xmlns:book="http://www.gnucash.org/XML/book" xmlns:act="http://www.gnucash.org/XML/act" xmlns:cmdty="http://www.gnucash.org/XML/cmdty" xmlns:slot="http://www.gnucash.org/XML/slot" xmlns:ts="http://www.gnucash.org/XML/ts">
+<gnc:book version="2.0.0">
+<book:id type="guid">${"b".repeat(32)}</book:id>
+<gnc:account version="2.0.0">
+  <act:name>Solo</act:name>
+  <act:id type="guid">${soloAccountGuid}</act:id>
+  <act:type>BANK</act:type>
+  <act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>USD</cmdty:id></act:commodity>
+  <act:commodity-scu>100</act:commodity-scu>
+  <act:slots>
+    <slot><slot:key>hidden</slot:key><slot:value type="string">true</slot:value></slot>
+    <slot><slot:key>saldima/statement/${malformedGuid}</slot:key></slot>
+    <slot><slot:key>saldima/statement/${emptyFrameGuid}</slot:key><slot:value type="frame"></slot:value></slot>
+  </act:slots>
+</gnc:account>
+</gnc:book>
+</gnc-v2>`;
+      const doc = GncXmlDocument.parse(xml);
+
+      // A statement slot with no <slot:value> at all is treated as absent.
+      expect(doc.statement(malformedGuid)).toBeUndefined();
+
+      // The unrelated "hidden" slot and the value-less statement slot are
+      // both skipped by the listing; the remaining, field-less frame
+      // defaults every statement field rather than throwing.
+      expect(doc.statements(soloAccountGuid)).toEqual([
+        {
+          guid: emptyFrameGuid,
+          accountGuid: soloAccountGuid,
+          periodStart: "",
+          periodEnd: "",
+          beginningBalance: money(0n, 1n),
+          endingBalance: money(0n, 1n),
+          source: "",
+          createdAt: "",
+          reconciledAt: null,
+        },
+      ]);
+    });
+
+    it("returns an empty list for an account with no statements", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expect(doc.statements(BANK)).toEqual([]);
+      expect(doc.statements()).toEqual([]);
+    });
+
+    it("filters statements by account when multiple accounts have them", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const bankStatement = createBankStatement(doc, "1".repeat(32));
+      const salaryStatement = doc.createStatement(
+        {
+          accountGuid: SALARY,
+          periodStart: "2026-01-01",
+          periodEnd: "2026-01-31",
+          beginningBalance: money(0n, 100n),
+          endingBalance: money(500000n, 100n),
+          createdAt: "2026-02-01T00:00:00.000Z",
+        },
+        guidFrom("2".repeat(32)),
+      );
+
+      expect(doc.statements(BANK)).toEqual([bankStatement]);
+      expect(doc.statements(SALARY)).toEqual([salaryStatement]);
+      expect(
+        doc
+          .statements()
+          .map((s) => s.guid)
+          .sort(),
+      ).toEqual([bankStatement.guid, salaryStatement.guid].sort());
+    });
+
+    it("returns undefined for an unknown statement guid", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expect(doc.statement("f".repeat(32))).toBeUndefined();
+    });
+
+    it("survives a full serialize/reparse round trip", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const statement = createBankStatement(doc, "1".repeat(32));
+      doc.updateStatement(statement.guid, { reconciledAt: "2026-02-05T09:00:00.000Z" });
+
+      const reparsed = GncXmlDocument.parse(doc.serialize());
+      expect(reparsed.statement(statement.guid)).toEqual({
+        ...statement,
+        reconciledAt: "2026-02-05T09:00:00.000Z",
+      });
+      expect(reparsed.statements(BANK)).toHaveLength(1);
+      // Unrelated accounts and transactions still round-trip untouched.
+      expect(reparsed.account(SALARY)?.name).toBe(doc.account(SALARY)?.name);
+      expect(reparsed.transactions()).toEqual(doc.transactions());
+    });
+  });
+
   it("creates a customer, an invoice with lines, and posts it as a real transaction", async () => {
     const doc = GncXmlDocument.parse(await loadFixtureXml());
     const customerGuid = guidFrom("c".repeat(32));
