@@ -287,6 +287,48 @@ describe("GncXmlDocument", () => {
     ).toThrow(GncXmlError);
   });
 
+  it("tags, reads and clears a transaction's simplefin id (Saldima-specific, not real GnuCash)", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    const txId = guidFrom("6".repeat(32));
+    const splitIds = [guidFrom("7".repeat(32)), guidFrom("8".repeat(32))];
+    doc.postTransaction(
+      {
+        currency: USD,
+        datePosted: "2026-02-01 00:00:00 +0000",
+        dateEntered: "2026-02-01 00:00:00 +0000",
+        description: "Coffee Shop",
+        splits: [
+          { accountGuid: BANK, value: money(-450n, 100n) },
+          { accountGuid: SALARY, value: money(450n, 100n) },
+        ],
+      },
+      { transaction: txId, splits: splitIds },
+    );
+    expect(doc.transaction(txId)?.simplefinId).toBeNull();
+
+    doc.setTransactionSimplefinId(txId, "TXN-1");
+    expect(doc.transaction(txId)?.simplefinId).toBe("TXN-1");
+
+    // Coexists with an unrelated statement-guid slot on the same transaction.
+    const statementGuid = guidFrom("9".repeat(32));
+    doc.setTransactionStatementGuid(txId, statementGuid);
+    expect(doc.transaction(txId)).toMatchObject({
+      simplefinId: "TXN-1",
+      statementGuid,
+    });
+
+    const reparsed = GncXmlDocument.parse(doc.serialize());
+    expect(reparsed.transaction(txId)?.simplefinId).toBe("TXN-1");
+
+    doc.setTransactionSimplefinId(txId, null);
+    expect(doc.transaction(txId)?.simplefinId).toBeNull();
+    expect(doc.transaction(txId)?.statementGuid).toBe(statementGuid);
+
+    expect(() =>
+      doc.setTransactionSimplefinId(guidFrom("f".repeat(32)), "TXN-1"),
+    ).toThrow(GncXmlError);
+  });
+
   it("voids a transaction, zeroing its effect on balances without deleting it, then unvoids it", async () => {
     const doc = GncXmlDocument.parse(await loadFixtureXml());
     const txId = guidFrom("2".repeat(32));
