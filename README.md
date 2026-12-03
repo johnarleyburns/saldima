@@ -2,6 +2,12 @@
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
+# ⚠️ DEPRECATED
+
+**This track (web) is deprecated as of 2026-12-02.** The hosted web app and
+`saldima.com` are being taken offline while development focuses on the iOS
+track. See `johnarleyburns/saldima-ios` for current, active development.
+
 Saldima is a hosted, GnuCash-compatible accounting app: TypeScript end to end on
 Cloudflare, mobile-first, with lossless `.gnucash` upload and download.
 
