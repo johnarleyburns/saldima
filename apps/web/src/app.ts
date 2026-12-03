@@ -380,5 +380,14 @@ export function createApp(): Hono<AppEnv> {
   app.all("/app", forwardToBook);
   app.all("/app/*", forwardToBook);
 
+  // The MCP connector's OAuth 2.1 authorization server and MCP endpoint
+  // live inside the same per-tenant Book DO (its own login/TOTP session
+  // machinery is the identity-proving step) -- same forwarding pattern as
+  // /app/*, just a different route group so it reads as a distinct surface.
+  app.all("/oauth/*", forwardToBook);
+  app.all("/mcp", forwardToBook);
+  app.get("/.well-known/oauth-authorization-server", forwardToBook);
+  app.get("/.well-known/oauth-protected-resource", forwardToBook);
+
   return app;
 }

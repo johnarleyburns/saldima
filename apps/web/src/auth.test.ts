@@ -17,6 +17,7 @@ import {
   PASSWORD_ITERATIONS,
   readCookie,
   sessionCookie,
+  sha256Base64Url,
   sha256Hex,
   totpCode,
   totpUri,
@@ -121,6 +122,13 @@ describe("tokens and cookies", () => {
     expect(await sha256Hex("abc")).toBe(
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     );
+  });
+
+  it("derives the RFC 7636 S256 PKCE code_challenge deterministically", async () => {
+    expect(await sha256Base64Url("abc")).toBe(
+      "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0",
+    );
+    expect(await sha256Base64Url("abc")).not.toContain("=");
   });
 
   it("encodes base64url without padding", () => {
