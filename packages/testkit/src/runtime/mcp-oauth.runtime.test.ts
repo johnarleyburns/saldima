@@ -174,7 +174,14 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
         id: 1,
         method: "initialize",
         params: {
-          protocolVersion: "2026-07-28",
+          // "2025-11-25" is the latest real MCP spec revision that still
+          // uses the classic initialize-handshake negotiation this server
+          // implements ("legacy", per the spec's own terminology). "2026-07-28"
+          // is the current spec revision overall, but it replaced the
+          // handshake with per-request `_meta` versioning and a mandatory
+          // `server/discover` RPC this server doesn't implement -- it is
+          // never a valid value to negotiate *through* `initialize`.
+          protocolVersion: "2025-11-25",
           capabilities: {},
           clientInfo: { name: "test-client", version: "0.0.1" },
         },
@@ -192,9 +199,87 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
     };
     expect(initResult.jsonrpc).toBe("2.0");
     expect(initResult.id).toBe(1);
-    expect(initResult.result.protocolVersion).toBe("2026-07-28");
+    // The spec's negotiation rule (Lifecycle / Version Negotiation): "If the
+    // server supports the requested protocol version, it MUST respond with
+    // the same version." The client asked for a version we genuinely
+    // support, so we must echo it back verbatim, not substitute anything
+    // else.
+    expect(initResult.result.protocolVersion).toBe("2025-11-25");
     expect(initResult.result.capabilities.tools).toEqual({});
     expect(initResult.result.serverInfo.name).toBe("Saldima");
+
+    // Real MCP spec protocol version strings this server's handshake-based
+    // ("legacy") initialize surface may legitimately negotiate. "2026-07-28"
+    // (the modern, no-handshake era) is deliberately excluded: this server
+    // only implements the minimal initialize/tools-list/tools-call/
+    // notifications-initialized/ping surface from PRs #121-124, which is a
+    // legacy-era implementation and must never claim a modern-only version.
+    const realLegacyMcpProtocolVersions = [
+      "2024-11-05",
+      "2025-03-26",
+      "2025-06-18",
+      "2025-11-25",
+    ];
+
+    // Every legacy version we claim to support must be echoed back exactly,
+    // per the same negotiation rule exercised above.
+    for (const requested of realLegacyMcpProtocolVersions) {
+      const echoCheck = await request(stub, "/mcp", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${rotated.access_token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 10,
+          method: "initialize",
+          params: {
+            protocolVersion: requested,
+            capabilities: {},
+            clientInfo: { name: "test-client", version: "0.0.1" },
+          },
+        }),
+      });
+      const echoResult = (await echoCheck.json()) as {
+        result: { protocolVersion: string };
+      };
+      expect(echoResult.result.protocolVersion).toBe(requested);
+    }
+
+    // "If [the server does not support the requested version], the server
+    // MUST respond with another protocol version it supports. This SHOULD
+    // be the latest version supported by the server." A client requesting a
+    // version we don't recognize at all must get back one of our own real,
+    // current, legacy-negotiable versions -- never an arbitrary, future, or
+    // modern-only string such as "2026-07-28" (the bug that broke both
+    // ChatGPT's and Claude Code's real MCP clients).
+    const fallbackCheck = await request(stub, "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${rotated.access_token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 11,
+        method: "initialize",
+        params: {
+          protocolVersion: "1900-01-01",
+          capabilities: {},
+          clientInfo: { name: "test-client", version: "0.0.1" },
+        },
+      }),
+    });
+    const fallbackResult = (await fallbackCheck.json()) as {
+      result: { protocolVersion: string };
+    };
+    expect(realLegacyMcpProtocolVersions).toContain(
+      fallbackResult.result.protocolVersion,
+    );
+    expect(fallbackResult.result.protocolVersion).not.toBe("2026-07-28");
+    // The fallback SHOULD be our latest supported version.
+    expect(fallbackResult.result.protocolVersion).toBe("2025-11-25");
 
     const initializedNotification = await request(stub, "/mcp", {
       method: "POST",

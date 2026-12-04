@@ -480,8 +480,25 @@ const OAUTH_PENDING_AUTHORIZATION_SECONDS = 10 * 60;
 const OAUTH_CODE_SECONDS = 60;
 const OAUTH_ACCESS_TOKEN_SECONDS = 60 * 60;
 const OAUTH_REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
-const MCP_PROTOCOL_VERSION = "2026-07-28";
-const MCP_PROTOCOL_VERSIONS = new Set(["2026-07-28", "2025-06-18", "2025-03-26"]);
+// This server implements only the classic initialize-handshake MCP surface
+// (initialize/tools-list/tools-call/notifications-initialized/ping) -- the
+// "legacy" era per the spec's own terminology (modelcontextprotocol.io/
+// specification/2026-07-28/basic/versioning). "2026-07-28" is the current
+// spec revision overall, but it replaced initialize-handshake negotiation
+// with per-request `_meta` versioning and a mandatory `server/discover` RPC
+// this server doesn't implement, so it is never a legacy-negotiable version:
+// offering it in an `initialize` response breaks real handshake-based
+// clients (confirmed against both ChatGPT and Claude Code's MCP clients),
+// since they correctly reject a protocolVersion they don't recognize as
+// legacy-compatible. "2025-11-25" is the newest version that still uses the
+// handshake, so it's our fallback/latest-supported value.
+const MCP_PROTOCOL_VERSION = "2025-11-25";
+const MCP_PROTOCOL_VERSIONS = new Set([
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+  "2025-11-25",
+]);
 
 /** Only a same-host `/oauth/authorize?...` target may ride the `continue` param. */
 export function oauthContinueTarget(raw: string | null | undefined): string {
