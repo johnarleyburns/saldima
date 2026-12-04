@@ -22,6 +22,21 @@ export function resolveBookId(
   return bookIds[0] ?? DEFAULT_BOOK_ID;
 }
 
+/**
+ * The sign-in page shows the book's own name instead of the raw internal
+ * tenant id, with the id itself kept behind a reveal for support/debugging.
+ * A blank, missing or unresolvable name falls back to the tenant id so the
+ * page still renders something useful rather than an empty label or an
+ * error.
+ */
+export function signInBookName(
+  name: string | null | undefined,
+  tenantId: string,
+): string {
+  const trimmed = name?.trim() ?? "";
+  return trimmed || tenantId;
+}
+
 export function bookCookie(id: string, secure: boolean): string {
   const attributes = [
     `${BOOK_COOKIE}=${id}`,
