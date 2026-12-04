@@ -104,7 +104,14 @@ import {
   deleteOauthToken,
   deletePendingAuthorization,
 } from "./data-access/oauth-store.ts";
+import {
+  clearTotpCredential,
+  insertTotpResetToken,
+  markTotpResetTokenUsed,
+  upsertTotpResetAttempt,
+} from "./data-access/totp-resets.ts";
 import { designCss } from "./design.ts";
+import { sendSmtpEmail } from "./email/smtp.ts";
 import {
   MCP_TOOL_DEFINITIONS,
   toolBalanceSheet,
@@ -157,6 +164,12 @@ import {
   templateLabel,
 } from "./templates.ts";
 import { epochMs, isoAfterSeconds, nowIso } from "./time/system-clock.ts";
+import {
+  confirmTotpReset,
+  requestTotpReset,
+  type TotpResetDeps,
+  type TotpResetEmailPort,
+} from "./totp-reset.ts";
 import { searchTransactions } from "./transaction-search.ts";
 import { VaultStore } from "./vault-store.ts";
 
@@ -212,6 +225,11 @@ export interface BookEnv {
   MASTER_KEY?: string;
   FETCH?: typeof fetch;
   R2: R2BucketLike;
+  SMTP_HOST?: string;
+  SMTP_PORT?: string;
+  SMTP_USER?: string;
+  SMTP_PASS?: string;
+  FROM_EMAIL?: string;
 }
 
 interface SqlCursorLike {
@@ -257,6 +275,19 @@ interface SessionRow {
 
 interface CredentialRow {
   secret: string;
+}
+
+interface TotpResetAttemptRow {
+  user_id: string;
+  window_started_at: string;
+  request_count: number;
+}
+
+interface TotpResetTokenRow {
+  token_hash: string;
+  user_id: string;
+  expires_at: string;
+  used_at: string | null;
 }
 
 interface SetupTokenRow {
@@ -596,6 +627,27 @@ export class Book {
         created_at TEXT NOT NULL
       )`,
     );
+    // Reset tokens: one row per request, never deleted (used_at marks
+    // completion), so the table also serves as the audit trail for "lost
+    // access to authenticator" recovery.
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_totp_resets (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        used_at TEXT,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    // One row per account: a rolling-window request counter that rate-limits
+    // how many reset emails an account can trigger.
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_totp_reset_attempts (
+        user_id TEXT PRIMARY KEY,
+        window_started_at TEXT NOT NULL,
+        request_count INTEGER NOT NULL
+      )`,
+    );
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_setup_tokens (
         token_hash TEXT PRIMARY KEY,
@@ -876,6 +928,19 @@ export class Book {
       this.totpPage(c, "", oauthContinueTarget(c.req.query("continue"))),
     );
     app.post("/app/security/totp", (c) => this.totp(c));
+    app.get("/app/security/totp/reset", (c) =>
+      this.totpResetPage(c, "", oauthContinueTarget(c.req.query("continue"))),
+    );
+    app.post("/app/security/totp/reset", (c) => this.totpResetRequest(c));
+    app.get("/app/security/totp/reset/confirm", (c) =>
+      this.totpResetConfirmPage(
+        c,
+        c.req.query("token") ?? "",
+        "",
+        oauthContinueTarget(c.req.query("continue")),
+      ),
+    );
+    app.post("/app/security/totp/reset/confirm", (c) => this.totpResetConfirm(c));
 
     // OAuth 2.1 authorization server + MCP endpoint for the remote MCP
     // connector (Claude/ChatGPT). These never use the TOTP session cookie
@@ -1223,7 +1288,12 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
 <label for="code">6-digit code</label>
 <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required>
 <button type="submit">${credential ? "Verify" : "Enable two-factor"}</button>
-</form>`,
+</form>
+${
+  credential
+    ? `<p class="muted"><a href="/app/security/totp/reset${continueTarget ? `?continue=${encodeURIComponent(continueTarget)}` : ""}">Lost access to your authenticator?</a></p>`
+    : ""
+}`,
       ),
       200,
     );
@@ -1282,6 +1352,241 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     }
     this.finishSession(session.token_hash);
     return c.redirect(continueTarget || "/app/books");
+  }
+
+  private totpResetAttemptRow(userId: string): TotpResetAttemptRow | null {
+    return (
+      this.rows<TotpResetAttemptRow>(
+        "SELECT user_id, window_started_at, request_count FROM gcw_totp_reset_attempts WHERE user_id = ? LIMIT 1",
+        userId,
+      )[0] ?? null
+    );
+  }
+
+  private totpResetTokenRow(tokenHash: string): TotpResetTokenRow | null {
+    return (
+      this.rows<TotpResetTokenRow>(
+        "SELECT token_hash, user_id, expires_at, used_at FROM gcw_totp_resets WHERE token_hash = ? LIMIT 1",
+        tokenHash,
+      )[0] ?? null
+    );
+  }
+
+  /** Reuses the same `sendSmtpEmail` transport app.ts's provisioning flow
+   * uses, wrapped in the `TotpResetEmailPort` shape -- undefined (not an
+   * error) when this deployment has no SMTP configured. */
+  private totpResetEmailPort(): TotpResetEmailPort | undefined {
+    const host = this.env.SMTP_HOST;
+    const user = this.env.SMTP_USER;
+    const pass = this.env.SMTP_PASS;
+    if (!host || !user || !pass) return undefined;
+    const port = Number(this.env.SMTP_PORT ?? "587");
+    const from = this.env.FROM_EMAIL ?? user;
+    return {
+      send: (message) => sendSmtpEmail({ host, port, user, pass, from }, message),
+    };
+  }
+
+  private totpResetDeps(): TotpResetDeps {
+    return {
+      store: {
+        getUser: async (userId) => {
+          const user = this.userById(userId);
+          return user
+            ? { id: user.id, email: user.email, passwordHash: user.password_hash }
+            : null;
+        },
+        getAttempt: async (userId) => {
+          const row = this.totpResetAttemptRow(userId);
+          return row
+            ? { windowStartedAt: row.window_started_at, count: row.request_count }
+            : null;
+        },
+        setAttempt: async (userId, attempt) => {
+          upsertTotpResetAttempt(
+            this.sql,
+            userId,
+            attempt.windowStartedAt,
+            attempt.count,
+          );
+        },
+        createToken: async (token) => {
+          insertTotpResetToken(
+            this.sql,
+            token.tokenHash,
+            token.userId,
+            token.expiresAt,
+            nowIso(),
+          );
+        },
+        getToken: async (tokenHash) => {
+          const row = this.totpResetTokenRow(tokenHash);
+          return row
+            ? {
+                tokenHash: row.token_hash,
+                userId: row.user_id,
+                expiresAt: row.expires_at,
+                usedAt: row.used_at,
+              }
+            : null;
+        },
+        markTokenUsed: async (tokenHash, usedAt) => {
+          markTotpResetTokenUsed(this.sql, tokenHash, usedAt);
+        },
+        clearTotpCredential: async (userId) => {
+          clearTotpCredential(this.sql, userId);
+        },
+      },
+      email: this.totpResetEmailPort(),
+      now: nowIso,
+    };
+  }
+
+  private async totpResetPage(
+    c: BookContext,
+    error = "",
+    continueTarget = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) {
+      return c.redirect(
+        continueTarget
+          ? `/app/login?continue=${encodeURIComponent(continueTarget)}`
+          : "/app/login",
+      );
+    }
+    if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
+    // Nothing to reset during first-time enrollment -- that flow already
+    // lets the session holder mint a fresh secret without a password replay.
+    if (!this.credential(session.user_id)) return c.redirect("/app/security/totp");
+
+    return c.html(
+      page(
+        "Reset two-factor authentication",
+        `<h1>Reset two-factor authentication</h1>
+<p>Enter your password and we'll email a link to reset two-factor authentication on this account. The link lets you remove your current authenticator so you can enrol a new one.</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/app/security/totp/reset">
+${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(continueTarget)}">` : ""}
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Send reset link</button>
+</form>
+<p class="muted"><a href="/app/security/totp${continueTarget ? `?continue=${encodeURIComponent(continueTarget)}` : ""}">Back to two-factor code</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async totpResetRequest(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const body = await c.req.parseBody();
+    const continueTarget = oauthContinueTarget(formValue(body, "continue"));
+    const session = await this.currentSession(c);
+    if (!session) {
+      return c.redirect(
+        continueTarget
+          ? `/app/login?continue=${encodeURIComponent(continueTarget)}`
+          : "/app/login",
+      );
+    }
+    if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
+    if (!this.credential(session.user_id)) return c.redirect("/app/security/totp");
+
+    const password = formValue(body, "password");
+    const origin = new URL(c.req.url).origin;
+    const outcome = await requestTotpReset(
+      this.totpResetDeps(),
+      session.user_id,
+      password,
+      (rawToken) => {
+        const query = new URLSearchParams({ token: rawToken });
+        if (continueTarget) query.set("continue", continueTarget);
+        return `${origin}/app/security/totp/reset/confirm?${query.toString()}`;
+      },
+    );
+    if (outcome === "rate-limited") {
+      return this.totpResetPage(
+        c,
+        "Too many reset requests. Try again later.",
+        continueTarget,
+      );
+    }
+    if (outcome === "wrong-password") {
+      return this.totpResetPage(c, "That password is incorrect.", continueTarget);
+    }
+    return c.html(
+      page(
+        "Check your email",
+        `<h1>Check your email</h1>
+<p>If that password was correct, we've sent a link to the email on this account. It expires in 20 minutes and can only be used once.</p>
+<p class="muted"><a href="/app/security/totp${continueTarget ? `?continue=${encodeURIComponent(continueTarget)}` : ""}">Back to two-factor code</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private totpResetConfirmPage(
+    c: BookContext,
+    token: string,
+    error = "",
+    continueTarget = "",
+  ): Response {
+    if (!token) return c.text("Not found", 404);
+    return c.html(
+      page(
+        "Confirm two-factor reset",
+        `<h1>Confirm two-factor reset</h1>
+<p>Enter your password to remove your current authenticator. You'll set up a new one next.</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/app/security/totp/reset/confirm">
+<input type="hidden" name="token" value="${escapeHtml(token)}">
+${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(continueTarget)}">` : ""}
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Reset two-factor authentication</button>
+</form>`,
+      ),
+      200,
+    );
+  }
+
+  private async totpResetConfirm(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const body = await c.req.parseBody();
+    const token = formValue(body, "token");
+    const continueTarget = oauthContinueTarget(formValue(body, "continue"));
+    const password = formValue(body, "password");
+    if (!token) return c.text("Not found", 404);
+
+    const outcome = await confirmTotpReset(this.totpResetDeps(), token, password);
+    if (outcome === "invalid-token") {
+      return c.html(
+        page(
+          "Reset link invalid",
+          `<h1>This reset link is no longer valid</h1>
+<p>It may have expired or already been used.</p>
+<p class="muted"><a href="/app/security/totp/reset${continueTarget ? `?continue=${encodeURIComponent(continueTarget)}` : ""}">Request a new one</a></p>`,
+        ),
+        400,
+      );
+    }
+    if (outcome === "wrong-password") {
+      return this.totpResetConfirmPage(
+        c,
+        token,
+        "That password is incorrect.",
+        continueTarget,
+      );
+    }
+    return c.html(
+      page(
+        "Two-factor authentication reset",
+        `<h1>Two-factor authentication reset</h1>
+<p>Your authenticator has been removed. <a href="/app/login${continueTarget ? `?continue=${encodeURIComponent(continueTarget)}` : ""}">Sign in</a> to set up a new one.</p>`,
+      ),
+      200,
+    );
   }
 
   private oauthClientById(clientId: string): OauthClient | null {

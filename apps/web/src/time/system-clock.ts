@@ -19,3 +19,13 @@ export function epochMs(): number {
 export function isoAfterSeconds(seconds: number): string {
   return new Date(epochMs() + seconds * 1000).toISOString();
 }
+
+/**
+ * Pure ISO-8601 arithmetic from a caller-supplied timestamp, not the wall
+ * clock -- unlike `isoAfterSeconds`, this never reads `now()`, so callers
+ * that thread an explicit `nowIso` through (e.g. for deterministic tests)
+ * can compute expirations without sleeping or mocking `Date`.
+ */
+export function isoAfter(fromIso: string, seconds: number): string {
+  return new Date(new Date(fromIso).getTime() + seconds * 1000).toISOString();
+}
