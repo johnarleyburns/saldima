@@ -268,6 +268,33 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
     const unknownBody = (await unknownMethod.json()) as { error: { code: number } };
     expect(unknownBody.error.code).toBe(-32601);
 
+    // The base MCP spec's Ping utility is a MUST regardless of declared
+    // capabilities: "The receiver MUST respond promptly with an empty
+    // response" (`{"result": {}}`), never a method-not-found error. A
+    // client (ChatGPT's connector health-check, in particular) that treats
+    // any non-empty-result reply to `ping` as a dead/unhealthy connection
+    // would otherwise see this server as broken even though every other
+    // method works.
+    const ping = await request(stub, "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${rotated.access_token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "ping" }),
+    });
+    expect(ping.status).toBe(200);
+    const pingBody = (await ping.json()) as {
+      jsonrpc: string;
+      id: number;
+      result?: Record<string, never>;
+      error?: unknown;
+    };
+    expect(pingBody.jsonrpc).toBe("2.0");
+    expect(pingBody.id).toBe(5);
+    expect(pingBody.error).toBeUndefined();
+    expect(pingBody.result).toEqual({});
+
     // A real tools/call round trip: list_accounts against the "personal"
     // template this owner was seeded with on setup, end to end through the
     // rotated access token -- the same token the handshake above has been

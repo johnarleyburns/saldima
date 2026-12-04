@@ -2000,6 +2000,16 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       });
     }
 
+    if (method === "ping") {
+      // Base MCP spec, not capability-gated: "The receiver MUST respond
+      // promptly with an empty response" to `ping`. Clients (ChatGPT's
+      // connector health-check, in particular) use this to decide whether
+      // a connection is alive; a method-not-found error here reads as a
+      // dead/broken server even though every real method works fine.
+      if (!hasId) return new Response(null, { status: 202 });
+      return c.json({ jsonrpc: "2.0", id: request.id, result: {} });
+    }
+
     if (method === "tools/list") {
       return c.json({
         jsonrpc: "2.0",
