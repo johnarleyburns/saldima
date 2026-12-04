@@ -81,6 +81,7 @@ import {
   DEFAULT_BOOK_NAME,
   normaliseCurrency,
   resolveBookId,
+  signInBookName,
 } from "./books.ts";
 import { deleteSession, deleteSetupToken } from "./data-access/auth-store.ts";
 import {
@@ -1050,11 +1051,14 @@ export class Book {
     email = "",
     continueTarget = "",
   ): Response {
+    const tenantId = c.get("tenantId");
+    const bookName = signInBookName(this.activeBook(c).name, tenantId);
     return c.html(
       page(
         "Sign in",
         `<h1>Sign in</h1>
-<p class="muted">Book ${escapeHtml(c.get("tenantId"))}</p>
+<p class="muted">Book ${escapeHtml(bookName)}</p>
+<details><summary>Show book ID</summary><code>${escapeHtml(tenantId)}</code></details>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/app/login">
 ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(continueTarget)}">` : ""}

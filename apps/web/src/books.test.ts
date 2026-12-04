@@ -7,6 +7,7 @@ import {
   clearedBookCookie,
   normaliseCurrency,
   resolveBookId,
+  signInBookName,
 } from "./books.ts";
 
 describe("book scope", () => {
@@ -33,5 +34,17 @@ describe("book scope", () => {
     expect(normaliseCurrency(" eur ")).toBe("EUR");
     expect(normaliseCurrency("US")).toBeNull();
     expect(normaliseCurrency("")).toBeNull();
+  });
+
+  it("shows the book's own name on the sign-in page, not the tenant id", () => {
+    expect(signInBookName("Acme Ltd", "tenant-abc123")).toBe("Acme Ltd");
+    expect(signInBookName("  My book  ", "tenant-abc123")).toBe("My book");
+  });
+
+  it("falls back to the tenant id when no book name can be resolved", () => {
+    expect(signInBookName("", "tenant-abc123")).toBe("tenant-abc123");
+    expect(signInBookName("   ", "tenant-abc123")).toBe("tenant-abc123");
+    expect(signInBookName(null, "tenant-abc123")).toBe("tenant-abc123");
+    expect(signInBookName(undefined, "tenant-abc123")).toBe("tenant-abc123");
   });
 });

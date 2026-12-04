@@ -40,6 +40,75 @@ async function request(
   );
 }
 
+describe("Book sign-in page", () => {
+  it("shows the book's name, with the raw tenant id only behind a reveal", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-signin-page"));
+
+    const setup = await request(stub, "/app/setup", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        token: "local-setup-token",
+        name: "Sign-in Owner",
+        email: "signin@example.test",
+        password: "correct horse battery staple",
+        template: "personal",
+      }),
+    });
+    expect(setup.status).toBe(302);
+    const cookie = cookieFrom(setup);
+
+    const totpPage = await request(stub, "/app/security/totp", { headers: { cookie } });
+    const secret = /data-secret="([A-Z2-7]+)"/.exec(await totpPage.text())?.[1];
+    if (!secret) throw new Error("missing TOTP secret");
+    const enrolled = await request(stub, "/app/security/totp", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
+    });
+    expect(enrolled.status).toBe(302);
+
+    // Logged out entirely: the default book's own name shows, not the
+    // internal tenant id.
+    const signIn = await request(stub, "/app/login");
+    expect(signIn.status).toBe(200);
+    const signInHtml = await signIn.text();
+    const tenantId = /<summary>Show book ID<\/summary><code>([^<]+)<\/code>/.exec(
+      signInHtml,
+    )?.[1];
+    if (!tenantId) throw new Error("missing tenant id reveal on sign-in page");
+    expect(signInHtml).toContain('<p class="muted">Book My book</p>');
+    expect(signInHtml).not.toContain(`<p class="muted">Book ${tenantId}</p>`);
+    expect(signInHtml).toContain(
+      `<details><summary>Show book ID</summary><code>${tenantId}</code></details>`,
+    );
+
+    // A second, differently-named company becomes the one shown pre-login
+    // once it is the active book (same convention booksPage uses).
+    const created = await request(stub, "/app/books", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        name: "Acme Ltd",
+        template: "small-business",
+        currency: "EUR",
+      }),
+    });
+    expect(created.status).toBe(302);
+    const bookCookieHeader = cookieFrom(created);
+
+    const signInSecondBook = await request(stub, "/app/login", {
+      headers: { cookie: bookCookieHeader },
+    });
+    const secondHtml = await signInSecondBook.text();
+    expect(secondHtml).toContain('<p class="muted">Book Acme Ltd</p>');
+    expect(secondHtml).toContain(
+      `<details><summary>Show book ID</summary><code>${tenantId}</code></details>`,
+    );
+    expect(secondHtml).not.toContain(`<p class="muted">Book ${tenantId}</p>`);
+  });
+});
+
 describe("Book provisioning in workerd", () => {
   it("exchanges the provision secret for a one-time setup link", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-provision-test"));
