@@ -53,7 +53,9 @@ async function request(
   );
 }
 
-async function setUpOwnerWithTotp(stub: { fetch(request: Request): Promise<Response> }) {
+async function setUpOwnerWithTotp(stub: {
+  fetch(request: Request): Promise<Response>;
+}) {
   const setup = await request(stub, "/app/setup", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -108,7 +110,9 @@ describe("TOTP reset flow in workerd", () => {
     });
     const cookie = cookieFrom(setup);
 
-    const enrolling = await request(stub, "/app/security/totp", { headers: { cookie } });
+    const enrolling = await request(stub, "/app/security/totp", {
+      headers: { cookie },
+    });
     const enrollingHtml = await enrolling.text();
     expect(enrollingHtml).not.toContain("Lost access to your authenticator?");
 
