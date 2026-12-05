@@ -78,7 +78,7 @@ manual memory control and immutable, garbage-collected strings, so there
 is no true secure erasure here — "cleared" means the reference is dropped
 and the memory becomes eligible for garbage collection, not that it is
 zeroed out on command. The real, deliverable property is minimizing how
-long and how widely decrypted data stays *reachable*, not erasing it from
+long and how widely decrypted data stays _reachable_, not erasing it from
 memory; we say that plainly rather than promise more than the runtime can
 give.
 
