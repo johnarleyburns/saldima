@@ -317,6 +317,7 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
         "complete_statement_reconciliation",
         "convert_money",
         "create_account",
+        "create_book",
         "create_budget",
         "create_price",
         "create_scheduled_transaction",
@@ -329,6 +330,7 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
         "import_transaction",
         "income_statement",
         "list_accounts",
+        "list_books",
         "list_budgets",
         "list_prices",
         "list_scheduled_transactions",
@@ -337,9 +339,14 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
         "search_transactions",
         "set_budget_amount",
         "skip_scheduled_instance",
+        "switch_book",
         "trial_balance",
       ].sort(),
     );
+    // Deliberate: book deletion is never exposed over MCP, even though the
+    // human `/app/books` page has it -- the owner wants no MCP-reachable
+    // way to delete a book's data.
+    expect(toolNames).not.toContain("delete_book");
 
     const unknownMethod = await request(stub, "/mcp", {
       method: "POST",

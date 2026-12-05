@@ -22,3 +22,21 @@ export function deleteOauthCode(sql: ExecLike, codeHash: string): void {
 export function deleteOauthToken(sql: ExecLike, accessTokenHash: string): void {
   sql.exec("DELETE FROM gcw_oauth_tokens WHERE access_token_hash = ?", accessTokenHash);
 }
+
+/**
+ * `switch_book`'s write: which book this one access token's MCP tool calls
+ * operate on from now on (see `resolveMcpBookId` in `book.ts`). Scoped to
+ * the token itself, never the human session's `book` cookie and never any
+ * other token for the same tenant.
+ */
+export function setTokenCurrentBookId(
+  sql: ExecLike,
+  accessTokenHash: string,
+  bookId: string,
+): void {
+  sql.exec(
+    "UPDATE gcw_oauth_tokens SET current_book_id = ? WHERE access_token_hash = ?",
+    bookId,
+    accessTokenHash,
+  );
+}
