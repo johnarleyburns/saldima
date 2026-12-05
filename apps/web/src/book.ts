@@ -243,8 +243,23 @@ interface SqlStorageLike {
 
 interface DurableObjectStateLike {
   readonly id: { toString(): string };
-  readonly storage: { readonly sql: SqlStorageLike };
+  readonly storage: {
+    readonly sql: SqlStorageLike;
+    setAlarm(scheduledTime: number | Date): Promise<void>;
+  };
 }
+
+/**
+ * How long the Book DO lets its decrypted-book cache (`BookXmlStore`) sit
+ * idle before an alarm clears it, bounding how long decrypted data stays
+ * reachable in memory instead of leaving that only to Cloudflare's own
+ * incidental DO eviction (observed ~70-140s of inactivity). 150s sits just
+ * above that observed window, so in the common case natural eviction (which
+ * tears down the whole DO instance) already beat the alarm to it -- this
+ * alarm is the explicit backstop that guarantees the bound even when the
+ * instance happens to stay resident longer than that.
+ */
+const IDLE_CACHE_EVICTION_MS = 150_000;
 
 type BookVariables = { tenantId: string; bookId: string };
 type BookContext = Context<{ Bindings: BookEnv; Variables: BookVariables }>;
@@ -784,6 +799,11 @@ export class Book {
     app.use("*", async (c, next) => {
       c.set("tenantId", this.state.id.toString());
       c.set("bookId", this.currentBookId(c));
+      // Push the idle-eviction alarm forward on every real request so the
+      // decrypted-book cache only goes dark after a stretch of inactivity,
+      // not partway through active use. See `alarm()` and
+      // `IDLE_CACHE_EVICTION_MS`.
+      await this.state.storage.setAlarm(epochMs() + IDLE_CACHE_EVICTION_MS);
       await next();
     });
 
@@ -3778,7 +3798,8 @@ ${presetLink("All time", null)}
         "Help",
         `<h1>Help</h1>
 <p class="muted">The same chapter structure as the desktop manual, written for this app.</p>
-${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">${escapeHtml(title)}</h2><p class="muted">${escapeHtml(body)}</p></div>`).join("")}`,
+${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">${escapeHtml(title)}</h2><p class="muted">${escapeHtml(body)}</p></div>`).join("")}
+<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">About</h2><p class="muted">Saldima is AGPL-3.0-only and compatible with GnuCash. Read how books are encrypted, what that does and does not protect against, in the <a href="https://github.com/johnarleyburns/saldima#encryption">Encryption</a> section of the project README.</p></div>`,
       ),
       200,
     );
@@ -7143,9 +7164,25 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
     const hash = await this.sessionTokenHash(c);
     if (hash) deleteSession(this.sql, hash);
+    // Logging out ends the session that justified decrypting the book in
+    // the first place; drop the decrypted copy now rather than leaving it
+    // reachable in memory until the idle-eviction alarm or an incidental DO
+    // eviction gets to it.
+    this.store.clearAll();
     const secure = new URL(c.req.url).protocol === "https:";
     c.header("Set-Cookie", clearedSessionCookie(sessionCookieName(secure), secure));
     return c.redirect("/app/login");
+  }
+
+  /**
+   * Durable Object lifecycle hook, invoked by the runtime when the alarm
+   * set in `buildApp`'s middleware fires: the DO has gone `IDLE_CACHE_EVICTION_MS`
+   * without a request, so clear the decrypted-book cache the same way
+   * `logout` does. The DO instance itself (and its SQLite-backed session
+   * tables) is untouched -- only `BookXmlStore`'s in-memory cache.
+   */
+  async alarm(): Promise<void> {
+    this.store.clearAll();
   }
 
   async fetch(request: Request): Promise<Response> {

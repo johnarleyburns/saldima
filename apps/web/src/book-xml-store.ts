@@ -57,7 +57,10 @@ export interface BookVersion {
  * re-encrypts and writes a *new* version rather than overwriting, so earlier
  * versions stay available as backups, pruned to the most recent
  * `MAX_VERSIONS`. Documents are cached in memory for the life of the DO
- * instance and reloaded from R2 (never recreated) after an eviction.
+ * instance and reloaded from R2 (never recreated) after an eviction. That
+ * cache is also the decrypted book's exposure window: `clear`/`clearAll`
+ * let `book.ts` end it early (logout, idle-eviction alarm) instead of
+ * relying only on the platform's own, incidental DO eviction.
  */
 export class BookXmlStore {
   private readonly cache = new Map<string, GncXmlDocument>();
@@ -144,9 +147,25 @@ export class BookXmlStore {
   }
 
   async delete(bookId: string): Promise<void> {
-    this.cache.delete(bookId);
+    this.clear(bookId);
     const keys = await this.allVersionKeys(bookId);
     for (const key of keys) await this.bucket.delete(key);
+  }
+
+  /**
+   * Evicts one book's cached decrypted document from memory, without
+   * touching its R2 versions -- the next `get` re-downloads and
+   * re-decrypts. Used to bound how long decrypted data stays reachable in
+   * the Durable Object's memory (logout, idle-eviction alarm), as distinct
+   * from `delete`, which also destroys the book itself.
+   */
+  clear(bookId: string): void {
+    this.cache.delete(bookId);
+  }
+
+  /** `clear` for every book this store has cached, e.g. on logout or idle eviction. */
+  clearAll(): void {
+    this.cache.clear();
   }
 
   private async allVersionKeys(bookId: string): Promise<string[]> {

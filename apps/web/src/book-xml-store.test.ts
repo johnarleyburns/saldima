@@ -246,6 +246,49 @@ describe("BookXmlStore", () => {
     expect(versions).toHaveLength(3);
   });
 
+  it("clear evicts the cached document without touching R2, so the next get re-decrypts", async () => {
+    const bucket = new FakeR2Bucket();
+    const theStore = store(bucket);
+    await theStore.replace("book-1", snapshot(), "2026-01-15T00:00:00.000Z");
+    const first = await theStore.get("book-1");
+    expect(first).not.toBeNull();
+
+    theStore.clear("book-1");
+
+    // Still on R2 -- clear is not delete.
+    expect(bucket.size).toBe(1);
+    const second = await theStore.get("book-1");
+    expect(second).not.toBeNull();
+    // A fresh object, not the same cached reference: the get after clear
+    // actually re-downloaded and re-decrypted rather than reusing the
+    // stale in-memory copy.
+    expect(second).not.toBe(first);
+    expect(second?.accounts().some((account) => account.name === "Bank")).toBe(true);
+  });
+
+  it("clearAll evicts every cached book, each re-decrypting on its next get", async () => {
+    const bucket = new FakeR2Bucket();
+    const theStore = store(bucket);
+    await theStore.replace("book-1", snapshot(), "2026-01-15T00:00:00.000Z");
+    await theStore.replace(
+      "book-2",
+      { ...snapshot(), bookGuid: "f".repeat(32) },
+      "2026-01-15T00:00:00.000Z",
+    );
+    const firstA = await theStore.get("book-1");
+    const firstB = await theStore.get("book-2");
+
+    theStore.clearAll();
+
+    expect(bucket.size).toBe(2);
+    const secondA = await theStore.get("book-1");
+    const secondB = await theStore.get("book-2");
+    expect(secondA).not.toBe(firstA);
+    expect(secondB).not.toBe(firstB);
+    expect(secondA?.accounts().some((account) => account.name === "Bank")).toBe(true);
+    expect(secondB?.accounts().some((account) => account.name === "Bank")).toBe(true);
+  });
+
   it("delete removes every version and the cache entry", async () => {
     const bucket = new FakeR2Bucket();
     const theStore = store(bucket);

@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /// <reference types="@cloudflare/vitest-plugin/types" />
-import { env } from "cloudflare:test";
+
+import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { newGuid } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 
 import { totpCode } from "../../../../apps/web/src/auth.ts";
+import { BookXmlStore } from "../../../../apps/web/src/book-xml-store.ts";
+import { DEFAULT_BOOK_ID } from "../../../../apps/web/src/books.ts";
+import type { R2BucketLike } from "../../../../apps/web/src/ports/cloudflare-r2.ts";
 
 interface BookNamespaceLike {
   idFromName(name: string): unknown;
   get(id: unknown): { fetch(request: Request): Promise<Response> };
 }
 
+type BookStub = ReturnType<BookNamespaceLike["get"]>;
+
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     BOOK: BookNamespaceLike;
     PROVISION_SECRET: string;
+    MASTER_KEY: string;
+    R2: R2BucketLike;
   }
 }
 
@@ -465,6 +474,162 @@ describe("Book auth in workerd", () => {
       headers: { cookie },
     });
     expect(unknown.status).toBe(404);
+  });
+});
+
+/**
+ * Writes a new, "newer than anything real" R2 version directly -- bypassing
+ * the Book DO's own `fetch` handler and its in-memory `BookXmlStore` cache
+ * entirely -- so a later request through the DO can only see this content
+ * if the DO actually re-decrypted from R2 rather than reusing a stale
+ * cached document. `2099-...` sorts after any real wall-clock timestamp, so
+ * it always becomes the new latest version regardless of when the test runs.
+ */
+async function injectAccountDirectlyIntoR2(tenantId: string, accountName: string) {
+  const sideChannel = new BookXmlStore(env.R2, tenantId, env.MASTER_KEY);
+  const document = await sideChannel.get(DEFAULT_BOOK_ID);
+  if (!document) throw new Error("expected the default book to already exist in R2");
+  document.createAccount(
+    {
+      name: accountName,
+      type: "BANK",
+      parentGuid: null,
+      commodity: { space: "CURRENCY", id: "USD" },
+    },
+    newGuid(),
+  );
+  await sideChannel.save(DEFAULT_BOOK_ID, document, "2099-01-01T00:00:00.000Z");
+}
+
+async function setUpOwnerAndSignIn(
+  stub: BookStub,
+  email: string,
+): Promise<{ cookie: string; secret: string }> {
+  const setup = await request(stub, "/app/setup", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      token: "local-setup-token",
+      name: "Cache Owner",
+      email,
+      password: "correct horse battery staple",
+      template: "personal",
+    }),
+  });
+  expect(setup.status).toBe(302);
+  const cookie = cookieFrom(setup);
+
+  const totpPage = await request(stub, "/app/security/totp", { headers: { cookie } });
+  const secret = /data-secret="([A-Z2-7]+)"/.exec(await totpPage.text())?.[1];
+  if (!secret) throw new Error("missing TOTP secret");
+  const enrolled = await request(stub, "/app/security/totp", {
+    method: "POST",
+    headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
+  });
+  expect(enrolled.status).toBe(302);
+  return { cookie, secret };
+}
+
+describe("Book DO decrypted-book cache eviction", () => {
+  it("logout clears the cached decrypted book, so a later request re-decrypts instead of reusing stale state", async () => {
+    const id = env.BOOK.idFromName("tenant-cache-clear-logout");
+    const stub = env.BOOK.get(id);
+    const tenantId = String(id);
+
+    const { cookie, secret } = await setUpOwnerAndSignIn(
+      stub,
+      "cache-logout@example.test",
+    );
+
+    // Warm the DO's in-memory document cache.
+    const before = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(before.status).toBe(200);
+    expect(await before.text()).not.toContain("Injected While Cached");
+
+    await injectAccountDirectlyIntoR2(tenantId, "Injected While Cached");
+
+    // Still cached: a new R2 version exists, but the DO's own in-memory
+    // copy -- unaware of it -- keeps serving the pre-injection document.
+    const stillCached = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(await stillCached.text()).not.toContain("Injected While Cached");
+
+    const logout = await request(stub, "/app/logout", {
+      method: "POST",
+      headers: { cookie },
+    });
+    expect(logout.status).toBe(302);
+
+    // The same cookie is dead post-logout, so this would redirect to
+    // /app/login if the session mattered here -- what we're actually
+    // proving is the cache side: reopen the session and check again.
+    const login = await request(stub, "/app/login", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        email: "cache-logout@example.test",
+        password: "correct horse battery staple",
+      }),
+    });
+    expect(login.status).toBe(302);
+    const loginCookie = cookieFrom(login);
+    const verified = await request(stub, "/app/security/totp", {
+      method: "POST",
+      headers: {
+        cookie: loginCookie,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
+    });
+    expect(verified.status).toBe(302);
+
+    const after = await request(stub, "/app/accounts", {
+      headers: { cookie: loginCookie },
+    });
+    expect(after.status).toBe(200);
+    expect(await after.text()).toContain("Injected While Cached");
+  });
+
+  it("the idle-eviction alarm clears the cached decrypted book when it fires", async () => {
+    const id = env.BOOK.idFromName("tenant-cache-clear-alarm");
+    const stub = env.BOOK.get(id);
+    const tenantId = String(id);
+
+    const { cookie } = await setUpOwnerAndSignIn(stub, "cache-alarm@example.test");
+
+    // Warm the cache (this request also (re)schedules the idle-eviction alarm).
+    const before = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(before.status).toBe(200);
+    expect(await before.text()).not.toContain("Injected While Cached");
+
+    await injectAccountDirectlyIntoR2(tenantId, "Injected While Cached");
+
+    // Firing the alarm (without any further request first) must clear the
+    // cache by itself -- this is `Book.alarm()`, not another request. The
+    // local `BookStub` type is intentionally minimal (just `fetch`), so the
+    // real stub is handed to `runDurableObjectAlarm` by its own inferred
+    // parameter type rather than a named ambient type we'd have to import.
+    const ran = await runDurableObjectAlarm(
+      stub as Parameters<typeof runDurableObjectAlarm>[0],
+    );
+    expect(ran).toBe(true);
+
+    const after = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(after.status).toBe(200);
+    expect(await after.text()).toContain("Injected While Cached");
+  });
+});
+
+describe("Book help page", () => {
+  it("links to the README's Encryption section", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-help-page"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "help@example.test");
+
+    const help = await request(stub, "/app/help", { headers: { cookie } });
+    expect(help.status).toBe(200);
+    expect(await help.text()).toContain(
+      '<a href="https://github.com/johnarleyburns/saldima#encryption">Encryption</a>',
+    );
   });
 });
 
