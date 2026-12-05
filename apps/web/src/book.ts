@@ -79,9 +79,9 @@ import {
   clearedBookCookie,
   DEFAULT_BOOK_ID,
   DEFAULT_BOOK_NAME,
-  normaliseCurrency,
   resolveBookId,
   signInBookName,
+  validateBookInput,
 } from "./books.ts";
 import { deleteSession, deleteSetupToken } from "./data-access/auth-store.ts";
 import {
@@ -104,6 +104,7 @@ import {
   deleteOauthCode,
   deleteOauthToken,
   deletePendingAuthorization,
+  setTokenCurrentBookId,
 } from "./data-access/oauth-store.ts";
 import {
   clearTotpCredential,
@@ -122,6 +123,7 @@ import {
   toolGetStatement,
   toolIncomeStatement,
   toolListAccounts,
+  toolListBooks,
   toolListBudgets,
   toolListPrices,
   toolListScheduledTransactions,
@@ -159,8 +161,8 @@ import {
   accountTypeLabel,
   type BookTemplate,
   flattenTemplate,
-  isTemplateId,
   TEMPLATE_IDS,
+  type TemplateId,
   templateById,
   templateLabel,
 } from "./templates.ts";
@@ -351,6 +353,7 @@ interface OauthTokenRow {
   client_id: string;
   user_id: string;
   scope: string;
+  current_book_id: string | null;
   access_expires_at: string;
   refresh_expires_at: string;
 }
@@ -776,6 +779,7 @@ export class Book {
         client_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
         scope TEXT NOT NULL,
+        current_book_id TEXT,
         access_expires_at TEXT NOT NULL,
         refresh_expires_at TEXT NOT NULL,
         created_at TEXT NOT NULL
@@ -784,6 +788,21 @@ export class Book {
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS oauth_tokens_refresh_idx ON gcw_oauth_tokens(refresh_token_hash)",
     );
+    // `current_book_id` (which book this access token's MCP tool calls
+    // operate on, independent of any human session's `book` cookie --
+    // see `switch_book`/`resolveMcpBookId`) was added after this table
+    // first shipped. SQLite has no `ADD COLUMN IF NOT EXISTS`, so a DO
+    // whose `gcw_oauth_tokens` predates the column gets it backfilled here
+    // by swallowing the "already exists" error on every later boot, since
+    // the `CREATE TABLE IF NOT EXISTS` above is a no-op against a table
+    // that already exists without it.
+    try {
+      this.sql.exec("ALTER TABLE gcw_oauth_tokens ADD COLUMN current_book_id TEXT");
+    } catch (error) {
+      if (!(error instanceof Error) || !/duplicate column/i.test(error.message)) {
+        throw error;
+      }
+    }
     this.sql.exec(
       `INSERT INTO gcw_books (id, name, template_id, currency, created_at)
        SELECT ?, ?, 'personal', 'USD', ?
@@ -1908,7 +1927,8 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     if (!refreshToken || !clientId) return c.json({ error: "invalid_request" }, 400);
     const refreshHash = await sha256Hex(refreshToken);
     const row = this.rows<OauthTokenRow>(
-      `SELECT access_token_hash, refresh_token_hash, client_id, user_id, scope, refresh_expires_at
+      `SELECT access_token_hash, refresh_token_hash, client_id, user_id, scope,
+              current_book_id, refresh_expires_at
        FROM gcw_oauth_tokens WHERE refresh_token_hash = ? LIMIT 1`,
       refreshHash,
     )[0];
@@ -1917,7 +1937,16 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     if (!row || row.refresh_expires_at <= nowIso() || row.client_id !== clientId) {
       return c.json({ error: "invalid_grant" }, 400);
     }
-    return this.issueOauthTokens(c, row.client_id, row.user_id, row.scope);
+    // Carry the chosen book forward across rotation -- a `switch_book`
+    // earlier in this session must not be silently undone by the next
+    // routine token refresh.
+    return this.issueOauthTokens(
+      c,
+      row.client_id,
+      row.user_id,
+      row.scope,
+      row.current_book_id,
+    );
   }
 
   private async issueOauthTokens(
@@ -1925,6 +1954,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     clientId: string,
     userId: string,
     scope: string,
+    currentBookId: string | null = null,
   ): Promise<Response> {
     const accessToken = await newSessionToken();
     const refreshToken = await newSessionToken();
@@ -1933,13 +1963,14 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     this.sql.exec(
       `INSERT INTO gcw_oauth_tokens
        (access_token_hash, refresh_token_hash, client_id, user_id, scope,
-        access_expires_at, refresh_expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        current_book_id, access_expires_at, refresh_expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       accessHash,
       refreshHash,
       clientId,
       userId,
       scope,
+      currentBookId,
       isoAfterSeconds(OAUTH_ACCESS_TOKEN_SECONDS),
       isoAfterSeconds(OAUTH_REFRESH_TOKEN_SECONDS),
       nowIso(),
@@ -1978,13 +2009,19 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     const presented = (match[1] ?? "").trim();
     if (!presented) return this.oauthBearerChallenge(resourceMetadataUrl);
     const tokenHash = await sha256Hex(presented);
-    const row = this.rows<{ access_expires_at: string }>(
-      "SELECT access_expires_at FROM gcw_oauth_tokens WHERE access_token_hash = ? LIMIT 1",
+    const row = this.rows<{
+      access_expires_at: string;
+      current_book_id: string | null;
+    }>(
+      "SELECT access_expires_at, current_book_id FROM gcw_oauth_tokens WHERE access_token_hash = ? LIMIT 1",
       tokenHash,
     )[0];
     if (!row || row.access_expires_at <= nowIso()) {
       return this.oauthBearerChallenge(resourceMetadataUrl);
     }
+    // This token's own book, independent of any `book` cookie -- see
+    // `resolveMcpBookId` and `switch_book`.
+    const mcpBookId = this.resolveMcpBookId(row.current_book_id);
 
     if (c.req.method !== "POST") {
       return c.text("Method Not Allowed", 405, { Allow: "POST" });
@@ -2072,7 +2109,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         });
       }
       try {
-        const value = await this.callMcpTool(c, toolName, args);
+        const value = await this.callMcpTool(toolName, args, mcpBookId, tokenHash);
         return c.json({
           jsonrpc: "2.0",
           id: request.id,
@@ -2112,14 +2149,68 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
    * `budgetableAccountRows`, `this.store.get`), delegating the actual
    * data-shaping to the pure functions in `mcp-tools.ts` so there is only
    * one implementation of each report/search/listing, not a third copy
-   * duplicated for MCP.
+   * duplicated for MCP. `bookId` is this call's already-resolved
+   * `resolveMcpBookId` result (not re-read here, so `switch_book` and
+   * `list_books`/`create_book` -- which manage `gcw_books` metadata, not
+   * the live `GncXmlDocument`, and so never need `this.store.get` at all --
+   * can run before paying for a document fetch that would otherwise always
+   * happen first). `tokenAccessHash` is the calling access token's own
+   * `gcw_oauth_tokens` row, needed only by `switch_book` to update that
+   * one token's `current_book_id`.
    */
   private async callMcpTool(
-    c: BookContext,
     name: string,
     args: Record<string, unknown>,
+    bookId: string,
+    tokenAccessHash: string,
   ): Promise<unknown> {
-    const bookId = this.currentBookId(c);
+    if (name === "list_books") {
+      return toolListBooks(this.bookRows(), bookId);
+    }
+    if (name === "create_book") {
+      const dryRun = booleanArg(args, "dry_run") ?? false;
+      const bookName = requiredStringArg(args, "name");
+      const template = stringArg(args, "template") ?? "personal";
+      const currency = stringArg(args, "currency") ?? "USD";
+      const validated = validateBookInput(bookName, template, currency);
+      if ("error" in validated) throw new GncXmlError(validated.error);
+      if (dryRun) {
+        return {
+          name: validated.name,
+          template_id: validated.template,
+          template: templateLabel(validated.template),
+          currency: validated.currency,
+          dry_run: true,
+        };
+      }
+      const book = await this.insertBook(
+        validated.name,
+        validated.template,
+        validated.currency,
+      );
+      return {
+        book_id: book.id,
+        name: book.name,
+        template_id: book.template_id,
+        template: templateLabel(book.template_id),
+        currency: book.currency,
+        created_at: book.created_at,
+        dry_run: false,
+      };
+    }
+    if (name === "switch_book") {
+      const targetId = requiredStringArg(args, "book_id");
+      const book = this.bookById(targetId);
+      if (!book) throw new GncXmlError(`unknown book_id "${targetId}"`);
+      setTokenCurrentBookId(this.sql, tokenAccessHash, targetId);
+      return {
+        book_id: book.id,
+        name: book.name,
+        template_id: book.template_id,
+        template: templateLabel(book.template_id),
+        currency: book.currency,
+      };
+    }
     const document = await this.store.get(bookId);
     if (!document) throw new GncXmlError("book not found");
     switch (name) {
@@ -2558,6 +2649,34 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     );
   }
 
+  /**
+   * The one "create a book" implementation, shared by the web `/app/books`
+   * POST handler (`createBook`) and the MCP `create_book` tool: insert the
+   * `gcw_books` row, then seed its chart of accounts exactly the way the
+   * web form's "New company" already does. Callers validate input first
+   * (`validateBookInput`) -- this assumes `template` is already a real
+   * `TemplateId` and `currency` an already-normalised ISO 4217 code.
+   */
+  private async insertBook(
+    name: string,
+    template: TemplateId,
+    currency: string,
+  ): Promise<BookRow> {
+    const id = newGuid();
+    const createdAt = nowIso();
+    this.sql.exec(
+      `INSERT INTO gcw_books (id, name, template_id, currency, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      id,
+      name,
+      template,
+      currency,
+      createdAt,
+    );
+    await this.seedAccounts(templateById(template), id);
+    return { id, name, template_id: template, currency, created_at: createdAt };
+  }
+
   private bookById(id: string): BookRow | null {
     return (
       this.rows<BookRow>(
@@ -2572,6 +2691,23 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     const cookie = readCookie(c.req.header("cookie") ?? null, BOOK_COOKIE);
     return resolveBookId(
       cookie,
+      this.bookRows().map((book) => book.id),
+    );
+  }
+
+  /**
+   * An MCP access token's own notion of "the book this session's tool
+   * calls operate on" -- set by `switch_book`, stored on the token itself
+   * (`gcw_oauth_tokens.current_book_id`), and never the human web UI's
+   * `book` cookie `currentBookId` reads. A token that has never called
+   * `switch_book` (`currentBookId` here is `null`), or whose chosen book
+   * was since deleted, falls back to the exact same "oldest book" default
+   * the cookie path uses for an unrecognised/missing cookie.
+   */
+  private resolveMcpBookId(currentBookId: string | null): string {
+    if (currentBookId && this.bookById(currentBookId)) return currentBookId;
+    return resolveBookId(
+      null,
       this.bookRows().map((book) => book.id),
     );
   }
@@ -5284,31 +5420,19 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const body = await c.req.parseBody();
-    const name = formValue(body, "name");
-    const template = formValue(body, "template");
-    const currency = normaliseCurrency(formValue(body, "currency"));
-    if (!name || name.length > 200) {
-      return this.booksPage(c, "Enter a company name.");
-    }
-    if (!isTemplateId(template)) {
-      return this.booksPage(c, "Choose a chart of accounts.");
-    }
-    if (!currency) {
-      return this.booksPage(c, "Choose a three-letter currency.");
-    }
-    const id = newGuid();
-    this.sql.exec(
-      `INSERT INTO gcw_books (id, name, template_id, currency, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      id,
-      name,
-      template,
-      currency,
-      nowIso(),
+    const validated = validateBookInput(
+      formValue(body, "name"),
+      formValue(body, "template"),
+      formValue(body, "currency"),
     );
-    await this.seedAccounts(templateById(template), id);
+    if ("error" in validated) return this.booksPage(c, validated.error);
+    const book = await this.insertBook(
+      validated.name,
+      validated.template,
+      validated.currency,
+    );
     const secure = new URL(c.req.url).protocol === "https:";
-    c.header("Set-Cookie", bookCookie(id, secure));
+    c.header("Set-Cookie", bookCookie(book.id, secure));
     return c.redirect("/app/accounts");
   }
 

@@ -8,6 +8,7 @@ import {
   normaliseCurrency,
   resolveBookId,
   signInBookName,
+  validateBookInput,
 } from "./books.ts";
 
 describe("book scope", () => {
@@ -46,5 +47,25 @@ describe("book scope", () => {
     expect(signInBookName("   ", "tenant-abc123")).toBe("tenant-abc123");
     expect(signInBookName(null, "tenant-abc123")).toBe("tenant-abc123");
     expect(signInBookName(undefined, "tenant-abc123")).toBe("tenant-abc123");
+  });
+
+  it("validates new-book input the same way for the web form and the MCP tool", () => {
+    expect(validateBookInput("Acme Ltd", "small-business", "eur")).toEqual({
+      name: "Acme Ltd",
+      template: "small-business",
+      currency: "EUR",
+    });
+    expect(validateBookInput("", "personal", "USD")).toEqual({
+      error: "Enter a company name.",
+    });
+    expect(validateBookInput("a".repeat(201), "personal", "USD")).toEqual({
+      error: "Enter a company name.",
+    });
+    expect(validateBookInput("Acme Ltd", "not-a-template", "USD")).toEqual({
+      error: "Choose a chart of accounts.",
+    });
+    expect(validateBookInput("Acme Ltd", "personal", "dollars")).toEqual({
+      error: "Choose a three-letter currency.",
+    });
   });
 });

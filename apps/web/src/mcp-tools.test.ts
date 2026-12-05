@@ -10,6 +10,7 @@ import {
   toolGetStatement,
   toolIncomeStatement,
   toolListAccounts,
+  toolListBooks,
   toolListBudgets,
   toolListPrices,
   toolListScheduledTransactions,
@@ -338,6 +339,62 @@ describe("toolListBudgets / toolGetBudget", () => {
     expect(() => toolGetBudget(document, [], { budget_id: "f".repeat(32) })).toThrow(
       /unknown budget_id/,
     );
+  });
+});
+
+describe("toolListBooks", () => {
+  it("shapes every book and marks only the active one", () => {
+    const books = [
+      {
+        id: "b1",
+        name: "My book",
+        template_id: "personal",
+        currency: "USD",
+        created_at: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "b2",
+        name: "Acme Ltd",
+        template_id: "small-business",
+        currency: "EUR",
+        created_at: "2026-02-01T00:00:00.000Z",
+      },
+    ];
+    expect(toolListBooks(books, "b2")).toEqual({
+      books: [
+        {
+          book_id: "b1",
+          name: "My book",
+          template_id: "personal",
+          template: "Personal",
+          currency: "USD",
+          created_at: "2026-01-01T00:00:00.000Z",
+          active: false,
+        },
+        {
+          book_id: "b2",
+          name: "Acme Ltd",
+          template_id: "small-business",
+          template: "Small business",
+          currency: "EUR",
+          created_at: "2026-02-01T00:00:00.000Z",
+          active: true,
+        },
+      ],
+    });
+  });
+
+  it("marks nothing active when the active id matches no book", () => {
+    const books = [
+      {
+        id: "b1",
+        name: "My book",
+        template_id: "personal",
+        currency: "USD",
+        created_at: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    expect(toolListBooks(books, "deleted-book").books[0]?.active).toBe(false);
   });
 });
 

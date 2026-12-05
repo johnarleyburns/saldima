@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { isTemplateId, type TemplateId } from "./templates.ts";
+
 export const BOOK_COOKIE = "book";
 export const DEFAULT_BOOK_ID = "main";
 export const DEFAULT_BOOK_NAME = "My book";
@@ -73,4 +75,26 @@ export function bookExportFilename(name: string): string {
 export function normaliseCurrency(value: string): string | null {
   const currency = value.trim().toUpperCase();
   return /^[A-Z]{3}$/.test(currency) ? currency : null;
+}
+
+export type BookInputResult =
+  | { readonly error: string }
+  | { readonly name: string; readonly template: TemplateId; readonly currency: string };
+
+/**
+ * The one validation a new book's name/template/currency must pass, shared
+ * by the web `/app/books` POST handler (`createBook`) and the MCP
+ * `create_book` tool so there is a single implementation of "what makes
+ * book input valid," not a second one that can silently drift from it.
+ */
+export function validateBookInput(
+  name: string,
+  template: string,
+  currencyRaw: string,
+): BookInputResult {
+  if (!name || name.length > 200) return { error: "Enter a company name." };
+  if (!isTemplateId(template)) return { error: "Choose a chart of accounts." };
+  const currency = normaliseCurrency(currencyRaw);
+  if (!currency) return { error: "Choose a three-letter currency." };
+  return { name, template, currency };
 }

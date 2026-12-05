@@ -209,3 +209,53 @@ export async function mintAccessToken(
   const { access_token } = (await tokenResponse.json()) as { access_token: string };
   return access_token;
 }
+
+/**
+ * A second (or third, ...) independent access token for an owner who has
+ * already completed setup + TOTP enrollment and handed us their session
+ * cookie -- registers its own OAuth client and runs its own code exchange,
+ * so the returned token is a wholly separate `gcw_oauth_tokens` row (and,
+ * for `switch_book`, a wholly separate "current book") from any other
+ * token minted the same way for the same owner.
+ */
+export async function mintAccessTokenForExistingOwner(
+  stub: BookStubLike,
+  cookie: string,
+  host = "alice.localhost",
+): Promise<string> {
+  const clientId = await registerClient(
+    stub,
+    "https://mcp-client.example/callback",
+    host,
+  );
+  const verifier = `existing-owner-verifier-${crypto.randomUUID()}`;
+  const challenge = await sha256Base64Url(verifier);
+  const code = await authorizeAndApprove(
+    stub,
+    cookie,
+    clientId,
+    "https://mcp-client.example/callback",
+    challenge,
+    "s1",
+    host,
+  );
+  const tokenResponse = await request(
+    stub,
+    "/oauth/token",
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: "https://mcp-client.example/callback",
+        client_id: clientId,
+        code_verifier: verifier,
+      }),
+    },
+    host,
+  );
+  expect(tokenResponse.status).toBe(200);
+  const { access_token } = (await tokenResponse.json()) as { access_token: string };
+  return access_token;
+}
