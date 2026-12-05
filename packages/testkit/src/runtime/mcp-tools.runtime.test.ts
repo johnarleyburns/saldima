@@ -3,12 +3,10 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { sha256Base64Url } from "../../../../apps/web/src/auth.ts";
 import {
-  authorizeAndApprove,
   type BookStubLike,
   mintAccessToken,
-  registerClient,
+  mintAccessTokenForExistingOwner,
   request,
   setUpVerifiedOwner,
 } from "./mcp-oauth-helpers.ts";
@@ -543,36 +541,4 @@ async function accountGuid(
   ).exec(html);
   if (!match?.[1]) throw new Error(`account not found in /app/accounts: ${path}`);
   return match[1];
-}
-
-/** Mints a fresh OAuth token for an owner who has already completed setup+TOTP (skips re-provisioning). */
-async function mintAccessTokenForExistingOwner(
-  stub: BookStubLike,
-  cookie: string,
-): Promise<string> {
-  const clientId = await registerClient(stub, "https://mcp-client.example/callback");
-  const verifier = "mcp-tools-existing-owner-verifier-0123456789abcdefg";
-  const challenge = await sha256Base64Url(verifier);
-  const code = await authorizeAndApprove(
-    stub,
-    cookie,
-    clientId,
-    "https://mcp-client.example/callback",
-    challenge,
-    "s1",
-  );
-  const tokenResponse = await request(stub, "/oauth/token", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: "https://mcp-client.example/callback",
-      client_id: clientId,
-      code_verifier: verifier,
-    }),
-  });
-  expect(tokenResponse.status).toBe(200);
-  const { access_token } = (await tokenResponse.json()) as { access_token: string };
-  return access_token;
 }

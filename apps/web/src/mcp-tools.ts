@@ -12,8 +12,11 @@
  *
  * Field names and tool names deliberately mirror `saldima-mcp`'s own tool
  * surface (see the Phase 2 plan) wherever the underlying operation is the
- * same, minus `book_id` -- an MCP OAuth token here is already scoped to one
- * tenant's one book, so there is nothing for that field to select between.
+ * same, minus `book_id` on every tool but `switch_book` -- an MCP OAuth
+ * token is scoped to one tenant and, independently of any `book` cookie a
+ * human session might hold, to one book of that tenant's own choosing at a
+ * time (`list_books`/`switch_book`; see `Book.mcp`'s token lookup in
+ * `book.ts`), so there is nothing for a per-call `book_id` argument to add.
  * Money is formatted at this app's fixed 100 (cents) display fraction, the
  * same convention `book.ts` already uses everywhere (`formatMoney(_,
  * 100n)`), rather than resolving each commodity's own fraction.
@@ -30,6 +33,7 @@ import {
   trialBalance,
 } from "./reports.ts";
 import { type StatementView, toStatementView } from "./statement-view.ts";
+import { TEMPLATE_IDS, templateLabel } from "./templates.ts";
 import { searchTransactions } from "./transaction-search.ts";
 
 /** This app's fixed display fraction for every amount an MCP tool returns. */
@@ -39,6 +43,15 @@ const FRACTION = 100n;
 export interface AccountRowLike {
   readonly guid: string;
   readonly account_type: string;
+}
+
+/** The subset of `Book`'s own `BookRow` (one row of `gcw_books`) `toolListBooks` needs. */
+export interface BookRowLike {
+  readonly id: string;
+  readonly name: string;
+  readonly template_id: string;
+  readonly currency: string;
+  readonly created_at: string;
 }
 
 export interface McpToolDefinition {
@@ -223,6 +236,50 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     description:
       "List recurring/scheduled transactions (desktop GnuCash's Scheduled Transactions) and their template splits.",
     inputSchema: schema({}),
+  },
+  {
+    name: "list_books",
+    description:
+      'List every book (company) in this workspace -- name, chart-of-accounts template, currency, created date -- and which one is "active": the book this MCP session\'s other tool calls currently operate on. See switch_book to change it.',
+    inputSchema: schema({}),
+  },
+  {
+    name: "create_book",
+    description:
+      'Create a new book (company) in this workspace -- a separate chart of accounts, ledger and reports from every other book here, the same as GnuCash\'s "New File". Does not switch to it: call switch_book with the returned book_id to start operating on it.',
+    inputSchema: schema(
+      {
+        name: {
+          type: "string",
+          description: 'The book\'s own name, e.g. "Acme Ltd".',
+        },
+        template: {
+          type: "string",
+          enum: [...TEMPLATE_IDS],
+          description: 'Starting chart of accounts; defaults to "personal".',
+        },
+        currency: {
+          type: "string",
+          description: 'ISO 4217 code, e.g. "USD"; defaults to "USD".',
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate and preview without creating. Default false.",
+        },
+      },
+      ["name"],
+    ),
+  },
+  {
+    name: "switch_book",
+    description:
+      "Switches which book (company) this MCP session's other tool calls operate on, from now until switch_book is called again or the access token expires. Scoped to this access token only -- it never affects a human's book cookie, or any other MCP session's token, even for the same workspace. See list_books for the available book_id values.",
+    inputSchema: schema(
+      {
+        book_id: { type: "string", description: "From list_books." },
+      },
+      ["book_id"],
+    ),
   },
   {
     name: "create_account",
@@ -1069,6 +1126,40 @@ export function toolListPrices(document: GncXmlDocument): {
       source: price.source,
       type: price.type,
       value: formatMoney(price.value, FRACTION),
+    })),
+  };
+}
+
+/**
+ * `list_books`'s data-shaping, mirroring the same "is this the active one"
+ * logic the human `/app/books` page (`booksPage`) already renders -- the
+ * only difference is which book counts as active: here, the calling MCP
+ * access token's own `current_book_id` (see `Book.mcp`/`resolveMcpBookId`
+ * in `book.ts`), never the human session's `book` cookie.
+ */
+export function toolListBooks(
+  books: readonly BookRowLike[],
+  activeBookId: string,
+): {
+  books: Array<{
+    book_id: string;
+    name: string;
+    template_id: string;
+    template: string;
+    currency: string;
+    created_at: string;
+    active: boolean;
+  }>;
+} {
+  return {
+    books: books.map((book) => ({
+      book_id: book.id,
+      name: book.name,
+      template_id: book.template_id,
+      template: templateLabel(book.template_id),
+      currency: book.currency,
+      created_at: book.created_at,
+      active: book.id === activeBookId,
     })),
   };
 }
