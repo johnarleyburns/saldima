@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The write-only mutation audit trail (`gcw_audit_log`): every real
+ * mutating action any actor -- a human web session or an MCP-authenticated
+ * client -- performs against a book. See `Book.logAudit` in `book.ts` for
+ * the call site that actually writes a row, and `Book.auditLogEntries` for
+ * the read side the `/app/audit` page (a later PR) renders.
+ *
+ * This module exports exactly one write function, `insertAuditLogEntry`,
+ * and it only ever issues an `INSERT`. There is deliberately no
+ * `updateAuditLogEntry`/`deleteAuditLogEntry` export, matching this
+ * directory's existing rule (see `CLAUDE.md`: "No raw `DELETE FROM` outside
+ * the data-access module") turned up to a hard guarantee for this one
+ * table: `audit-log.test.ts` greps the whole repo for `UPDATE gcw_audit_log`
+ * / `DELETE FROM gcw_audit_log` and fails if either ever appears, and
+ * `Book.migrate()` additionally installs `BEFORE UPDATE`/`BEFORE DELETE`
+ * triggers on the table itself that `RAISE(ABORT, ...)`, so the guarantee
+ * holds even against a future caller that reaches the table directly
+ * through `this.sql.exec(...)` instead of this module.
+ */
+
+interface ExecLike {
+  exec(query: string, ...bindings: Array<string | number | null>): unknown;
+}
+
+/**
+ * Every real mutating action in this app, by any actor, in one place --
+ * the vocabulary a `gcw_audit_log` row's `action` column is drawn from.
+ * The same action name is used for the web route and the MCP tool that
+ * perform the same underlying mutation (e.g. the `/app/accounts/:guid/
+ * reconcile` route and the `reconcile_split` MCP tool both log
+ * `reconcile_update`), so the Audit page's action filter groups equivalent
+ * mutations together regardless of which surface performed them. Extend
+ * this list, never a bare string, when a new mutation needs auditing.
+ */
+export const AUDIT_ACTIONS = [
+  "create_account",
+  "update_account",
+  "delete_account",
+  "create_transaction",
+  "void_transaction",
+  "unvoid_transaction",
+  "auto_post_scheduled_transaction",
+  "reconcile_update",
+  "create_customer",
+  "update_customer",
+  "delete_customer",
+  "create_invoice",
+  "create_invoice_line",
+  "delete_invoice_line",
+  "post_invoice",
+  "delete_invoice",
+  "create_vendor",
+  "update_vendor",
+  "delete_vendor",
+  "create_bill",
+  "create_bill_line",
+  "delete_bill_line",
+  "post_bill",
+  "delete_bill",
+  "create_receipt",
+  "import_book",
+  "create_import_batch",
+  "commit_import",
+  "cancel_import",
+  "import_transaction",
+  "create_statement",
+  "complete_statement_reconciliation",
+  "create_scheduled_transaction",
+  "update_scheduled_transaction",
+  "delete_scheduled_transaction",
+  "approve_scheduled_instance",
+  "skip_scheduled_instance",
+  "create_budget",
+  "update_budget",
+  "delete_budget",
+  "update_budget_amount",
+  "create_price",
+  "update_price",
+  "delete_price",
+  "create_book",
+  "rename_book",
+  "delete_book",
+  "switch_book",
+  "create_bank_link",
+  "sync_bank_link",
+  "delete_bank_link",
+  "restore_version",
+] as const;
+
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+/**
+ * Who did it. A human web session carries a `gcw_users.id`; an
+ * MCP-authenticated request carries both the owning user (whoever approved
+ * the OAuth grant) and the calling client's `gcw_oauth_clients.client_id`,
+ * so the two are always distinguishable in a row (`actor_kind`) without
+ * guessing from context.
+ */
+export type AuditActor =
+  | { readonly kind: "user"; readonly userId: string; readonly label: string }
+  | {
+      readonly kind: "mcp";
+      readonly userId: string;
+      readonly clientId: string;
+      readonly label: string;
+    };
+
+export interface AuditLogEntry {
+  readonly id: string;
+  readonly bookId: string;
+  readonly createdAt: string;
+  readonly actor: AuditActor;
+  readonly action: AuditAction;
+  readonly description: string;
+  readonly refGuid: string | null;
+}
+
+export interface AuditLogRow {
+  readonly id: string;
+  readonly book_id: string;
+  readonly created_at: string;
+  readonly actor_kind: string;
+  readonly actor_user_id: string;
+  readonly actor_client_id: string | null;
+  readonly actor_label: string;
+  readonly action: string;
+  readonly description: string;
+  readonly ref_guid: string | null;
+}
+
+/**
+ * Appends one row to the write-only audit trail. See the module doc comment
+ * above for the write-only guarantee this function is one layer of.
+ */
+export function insertAuditLogEntry(sql: ExecLike, entry: AuditLogEntry): void {
+  sql.exec(
+    `INSERT INTO gcw_audit_log
+     (id, book_id, created_at, actor_kind, actor_user_id, actor_client_id, actor_label, action, description, ref_guid)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    entry.id,
+    entry.bookId,
+    entry.createdAt,
+    entry.actor.kind,
+    entry.actor.userId,
+    entry.actor.kind === "mcp" ? entry.actor.clientId : null,
+    entry.actor.label,
+    entry.action,
+    entry.description,
+    entry.refGuid,
+  );
+}
+
+/** Escapes a substring so it can be safely embedded in a `LIKE ? ESCAPE '\'` pattern. */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+export interface AuditLogQueryOptions {
+  readonly bookId: string;
+  /** Case-insensitive substring match against the actor's label. */
+  readonly actor?: string;
+  /** Exact match against `action`. */
+  readonly action?: string;
+  /** Case-insensitive substring match against the description. */
+  readonly text?: string;
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+/**
+ * Builds the `(sql, bindings)` for listing `gcw_audit_log` rows for one
+ * book, newest first by default, with optional actor/action/free-text
+ * filters -- kept pure (no DB handle) so the filter logic is unit-testable
+ * without workerd. A plain SQLite `LIKE`/`WHERE` is all this scale needs;
+ * no search engine or FTS index.
+ */
+export function buildAuditLogQuery(options: AuditLogQueryOptions): {
+  readonly sql: string;
+  readonly bindings: ReadonlyArray<string | number>;
+} {
+  const clauses = ["book_id = ?"];
+  const bindings: Array<string | number> = [options.bookId];
+  if (options.action) {
+    clauses.push("action = ?");
+    bindings.push(options.action);
+  }
+  if (options.actor) {
+    clauses.push("actor_label LIKE ? ESCAPE '\\'");
+    bindings.push(`%${escapeLike(options.actor)}%`);
+  }
+  if (options.text) {
+    clauses.push("description LIKE ? ESCAPE '\\'");
+    bindings.push(`%${escapeLike(options.text)}%`);
+  }
+  const limit = options.limit ?? 100;
+  const offset = options.offset ?? 0;
+  const sql = `SELECT id, book_id, created_at, actor_kind, actor_user_id, actor_client_id, actor_label, action, description, ref_guid
+     FROM gcw_audit_log
+     WHERE ${clauses.join(" AND ")}
+     ORDER BY created_at DESC, rowid DESC
+     LIMIT ? OFFSET ?`;
+  bindings.push(limit, offset);
+  return { sql, bindings };
+}
