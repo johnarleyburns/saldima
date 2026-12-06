@@ -225,6 +225,23 @@ describe("SimpleFIN bank-account linking: claim and link flow", () => {
     expect(fake.claims).toHaveLength(0);
   });
 
+  it("surfaces SimpleFIN's real failure detail when listing accounts fails after a successful claim, instead of a generic swallowed message", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-accounts-fail"));
+    const { cookie } = await setupTenant(stub);
+    const { setupToken } = fake.addConnection([
+      { id: "acct-1", name: "Checking", balance: "0.00", transactions: [] },
+    ]);
+    fake.faults.failNext("simplefin.accounts", new Error("ECONNRESET"));
+
+    const claimed = await form(stub, "/app/settings/bank-accounts/new", cookie, {
+      setup_token: setupToken,
+    });
+    expect(claimed.status).toBe(200);
+    const html = await claimed.text();
+    expect(html).toContain("ECONNRESET");
+    expect(fake.claims).toHaveLength(1);
+  });
+
   it("rejects a target account that is not a BANK-type account", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-non-bank"));
     const { cookie } = await setupTenant(stub);

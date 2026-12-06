@@ -5747,10 +5747,16 @@ ${
     let accounts: readonly SimplefinAccount[];
     try {
       accounts = await fetchSimplefinAccounts(fetchImpl, accessUrl);
-    } catch {
+    } catch (error) {
+      console.error(
+        "simplefin_accounts_list_failed",
+        error instanceof Error ? error.message : String(error),
+      );
+      const detail =
+        error instanceof SimplefinError ? error.message : "an unexpected error";
       return this.newBankAccountPage(
         c,
-        "The setup token was claimed, but its accounts could not be listed. Try again with a new setup token.",
+        `The setup token was claimed, but its accounts could not be listed (${detail}). Try again with a new setup token.`,
       );
     }
     const encryptedAccessUrl = await encryptSimplefinAccessUrl(
@@ -5880,11 +5886,17 @@ ${
     let accounts: readonly SimplefinAccount[];
     try {
       accounts = await fetchSimplefinAccounts(fetchImpl, accessUrl);
-    } catch {
+    } catch (error) {
+      console.error(
+        "simplefin_sync_accounts_list_failed",
+        error instanceof Error ? error.message : String(error),
+      );
+      const detail =
+        error instanceof SimplefinError ? error.message : "an unexpected error";
       return this.bankAccountsPage(
         c,
         "",
-        "Could not reach SimpleFIN to sync right now. Try again shortly.",
+        `Could not reach SimpleFIN to sync right now (${detail}). Try again shortly.`,
       );
     }
     const account = accounts.find(

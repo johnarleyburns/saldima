@@ -60,13 +60,33 @@ describe("claiming a setup token", () => {
       SimplefinError,
     );
   });
+
+  it("surfaces the real underlying failure's detail when the claim request itself fails", async () => {
+    const fetchImpl = fakeFetch(() => {
+      throw new TypeError("fetch failed: getaddrinfo ENOTFOUND");
+    });
+    await expect(claimSetupToken(fetchImpl, SETUP_TOKEN)).rejects.toThrow(/ENOTFOUND/);
+  });
 });
 
 describe("fetching SimpleFIN accounts", () => {
-  it("GETs <accessUrl>/accounts?version=2 and returns the accounts", async () => {
+  it("strips the Access URL's embedded Basic-Auth credentials into an Authorization header, GETs the credential-free <url>/accounts?version=2, and returns the accounts", async () => {
+    // Real `fetch()` -- in Node, workerd and browsers alike -- throws a
+    // TypeError before any network call when handed a URL with embedded
+    // userinfo (verified directly against this Node runtime), so a URL
+    // with credentials still in it reaching this handler would itself be
+    // the production bug: SimpleFIN setup tokens worked for "claim" (no
+    // credentials in that URL) but always failed listing accounts.
     let calledUrl = "";
-    const fetchImpl = fakeFetch((url) => {
+    let calledHeaders: Headers | undefined;
+    const fetchImpl = fakeFetch((url, init) => {
+      if (/:[^/@]*@/.test(url)) {
+        throw new TypeError(
+          `Request cannot be constructed from a URL that includes credentials: ${url}`,
+        );
+      }
       calledUrl = url;
+      calledHeaders = new Headers(init?.headers);
       return Response.json({
         accounts: [
           { id: "acct-1", name: "Checking", balance: "100.00", transactions: [] },
@@ -74,10 +94,28 @@ describe("fetching SimpleFIN accounts", () => {
       });
     });
     const accounts = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
-    expect(calledUrl).toBe(`${ACCESS_URL}/accounts?version=2`);
+    expect(calledUrl).toBe("https://bridge.simplefin.org/simplefin/accounts?version=2");
+    expect(calledHeaders?.get("Authorization")).toBe(`Basic ${btoa("user:pass")}`);
     expect(accounts).toEqual([
       { id: "acct-1", name: "Checking", balance: "100.00", transactions: [] },
     ]);
+  });
+
+  it("sends no Authorization header when the Access URL carries no credentials", async () => {
+    let calledHeaders: Headers | undefined;
+    const fetchImpl = fakeFetch((_url, init) => {
+      calledHeaders = new Headers(init?.headers);
+      return Response.json({ accounts: [] });
+    });
+    await fetchSimplefinAccounts(fetchImpl, "https://bridge.simplefin.org/simplefin");
+    expect(calledHeaders?.has("Authorization")).toBe(false);
+  });
+
+  it("rejects an Access URL that isn't a valid URL", async () => {
+    const fetchImpl = fakeFetch(() => new Response("unreachable"));
+    await expect(fetchSimplefinAccounts(fetchImpl, "not a url")).rejects.toThrow(
+      SimplefinError,
+    );
   });
 
   it("surfaces a SimpleFIN error on a non-OK accounts response", async () => {
@@ -91,6 +129,15 @@ describe("fetching SimpleFIN accounts", () => {
     const fetchImpl = fakeFetch(() => Response.json({ notAccounts: true }));
     await expect(fetchSimplefinAccounts(fetchImpl, ACCESS_URL)).rejects.toThrow(
       SimplefinError,
+    );
+  });
+
+  it("surfaces the real underlying failure's detail, not a generic message, when the network request itself fails", async () => {
+    const fetchImpl = fakeFetch(() => {
+      throw new TypeError("fetch failed: ECONNRESET");
+    });
+    await expect(fetchSimplefinAccounts(fetchImpl, ACCESS_URL)).rejects.toThrow(
+      /ECONNRESET/,
     );
   });
 });
