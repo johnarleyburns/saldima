@@ -61,10 +61,19 @@ export interface BalanceSheetReport {
   readonly balanced: boolean;
 }
 
+export interface IncomeStatementRow {
+  readonly name: string;
+  readonly type: "INCOME" | "EXPENSE";
+  /** Always positive -- revenue's raw (credit-normal) balance is sign-flipped, same convention as `revenue` itself. */
+  readonly amount: Money;
+}
+
 export interface IncomeStatementReport {
   readonly revenue: Money;
   readonly expenses: Money;
   readonly netIncome: Money;
+  /** Every non-zero revenue/expense account active in the period, revenue accounts first, alphabetical within each. */
+  readonly rows: readonly IncomeStatementRow[];
 }
 
 const ASSETS = new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]);
@@ -169,13 +178,29 @@ export function incomeStatement(
   const totals = balances(splits, period);
   let revenue = money(0n);
   let expenses = money(0n);
+  const incomeRows: IncomeStatementRow[] = [];
+  const expenseRows: IncomeStatementRow[] = [];
   for (const account of accounts) {
     const balance = totals.get(account.guid) ?? money(0n);
-    if (account.account_type === "INCOME")
-      revenue = addMoney(revenue, negateMoney(balance));
-    else if (account.account_type === "EXPENSE") expenses = addMoney(expenses, balance);
+    if (balance.num === 0n) continue;
+    if (account.account_type === "INCOME") {
+      const amount = negateMoney(balance);
+      revenue = addMoney(revenue, amount);
+      incomeRows.push({ name: account.name, type: "INCOME", amount });
+    } else if (account.account_type === "EXPENSE") {
+      expenses = addMoney(expenses, balance);
+      expenseRows.push({ name: account.name, type: "EXPENSE", amount: balance });
+    }
   }
-  return { revenue, expenses, netIncome: addMoney(revenue, negateMoney(expenses)) };
+  const byName = (a: IncomeStatementRow, b: IncomeStatementRow): number =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  const rows = [...incomeRows.sort(byName), ...expenseRows.sort(byName)];
+  return {
+    revenue,
+    expenses,
+    netIncome: addMoney(revenue, negateMoney(expenses)),
+    rows,
+  };
 }
 
 const CASH_TYPES = new Set(["BANK", "CASH"]);

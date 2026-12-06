@@ -54,6 +54,18 @@ describe("reports", () => {
     expect(equalsMoney(pnl.revenue, money(20_000n, 100n))).toBe(true);
     expect(equalsMoney(pnl.expenses, money(5_000n, 100n))).toBe(true);
     expect(equalsMoney(pnl.netIncome, money(15_000n, 100n))).toBe(true);
+    // Revenue rows precede expense rows; the opening-balance equity
+    // posting never shows up here since it isn't income or expense.
+    expect(pnl.rows.map((row) => [row.name, row.type])).toEqual([
+      ["Sales", "INCOME"],
+      ["Rent", "EXPENSE"],
+    ]);
+    expect(equalsMoney(pnl.rows[0]?.amount ?? money(-1n), money(20_000n, 100n))).toBe(
+      true,
+    );
+    expect(equalsMoney(pnl.rows[1]?.amount ?? money(-1n), money(5_000n, 100n))).toBe(
+      true,
+    );
   });
 
   it("balance sheet and trial balance are as-of a single date, cumulative since inception", () => {
