@@ -91,6 +91,10 @@ test("mobile: the nav bar stays collapsed behind a Menu toggle instead of pushin
 
   await toggle.click();
   await expect(navLinks.first()).toBeVisible();
+
+  // "Prices" now lives inside the collapsible "Tools" group rather than as
+  // a flat top-level link -- open that group before it becomes visible.
+  await page.locator(".nav-group", { hasText: "Tools" }).locator("summary").click();
   await expect(page.locator(".nav-panel a", { hasText: "Prices" })).toBeVisible();
 });
 
@@ -106,5 +110,9 @@ test("desktop: the nav bar shows inline with no Menu toggle", async ({
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
   await expect(page.locator(".nav-toggle-label")).toBeHidden();
+
+  // "Prices" now lives inside the collapsible "Tools" group rather than as
+  // a flat top-level link -- open that group before it becomes visible.
+  await page.locator(".nav-group", { hasText: "Tools" }).locator("summary").click();
   await expect(page.locator(".nav-panel a", { hasText: "Prices" })).toBeVisible();
 });
