@@ -83,6 +83,13 @@ test("vault: set up a passphrase and recovery code, back up and verify a real bo
     page.getByRole("heading", { name: "Zero-knowledge vault" }),
   ).toBeVisible();
 
+  // Before any setup, the page must honestly report that this book has no
+  // vault yet -- not a stale/blank status that can't distinguish a fresh
+  // book from one that already has a vault.
+  const setupStatus = page.locator("#vault-setup-status");
+  await expect(setupStatus).toHaveAttribute("data-vault-exists", "false");
+  await expect(setupStatus).toContainText("No vault is set up");
+
   const passphrase = "a passphrase only this browser ever sees";
 
   await page.locator("#vault-setup-passphrase").fill(passphrase);
@@ -92,6 +99,23 @@ test("vault: set up a passphrase and recovery code, back up and verify a real bo
   const recoveryCode = await setupResult.getAttribute("data-recovery-code");
   expect(recoveryCode).toMatch(
     /^[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}$/,
+  );
+
+  // Immediately after setup -- no reload -- the status must flip to
+  // reflect that a vault now really exists server-side, and warn that
+  // running setup again replaces the key rather than implying it's a
+  // harmless, idempotent action.
+  await expect(setupStatus).toHaveAttribute("data-vault-exists", "true");
+  await expect(setupStatus).toContainText("already set up");
+  await expect(setupStatus).toContainText("permanently orphans");
+
+  // Reloading the page re-derives the same status from the real server
+  // state (the key envelope in `vault-store.ts`), not from any client-side
+  // memory of the click that just happened.
+  await page.goto(bookUrl(book, testInfo, "/app/vault/setup"));
+  await expect(page.locator("#vault-setup-status")).toHaveAttribute(
+    "data-vault-exists",
+    "true",
   );
 
   // The server only ever sees ciphertext: the raw passphrase and recovery
