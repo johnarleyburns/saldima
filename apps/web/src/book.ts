@@ -2478,20 +2478,35 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         const splits = splitArgs(args, "splits");
         const visible = await this.visibleAccountRows(bookId);
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolCreateTransaction(
-            doc,
-            visible,
-            defaultCurrency,
-            {
-              date,
-              description,
-              splits,
-              ...(currency !== undefined ? { currency } : {}),
-              ...(num !== undefined ? { num } : {}),
-            },
-            dryRun,
-          ),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreateTransaction(
+              doc,
+              visible,
+              defaultCurrency,
+              {
+                date,
+                description,
+                splits,
+                ...(currency !== undefined ? { currency } : {}),
+                ...(num !== undefined ? { num } : {}),
+              },
+              dryRun,
+            ),
+          {
+            actor,
+            action: "create_transaction",
+            describe: (result) =>
+              "transaction_id" in result
+                ? {
+                    description: `Created transaction "${description}" on ${date}`,
+                    refGuid: result.transaction_id,
+                  }
+                : null,
+          },
         );
       }
       case "import_transaction": {
@@ -2504,21 +2519,36 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         const splits = splitArgs(args, "splits");
         const visible = await this.visibleAccountRows(bookId);
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolImportTransaction(
-            doc,
-            visible,
-            defaultCurrency,
-            {
-              statement_id: statementId,
-              date,
-              description,
-              splits,
-              ...(currency !== undefined ? { currency } : {}),
-              ...(num !== undefined ? { num } : {}),
-            },
-            dryRun,
-          ),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolImportTransaction(
+              doc,
+              visible,
+              defaultCurrency,
+              {
+                statement_id: statementId,
+                date,
+                description,
+                splits,
+                ...(currency !== undefined ? { currency } : {}),
+                ...(num !== undefined ? { num } : {}),
+              },
+              dryRun,
+            ),
+          {
+            actor,
+            action: "import_transaction",
+            describe: (result) =>
+              "transaction_id" in result
+                ? {
+                    description: `Imported transaction "${description}" on ${date} for statement ${statementId}`,
+                    refGuid: result.transaction_id,
+                  }
+                : null,
+          },
         );
       }
       case "reconcile_split": {
@@ -2530,13 +2560,25 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
           throw new GncXmlError(`state must be "n", "c" or "y", got "${state}"`);
         }
         const reconcileDate = stringArg(args, "reconcile_date");
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolReconcileSplit(doc, {
-            transaction_id: transactionId,
-            account_id: accountId,
-            state,
-            ...(reconcileDate !== undefined ? { reconcile_date: reconcileDate } : {}),
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolReconcileSplit(doc, {
+              transaction_id: transactionId,
+              account_id: accountId,
+              state,
+              ...(reconcileDate !== undefined ? { reconcile_date: reconcileDate } : {}),
+            }),
+          {
+            actor,
+            action: "reconcile_update",
+            describe: (result) => ({
+              description: `Set reconcile state "${state}" on a split of transaction ${result.transaction_id}`,
+              refGuid: result.transaction_id,
+            }),
+          },
         );
       }
       case "create_statement": {
@@ -2548,15 +2590,27 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         const endingBalance = requiredStringArg(args, "ending_balance");
         const source = stringArg(args, "source");
         const createdAt = nowIso();
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolCreateStatement(doc, createdAt, {
-            account_id: accountId,
-            period_start: periodStart,
-            period_end: periodEnd,
-            beginning_balance: beginningBalance,
-            ending_balance: endingBalance,
-            ...(source !== undefined ? { source } : {}),
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreateStatement(doc, createdAt, {
+              account_id: accountId,
+              period_start: periodStart,
+              period_end: periodEnd,
+              beginning_balance: beginningBalance,
+              ending_balance: endingBalance,
+              ...(source !== undefined ? { source } : {}),
+            }),
+          {
+            actor,
+            action: "create_statement",
+            describe: (result) => ({
+              description: `Created statement for ${periodStart} to ${periodEnd}`,
+              refGuid: result.statement_id,
+            }),
+          },
         );
       }
       case "complete_statement_reconciliation": {
@@ -2564,10 +2618,25 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         const statementId = requiredStringArg(args, "statement_id");
         const today = nowIso().slice(0, 10);
         const reconciledAt = nowIso();
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolCompleteStatementReconciliation(doc, today, reconciledAt, {
-            statement_id: statementId,
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCompleteStatementReconciliation(doc, today, reconciledAt, {
+              statement_id: statementId,
+            }),
+          {
+            actor,
+            action: "complete_statement_reconciliation",
+            describe: (result) =>
+              result.reconciled
+                ? {
+                    description: `Reconciled statement ${statementId} (${result.transactions_reconciled} transactions)`,
+                    refGuid: statementId,
+                  }
+                : null,
+          },
         );
       }
       case "create_budget": {
@@ -2581,16 +2650,28 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
           | WeekendAdjust
           | undefined;
         const periodCount = requiredNumberArg(args, "period_count");
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolCreateBudget(doc, {
-            name,
-            start,
-            period_type: periodType,
-            period_count: periodCount,
-            ...(description !== undefined ? { description } : {}),
-            ...(multiplier !== undefined ? { multiplier } : {}),
-            ...(weekendAdjust !== undefined ? { weekend_adjust: weekendAdjust } : {}),
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreateBudget(doc, {
+              name,
+              start,
+              period_type: periodType,
+              period_count: periodCount,
+              ...(description !== undefined ? { description } : {}),
+              ...(multiplier !== undefined ? { multiplier } : {}),
+              ...(weekendAdjust !== undefined ? { weekend_adjust: weekendAdjust } : {}),
+            }),
+          {
+            actor,
+            action: "create_budget",
+            describe: (result) => ({
+              description: `Created budget "${name}"`,
+              refGuid: result.budget_id,
+            }),
+          },
         );
       }
       case "set_budget_amount": {
@@ -2599,13 +2680,25 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         const accountId = requiredStringArg(args, "account_id");
         const periodIndex = requiredNumberArg(args, "period_index");
         const amount = nullableStringArg(args, "amount");
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolSetBudgetAmount(doc, {
-            budget_id: budgetId,
-            account_id: accountId,
-            period_index: periodIndex,
-            amount,
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolSetBudgetAmount(doc, {
+              budget_id: budgetId,
+              account_id: accountId,
+              period_index: periodIndex,
+              amount,
+            }),
+          {
+            actor,
+            action: "update_budget_amount",
+            describe: (result) => ({
+              description: `Set budget amount for period ${periodIndex} to ${amount ?? "(cleared)"}`,
+              refGuid: result.budget_id,
+            }),
+          },
         );
       }
       case "create_price": {
@@ -2617,16 +2710,28 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         const time = requiredStringArg(args, "time");
         const type = stringArg(args, "type");
         const value = requiredStringArg(args, "value");
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolCreatePrice(doc, {
-            commodity_space: commoditySpace,
-            commodity_id: commodityId,
-            currency_space: currencySpace,
-            currency_id: currencyId,
-            time,
-            value,
-            ...(type !== undefined ? { type } : {}),
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreatePrice(doc, {
+              commodity_space: commoditySpace,
+              commodity_id: commodityId,
+              currency_space: currencySpace,
+              currency_id: currencyId,
+              time,
+              value,
+              ...(type !== undefined ? { type } : {}),
+            }),
+          {
+            actor,
+            action: "create_price",
+            describe: (result) => ({
+              description: `Created price ${commodityId}/${currencyId} on ${time}`,
+              refGuid: result.price_id,
+            }),
+          },
         );
       }
       case "convert_money": {
@@ -2665,34 +2770,46 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         const splits = splitArgs(args, "splits");
         const visible = await this.visibleAccountRows(bookId);
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolCreateScheduledTransaction(doc, visible, defaultCurrency, {
-            name,
-            description,
-            start,
-            period_type: periodType,
-            splits: splits.map((split) => ({
-              account_id: split.account_id,
-              amount: split.amount,
-            })),
-            ...(currency !== undefined ? { currency } : {}),
-            ...(multiplier !== undefined ? { multiplier } : {}),
-            ...(weekendAdjust !== undefined ? { weekend_adjust: weekendAdjust } : {}),
-            ...(endOccurrences !== undefined
-              ? { end_occurrences: endOccurrences }
-              : {}),
-            ...(endDate !== undefined ? { end_date: endDate } : {}),
-            ...(autoCreate !== undefined ? { auto_create: autoCreate } : {}),
-            ...(autoCreateNotify !== undefined
-              ? { auto_create_notify: autoCreateNotify }
-              : {}),
-            ...(advanceCreateDays !== undefined
-              ? { advance_create_days: advanceCreateDays }
-              : {}),
-            ...(advanceRemindDays !== undefined
-              ? { advance_remind_days: advanceRemindDays }
-              : {}),
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreateScheduledTransaction(doc, visible, defaultCurrency, {
+              name,
+              description,
+              start,
+              period_type: periodType,
+              splits: splits.map((split) => ({
+                account_id: split.account_id,
+                amount: split.amount,
+              })),
+              ...(currency !== undefined ? { currency } : {}),
+              ...(multiplier !== undefined ? { multiplier } : {}),
+              ...(weekendAdjust !== undefined ? { weekend_adjust: weekendAdjust } : {}),
+              ...(endOccurrences !== undefined
+                ? { end_occurrences: endOccurrences }
+                : {}),
+              ...(endDate !== undefined ? { end_date: endDate } : {}),
+              ...(autoCreate !== undefined ? { auto_create: autoCreate } : {}),
+              ...(autoCreateNotify !== undefined
+                ? { auto_create_notify: autoCreateNotify }
+                : {}),
+              ...(advanceCreateDays !== undefined
+                ? { advance_create_days: advanceCreateDays }
+                : {}),
+              ...(advanceRemindDays !== undefined
+                ? { advance_remind_days: advanceRemindDays }
+                : {}),
+            }),
+          {
+            actor,
+            action: "create_scheduled_transaction",
+            describe: (result) => ({
+              description: `Created scheduled transaction "${name}"`,
+              refGuid: result.scheduled_transaction_id,
+            }),
+          },
         );
       }
       case "check_due_scheduled_transactions": {
@@ -2723,11 +2840,23 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
           "scheduled_transaction_id",
         );
         const date = requiredStringArg(args, "date");
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolApproveScheduledInstance(doc, {
-            scheduled_transaction_id: scheduledTransactionId,
-            date,
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolApproveScheduledInstance(doc, {
+              scheduled_transaction_id: scheduledTransactionId,
+              date,
+            }),
+          {
+            actor,
+            action: "approve_scheduled_instance",
+            describe: (result) => ({
+              description: `Approved scheduled transaction ${scheduledTransactionId} for ${date}`,
+              refGuid: result.transaction_id,
+            }),
+          },
         );
       }
       case "skip_scheduled_instance": {
@@ -2737,11 +2866,23 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
           "scheduled_transaction_id",
         );
         const date = requiredStringArg(args, "date");
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolSkipScheduledInstance(doc, {
-            scheduled_transaction_id: scheduledTransactionId,
-            date,
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolSkipScheduledInstance(doc, {
+              scheduled_transaction_id: scheduledTransactionId,
+              date,
+            }),
+          {
+            actor,
+            action: "skip_scheduled_instance",
+            describe: (result) => ({
+              description: `Skipped scheduled transaction ${scheduledTransactionId} for ${date}`,
+              refGuid: result.scheduled_transaction_id,
+            }),
+          },
         );
       }
       default:
@@ -2776,7 +2917,14 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     audit?: {
       actor: AuditActor;
       action: AuditAction;
-      describe: (result: T) => { description: string; refGuid: string | null };
+      /**
+       * Returns `null` to skip logging entirely -- for a tool like
+       * `complete_statement_reconciliation` whose "real" (non-`dry_run`)
+       * result can still be a no-op (the statement didn't balance, so
+       * nothing was actually reconciled); logging would otherwise claim a
+       * mutation that never happened.
+       */
+      describe: (result: T) => { description: string; refGuid: string | null } | null;
     },
   ): Promise<T & { dry_run: boolean }> {
     if (dryRun) {
@@ -2786,8 +2934,16 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     const result = fn(liveDocument);
     await this.store.save(bookId, liveDocument, nowIso());
     if (audit) {
-      const { description, refGuid } = audit.describe(result);
-      this.logAudit(bookId, audit.actor, audit.action, description, refGuid);
+      const described = audit.describe(result);
+      if (described) {
+        this.logAudit(
+          bookId,
+          audit.actor,
+          audit.action,
+          described.description,
+          described.refGuid,
+        );
+      }
     }
     return { ...result, dry_run: false };
   }
