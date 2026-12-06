@@ -168,11 +168,25 @@ export class BookXmlStore {
     this.cache.clear();
   }
 
+  /**
+   * Every real version object under this book's prefix, sorted oldest
+   * first. The same prefix (`tenants/<tenantId>/books/<bookId>/`) also
+   * holds non-version objects -- `ReceiptStore` saves receipt images under
+   * `.../receipts/<uuid>.<ext>` -- so this filters to keys matching the
+   * `<timestamp>_<uuid>.gnucash.gz.enc` version pattern via
+   * `versionTimestamp` rather than trusting every listed key to be a
+   * version. Without this filter, a receipt key (which always sorts
+   * lexically after any ISO-8601 version timestamp) could be mistaken for
+   * "the latest version" by `latestVersionKey`, or `pruneOldVersions`
+   * could miscount which objects are actually prunable versions.
+   */
   private async allVersionKeys(bookId: string): Promise<string[]> {
-    const listing = await this.bucket.list({
-      prefix: versionPrefix(this.tenantId, bookId),
-    });
-    return listing.objects.map((object) => object.key).sort();
+    const prefix = versionPrefix(this.tenantId, bookId);
+    const listing = await this.bucket.list({ prefix });
+    return listing.objects
+      .map((object) => object.key)
+      .filter((key) => versionTimestamp(key.slice(prefix.length)) !== null)
+      .sort();
   }
 
   private async latestVersionKey(bookId: string): Promise<string | null> {

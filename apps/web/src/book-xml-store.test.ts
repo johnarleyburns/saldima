@@ -303,6 +303,47 @@ describe("BookXmlStore", () => {
     expect(bucket.size).toBe(0);
   });
 
+  it("a receipt image saved alongside the book is never mistaken for the latest version", async () => {
+    // ReceiptStore (apps/web/src/receipt-store.ts) stores receipt images
+    // under tenants/<tenantId>/books/<bookId>/receipts/<uuid>.<ext> -- the
+    // exact same prefix BookXmlStore scans for version objects. A receipt
+    // key always sorts lexically *after* every real version key (ISO-8601
+    // timestamps start with "2", "receipts/" starts with "r"), so a naive
+    // "take the lexically-last key" latest-version lookup must not be
+    // fooled by one into decrypting/parsing a receipt as if it were the
+    // book's XML.
+    const bucket = new FakeR2Bucket();
+    const theStore = store(bucket);
+    const document = await theStore.replace(
+      "book-1",
+      snapshot(),
+      "2026-01-15T00:00:00.000Z",
+    );
+    document.createAccount(
+      {
+        name: "Rent",
+        type: "EXPENSE",
+        parentGuid: null,
+        commodity: { space: "CURRENCY", id: "USD" },
+      },
+      guidFrom("e".repeat(32)),
+    );
+    await theStore.save("book-1", document, "2026-01-16T00:00:00.000Z");
+
+    await bucket.put(
+      "tenants/tenant-1/books/book-1/receipts/11111111-1111-1111-1111-111111111111.jpg",
+      new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+    );
+
+    // Force a real re-download/re-decrypt rather than reusing the cache,
+    // the same as a `BookXmlStore.clear`/`clearAll` eviction (logout, the
+    // idle alarm) followed by the next request.
+    theStore.clear("book-1");
+
+    const reread = await theStore.get("book-1");
+    expect(reread?.accounts().some((account) => account.name === "Rent")).toBe(true);
+  });
+
   it("keeps separate books isolated by key", async () => {
     const bucket = new FakeR2Bucket();
     const theStore = store(bucket);
