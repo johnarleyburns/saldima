@@ -171,7 +171,7 @@ import {
   templateById,
   templateLabel,
 } from "./templates.ts";
-import { epochMs, isoAfterSeconds, nowIso } from "./time/system-clock.ts";
+import { epochMs, isoAfterSeconds, localDateFor, nowIso } from "./time/system-clock.ts";
 import {
   confirmTotpReset,
   requestTotpReset,
@@ -604,6 +604,53 @@ function formValue(body: Record<string, unknown>, key: string): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/**
+ * Pages that can send the user to `/app/accounts/new` with a `return_to` so
+ * account creation can hand them straight back (e.g. the "Add receipt"
+ * form's inline "New expense account" link). A strict allowlist, rather
+ * than trusting whatever `return_to` a request supplies, rules out an open
+ * redirect through this param.
+ */
+const ACCOUNT_RETURN_TARGETS = new Set(["/app/receipts/new"]);
+
+function allowedAccountReturnTo(value: string | undefined): string {
+  return value && ACCOUNT_RETURN_TARGETS.has(value) ? value : "";
+}
+
+/**
+ * The shape of Cloudflare's `request.cf` property this file cares about.
+ * This workspace's `tsconfig` types the DOM `Request`, with no `cf` at all
+ * (only test files that opt into `@cloudflare/workers-types` see it), so a
+ * duck-typed cast -- the same approach `DurableObjectStateLike` and
+ * `SqlStorageLike` already use for other Workers-only bindings -- reads it
+ * without widening `Request` itself.
+ */
+interface RequestWithCfLike {
+  readonly cf?: { readonly timezone?: unknown };
+}
+
+/**
+ * The IANA zone name Cloudflare derives from the request's own IP
+ * geolocation (`request.cf.timezone`, e.g. "America/Chicago") -- undefined
+ * off the Workers edge (local dev, or a request `cf` never populated).
+ */
+function requestTimezone(request: Request): string | undefined {
+  const timezone = (request as unknown as RequestWithCfLike).cf?.timezone;
+  return typeof timezone === "string" ? timezone : undefined;
+}
+
+/**
+ * Remembers the expense/payment accounts last used on "Add receipt" so the
+ * form can default to them next time, the same per-browser cookie approach
+ * `BOOK_COOKIE` already uses for "last active book" -- a bare account guid,
+ * honoured only when it still names an account of the right kind in the
+ * current book (same "cookie wins only when it still resolves" rule
+ * `resolveBookId` applies to `BOOK_COOKIE`).
+ */
+const RECEIPT_EXPENSE_ACCOUNT_COOKIE = "receipt_expense_account";
+const RECEIPT_PAYMENT_ACCOUNT_COOKIE = "receipt_payment_account";
+const RECEIPT_PREFERENCE_COOKIE_SECONDS = 365 * 24 * 60 * 60;
+
 export class Book {
   private readonly app: BookApp;
   private readonly store: BookXmlStore;
@@ -959,6 +1006,9 @@ export class Book {
     app.get("/app/receipts/new", (c) => this.newReceiptPage(c));
     app.post("/app/receipts", (c) => this.createReceiptExpense(c));
     app.get("/app/receipts/image/:txGuid", (c) => this.receiptImage(c));
+    app.get("/app/receipts/:txGuid", (c) =>
+      this.receiptDetailPage(c, c.req.param("txGuid") ?? ""),
+    );
     app.get("/app/export/xml", (c) => this.exportXml(c));
     app.get("/app/import", (c) => this.importPage(c));
     app.post("/app/import", (c) => this.importBook(c));
@@ -5356,21 +5406,26 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const parentOptions = await this.accountOptions(c.get("bookId"));
+    const returnTo = allowedAccountReturnTo(c.req.query("return_to"));
+    const presetType = c.req.query("type") ?? "";
+    const action = returnTo
+      ? `/app/accounts?return_to=${encodeURIComponent(returnTo)}`
+      : "/app/accounts";
     return c.html(
       this.appPage(
         "Add account",
         `<h1>Add account</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/accounts">
+<form method="post" action="${escapeHtml(action)}">
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200">
 <label for="type">Type</label>
-<select id="type" name="type">${ACCOUNT_TYPES.map((type) => `<option value="${type}">${escapeHtml(accountTypeLabel(type))}</option>`).join("")}</select>
+<select id="type" name="type">${ACCOUNT_TYPES.map((type) => `<option value="${type}"${type === presetType ? " selected" : ""}>${escapeHtml(accountTypeLabel(type))}</option>`).join("")}</select>
 <label for="parent">Parent</label>
 <select id="parent" name="parent">${parentOptions}</select>
 <button type="submit">Add account</button>
 </form>
-<p><a href="/app/accounts">Cancel</a></p>`,
+<p><a href="${escapeHtml(returnTo || "/app/accounts")}">Cancel</a></p>`,
       ),
       200,
     );
@@ -5386,6 +5441,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const type = formValue(body, "type");
     const parent = formValue(body, "parent");
     const bookId = c.get("bookId");
+    const returnTo = allowedAccountReturnTo(c.req.query("return_to"));
     if (!name || name.length > 200 || !ACCOUNT_TYPES.includes(type as AccountType)) {
       return this.newAccountPage(c, "Enter a name and choose a valid account type.");
     }
@@ -5413,6 +5469,11 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       `Created account "${name}" (${type})`,
       account.guid,
     );
+    if (returnTo) {
+      return c.redirect(
+        `${returnTo}?expense_account=${encodeURIComponent(account.guid)}`,
+      );
+    }
     return c.redirect("/app/accounts");
   }
 
@@ -7219,6 +7280,15 @@ ${actions}
 
   // MARK: - Receipts (GnuCash "Associate File/Location")
 
+  private receiptPaymentAccountRows(
+    document: { accounts(): XmlAccount[] } | null,
+  ): XmlAccount[] {
+    const types = new Set(["ASSET", "BANK", "CASH", "CREDIT", "LIABILITY"]);
+    return (document?.accounts() ?? []).filter(
+      (account) => types.has(account.type) && !account.placeholder,
+    );
+  }
+
   private async receiptsPage(c: BookContext): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
@@ -7233,8 +7303,10 @@ ${actions}
         const amount =
           tx.splits.find((split) => split.value.num > 0n)?.value ?? money(0n);
         return `<li class="card" style="margin-bottom:0.5rem">
+<a href="/app/receipts/${escapeHtml(tx.guid)}">
 <img src="/app/receipts/image/${escapeHtml(tx.guid)}" alt="Receipt" style="max-width:60px;max-height:60px;border-radius:8px;vertical-align:middle;margin-right:0.5rem">
 ${escapeHtml(tx.description)} &middot; ${escapeHtml(tx.datePosted.slice(0, 10))}
+</a>
 <span class="amount">${formatMoney(amount, 100n)}</span>
 </li>`;
       })
@@ -7257,21 +7329,47 @@ ${escapeHtml(tx.description)} &middot; ${escapeHtml(tx.datePosted.slice(0, 10))}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
-    const expenseOptions = (document?.accounts() ?? [])
-      .filter((account) => account.type === "EXPENSE" && !account.placeholder)
+    const expenseAccounts = this.expenseAccountRows(document);
+    const paymentAccounts = this.receiptPaymentAccountRows(document);
+
+    // The expense account picked most recently (and, with higher priority,
+    // one just created via "New expense account..." below) wins over the
+    // first option -- see RECEIPT_EXPENSE_ACCOUNT_COOKIE in
+    // createReceiptExpense. Both are honoured only when they still name a
+    // real, current candidate account, the same "cookie wins only when it
+    // resolves" rule `resolveBookId` applies to the active-book cookie.
+    const cookieHeader = c.req.header("cookie") ?? null;
+    const justCreatedExpenseAccount = c.req.query("expense_account") ?? "";
+    const rememberedExpenseAccount =
+      readCookie(cookieHeader, RECEIPT_EXPENSE_ACCOUNT_COOKIE) ?? "";
+    const rememberedPaymentAccount =
+      readCookie(cookieHeader, RECEIPT_PAYMENT_ACCOUNT_COOKIE) ?? "";
+    const selectedExpenseAccount = expenseAccounts.some(
+      (account) => account.guid === justCreatedExpenseAccount,
+    )
+      ? justCreatedExpenseAccount
+      : expenseAccounts.some((account) => account.guid === rememberedExpenseAccount)
+        ? rememberedExpenseAccount
+        : "";
+    const selectedPaymentAccount = paymentAccounts.some(
+      (account) => account.guid === rememberedPaymentAccount,
+    )
+      ? rememberedPaymentAccount
+      : "";
+
+    const expenseOptions = expenseAccounts
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}"${account.guid === selectedExpenseAccount ? " selected" : ""}>${escapeHtml(account.name)}</option>`,
       )
       .join("");
-    const paymentTypes = new Set(["ASSET", "BANK", "CASH", "CREDIT", "LIABILITY"]);
-    const paymentOptions = (document?.accounts() ?? [])
-      .filter((account) => paymentTypes.has(account.type) && !account.placeholder)
+    const paymentOptions = paymentAccounts
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}"${account.guid === selectedPaymentAccount ? " selected" : ""}>${escapeHtml(account.name)}</option>`,
       )
       .join("");
+    const defaultDate = localDateFor(nowIso(), requestTimezone(c.req.raw));
     return c.html(
       this.appPage(
         "Add receipt",
@@ -7283,16 +7381,57 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <label for="description">Description</label>
 <input id="description" name="description" type="text" required>
 <label for="date">Date</label>
-<input id="date" name="date" type="date" required value="${nowIso().slice(0, 10)}">
+<input id="date" name="date" type="date" required value="${defaultDate}">
 <label for="amount">Amount</label>
 <input id="amount" name="amount" inputmode="decimal" placeholder="42.00" required>
 <label for="expense_account">Expense account</label>
 <select id="expense_account" name="expense_account">${expenseOptions}</select>
+<p><a href="/app/accounts/new?return_to=%2Fapp%2Freceipts%2Fnew&amp;type=EXPENSE">+ New expense account&hellip;</a></p>
 <label for="payment_account">Paid from</label>
 <select id="payment_account" name="payment_account">${paymentOptions}</select>
 <button type="submit">Post expense</button>
 </form>
 <p><a href="/app/receipts">Cancel</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async receiptDetailPage(c: BookContext, txGuid: string): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const tx = document?.transaction(txGuid);
+    if (!document || !tx?.docLink) return c.text("Receipt not found", 404);
+    const accountNames = new Map(
+      document.accounts().map((account) => [account.guid, account.name]),
+    );
+    const expenseSplit = tx.splits.find((split) => split.value.num > 0n);
+    const paymentSplit = tx.splits.find((split) => split.value.num < 0n);
+    const amount = expenseSplit?.value ?? money(0n);
+    const memo = tx.splits.find((split) => split.memo)?.memo ?? "";
+    return c.html(
+      this.appPage(
+        "Receipt",
+        `<h1>Receipt</h1>
+<div class="card">
+<img src="/app/receipts/image/${escapeHtml(tx.guid)}" alt="Receipt" style="max-width:100%;border-radius:8px;margin-bottom:1rem">
+<p><strong>${escapeHtml(tx.description)}</strong></p>
+<p class="amount">${formatMoney(amount, 100n)}</p>
+<dl>
+<dt>Date</dt><dd>${escapeHtml(tx.datePosted.slice(0, 10))}</dd>
+<dt>Expense account</dt><dd>${escapeHtml(
+          (expenseSplit && accountNames.get(expenseSplit.accountGuid)) ?? "Unknown",
+        )}</dd>
+<dt>Paid from</dt><dd>${escapeHtml(
+          (paymentSplit && accountNames.get(paymentSplit.accountGuid)) ?? "Unknown",
+        )}</dd>
+${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
+</dl>
+</div>
+<p><a href="/app/receipts">Back to receipts</a></p>`,
       ),
       200,
     );
@@ -7350,6 +7489,27 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     );
     document.setTransactionDocLink(txGuid, relativePath);
     await this.store.save(bookId, document, nowIso());
+    const secure = new URL(c.req.url).protocol === "https:";
+    c.header(
+      "Set-Cookie",
+      sessionCookie(
+        RECEIPT_EXPENSE_ACCOUNT_COOKIE,
+        expenseAccount,
+        secure,
+        RECEIPT_PREFERENCE_COOKIE_SECONDS,
+      ),
+      { append: true },
+    );
+    c.header(
+      "Set-Cookie",
+      sessionCookie(
+        RECEIPT_PAYMENT_ACCOUNT_COOKIE,
+        paymentAccount,
+        secure,
+        RECEIPT_PREFERENCE_COOKIE_SECONDS,
+      ),
+      { append: true },
+    );
     return c.redirect("/app/receipts");
   }
 

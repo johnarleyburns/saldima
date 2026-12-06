@@ -29,3 +29,34 @@ export function isoAfterSeconds(seconds: number): string {
 export function isoAfter(fromIso: string, seconds: number): string {
   return new Date(new Date(fromIso).getTime() + seconds * 1000).toISOString();
 }
+
+/**
+ * The calendar date (`YYYY-MM-DD`) that `isoInstant` falls on in `timezone`,
+ * an IANA zone name such as Cloudflare's `request.cf.timezone`
+ * ("America/Chicago"). Pure -- never reads `now()` -- so tests can assert
+ * the exact date for an injected instant instead of the wall clock.
+ *
+ * Workers (like the rest of this codebase) have no "local" timezone of
+ * their own: `nowIso()` is always UTC. Slicing that UTC instant's own date
+ * (`nowIso().slice(0, 10)`) silently shows the *wrong* calendar day to any
+ * viewer whose local day differs from UTC's -- for example, a US-evening
+ * viewer sees UTC's date roll over to tomorrow hours before their own local
+ * midnight. Pass the viewer's own timezone (when known) to show their
+ * actual calendar date instead of UTC's.
+ *
+ * Falls back to the UTC calendar date when `timezone` is missing or not a
+ * zone name `Intl` recognises.
+ */
+export function localDateFor(isoInstant: string, timezone: string | undefined): string {
+  if (!timezone) return isoInstant.slice(0, 10);
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(isoInstant));
+  } catch {
+    return isoInstant.slice(0, 10);
+  }
+}
