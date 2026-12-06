@@ -1,8 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { equalsMoney, money } from "@saldima/gnucash";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+
+import { equalsMoney, GncXmlDocument, money } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
-import { balanceSheet, incomeStatement, trialBalance } from "./reports";
+import {
+  accountSummary,
+  balanceSheet,
+  cashFlowStatement,
+  incomeStatement,
+  type ReportAccount,
+  type ReportSplit,
+  transactionReport,
+  trialBalance,
+} from "./reports";
 
 const accounts = [
   { guid: "bank", name: "Bank", account_type: "BANK" },
@@ -78,5 +91,344 @@ describe("reports", () => {
     });
     expect(equalsMoney(onlyFebruary.revenue, money(20_000n, 100n))).toBe(true);
     expect(equalsMoney(onlyFebruary.expenses, money(5_000n, 100n))).toBe(true);
+  });
+});
+
+// Cash flow fixture: an opening deposit, a cash sale, a rent payment, and a
+// cash-to-cash transfer (ATM withdrawal into petty cash) that must net to
+// zero and be excluded, the same as desktop GnuCash's own Cash Flow report.
+const cashFlowAccounts: ReportAccount[] = [
+  { guid: "bank", name: "Bank", account_type: "BANK" },
+  { guid: "petty", name: "Petty cash", account_type: "CASH" },
+  { guid: "equity", name: "Opening Balances", account_type: "EQUITY" },
+  { guid: "sales", name: "Sales", account_type: "INCOME" },
+  { guid: "rent", name: "Rent", account_type: "EXPENSE" },
+];
+
+const cashFlowSplits: ReportSplit[] = [
+  {
+    accountGuid: "bank",
+    value: money(100_000n, 100n),
+    date: "2026-01-01",
+    transactionGuid: "tx1",
+  },
+  {
+    accountGuid: "equity",
+    value: money(-100_000n, 100n),
+    date: "2026-01-01",
+    transactionGuid: "tx1",
+  },
+  {
+    accountGuid: "bank",
+    value: money(20_000n, 100n),
+    date: "2026-02-10",
+    transactionGuid: "tx2",
+  },
+  {
+    accountGuid: "sales",
+    value: money(-20_000n, 100n),
+    date: "2026-02-10",
+    transactionGuid: "tx2",
+  },
+  {
+    accountGuid: "bank",
+    value: money(-5_000n, 100n),
+    date: "2026-02-10",
+    transactionGuid: "tx3",
+  },
+  {
+    accountGuid: "rent",
+    value: money(5_000n, 100n),
+    date: "2026-02-10",
+    transactionGuid: "tx3",
+  },
+  {
+    accountGuid: "bank",
+    value: money(-3_000n, 100n),
+    date: "2026-02-15",
+    transactionGuid: "tx4",
+  },
+  {
+    accountGuid: "petty",
+    value: money(3_000n, 100n),
+    date: "2026-02-15",
+    transactionGuid: "tx4",
+  },
+];
+
+describe("cashFlowStatement", () => {
+  it("excludes cash-to-cash transfers and groups the rest by counter-account", () => {
+    const report = cashFlowStatement(cashFlowAccounts, cashFlowSplits);
+    expect(report.rows.map((row) => row.account)).toEqual([
+      "Opening Balances",
+      "Rent",
+      "Sales",
+    ]);
+    const byAccount = new Map(report.rows.map((row) => [row.account, row.amount]));
+    expect(
+      equalsMoney(
+        byAccount.get("Opening Balances") ?? money(-1n),
+        money(100_000n, 100n),
+      ),
+    ).toBe(true);
+    expect(equalsMoney(byAccount.get("Rent") ?? money(-1n), money(-5_000n, 100n))).toBe(
+      true,
+    );
+    expect(
+      equalsMoney(byAccount.get("Sales") ?? money(-1n), money(20_000n, 100n)),
+    ).toBe(true);
+    expect(equalsMoney(report.cashIn, money(120_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.cashOut, money(5_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.netChange, money(115_000n, 100n))).toBe(true);
+    // No lower bound on the period: beginning cash is 0 since inception.
+    expect(equalsMoney(report.beginningCash, money(0n))).toBe(true);
+    expect(equalsMoney(report.endingCash, money(115_000n, 100n))).toBe(true);
+  });
+
+  it("is a range: beginning cash carries forward what came before it", () => {
+    const report = cashFlowStatement(cashFlowAccounts, cashFlowSplits, {
+      from: "2026-02-01",
+      to: "2026-02-28",
+    });
+    // Only tx2 and tx3 fall in February; tx4 (cash-to-cash) is excluded regardless.
+    expect(equalsMoney(report.beginningCash, money(100_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.cashIn, money(20_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.cashOut, money(5_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.netChange, money(15_000n, 100n))).toBe(true);
+    // Ending cash still ties to the real cumulative cash balance as of
+    // end-Feb: bank (100000+20000-5000-3000) + petty (3000) = 115000.
+    expect(equalsMoney(report.endingCash, money(115_000n, 100n))).toBe(true);
+  });
+
+  it("groups a multi-leg transaction under Split transaction rather than guessing an allocation", () => {
+    const splitTxSplits: ReportSplit[] = [
+      {
+        accountGuid: "bank",
+        value: money(10_000n, 100n),
+        date: "2026-03-01",
+        transactionGuid: "tx5",
+      },
+      {
+        accountGuid: "sales",
+        value: money(-6_000n, 100n),
+        date: "2026-03-01",
+        transactionGuid: "tx5",
+      },
+      {
+        accountGuid: "rent",
+        value: money(-4_000n, 100n),
+        date: "2026-03-01",
+        transactionGuid: "tx5",
+      },
+    ];
+    const report = cashFlowStatement(cashFlowAccounts, splitTxSplits);
+    expect(report.rows.map((row) => row.account)).toEqual(["Split transaction"]);
+    expect(
+      equalsMoney(report.rows[0]?.amount ?? money(-1n), money(10_000n, 100n)),
+    ).toBe(true);
+  });
+});
+
+// Two-level hierarchy: a placeholder "Assets" parent over two bank children.
+const hierarchyAccounts: ReportAccount[] = [
+  { guid: "assets", name: "Assets", account_type: "ASSET", parent_guid: null },
+  { guid: "checking", name: "Checking", account_type: "BANK", parent_guid: "assets" },
+  { guid: "savings", name: "Savings", account_type: "BANK", parent_guid: "assets" },
+  {
+    guid: "equity",
+    name: "Opening Balances",
+    account_type: "EQUITY",
+    parent_guid: null,
+  },
+];
+
+const hierarchySplits: ReportSplit[] = [
+  { accountGuid: "checking", value: money(30_000n, 100n), date: "2026-01-01" },
+  { accountGuid: "savings", value: money(70_000n, 100n), date: "2026-01-01" },
+  { accountGuid: "equity", value: money(-100_000n, 100n), date: "2026-01-01" },
+];
+
+describe("accountSummary", () => {
+  it("rolls each parent's total up from its own balance plus every descendant", () => {
+    const report = accountSummary(hierarchyAccounts, hierarchySplits);
+    expect(report.rows.map((row) => [row.name, row.depth])).toEqual([
+      ["Assets", 0],
+      ["Checking", 1],
+      ["Savings", 1],
+      ["Opening Balances", 0],
+    ]);
+    const assets = report.rows.find((row) => row.guid === "assets");
+    expect(equalsMoney(assets?.balance ?? money(-1n), money(0n))).toBe(true);
+    expect(equalsMoney(assets?.total ?? money(-1n), money(100_000n, 100n))).toBe(true);
+    const checking = report.rows.find((row) => row.guid === "checking");
+    expect(equalsMoney(checking?.total ?? money(-1n), money(30_000n, 100n))).toBe(true);
+    expect(
+      equalsMoney(report.totalsByType.get("BANK") ?? money(0n), money(100_000n, 100n)),
+    ).toBe(true);
+  });
+
+  it("is as-of a single date, cumulative since inception", () => {
+    const beforeAnyPosting = accountSummary(
+      hierarchyAccounts,
+      hierarchySplits,
+      "2025-12-31",
+    );
+    const assets = beforeAnyPosting.rows.find((row) => row.guid === "assets");
+    expect(equalsMoney(assets?.total ?? money(-1n), money(0n))).toBe(true);
+  });
+});
+
+describe("transactionReport", () => {
+  const ledgerAccounts: ReportAccount[] = [
+    { guid: "bank", name: "Bank", account_type: "BANK" },
+    { guid: "sales", name: "Sales", account_type: "INCOME" },
+  ];
+  const ledgerSplits: ReportSplit[] = [
+    {
+      accountGuid: "bank",
+      value: money(20_000n, 100n),
+      date: "2026-02-10",
+      transactionGuid: "tx1",
+      description: "Counter sale",
+    },
+    {
+      accountGuid: "sales",
+      value: money(-20_000n, 100n),
+      date: "2026-02-10",
+      transactionGuid: "tx1",
+      description: "Counter sale",
+    },
+    {
+      accountGuid: "bank",
+      value: money(5_000n, 100n),
+      date: "2026-02-15",
+      transactionGuid: "tx2",
+      description: "Another sale",
+    },
+  ];
+
+  it("lists every account's activity with no running balance when no account is given", () => {
+    const report = transactionReport(ledgerAccounts, ledgerSplits);
+    expect(report.rows).toHaveLength(3);
+    expect(report.rows.every((row) => row.runningBalance === undefined)).toBe(true);
+    expect(equalsMoney(report.totalDebits, money(25_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.totalCredits, money(20_000n, 100n))).toBe(true);
+  });
+
+  it("filters to one account and carries a running balance, oldest first", () => {
+    const report = transactionReport(ledgerAccounts, ledgerSplits, {
+      accountGuid: "bank",
+    });
+    expect(report.rows.map((row) => row.description)).toEqual([
+      "Counter sale",
+      "Another sale",
+    ]);
+    expect(
+      equalsMoney(report.rows[0]?.runningBalance ?? money(-1n), money(20_000n, 100n)),
+    ).toBe(true);
+    expect(
+      equalsMoney(report.rows[1]?.runningBalance ?? money(-1n), money(25_000n, 100n)),
+    ).toBe(true);
+  });
+});
+
+// Real-fixture regression check: the Gronewald December 2024 general ledger
+// slice (22 accounts, 2429 transactions) rather than a hand-built toy book,
+// so a report bug that only shows up with real-world account types,
+// multi-currency splits or deep hierarchy doesn't hide behind a tidy fixture.
+const gronewaldFixture = fileURLToPath(
+  new URL("../../../fixtures/books/gronewald-gl-2024-12.gnucash", import.meta.url),
+);
+
+async function loadGronewald(): Promise<{
+  accounts: ReportAccount[];
+  splits: ReportSplit[];
+}> {
+  const xml = gunzipSync(await readFile(gronewaldFixture)).toString("utf8");
+  const document = GncXmlDocument.parse(xml);
+  const accounts: ReportAccount[] = document.accounts().map((account) => ({
+    guid: account.guid,
+    name: account.name,
+    account_type: account.type,
+    parent_guid: account.parentGuid,
+  }));
+  const splits: ReportSplit[] = document.transactions().flatMap((transaction) =>
+    transaction.splits.map((split) => ({
+      accountGuid: split.accountGuid,
+      value: split.value,
+      date: transaction.datePosted,
+      transactionGuid: transaction.guid,
+      description: transaction.description,
+    })),
+  );
+  return { accounts, splits };
+}
+
+describe("reports against the real Gronewald fixture", () => {
+  it("trial balance and balance sheet both tie out over real data", async () => {
+    const { accounts, splits } = await loadGronewald();
+    const trial = trialBalance(accounts, splits);
+    expect(trial.balanced).toBe(true);
+    expect(trial.rows.length).toBeGreaterThan(0);
+
+    const sheet = balanceSheet(accounts, splits);
+    expect(sheet.balanced).toBe(true);
+  });
+
+  it("income statement's all-time net income matches the balance sheet's all-time retained earnings", async () => {
+    const { accounts, splits } = await loadGronewald();
+    const pnl = incomeStatement(accounts, splits);
+    const sheet = balanceSheet(accounts, splits);
+    expect(equalsMoney(pnl.netIncome, sheet.retainedEarnings)).toBe(true);
+  });
+
+  it("account summary covers every account exactly once and nets to zero across all of them", async () => {
+    const { accounts, splits } = await loadGronewald();
+    const summary = accountSummary(accounts, splits);
+    expect(summary.rows).toHaveLength(accounts.length);
+    expect(new Set(summary.rows.map((row) => row.guid)).size).toBe(accounts.length);
+    // Every posted split lands on exactly one account's own balance, and
+    // every transaction's splits sum to zero in its own currency, so the
+    // sum of every account's own (non-rolled-up) balance across the whole
+    // book is exactly zero -- the same invariant trial balance's `balanced`
+    // flag checks, just computed a different way.
+    const grandTotal = summary.rows.reduce(
+      (sum, row) => ({
+        num: sum.num * row.balance.denom + row.balance.num * sum.denom,
+        denom: sum.denom * row.balance.denom,
+      }),
+      money(0n),
+    );
+    expect(grandTotal.num).toBe(0n);
+  });
+
+  it("cash flow statement's net change matches the real cumulative cash-account balance", async () => {
+    const { accounts, splits } = await loadGronewald();
+    const flow = cashFlowStatement(accounts, splits);
+    const cashGuids = new Set(
+      accounts
+        .filter(
+          (account) =>
+            account.account_type === "BANK" || account.account_type === "CASH",
+        )
+        .map((account) => account.guid),
+    );
+    const cumulativeCash = splits
+      .filter((split) => cashGuids.has(split.accountGuid))
+      .reduce(
+        (sum, split) => ({
+          num: sum.num * split.value.denom + split.value.num * sum.denom,
+          denom: sum.denom * split.value.denom,
+        }),
+        money(0n),
+      );
+    expect(equalsMoney(flow.endingCash, cumulativeCash)).toBe(true);
+  });
+
+  it("transaction report's unfiltered debit/credit totals tie out across the whole ledger", async () => {
+    const { accounts, splits } = await loadGronewald();
+    const report = transactionReport(accounts, splits);
+    expect(report.rows).toHaveLength(splits.length);
+    expect(equalsMoney(report.totalDebits, report.totalCredits)).toBe(true);
   });
 });
