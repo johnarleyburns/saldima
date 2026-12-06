@@ -48,6 +48,10 @@ describe("seams for randomness and time", () => {
       scanSource("packages/testkit/src/time/system-clock.ts", "Date.now();"),
     ).toEqual([]);
   });
+
+  it("allows clock reads in a shared e2e helper module, not just *.spec.ts", () => {
+    expect(scanSource("e2e/helpers.ts", "Date.now();")).toEqual([]);
+  });
 });
 
 describe("raw deletes", () => {
