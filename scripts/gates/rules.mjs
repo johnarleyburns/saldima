@@ -57,7 +57,13 @@ export function scanSource(filename, source) {
   if (
     normalized.endsWith(".test.ts") ||
     normalized.endsWith(".test.tsx") ||
-    normalized.endsWith(".spec.ts")
+    normalized.endsWith(".spec.ts") ||
+    // The whole e2e/ directory is Playwright-only test code that runs
+    // locally against a live browser and server (never the hosted
+    // Vitest/workerd suites the Ports/Clock rule targets), so a shared
+    // helper module under it -- e.g. e2e/helpers.ts's TOTP computation --
+    // gets the same exemption every *.spec.ts file here already has.
+    /^(.*\/)?e2e\//.test(normalized)
   ) {
     return [];
   }
