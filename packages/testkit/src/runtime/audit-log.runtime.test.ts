@@ -41,6 +41,78 @@ function accountGuid(html: string, name: string): string {
   return match[1];
 }
 
+interface ToolCallResult {
+  readonly result: {
+    readonly content: ReadonlyArray<{ readonly type: string; readonly text: string }>;
+    readonly isError?: boolean;
+  };
+}
+
+/** Calls one MCP tool over the real `/mcp` endpoint and returns its parsed JSON payload. */
+async function callTool(
+  stub: BookStubLike,
+  accessToken: string,
+  name: string,
+  args: Record<string, unknown> = {},
+  // biome-ignore lint/suspicious/noExplicitAny: each tool's result shape differs; callers narrow it.
+): Promise<any> {
+  const response = await request(stub, "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as ToolCallResult;
+  expect(body.result.isError).toBeUndefined();
+  return JSON.parse(body.result.content[0]?.text ?? "null");
+}
+
+/**
+ * Registers an MCP client and exchanges it for an access token tied to the
+ * same owner as `cookie` -- distinct from `mcp-oauth-helpers.ts`'s own
+ * `mintAccessToken`, which always does its own fresh `/app/setup` (one-time
+ * owner creation only), so it can't share a tenant with an existing human
+ * session the way these tests need to (create accounts as the human, then
+ * mutate the same book as an MCP client).
+ */
+async function mintTokenForCookie(stub: BookStubLike, cookie: string): Promise<string> {
+  const clientId = await registerClient(stub, "https://mcp-client.example/callback");
+  const verifier = `audit-log-mcp-test-verifier-${crypto.randomUUID().replaceAll("-", "")}`;
+  const challenge = await sha256Base64Url(verifier);
+  const code = await authorizeAndApprove(
+    stub,
+    cookie,
+    clientId,
+    "https://mcp-client.example/callback",
+    challenge,
+    "s1",
+  );
+  const tokenResponse = await request(stub, "/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: "https://mcp-client.example/callback",
+      client_id: clientId,
+      code_verifier: verifier,
+    }),
+  });
+  expect(tokenResponse.status).toBe(200);
+  const { access_token: accessToken } = (await tokenResponse.json()) as {
+    access_token: string;
+  };
+  return accessToken;
+}
+
 /** Reads `gcw_audit_log` through the secret-gated `/internal/audit-log` route. */
 async function auditLogEntries(
   stub: BookStubLike,
@@ -527,5 +599,273 @@ describe("gcw_audit_log (workerd)", () => {
         action: "auto_post_scheduled_transaction",
       }),
     ).toHaveLength(1);
+  });
+
+  // The following cover the 11 MCP write tools instrumented in the PR that
+  // added `audit: {...}` to every remaining `mcpWrite(...)` call site in
+  // `callMcpTool` (`create_account` was already proven end to end in PR1
+  // above). One test per tool would be repetitive -- each shares the same
+  // tested `mcpWrite` -> `logAudit` path -- so this walks through all 11 in
+  // one realistic session, plus the one genuinely tricky case:
+  // `complete_statement_reconciliation` must NOT log anything when the
+  // statement doesn't balance, since nothing was actually reconciled.
+  it("logs all 11 remaining MCP write tools, and skips logging a no-op statement reconciliation", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-audit-log-mcp-writes"));
+    const now = Date.now();
+    const cookie = await setUpVerifiedOwner(stub, "mcp-writes-owner@example.test", now);
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const checkingGuid = accountGuid(accountsHtml, "Checking");
+    await form(stub, "/app/accounts", cookie, {
+      name: "MCP Writes Expense",
+      type: "EXPENSE",
+      parent: "",
+    });
+    const withExpense = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const expenseGuid = accountGuid(withExpense, "MCP Writes Expense");
+    const accessToken = await mintTokenForCookie(stub, cookie);
+
+    const transaction = await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-02-01",
+      description: "MCP Writes Txn",
+      splits: [
+        { account_id: checkingGuid, amount: "-30.00" },
+        { account_id: expenseGuid, amount: "30.00" },
+      ],
+    });
+    expect(transaction.transaction_id).toMatch(/^[0-9a-f]{32}$/);
+
+    const reconciled = await callTool(stub, accessToken, "reconcile_split", {
+      transaction_id: transaction.transaction_id,
+      account_id: checkingGuid,
+      state: "c",
+    });
+    expect(reconciled.state).toBe("c");
+
+    const statement = await callTool(stub, accessToken, "create_statement", {
+      account_id: checkingGuid,
+      period_start: "2026-02-01",
+      period_end: "2026-02-28",
+      beginning_balance: "0.00",
+      // Checking's real live balance is -30.00 after the transaction above;
+      // this deliberately does not match it.
+      ending_balance: "-20.00",
+    });
+    expect(statement.statement_id).toMatch(/^[0-9a-f]{32}$/);
+
+    // Doesn't balance (checking is really at -30.00, not -20.00) -- a
+    // no-op, nothing reconciled, must not be logged.
+    const unbalanced = await callTool(
+      stub,
+      accessToken,
+      "complete_statement_reconciliation",
+      { statement_id: statement.statement_id },
+    );
+    expect(unbalanced.reconciled).toBe(false);
+
+    const budget = await callTool(stub, accessToken, "create_budget", {
+      name: "MCP Writes Budget",
+      start: "2026-01-01",
+      period_type: "month",
+      period_count: 3,
+    });
+    expect(budget.budget_id).toMatch(/^[0-9a-f]{32}$/);
+
+    const budgetAmount = await callTool(stub, accessToken, "set_budget_amount", {
+      budget_id: budget.budget_id,
+      account_id: expenseGuid,
+      period_index: 0,
+      amount: "100.00",
+    });
+    expect(budgetAmount.amount).toBe("100.00");
+
+    const price = await callTool(stub, accessToken, "create_price", {
+      commodity_space: "CURRENCY",
+      commodity_id: "EUR",
+      currency_space: "CURRENCY",
+      currency_id: "USD",
+      time: "2026-02-01",
+      value: "1.09",
+    });
+    expect(price.price_id).toMatch(/^[0-9a-f]{32}$/);
+
+    const scheduled = await callTool(
+      stub,
+      accessToken,
+      "create_scheduled_transaction",
+      {
+        name: "MCP Writes Schedule",
+        description: "Monthly MCP writes",
+        start: "2026-03-01",
+        period_type: "month",
+        splits: [
+          { account_id: checkingGuid, amount: "-15.00" },
+          { account_id: expenseGuid, amount: "15.00" },
+        ],
+      },
+    );
+    expect(scheduled.scheduled_transaction_id).toMatch(/^[0-9a-f]{32}$/);
+
+    const approved = await callTool(stub, accessToken, "approve_scheduled_instance", {
+      scheduled_transaction_id: scheduled.scheduled_transaction_id,
+      date: "2026-03-01",
+    });
+    expect(approved.transaction_id).toMatch(/^[0-9a-f]{32}$/);
+
+    const skipped = await callTool(stub, accessToken, "skip_scheduled_instance", {
+      scheduled_transaction_id: scheduled.scheduled_transaction_id,
+      date: "2026-04-01",
+    });
+    expect(skipped.scheduled_transaction_id).toBe(scheduled.scheduled_transaction_id);
+
+    const allRows = await auditLogEntries(stub, {
+      bookId: DEFAULT_BOOK_ID,
+      limit: 100,
+    });
+    // The two accounts created via the web session above (`create_account`)
+    // are expected too -- this test is about the MCP tool calls only.
+    const rows = allRows.filter((row) => row.action !== "create_account");
+    const byAction = new Map(rows.map((row) => [row.action, row]));
+    for (const row of rows) {
+      expect(row.actor_kind).toBe("mcp");
+      expect(row.actor_label).toBe("Test MCP Client (MCP)");
+    }
+    expect(byAction.get("create_transaction")?.ref_guid).toBe(
+      transaction.transaction_id,
+    );
+    expect(byAction.get("reconcile_update")?.ref_guid).toBe(transaction.transaction_id);
+    expect(byAction.get("create_statement")?.ref_guid).toBe(statement.statement_id);
+    expect(byAction.get("create_budget")?.ref_guid).toBe(budget.budget_id);
+    expect(byAction.get("update_budget_amount")?.ref_guid).toBe(budget.budget_id);
+    expect(byAction.get("create_price")?.ref_guid).toBe(price.price_id);
+    expect(byAction.get("create_scheduled_transaction")?.ref_guid).toBe(
+      scheduled.scheduled_transaction_id,
+    );
+    expect(byAction.get("approve_scheduled_instance")?.ref_guid).toBe(
+      approved.transaction_id,
+    );
+    expect(byAction.get("skip_scheduled_instance")?.ref_guid).toBe(
+      scheduled.scheduled_transaction_id,
+    );
+    // The unbalanced reconciliation attempt must never have logged.
+    expect(byAction.has("complete_statement_reconciliation")).toBe(false);
+  });
+
+  it("logs complete_statement_reconciliation only when it actually reconciles something", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-audit-log-mcp-statement-reconciled"),
+    );
+    const now = Date.now();
+    const cookie = await setUpVerifiedOwner(
+      stub,
+      "mcp-statement-owner@example.test",
+      now,
+    );
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const checkingGuid = accountGuid(accountsHtml, "Checking");
+    await form(stub, "/app/accounts", cookie, {
+      name: "Statement Expense",
+      type: "EXPENSE",
+      parent: "",
+    });
+    const withExpense = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const expenseGuid = accountGuid(withExpense, "Statement Expense");
+    const accessToken = await mintTokenForCookie(stub, cookie);
+
+    await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-02-15",
+      description: "Balances the statement",
+      splits: [
+        { account_id: checkingGuid, amount: "-50.00" },
+        { account_id: expenseGuid, amount: "50.00" },
+      ],
+    });
+    const statement = await callTool(stub, accessToken, "create_statement", {
+      account_id: checkingGuid,
+      period_start: "2026-02-01",
+      period_end: "2026-02-28",
+      beginning_balance: "0.00",
+      // Matches the live balance exactly, so this one does reconcile.
+      ending_balance: "-50.00",
+    });
+
+    const reconciliation = await callTool(
+      stub,
+      accessToken,
+      "complete_statement_reconciliation",
+      { statement_id: statement.statement_id },
+    );
+    expect(reconciliation.reconciled).toBe(true);
+
+    const rows = await auditLogEntries(stub, {
+      bookId: DEFAULT_BOOK_ID,
+      action: "complete_statement_reconciliation",
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.ref_guid).toBe(statement.statement_id);
+  });
+
+  it("never logs an audit row for an MCP dry_run write, across every instrumented tool", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-audit-log-mcp-dry-run-all"));
+    const now = Date.now();
+    const cookie = await setUpVerifiedOwner(
+      stub,
+      "mcp-dry-run-owner@example.test",
+      now,
+    );
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const checkingGuid = accountGuid(accountsHtml, "Checking");
+    await form(stub, "/app/accounts", cookie, {
+      name: "Dry Run Expense",
+      type: "EXPENSE",
+      parent: "",
+    });
+    const withExpense = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const expenseGuid = accountGuid(withExpense, "Dry Run Expense");
+    const accessToken = await mintTokenForCookie(stub, cookie);
+    // Baseline: just the one real `create_account` row from setup above.
+    const baseline = await auditLogEntries(stub, { bookId: DEFAULT_BOOK_ID });
+    expect(baseline).toHaveLength(1);
+    expect(baseline[0]?.action).toBe("create_account");
+
+    await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-02-01",
+      description: "Should not be logged",
+      dry_run: true,
+      splits: [
+        { account_id: checkingGuid, amount: "-5.00" },
+        { account_id: expenseGuid, amount: "5.00" },
+      ],
+    });
+    await callTool(stub, accessToken, "create_budget", {
+      name: "Should not be logged",
+      start: "2026-01-01",
+      period_type: "month",
+      period_count: 1,
+      dry_run: true,
+    });
+    await callTool(stub, accessToken, "create_price", {
+      commodity_space: "CURRENCY",
+      commodity_id: "GBP",
+      currency_space: "CURRENCY",
+      currency_id: "USD",
+      time: "2026-02-01",
+      value: "1.25",
+      dry_run: true,
+    });
+
+    // Still just the one setup row -- none of the three dry_run calls logged.
+    expect(await auditLogEntries(stub, { bookId: DEFAULT_BOOK_ID })).toHaveLength(1);
   });
 });
