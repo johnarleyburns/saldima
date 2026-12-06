@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
-import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { newGuid } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 
@@ -48,6 +48,32 @@ async function request(
     }),
   );
 }
+
+/**
+ * One representative route per main nav item (`appPage`'s `<nav>` in
+ * `book.ts`), plus a couple of settings sub-pages -- used by both the
+ * inactivity-timeout tests and the root-cause investigation below to
+ * check "every menu item" at once, the way the owner's bug report did,
+ * rather than just the one route (`/app/accounts`) most tests happen to
+ * exercise.
+ */
+const NAV_ROUTES = [
+  "/app/accounts",
+  "/app/journal",
+  "/app/scheduled",
+  "/app/budgets",
+  "/app/prices",
+  "/app/invoices",
+  "/app/bills",
+  "/app/receipts",
+  "/app/reports",
+  "/app/vault/setup",
+  "/app/books",
+  "/app/help",
+  "/app/settings",
+  "/app/settings/versions",
+  "/app/settings/bank-accounts",
+];
 
 describe("Book sign-in page", () => {
   it("shows the book's name, with the raw tenant id only behind a reveal", async () => {
@@ -501,6 +527,44 @@ async function injectAccountDirectlyIntoR2(tenantId: string, accountName: string
   await sideChannel.save(DEFAULT_BOOK_ID, document, "2099-01-01T00:00:00.000Z");
 }
 
+/**
+ * Reaches past the Book DO's own `fetch` handler, straight into its real
+ * SQLite storage, to back-date the one session row this test's tenant has
+ * -- the deterministic, no-sleeping way to put a session outside its
+ * 1-hour inactivity window (see `INACTIVITY_SECONDS` in `book.ts`) without
+ * needing a fake global clock. Every test tenant here signs in exactly
+ * once, so an unconditional `UPDATE` (no `WHERE`) is always unambiguous.
+ */
+interface SqlStateLike {
+  storage: {
+    sql: { exec(query: string, ...bindings: unknown[]): { toArray(): unknown[] } };
+  };
+}
+
+async function setSessionLastActiveAt(stub: BookStub, iso: string): Promise<void> {
+  await runInDurableObject(
+    stub as Parameters<typeof runInDurableObject>[0],
+    (_instance: unknown, state: unknown) => {
+      (state as SqlStateLike).storage.sql.exec(
+        "UPDATE gcw_sessions SET last_active_at = ?",
+        iso,
+      );
+    },
+  );
+}
+
+async function readSessionLastActiveAt(stub: BookStub): Promise<string | null> {
+  return runInDurableObject(
+    stub as Parameters<typeof runInDurableObject>[0],
+    (_instance: unknown, state: unknown) => {
+      const row = (state as SqlStateLike).storage.sql
+        .exec("SELECT last_active_at FROM gcw_sessions LIMIT 1")
+        .toArray()[0] as { last_active_at: string | null } | undefined;
+      return row?.last_active_at ?? null;
+    },
+  );
+}
+
 async function setUpOwnerAndSignIn(
   stub: BookStub,
   email: string,
@@ -630,6 +694,156 @@ describe("Book help page", () => {
     expect(await help.text()).toContain(
       '<a href="https://github.com/johnarleyburns/saldima#encryption">Encryption</a>',
     );
+  });
+});
+
+describe("Book session 1-hour inactivity timeout", () => {
+  it("a session idle for over an hour is treated as expired -- every nav route redirects cleanly, never 500s", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-inactivity-timeout"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "inactivity@example.test");
+
+    // Confirm the session is good right after sign-in, before touching time.
+    const before = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(before.status).toBe(200);
+
+    // Back-date the session's last activity to 61 minutes ago -- past the
+    // 1-hour inactivity window, but nowhere near the real 30-day absolute
+    // `expires_at` lifetime, so this specifically exercises the new
+    // inactivity rule rather than the pre-existing one.
+    await setSessionLastActiveAt(
+      stub,
+      new Date(Date.now() - 61 * 60 * 1000).toISOString(),
+    );
+
+    for (const route of NAV_ROUTES) {
+      const res = await request(stub, route, { headers: { cookie } });
+      expect(res.status, `${route} should redirect once idle, not 500 or 200`).toBe(
+        302,
+      );
+      expect(
+        res.headers.get("location"),
+        `${route}'s redirect target once idle`,
+      ).toContain("/app/login");
+    }
+  });
+
+  it("continued activity within the window does not log the user out", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-inactivity-still-ok"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "inactivity-ok@example.test");
+
+    // 30 minutes of inactivity is well inside the 1-hour window.
+    await setSessionLastActiveAt(
+      stub,
+      new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+    );
+
+    const res = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(res.status).toBe(200);
+  });
+
+  it("only rewrites last_active_at once the throttle window has passed, not on every request", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-inactivity-throttle"));
+    const { cookie } = await setUpOwnerAndSignIn(
+      stub,
+      "inactivity-throttle@example.test",
+    );
+
+    const recentlyTouched = new Date(Date.now() - 30 * 1000).toISOString();
+    await setSessionLastActiveAt(stub, recentlyTouched);
+
+    // 30s since the last recorded touch is under the 60s throttle: this
+    // request must not rewrite last_active_at.
+    const untouched = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(untouched.status).toBe(200);
+    expect(await readSessionLastActiveAt(stub)).toBe(recentlyTouched);
+
+    const staleEnough = new Date(Date.now() - 70 * 1000).toISOString();
+    await setSessionLastActiveAt(stub, staleEnough);
+
+    // 70s since the last recorded touch is past the 60s throttle: this
+    // request must rewrite last_active_at to (approximately) now.
+    const touched = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(touched.status).toBe(200);
+    const after = await readSessionLastActiveAt(stub);
+    expect(after).not.toBe(staleEnough);
+    expect(after).not.toBeNull();
+  });
+});
+
+/**
+ * The real reproduction the bug report asked for: a session that's expired
+ * (by either the idle-cache-eviction alarm or genuine session expiry) must
+ * redirect to `/app/login`, never surface "Internal Server Error". Every
+ * route already guards its own session explicitly (confirmed by reading
+ * all ~106 `currentSession` call sites in `book.ts`), and both scenarios
+ * below pass against the *current* `currentSession`/`BookXmlStore`
+ * behaviour even before this PR's `handleUnhandledError` backstop --
+ * documented here as a permanent regression check, not a red-before test,
+ * since the investigation did not find a live way to make either of these
+ * specific mechanisms 500. The backstop itself (added by this PR to guard
+ * against a *future* route skipping its own check) is exercised directly
+ * below via the secret-gated `/internal/test-support/throw` route, which
+ * is the one genuinely red-before/green-after case for that change.
+ */
+describe("Book root-cause investigation: session-expiry and idle-cache-eviction do not 500", () => {
+  it("firing the idle-cache-eviction alarm with a still-valid session never 500s on any nav route", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-root-cause-alarm"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "root-cause-alarm@example.test");
+
+    // Warm the cache and (re)schedule the idle-eviction alarm.
+    await request(stub, "/app/accounts", { headers: { cookie } });
+    const ran = await runDurableObjectAlarm(
+      stub as Parameters<typeof runDurableObjectAlarm>[0],
+    );
+    expect(ran).toBe(true);
+
+    for (const route of NAV_ROUTES) {
+      const res = await request(stub, route, { headers: { cookie } });
+      expect(
+        res.status,
+        `${route} should not 500 after the idle-cache-eviction alarm fires`,
+      ).not.toBe(500);
+    }
+  });
+
+  it("an unhandled error on a request with no valid session redirects to login instead of 500ing", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-root-cause-onerror-nosession"),
+    );
+    const res = await stub.fetch(
+      new Request("https://alice.localhost/internal/test-support/throw", {
+        method: "POST",
+        headers: {
+          Origin: "https://alice.localhost",
+          authorization: `Bearer ${env.PROVISION_SECRET}`,
+        },
+        redirect: "manual",
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("/app/login");
+  });
+
+  it("an unhandled error on a request with a genuinely valid session still 500s, not swallowed", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-root-cause-onerror-session"));
+    const { cookie } = await setUpOwnerAndSignIn(
+      stub,
+      "root-cause-onerror@example.test",
+    );
+
+    const res = await stub.fetch(
+      new Request("https://alice.localhost/internal/test-support/throw", {
+        method: "POST",
+        headers: {
+          cookie,
+          Origin: "https://alice.localhost",
+          authorization: `Bearer ${env.PROVISION_SECRET}`,
+        },
+        redirect: "manual",
+      }),
+    );
+    expect(res.status).toBe(500);
+    expect(await res.text()).toBe("Internal Server Error");
   });
 });
 

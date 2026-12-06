@@ -91,7 +91,11 @@ import {
   buildAuditLogQuery,
   insertAuditLogEntry,
 } from "./data-access/audit-log.ts";
-import { deleteSession, deleteSetupToken } from "./data-access/auth-store.ts";
+import {
+  deleteSession,
+  deleteSetupToken,
+  touchSessionLastActive,
+} from "./data-access/auth-store.ts";
 import {
   type BankLink,
   deleteBankLink,
@@ -179,7 +183,13 @@ import {
   templateById,
   templateLabel,
 } from "./templates.ts";
-import { epochMs, isoAfterSeconds, localDateFor, nowIso } from "./time/system-clock.ts";
+import {
+  epochMs,
+  epochMsOf,
+  isoAfterSeconds,
+  localDateFor,
+  nowIso,
+} from "./time/system-clock.ts";
 import {
   confirmTotpReset,
   requestTotpReset,
@@ -377,6 +387,12 @@ interface SessionRow {
   expires_at: string;
   totp_verified: number;
   pending_totp: string | null;
+  /**
+   * Null only for a session row written before this column existed, which
+   * `currentSession` treats as "active right now" (see its comment) rather
+   * than forcing an immediate logout as a side effect of the migration.
+   */
+  last_active_at: string | null;
 }
 
 interface CredentialRow {
@@ -552,6 +568,19 @@ function toAccountRow(account: XmlAccount): AccountRow {
 }
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
+/**
+ * A session is also treated as expired once this long has passed since its
+ * last authenticated request, independent of (and shorter than) the
+ * absolute `SESSION_SECONDS` lifetime above -- the "leave the tab open and
+ * walk away" timeout, not the "this link is only good for 30 days" one.
+ */
+const INACTIVITY_SECONDS = 60 * 60;
+/**
+ * `last_active_at` is only rewritten when at least this long has passed
+ * since the value we already have, so a user clicking around quickly
+ * doesn't turn every single request into a SQLite write.
+ */
+const LAST_ACTIVE_TOUCH_THROTTLE_SECONDS = 60;
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 const IMPORT_TARGET_TYPES = new Set([
   "ASSET",
@@ -786,9 +815,27 @@ export class Book {
         expires_at TEXT NOT NULL,
         totp_verified INTEGER NOT NULL DEFAULT 0,
         pending_totp TEXT,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        last_active_at TEXT
       )`,
     );
+    // Schema evolution for a `gcw_sessions` table that already existed
+    // before `last_active_at` (the 1-hour inactivity timeout) was added:
+    // the `CREATE TABLE IF NOT EXISTS` above is a no-op against it, so add
+    // the column here instead. This SQLite build has no `ADD COLUMN IF NOT
+    // EXISTS`, so a brand-new table (which already has the column from the
+    // `CREATE TABLE` above) makes this throw "duplicate column name" --
+    // the one error this swallows; any other failure still surfaces.
+    try {
+      this.sql.exec("ALTER TABLE gcw_sessions ADD COLUMN last_active_at TEXT");
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes("duplicate column name")
+      ) {
+        throw error;
+      }
+    }
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_credentials (
         id TEXT PRIMARY KEY,
@@ -1004,16 +1051,21 @@ export class Book {
       await next();
     });
 
-    app.onError((error, c) => {
-      console.error(
-        "book_error",
-        error instanceof Error ? error.message : String(error),
-      );
-      if (error instanceof Error && error.stack) console.error(error.stack);
-      return c.text("Internal Server Error", 500);
-    });
+    app.onError((error, c) => this.handleUnhandledError(error, c));
     app.post("/internal/provision", (c) => this.internalProvision(c));
     app.get("/internal/audit-log", (c) => this.internalAuditLog(c));
+    // Secret-gated, same convention as `internalProvision`/`internalAuditLog`
+    // above -- exists only so a runtime test can make a real request throw
+    // a real, uncaught error and check how `handleUnhandledError` reacts,
+    // without needing to hand-construct a Hono `Context`. Never linked from
+    // any page; unconditionally throws once past the bearer-secret check.
+    app.post("/internal/test-support/throw", (c) => {
+      const secret = this.env.PROVISION_SECRET;
+      if (!secret || c.req.header("authorization") !== `Bearer ${secret}`) {
+        return c.text("Forbidden", 403);
+      }
+      throw new Error("deliberate test-support failure");
+    });
     app.get("/health", (c) =>
       c.json({
         ok: true,
@@ -1253,6 +1305,60 @@ export class Book {
     );
   }
 
+  /**
+   * `buildApp`'s `app.onError` handler: the one place every unhandled
+   * exception from any route -- today's or a future one -- ends up,
+   * regardless of which one of this file's ~190 routes threw it. Every
+   * route already guards its own session explicitly before doing anything
+   * else, so in today's code this mostly can't fire for a session reason;
+   * it exists as a backstop against exactly that failure mode for whatever
+   * route is added next and forgets to. When the request's own session
+   * turns out to be missing/expired, that's treated as the likely cause
+   * and answered the same clean way an explicit guard would (redirect to
+   * `/app/login?continue=...`) instead of showing "Internal Server
+   * Error" -- a session-less request has no state worth preserving, so
+   * swallowing the original error here and redirecting is the right
+   * trade. A real bug hit by a request with a genuinely valid session
+   * still surfaces as a logged 500, unchanged from before.
+   */
+  private async handleUnhandledError(
+    error: unknown,
+    c: BookContext,
+  ): Promise<Response> {
+    console.error("book_error", error instanceof Error ? error.message : String(error));
+    if (error instanceof Error && error.stack) console.error(error.stack);
+    // Checking the session here is itself best-effort: if that check fails
+    // too, fall back to the plain 500 rather than let a second error
+    // escape this handler.
+    try {
+      const session = await this.currentSession(c);
+      if (!session) {
+        const url = new URL(c.req.url);
+        const continueTarget = `${url.pathname}${url.search}`;
+        return c.redirect(`/app/login?continue=${encodeURIComponent(continueTarget)}`);
+      }
+    } catch (sessionCheckError) {
+      console.error(
+        "book_error_during_error_handling",
+        sessionCheckError instanceof Error
+          ? sessionCheckError.message
+          : String(sessionCheckError),
+      );
+    }
+    return c.text("Internal Server Error", 500);
+  }
+
+  /**
+   * The single chokepoint every route in this file goes through to read
+   * (and, implicitly, to keep alive) the current session: besides the
+   * absolute `expires_at` lifetime, a session idle for more than
+   * `INACTIVITY_SECONDS` is also treated as expired here, so every one of
+   * this app's ~190 routes gets the 1-hour inactivity timeout for free
+   * rather than needing its own check. A session that passes both checks
+   * has its `last_active_at` touched (throttled -- see
+   * `LAST_ACTIVE_TOUCH_THROTTLE_SECONDS`) so normal continued use keeps
+   * pushing the inactivity window forward.
+   */
   private async currentSession(c: BookContext): Promise<SessionRow | null> {
     const secure = new URL(c.req.url).protocol === "https:";
     const name = sessionCookieName(secure);
@@ -1261,14 +1367,26 @@ export class Book {
     const hash = await sha256Hex(token);
     const row =
       this.rows<SessionRow>(
-        `SELECT token_hash, user_id, expires_at, totp_verified, pending_totp
+        `SELECT token_hash, user_id, expires_at, totp_verified, pending_totp, last_active_at
          FROM gcw_sessions WHERE token_hash = ? LIMIT 1`,
         hash,
       )[0] ?? null;
     if (!row) return null;
-    if (row.expires_at <= nowIso()) {
+    const now = nowIso();
+    if (row.expires_at <= now) {
       deleteSession(this.sql, hash);
       return null;
+    }
+    // A row written before `last_active_at` existed has no value yet --
+    // treat that as "active right now" rather than forcing an immediate,
+    // migration-triggered logout (see the field's own doc comment).
+    const lastActiveMs = row.last_active_at ? epochMsOf(row.last_active_at) : epochMs();
+    if (epochMs() - lastActiveMs > INACTIVITY_SECONDS * 1000) {
+      deleteSession(this.sql, hash);
+      return null;
+    }
+    if (epochMs() - lastActiveMs >= LAST_ACTIVE_TOUCH_THROTTLE_SECONDS * 1000) {
+      touchSessionLastActive(this.sql, hash, now);
     }
     return row;
   }
@@ -1277,14 +1395,16 @@ export class Book {
     const secure = new URL(c.req.url).protocol === "https:";
     const token = await newSessionToken();
     const hash = await sha256Hex(token);
+    const now = nowIso();
     this.sql.exec(
       `INSERT INTO gcw_sessions
-       (token_hash, user_id, expires_at, totp_verified, pending_totp, created_at)
-       VALUES (?, ?, ?, 0, NULL, ?)`,
+       (token_hash, user_id, expires_at, totp_verified, pending_totp, created_at, last_active_at)
+       VALUES (?, ?, ?, 0, NULL, ?, ?)`,
       hash,
       userId,
       isoAfterSeconds(SESSION_SECONDS),
-      nowIso(),
+      now,
+      now,
     );
     c.header("Set-Cookie", sessionCookie(sessionCookieName(secure), token, secure));
   }

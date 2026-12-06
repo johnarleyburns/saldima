@@ -31,6 +31,17 @@ export function isoAfter(fromIso: string, seconds: number): string {
 }
 
 /**
+ * The epoch milliseconds a caller-supplied ISO-8601 instant represents --
+ * pure arithmetic on the given string, never `now()`, so callers comparing
+ * a stored timestamp against `epochMs()` don't have to reach for `new
+ * Date(...)` themselves (the AST gate only allows that construct in this
+ * file).
+ */
+export function epochMsOf(iso: string): number {
+  return new Date(iso).getTime();
+}
+
+/**
  * The calendar date (`YYYY-MM-DD`) that `isoInstant` falls on in `timezone`,
  * an IANA zone name such as Cloudflare's `request.cf.timezone`
  * ("America/Chicago"). Pure -- never reads `now()` -- so tests can assert
