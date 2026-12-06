@@ -82,6 +82,13 @@ import {
   normaliseCurrency,
   resolveBookId,
 } from "./books.ts";
+import {
+  type AuditAction,
+  type AuditActor,
+  type AuditLogRow,
+  buildAuditLogQuery,
+  insertAuditLogEntry,
+} from "./data-access/audit-log.ts";
 import { deleteSession, deleteSetupToken } from "./data-access/auth-store.ts";
 import {
   type BankLink,
@@ -751,6 +758,49 @@ export class Book {
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS oauth_tokens_refresh_idx ON gcw_oauth_tokens(refresh_token_hash)",
     );
+    // The write-only mutation audit trail: who (human session or MCP
+    // client) did what, to what, and when. See `./data-access/audit-log.ts`
+    // for the full column/action vocabulary and `logAudit`/`auditLogEntries`
+    // below for the only read/write entry points. actor_user_id is always
+    // set (the session's user, or an MCP token's owning/approving user);
+    // actor_client_id is set only for actor_kind = 'mcp'.
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_audit_log (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        actor_kind TEXT NOT NULL,
+        actor_user_id TEXT NOT NULL,
+        actor_client_id TEXT,
+        actor_label TEXT NOT NULL,
+        action TEXT NOT NULL,
+        description TEXT NOT NULL,
+        ref_guid TEXT
+      )`,
+    );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS audit_log_book_created_idx ON gcw_audit_log(book_id, created_at DESC)",
+    );
+    // Write-only, enforced at the SQL layer, not just by convention: no
+    // code path in this app ever issues UPDATE/DELETE against this table
+    // (see `data-access/audit-log.ts`'s doc comment and
+    // `audit-log.test.ts`'s static check), and these triggers mean even a
+    // future caller that reaches the table directly cannot change that --
+    // any UPDATE or DELETE aborts the whole statement.
+    this.sql.exec(
+      `CREATE TRIGGER IF NOT EXISTS gcw_audit_log_no_update
+       BEFORE UPDATE ON gcw_audit_log
+       BEGIN
+         SELECT RAISE(ABORT, 'gcw_audit_log is write-only: UPDATE is not permitted');
+       END`,
+    );
+    this.sql.exec(
+      `CREATE TRIGGER IF NOT EXISTS gcw_audit_log_no_delete
+       BEFORE DELETE ON gcw_audit_log
+       BEGIN
+         SELECT RAISE(ABORT, 'gcw_audit_log is write-only: DELETE is not permitted');
+       END`,
+    );
     this.sql.exec(
       `INSERT INTO gcw_books (id, name, template_id, currency, created_at)
        SELECT ?, ?, 'personal', 'USD', ?
@@ -778,6 +828,7 @@ export class Book {
       return c.text("Internal Server Error", 500);
     });
     app.post("/internal/provision", (c) => this.internalProvision(c));
+    app.get("/internal/audit-log", (c) => this.internalAuditLog(c));
     app.get("/health", (c) =>
       c.json({
         ok: true,
@@ -1036,6 +1087,108 @@ export class Book {
       "UPDATE gcw_sessions SET totp_verified = 1, pending_totp = NULL WHERE token_hash = ?",
       tokenHash,
     );
+  }
+
+  /** The audit actor for a signed-in human web session. */
+  private actorForSession(session: SessionRow): AuditActor {
+    const user = this.userById(session.user_id);
+    return {
+      kind: "user",
+      userId: session.user_id,
+      label: user?.email ?? session.user_id,
+    };
+  }
+
+  /**
+   * The audit actor for an MCP-authenticated request: the calling client
+   * (its registered name, falling back to the raw `client_id`) acting on
+   * behalf of whichever user approved that OAuth grant -- distinct from
+   * `actorForSession` so a `gcw_audit_log` row's `actor_kind` always says
+   * which kind of request performed the mutation.
+   */
+  private actorForMcpToken(userId: string, clientId: string): AuditActor {
+    const client = this.rows<{ client_name: string }>(
+      "SELECT client_name FROM gcw_oauth_clients WHERE client_id = ? LIMIT 1",
+      clientId,
+    )[0];
+    return {
+      kind: "mcp",
+      userId,
+      clientId,
+      label: `${client?.client_name ?? clientId} (MCP)`,
+    };
+  }
+
+  /**
+   * Appends one row to the write-only `gcw_audit_log` trail. This is the
+   * only place in `Book` that calls `insertAuditLogEntry` -- every
+   * instrumented route/MCP tool goes through this method rather than
+   * reaching the data-access function directly, so a given mutation is
+   * never logged half-built (missing id/timestamp) and the "never after a
+   * failed mutation" rule has exactly one place to hold.
+   */
+  private logAudit(
+    bookId: string,
+    actor: AuditActor,
+    action: AuditAction,
+    description: string,
+    refGuid: string | null,
+  ): void {
+    insertAuditLogEntry(this.sql, {
+      id: newGuid(),
+      bookId,
+      createdAt: nowIso(),
+      actor,
+      action,
+      description,
+      refGuid,
+    });
+  }
+
+  /**
+   * Read side for the `/app/audit` page (added in a later PR) and for
+   * `internalAuditLog` below: newest-first rows for one book, with
+   * optional actor/action/free-text filters.
+   */
+  private auditLogEntries(options: {
+    bookId: string;
+    actor?: string;
+    action?: string;
+    text?: string;
+    limit?: number;
+    offset?: number;
+  }): AuditLogRow[] {
+    const { sql, bindings } = buildAuditLogQuery(options);
+    return this.rows<AuditLogRow>(sql, ...bindings);
+  }
+
+  /**
+   * Secret-gated introspection of `gcw_audit_log`, the same trust boundary
+   * and bearer-secret convention as `internalProvision` above (anyone
+   * holding `PROVISION_SECRET` is already a fully trusted operator). Lets
+   * this PR's runtime tests -- and later, ops tooling without a browser
+   * session -- read the audit trail before the `/app/audit` page (a later
+   * PR) exists. `Book` is a plain class, not a `DurableObject` subclass,
+   * so it has no Workers-RPC surface; every cross-boundary read in this
+   * app, test or production, goes through `fetch()` like this.
+   */
+  private internalAuditLog(c: BookContext): Response {
+    const secret = this.env.PROVISION_SECRET;
+    if (!secret || c.req.header("authorization") !== `Bearer ${secret}`) {
+      return c.text("Forbidden", 403);
+    }
+    const query = c.req.query();
+    const limit = query.limit ? Number(query.limit) : undefined;
+    const offset = query.offset ? Number(query.offset) : undefined;
+    const rows = this.auditLogEntries({
+      bookId: query.book_id || this.currentBookId(c),
+      ...(query.actor ? { actor: query.actor } : {}),
+      ...(query.action ? { action: query.action } : {}),
+      ...(query.text ? { text: query.text } : {}),
+      ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
+      ...(offset !== undefined && Number.isFinite(offset) ? { offset } : {}),
+    });
+    return c.json({ rows });
   }
 
   private async sessionTokenHash(c: BookContext): Promise<string | null> {
@@ -1937,13 +2090,18 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     const presented = (match[1] ?? "").trim();
     if (!presented) return this.oauthBearerChallenge(resourceMetadataUrl);
     const tokenHash = await sha256Hex(presented);
-    const row = this.rows<{ access_expires_at: string }>(
-      "SELECT access_expires_at FROM gcw_oauth_tokens WHERE access_token_hash = ? LIMIT 1",
+    const row = this.rows<{
+      access_expires_at: string;
+      user_id: string;
+      client_id: string;
+    }>(
+      "SELECT access_expires_at, user_id, client_id FROM gcw_oauth_tokens WHERE access_token_hash = ? LIMIT 1",
       tokenHash,
     )[0];
     if (!row || row.access_expires_at <= nowIso()) {
       return this.oauthBearerChallenge(resourceMetadataUrl);
     }
+    const mcpActor = this.actorForMcpToken(row.user_id, row.client_id);
 
     if (c.req.method !== "POST") {
       return c.text("Method Not Allowed", 405, { Allow: "POST" });
@@ -2021,7 +2179,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         });
       }
       try {
-        const value = await this.callMcpTool(c, toolName, args);
+        const value = await this.callMcpTool(c, toolName, args, mcpActor);
         return c.json({
           jsonrpc: "2.0",
           id: request.id,
@@ -2067,6 +2225,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     c: BookContext,
     name: string,
     args: Record<string, unknown>,
+    actor: AuditActor,
   ): Promise<unknown> {
     const bookId = this.currentBookId(c);
     const document = await this.store.get(bookId);
@@ -2185,16 +2344,28 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         const placeholder = booleanArg(args, "placeholder");
         const visible = await this.visibleAccountRows(bookId);
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
-        return this.mcpWrite(bookId, document, dryRun, (doc) =>
-          toolCreateAccount(doc, visible, ACCOUNT_TYPES, defaultCurrency, {
-            name,
-            type,
-            ...(parentId !== undefined ? { parent_id: parentId } : {}),
-            ...(currency !== undefined ? { currency } : {}),
-            ...(code !== undefined ? { code } : {}),
-            ...(description !== undefined ? { description } : {}),
-            ...(placeholder !== undefined ? { placeholder } : {}),
-          }),
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreateAccount(doc, visible, ACCOUNT_TYPES, defaultCurrency, {
+              name,
+              type,
+              ...(parentId !== undefined ? { parent_id: parentId } : {}),
+              ...(currency !== undefined ? { currency } : {}),
+              ...(code !== undefined ? { code } : {}),
+              ...(description !== undefined ? { description } : {}),
+              ...(placeholder !== undefined ? { placeholder } : {}),
+            }),
+          {
+            actor,
+            action: "create_account",
+            describe: (result) => ({
+              description: `Created account "${name}" (${type})`,
+              refGuid: result.account_id,
+            }),
+          },
         );
       }
       case "create_transaction": {
@@ -2484,12 +2655,27 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
    * (see that repo's `with-book.ts`): a dry run must never be able to
    * leave a stray mutation in the document every other MCP call and
    * `/app/*` route shares for the life of this Book DO.
+   *
+   * `audit`, when given, appends one `gcw_audit_log` row after a real
+   * (non-`dry_run`) write succeeds -- never for a `dry_run`, which changes
+   * nothing durable and would otherwise log a mutation that never
+   * happened. `describe` sees the tool's own result so it can pull a
+   * created GUID (e.g. a new transaction's id) out of it for `ref_guid`.
+   * This parameter is optional only while the remaining MCP write tools
+   * are instrumented call site by call site (see `mcp-write-tools`'s
+   * instrumentation PR); every `mcpWrite` call is expected to pass it once
+   * that lands.
    */
   private async mcpWrite<T extends object>(
     bookId: string,
     liveDocument: GncXmlDocument,
     dryRun: boolean,
     fn: (document: GncXmlDocument) => T,
+    audit?: {
+      actor: AuditActor;
+      action: AuditAction;
+      describe: (result: T) => { description: string; refGuid: string | null };
+    },
   ): Promise<T & { dry_run: boolean }> {
     if (dryRun) {
       const clone = GncXmlDocument.parse(liveDocument.serialize());
@@ -2497,6 +2683,10 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     }
     const result = fn(liveDocument);
     await this.store.save(bookId, liveDocument, nowIso());
+    if (audit) {
+      const { description, refGuid } = audit.describe(result);
+      this.logAudit(bookId, audit.actor, audit.action, description, refGuid);
+    }
     return { ...result, dry_run: false };
   }
 
@@ -5154,7 +5344,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
     const currency = this.bookById(bookId)?.currency ?? "USD";
-    document.createAccount(
+    const account = document.createAccount(
       {
         name,
         type,
@@ -5164,6 +5354,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       newGuid(),
     );
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_account",
+      `Created account "${name}" (${type})`,
+      account.guid,
+    );
     return c.redirect("/app/accounts");
   }
 
