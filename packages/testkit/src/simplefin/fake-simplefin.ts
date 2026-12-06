@@ -55,6 +55,17 @@ export class FakeSimplefin {
     init?: RequestInit,
   ): Promise<Response> => {
     const url = typeof input === "string" ? input : input.toString();
+    // Mirrors real `fetch()`: every runtime this app targets (Node,
+    // workerd, browsers) throws a `TypeError` before ever reaching the
+    // network when handed a URL with embedded userinfo, instead of
+    // sending it as Basic Auth. A fake that accepted a credentialed URL
+    // here would pass in tests while production always threw this exact
+    // TypeError -- which is the real bug this fake exists to catch.
+    if (/^https?:\/\/[^/]*:[^/]*@/.test(url)) {
+      throw new TypeError(
+        `Request cannot be constructed from a URL that includes credentials: ${url}`,
+      );
+    }
     this.faults.throwIfPlanned("simplefin.fetch");
     if (init?.method === "POST" && this.accessUrlByClaimUrl.has(url)) {
       if (this.claimedUrls.has(url)) {
@@ -65,13 +76,44 @@ export class FakeSimplefin {
       return new Response(this.accessUrlByClaimUrl.get(url) ?? "");
     }
     const match = /^(.*)\/accounts\?version=2$/.exec(url);
-    const accessUrl = match?.[1];
-    if (accessUrl) {
-      this.accountFetches.push(accessUrl);
-      const accounts = this.accountsByAccessUrl.get(accessUrl);
-      if (!accounts) return new Response("unknown access url", { status: 403 });
-      return Response.json({ accounts });
+    const credentialFreeBase = match?.[1];
+    if (credentialFreeBase) {
+      this.faults.throwIfPlanned("simplefin.accounts");
+      const entry = this.findByCredentialFreeUrl(credentialFreeBase);
+      if (!entry) return new Response("unknown access url", { status: 403 });
+      const headers = new Headers(init?.headers);
+      const expectedAuth = this.authorizationHeaderFor(entry.accessUrl);
+      if (headers.get("Authorization") !== expectedAuth) {
+        return new Response("missing or incorrect Authorization header", {
+          status: 403,
+        });
+      }
+      this.accountFetches.push(entry.accessUrl);
+      return Response.json({ accounts: entry.accounts });
     }
     return new Response("not found", { status: 404 });
   };
+
+  /**
+   * The real `accessUrl` (credentials still embedded) is the map key;
+   * production code must now send the credential-free form of that same
+   * URL (see `splitAccessUrl` in `@saldima/importers`'s `simplefin.ts`),
+   * so this looks a stored connection up by comparing against each
+   * stored URL with its own userinfo stripped the same way.
+   */
+  private findByCredentialFreeUrl(
+    credentialFreeBase: string,
+  ): { accessUrl: string; accounts: SimplefinAccount[] } | null {
+    for (const [accessUrl, accounts] of this.accountsByAccessUrl) {
+      if (accessUrl.replace(/\/\/[^/@]*@/, "//") === credentialFreeBase) {
+        return { accessUrl, accounts };
+      }
+    }
+    return null;
+  }
+
+  private authorizationHeaderFor(accessUrl: string): string {
+    const { username, password } = new URL(accessUrl);
+    return `Basic ${btoa(`${decodeURIComponent(username)}:${decodeURIComponent(password)}`)}`;
+  }
 }

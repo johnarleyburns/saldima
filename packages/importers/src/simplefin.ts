@@ -45,6 +45,10 @@ export function decodeSetupToken(setupToken: string): string {
   return decoded;
 }
 
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Claims a one-time Setup Token: decodes it to a claim URL, `POST`s it once,
  * and returns the permanent Access URL (HTTP Basic Auth baked in) SimpleFIN
@@ -55,7 +59,14 @@ export async function claimSetupToken(
   setupToken: string,
 ): Promise<string> {
   const claimUrl = decodeSetupToken(setupToken);
-  const response = await fetchImpl(claimUrl, { method: "POST" });
+  let response: Response;
+  try {
+    response = await fetchImpl(claimUrl, { method: "POST" });
+  } catch (error) {
+    throw new SimplefinError(
+      `Could not reach SimpleFIN to claim the setup token: ${errorDetail(error)}`,
+    );
+  }
   if (!response.ok) {
     throw new SimplefinError(
       `SimpleFIN returned ${response.status} claiming the setup token.`,
@@ -68,12 +79,56 @@ export async function claimSetupToken(
   return accessUrl;
 }
 
+/**
+ * Strips the Access URL's embedded HTTP Basic-Auth credentials into a
+ * manual `Authorization` header. `fetch()` never sends embedded userinfo on
+ * its own -- in every runtime this app targets (Node, workerd, browsers) it
+ * throws a `TypeError` *before any network call* when handed a URL with a
+ * non-empty username, confirmed directly against this Node runtime -- so
+ * the credentials must always be extracted before the URL ever reaches
+ * `fetchImpl`. This mirrors `saldima-mcp`'s `splitAccessUrl` for the same
+ * protocol.
+ */
+function splitAccessUrl(accessUrl: string): {
+  url: string;
+  authorizationHeader: string | null;
+} {
+  let parsed: URL;
+  try {
+    parsed = new URL(accessUrl);
+  } catch {
+    throw new SimplefinError("The stored SimpleFIN Access URL is not a valid URL.");
+  }
+  const { username, password } = parsed;
+  parsed.username = "";
+  parsed.password = "";
+  if (!username && !password) {
+    return { url: parsed.toString(), authorizationHeader: null };
+  }
+  const credentials = `${decodeURIComponent(username)}:${decodeURIComponent(password)}`;
+  return {
+    url: parsed.toString(),
+    authorizationHeader: `Basic ${btoa(credentials)}`,
+  };
+}
+
 /** `GET <accessUrl>/accounts?version=2`, the only read this feature ever makes. */
 export async function fetchSimplefinAccounts(
   fetchImpl: typeof fetch,
   accessUrl: string,
 ): Promise<readonly SimplefinAccount[]> {
-  const response = await fetchImpl(`${accessUrl}/accounts?version=2`);
+  const { url, authorizationHeader } = splitAccessUrl(accessUrl);
+  const base = url.endsWith("/") ? url.slice(0, -1) : url;
+  let response: Response;
+  try {
+    response = await fetchImpl(`${base}/accounts?version=2`, {
+      headers: authorizationHeader ? { Authorization: authorizationHeader } : {},
+    });
+  } catch (error) {
+    throw new SimplefinError(
+      `Could not reach SimpleFIN to list accounts: ${errorDetail(error)}`,
+    );
+  }
   if (!response.ok) {
     throw new SimplefinError(
       `SimpleFIN returned ${response.status} fetching accounts.`,
