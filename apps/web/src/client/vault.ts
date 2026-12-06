@@ -70,6 +70,22 @@ async function fetchBytes(path: string): Promise<Uint8Array> {
   return new Uint8Array(await response.arrayBuffer());
 }
 
+/**
+ * Whether a key envelope already exists for this book (see
+ * `vaultGetKeys`/`vault-store.ts`). `saveKeyEnvelope` is an unconditional
+ * overwrite of a single object -- there is no versioning and no merge --
+ * so running setup again when one already exists silently replaces the
+ * wrapped DEK and permanently orphans every backup encrypted under the
+ * old one. The setup section must say so rather than look like a plain,
+ * idempotent "set this up" button every time the page loads.
+ */
+async function vaultExists(): Promise<boolean> {
+  const response = await fetch("/app/vault/keys");
+  if (response.status === 404) return false;
+  if (!response.ok) throw new Error(`/app/vault/keys: ${response.status}`);
+  return true;
+}
+
 async function setUpVault(passphrase: string): Promise<{ recoveryCode: string }> {
   const dek = await generateDek();
   const salt = randomBytes(16);
@@ -140,6 +156,7 @@ function renderVaultApp(container: HTMLElement, bookId: string): void {
   container.innerHTML = `
 <section class="card">
 <h2>1. Set up vault</h2>
+<p id="vault-setup-status" data-vault-exists="unknown">Checking vault status…</p>
 <label for="vault-setup-passphrase">Vault passphrase</label>
 <input id="vault-setup-passphrase" type="password">
 <button id="vault-setup-button" type="button">Set up vault</button>
@@ -167,6 +184,20 @@ function renderVaultApp(container: HTMLElement, bookId: string): void {
 <p id="vault-verify-result"></p>
 </section>`;
 
+  const setStatus = byId<HTMLParagraphElement>("vault-setup-status");
+  const showVaultStatus = (exists: boolean): void => {
+    setStatus.textContent = exists
+      ? "A vault is already set up for this book. Setting up again generates a brand-new key and permanently orphans every backup created under the old one -- only do this if you mean to replace it."
+      : "No vault is set up for this book yet.";
+    setStatus.setAttribute("data-vault-exists", exists ? "true" : "false");
+  };
+  vaultExists()
+    .then(showVaultStatus)
+    .catch((error) => {
+      setStatus.textContent = `Could not check vault status: ${error instanceof Error ? error.message : String(error)}`;
+      setStatus.setAttribute("data-vault-exists", "unknown");
+    });
+
   byId<HTMLButtonElement>("vault-setup-button").addEventListener("click", async () => {
     const result = byId<HTMLParagraphElement>("vault-setup-result");
     try {
@@ -175,6 +206,7 @@ function renderVaultApp(container: HTMLElement, bookId: string): void {
       result.textContent = `Vault set up. Save this recovery code now -- it is shown only once and we cannot recover it for you: ${recoveryCode}`;
       result.setAttribute("data-recovery-code", recoveryCode);
       result.setAttribute("data-vault-setup-result", "ok");
+      showVaultStatus(true);
     } catch (error) {
       result.textContent = `Vault setup failed: ${error instanceof Error ? error.message : String(error)}`;
       result.setAttribute("data-vault-setup-result", "error");
