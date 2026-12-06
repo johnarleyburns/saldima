@@ -2704,6 +2704,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         const result = await this.processDueScheduledTransactions(
           targetDocument,
           bookId,
+          actor,
           {
             asOf,
             dryRun,
@@ -3273,6 +3274,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       placeholder: body.placeholder === "on",
     });
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "update_account",
+      `Updated account "${name}" (${type})`,
+      guid,
+    );
     return c.redirect("/app/accounts");
   }
 
@@ -3296,6 +3304,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!document) return c.text("Book not found", 404);
     document.deleteAccount(guid);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "delete_account",
+      `Deleted account "${account.name}"`,
+      guid,
+    );
     return c.redirect("/app/accounts");
   }
 
@@ -3435,6 +3450,13 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
         }
       }
       await this.store.save(bookId, document, nowIso());
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "reconcile_update",
+        `Reconciled "${account.name}" through ${statementDate} (${formatMoney(clearedTotal, 100n)})`,
+        guid,
+      );
       return c.redirect("/app/accounts");
     }
 
@@ -3526,6 +3548,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         bookId,
       );
     }
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "import_book",
+      `Imported book "${file.name}" (${snapshot.accounts.length} accounts)`,
+      null,
+    );
     return c.redirect("/app/accounts");
   }
 
@@ -3614,6 +3643,13 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
       payload: encodeImportRows(parsed.rows),
       createdAt,
     });
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_import_batch",
+      `Staged ${parsed.rows.length} ${parsed.source.toUpperCase()} rows for "${target.name}"`,
+      id,
+    );
     return c.redirect(`/app/import/transactions/${id}`);
   }
 
@@ -3795,6 +3831,13 @@ ${
     }
     await this.store.save(bookId, document, nowIso());
     deleteImportBatch(this.sql, batch.id, bookId);
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "commit_import",
+      `Committed ${planned.length} transactions from a ${batch.source.toUpperCase()} import into "${target.name}"`,
+      batch.id,
+    );
     return c.redirect("/app/journal");
   }
 
@@ -3803,8 +3846,19 @@ ${
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
     const id = c.req.param("id") ?? "";
-    if (id) deleteImportBatch(this.sql, id, c.get("bookId"));
+    const batch = id ? this.stagedImport(id, bookId) : null;
+    if (batch) {
+      deleteImportBatch(this.sql, batch.id, bookId);
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "cancel_import",
+        `Canceled a staged ${batch.source.toUpperCase()} import`,
+        batch.id,
+      );
+    }
     return c.redirect("/app/import/transactions");
   }
 
@@ -4061,17 +4115,19 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
   private async processDueScheduledTransactions(
     document: GncXmlDocument,
     bookId: string,
+    actor: AuditActor,
     options?: { asOf?: string; dryRun?: boolean },
   ): Promise<{ autoPosted: number; review: DueScheduledInstance[] }> {
     const today = options?.asOf ?? nowIso().slice(0, 10);
     const due = document.dueScheduledInstances(today);
     let autoPosted = 0;
     const review: DueScheduledInstance[] = [];
+    const posted: Array<{ name: string; date: string; guid: string }> = [];
     for (const instance of due) {
       if (instance.action === "autoPost" || instance.action === "autoPostNotify") {
         const sx = document.scheduledTransaction(instance.scheduledTransactionGuid);
         if (!sx) continue;
-        document.postScheduledInstance(
+        const result = document.postScheduledInstance(
           instance.scheduledTransactionGuid,
           instance.date,
           {
@@ -4079,6 +4135,7 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
             splits: sx.templateSplits.map(() => newGuid()),
           },
         );
+        posted.push({ name: sx.name, date: instance.date, guid: result.guid });
         autoPosted += 1;
         if (instance.action === "autoPostNotify") review.push(instance);
       } else {
@@ -4087,6 +4144,15 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
     }
     if (autoPosted > 0 && !options?.dryRun) {
       await this.store.save(bookId, document, nowIso());
+      for (const entry of posted) {
+        this.logAudit(
+          bookId,
+          actor,
+          "auto_post_scheduled_transaction",
+          `Auto-posted scheduled transaction "${entry.name}" for ${entry.date}`,
+          entry.guid,
+        );
+      }
     }
     return { autoPosted, review };
   }
@@ -4098,7 +4164,11 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
     const due = document
-      ? await this.processDueScheduledTransactions(document, bookId)
+      ? await this.processDueScheduledTransactions(
+          document,
+          bookId,
+          this.actorForSession(session),
+        )
       : { autoPosted: 0, review: [] };
     const accountRows = new Map(
       (document?.accounts() ?? []).map((row) => [
@@ -4284,7 +4354,7 @@ ${rows}
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
     const currency = this.bookById(bookId)?.currency ?? "USD";
-    document.postTransaction(
+    const posted = document.postTransaction(
       {
         currency: { space: "CURRENCY", id: currency },
         datePosted: `${date} 00:00:00 +0000`,
@@ -4301,6 +4371,13 @@ ${rows}
       },
     );
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_transaction",
+      `Created transaction "${description}" on ${date}`,
+      posted.guid,
+    );
     return c.redirect("/app/journal");
   }
 
@@ -4537,8 +4614,9 @@ ${rows}
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
     const currency = this.bookById(bookId)?.currency ?? "USD";
+    let sx: ReturnType<GncXmlDocument["createScheduledTransaction"]>;
     try {
-      document.createScheduledTransaction(
+      sx = document.createScheduledTransaction(
         {
           name,
           description,
@@ -4570,6 +4648,13 @@ ${rows}
       );
     }
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_scheduled_transaction",
+      `Created scheduled transaction "${name}"`,
+      sx.guid,
+    );
     return c.redirect("/app/scheduled");
   }
 
@@ -4637,6 +4722,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       advanceRemindDays: Number(formValue(body, "advance_remind_days") || "0"),
     });
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "update_scheduled_transaction",
+      `Updated scheduled transaction "${name}"`,
+      guid,
+    );
     return c.redirect("/app/scheduled");
   }
 
@@ -4648,8 +4740,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
     if (document) {
-      document.deleteScheduledTransaction(c.req.param("guid") ?? "");
+      const guid = c.req.param("guid") ?? "";
+      const sx = document.scheduledTransaction(guid);
+      document.deleteScheduledTransaction(guid);
       await this.store.save(bookId, document, nowIso());
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "delete_scheduled_transaction",
+        `Deleted scheduled transaction "${sx?.name ?? guid}"`,
+        guid,
+      );
     }
     return c.redirect("/app/scheduled");
   }
@@ -4671,11 +4772,18 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       const body = await c.req.parseBody();
       const date = formValue(body, "date");
       try {
-        document.postScheduledInstance(guid, date, {
+        const posted = document.postScheduledInstance(guid, date, {
           transaction: newGuid(),
           splits: sx.templateSplits.map(() => newGuid()),
         });
         await this.store.save(bookId, document, nowIso());
+        this.logAudit(
+          bookId,
+          this.actorForSession(session),
+          "approve_scheduled_instance",
+          `Approved scheduled transaction "${sx.name}" for ${date}`,
+          posted.guid,
+        );
       } catch {
         // Already posted or no longer due -- nothing to do.
       }
@@ -4694,9 +4802,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (document) {
       const body = await c.req.parseBody();
       const date = formValue(body, "date");
+      const sx = document.scheduledTransaction(guid);
       try {
         document.skipScheduledInstance(guid, date);
         await this.store.save(bookId, document, nowIso());
+        this.logAudit(
+          bookId,
+          this.actorForSession(session),
+          "skip_scheduled_instance",
+          `Skipped scheduled transaction "${sx?.name ?? guid}" for ${date}`,
+          guid,
+        );
       } catch {
         // Unknown or already-advanced -- nothing to do.
       }
@@ -4818,8 +4934,9 @@ ${periodOptions}
 
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
+    let budget: ReturnType<GncXmlDocument["createBudget"]>;
     try {
-      document.createBudget(
+      budget = document.createBudget(
         {
           name,
           description,
@@ -4835,6 +4952,13 @@ ${periodOptions}
       );
     }
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_budget",
+      `Created budget "${name}"`,
+      budget.guid,
+    );
     return c.redirect("/app/budgets");
   }
 
@@ -4902,6 +5026,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       );
     }
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "update_budget",
+      `Updated budget "${name}"`,
+      guid,
+    );
     return c.redirect("/app/budgets");
   }
 
@@ -4913,8 +5044,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
     if (document) {
-      document.deleteBudget(c.req.param("guid") ?? "");
+      const guid = c.req.param("guid") ?? "";
+      const budget = document.budget(guid);
+      document.deleteBudget(guid);
       await this.store.save(bookId, document, nowIso());
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "delete_budget",
+        `Deleted budget "${budget?.name ?? guid}"`,
+        guid,
+      );
     }
     return c.redirect("/app/budgets");
   }
@@ -5018,6 +5158,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       }
     }
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "update_budget_amount",
+      `Updated budget amounts for "${budget.name}"`,
+      guid,
+    );
     return c.redirect(`/app/budgets/${guid}`);
   }
 
@@ -5128,7 +5275,7 @@ ${this.priceFormFields(undefined, defaultCurrency)}
 
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
-    document.createPrice(
+    const price = document.createPrice(
       {
         commodity: { space: commoditySpace, id: commodityId },
         currency: { space: currencySpace, id: currencyId },
@@ -5139,6 +5286,13 @@ ${this.priceFormFields(undefined, defaultCurrency)}
       newGuid(),
     );
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_price",
+      `Created price ${commodityId}/${currencyId} on ${date}`,
+      price.guid,
+    );
     return c.redirect("/app/prices");
   }
 
@@ -5185,8 +5339,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
     const guid = c.req.param("guid") ?? "";
-    if (!document?.price(guid)) return c.text("Price not found", 404);
+    const price = document.price(guid);
+    if (!price) return c.text("Price not found", 404);
     const body = await c.req.parseBody();
     const date = formValue(body, "date");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -5205,6 +5361,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       value,
     });
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "update_price",
+      `Updated price ${price.commodity.id}/${price.currency.id} on ${date}`,
+      guid,
+    );
     return c.redirect("/app/prices");
   }
 
@@ -5216,8 +5379,19 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
     if (document) {
-      document.deletePrice(c.req.param("guid") ?? "");
+      const guid = c.req.param("guid") ?? "";
+      const price = document.price(guid);
+      document.deletePrice(guid);
       await this.store.save(bookId, document, nowIso());
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "delete_price",
+        price
+          ? `Deleted price ${price.commodity.id}/${price.currency.id}`
+          : `Deleted price ${guid}`,
+        guid,
+      );
     }
     return c.redirect("/app/prices");
   }
@@ -5237,13 +5411,22 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
+    const guid = c.req.param("guid") ?? "";
     const document = await this.store.get(bookId);
     if (document) {
       const body = await c.req.parseBody();
       const reason = formValue(body, "reason");
+      const description = document.transaction(guid)?.description ?? guid;
       try {
-        document.voidTransaction(c.req.param("guid") ?? "", reason, nowIso());
+        document.voidTransaction(guid, reason, nowIso());
         await this.store.save(bookId, document, nowIso());
+        this.logAudit(
+          bookId,
+          this.actorForSession(session),
+          "void_transaction",
+          `Voided transaction "${description}" (${reason})`,
+          guid,
+        );
       } catch {
         // Unknown transaction, blank reason, or already voided -- nothing to do.
       }
@@ -5257,11 +5440,20 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
+    const guid = c.req.param("guid") ?? "";
     const document = await this.store.get(bookId);
     if (document) {
+      const description = document.transaction(guid)?.description ?? guid;
       try {
-        document.unvoidTransaction(c.req.param("guid") ?? "");
+        document.unvoidTransaction(guid);
         await this.store.save(bookId, document, nowIso());
+        this.logAudit(
+          bookId,
+          this.actorForSession(session),
+          "unvoid_transaction",
+          `Unvoided transaction "${description}"`,
+          guid,
+        );
       } catch {
         // Unknown transaction, or it isn't voided -- nothing to do.
       }
@@ -5565,6 +5757,13 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
       nowIso(),
     );
     await this.seedAccounts(templateById(template), id);
+    this.logAudit(
+      id,
+      this.actorForSession(session),
+      "create_book",
+      `Created book "${name}"`,
+      id,
+    );
     const secure = new URL(c.req.url).protocol === "https:";
     c.header("Set-Cookie", bookCookie(id, secure));
     return c.redirect("/app/accounts");
@@ -5588,13 +5787,21 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const id = c.req.param("id") ?? "";
-    if (!id || !this.bookById(id)) return c.text("Company not found", 404);
+    const existing = id ? this.bookById(id) : null;
+    if (!id || !existing) return c.text("Company not found", 404);
     const body = await c.req.parseBody();
     const name = formValue(body, "name");
     if (!name || name.length > 200) {
       return this.booksPage(c, "Enter a company name.");
     }
     this.sql.exec("UPDATE gcw_books SET name = ? WHERE id = ?", name, id);
+    this.logAudit(
+      id,
+      this.actorForSession(session),
+      "rename_book",
+      `Renamed book "${existing.name}" to "${name}"`,
+      id,
+    );
     return c.redirect("/app/settings");
   }
 
@@ -5604,12 +5811,20 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const id = c.req.param("id") ?? "";
-    if (!id || !this.bookById(id)) return c.text("Company not found", 404);
+    const book = id ? this.bookById(id) : null;
+    if (!id || !book) return c.text("Company not found", 404);
     if (this.bookCount() <= 1) {
       return c.text("Keep at least one company.", 409);
     }
     await this.store.delete(id);
     deleteBook(this.sql, id);
+    this.logAudit(
+      id,
+      this.actorForSession(session),
+      "delete_book",
+      `Deleted book "${book.name}"`,
+      id,
+    );
     if (c.get("bookId") === id) {
       const secure = new URL(c.req.url).protocol === "https:";
       c.header("Set-Cookie", clearedBookCookie(secure));
@@ -5792,6 +6007,13 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
     const id = decodeURIComponent(c.req.param("id") ?? "");
     const restored = await this.store.restore(bookId, id, nowIso());
     if (!restored) return c.text("That version no longer exists", 404);
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "restore_version",
+      `Restored book to version ${id}`,
+      id,
+    );
     return c.redirect("/app/settings/versions");
   }
 
@@ -5958,7 +6180,7 @@ ${
     const body = (await c.req.parseBody()) as Record<string, unknown>;
     const connectionId = formValue(body, "connection_id");
     if (connectionId) {
-      return this.linkBankAccount(c, c.get("bookId"), connectionId, body);
+      return this.linkBankAccount(c, c.get("bookId"), connectionId, body, session);
     }
     return this.claimBankSetupToken(c, body);
   }
@@ -6036,6 +6258,7 @@ ${
     bookId: string,
     connectionId: string,
     body: Record<string, unknown>,
+    session: SessionRow,
   ): Promise<Response> {
     const simplefinAccountId = formValue(body, "simplefin_account_id");
     const simplefinAccountName = formValue(body, "simplefin_account_name");
@@ -6062,8 +6285,9 @@ ${
         "Choose a bank account to link this SimpleFIN account to.",
       );
     }
+    const linkId = newGuid();
     insertBankLink(this.sql, {
-      id: newGuid(),
+      id: linkId,
       bookId,
       connectionId,
       simplefinAccountId,
@@ -6072,6 +6296,13 @@ ${
       lastSyncedAt: null,
       createdAt: nowIso(),
     });
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_bank_link",
+      `Linked bank account "${simplefinAccountName}" to "${target.name}"`,
+      linkId,
+    );
     return c.redirect("/app/settings/bank-accounts");
   }
 
@@ -6180,6 +6411,13 @@ ${
       createdAt,
     });
     updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt);
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "sync_bank_link",
+      `Synced bank account "${link.simplefinAccountName}"`,
+      link.id,
+    );
     return c.redirect(`/app/import/transactions/${batchId}`);
   }
 
@@ -6193,6 +6431,15 @@ ${
     const link = this.bankLinksForBook(bookId).find((row) => row.id === id);
     if (id) deleteBankLink(this.sql, id, bookId);
     if (link) deleteSimplefinConnectionIfOrphaned(this.sql, link.connectionId);
+    if (link) {
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "delete_bank_link",
+        `Deleted bank link "${link.simplefinAccountName}"`,
+        id,
+      );
+    }
     return c.redirect("/app/settings/bank-accounts");
   }
 
@@ -6273,7 +6520,7 @@ ${this.customerFormFields()}
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
     const currency = this.bookById(bookId)?.currency ?? "USD";
-    document.createCustomer(
+    const customer = document.createCustomer(
       {
         name,
         customerNumber: formValue(body, "customer_number"),
@@ -6286,6 +6533,13 @@ ${this.customerFormFields()}
       newGuid(),
     );
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_customer",
+      `Created client "${name}"`,
+      customer.guid,
+    );
     return c.redirect("/app/customers");
   }
 
@@ -6342,6 +6596,13 @@ ${this.customerFormFields(customer)}
       notes: formValue(body, "notes"),
     });
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "update_customer",
+      `Updated client "${name}"`,
+      guid,
+    );
     return c.redirect("/app/customers");
   }
 
@@ -6361,8 +6622,16 @@ ${this.customerFormFields(customer)}
         "This client has invoices and cannot be deleted.",
       );
     }
+    const customer = document.customer(guid);
     document.deleteCustomer(guid);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "delete_customer",
+      `Deleted client "${customer?.name ?? guid}"`,
+      guid,
+    );
     return c.redirect("/app/customers");
   }
 
@@ -6502,6 +6771,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       newGuid(),
     );
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_invoice",
+      `Created invoice "${invoiceNumber}"`,
+      invoice.guid,
+    );
     return c.redirect(`/app/invoices/${invoice.guid}`);
   }
 
@@ -6646,6 +6922,13 @@ ${actions}
       newGuid(),
     );
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_invoice_line",
+      `Added line "${description}" to invoice "${invoice.invoiceNumber}"`,
+      guid,
+    );
     return c.redirect(`/app/invoices/${guid}`);
   }
 
@@ -6664,6 +6947,13 @@ ${actions}
       return this.invoiceDetailPage(c, guid, "A posted invoice cannot be edited.");
     document.deleteInvoiceEntry(lineGuid);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "delete_invoice_line",
+      `Removed a line from invoice "${invoice.invoiceNumber}"`,
+      lineGuid,
+    );
     return c.redirect(`/app/invoices/${guid}`);
   }
 
@@ -6681,6 +6971,13 @@ ${actions}
       return this.invoiceDetailPage(c, guid, "A posted invoice cannot be deleted.");
     document.deleteInvoice(guid);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "delete_invoice",
+      `Deleted invoice "${invoice.invoiceNumber}"`,
+      guid,
+    );
     return c.redirect("/app/invoices");
   }
 
@@ -6736,6 +7033,13 @@ ${actions}
     );
     document.markInvoicePosted(guid, postedDate, txGuid, receivableAccount);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "post_invoice",
+      `Posted invoice "${invoice.invoiceNumber}" for ${formatMoney(total, 100n)}`,
+      guid,
+    );
     return c.redirect(`/app/invoices/${guid}`);
   }
 
@@ -6816,7 +7120,7 @@ ${this.vendorFormFields()}
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
     const currency = this.bookById(bookId)?.currency ?? "USD";
-    document.createVendor(
+    const vendor = document.createVendor(
       {
         name,
         vendorNumber: formValue(body, "vendor_number"),
@@ -6829,6 +7133,13 @@ ${this.vendorFormFields()}
       newGuid(),
     );
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_vendor",
+      `Created vendor "${name}"`,
+      vendor.guid,
+    );
     return c.redirect("/app/vendors");
   }
 
@@ -6885,6 +7196,13 @@ ${this.vendorFormFields(vendor)}
       notes: formValue(body, "notes"),
     });
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "update_vendor",
+      `Updated vendor "${name}"`,
+      guid,
+    );
     return c.redirect("/app/vendors");
   }
 
@@ -6904,8 +7222,16 @@ ${this.vendorFormFields(vendor)}
         "This vendor has bills and cannot be deleted.",
       );
     }
+    const vendor = document.vendor(guid);
     document.deleteVendor(guid);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "delete_vendor",
+      `Deleted vendor "${vendor?.name ?? guid}"`,
+      guid,
+    );
     return c.redirect("/app/vendors");
   }
 
@@ -7045,6 +7371,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       newGuid(),
     );
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_bill",
+      `Created bill "${billNumber}"`,
+      bill.guid,
+    );
     return c.redirect(`/app/bills/${bill.guid}`);
   }
 
@@ -7185,6 +7518,13 @@ ${actions}
       newGuid(),
     );
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_bill_line",
+      `Added line "${description}" to bill "${bill.billNumber}"`,
+      guid,
+    );
     return c.redirect(`/app/bills/${guid}`);
   }
 
@@ -7203,6 +7543,13 @@ ${actions}
       return this.billDetailPage(c, guid, "A posted bill cannot be edited.");
     document.deleteBillEntry(lineGuid);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "delete_bill_line",
+      `Removed a line from bill "${bill.billNumber}"`,
+      lineGuid,
+    );
     return c.redirect(`/app/bills/${guid}`);
   }
 
@@ -7220,6 +7567,13 @@ ${actions}
       return this.billDetailPage(c, guid, "A posted bill cannot be deleted.");
     document.deleteBill(guid);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "delete_bill",
+      `Deleted bill "${bill.billNumber}"`,
+      guid,
+    );
     return c.redirect("/app/bills");
   }
 
@@ -7275,6 +7629,13 @@ ${actions}
     );
     document.markBillPosted(guid, postedDate, txGuid, payableAccount);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "post_bill",
+      `Posted bill "${bill.billNumber}" for ${formatMoney(total, 100n)}`,
+      guid,
+    );
     return c.redirect(`/app/bills/${guid}`);
   }
 
@@ -7489,6 +7850,13 @@ ${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
     );
     document.setTransactionDocLink(txGuid, relativePath);
     await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_receipt",
+      `Created receipt expense "${description}" for ${formatMoney(amount, 100n)}`,
+      txGuid,
+    );
     const secure = new URL(c.req.url).protocol === "https:";
     c.header(
       "Set-Cookie",
