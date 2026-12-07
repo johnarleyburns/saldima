@@ -499,3 +499,16 @@ describe("create_book tool schema stays in sync with the template registry", () 
     expect(templateProperty?.enum).toEqual([...TEMPLATE_IDS]);
   });
 });
+
+describe("list_prices tool description", () => {
+  it("names desktop GnuCash's Tools menu item 'Price Database', not 'Price Editor'", () => {
+    // Verified against a real, locally installed GnuCash 5.5: the Tools
+    // menu's price tool is literally labelled "Price Database" (the string
+    // is present verbatim in /usr/bin/gnucash and in gnucash/ui/
+    // gnc-plugin-basic-commands.ui upstream) -- "Price Editor" is a
+    // near-miss paraphrase, not GnuCash's real name for this feature.
+    const listPrices = MCP_TOOL_DEFINITIONS.find((tool) => tool.name === "list_prices");
+    expect(listPrices?.description).toContain("Price Database");
+    expect(listPrices?.description).not.toContain("Price Editor");
+  });
+});

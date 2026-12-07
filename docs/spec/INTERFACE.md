@@ -20,8 +20,10 @@ labels such as *File*, *Reports*, *Help*, and accounting terms.
 | Accounts tab (list of open books) | Tenant book (one per subdomain); a book switcher appears when multiple books exist. | `Accounts` tab; book picker in Settings. |
 | Account Tree window | `Accounts` screen: expandable tree, same columns. | `Accounts` tab: disclosure tree, same fields. |
 | Register window, tabbed per account | `Register` screen with tabs for open accounts. | `Register` tab with a per-account picker; tabs inside the tab. |
-| Reports menu (Assets & Liabilities, Income & Expenses, Business, Sample & Custom) | `Reports` menu grouped identically. | `Reports` tab with the same groups. |
-| Tools: General Ledger, Reconciliation, Import/Export, Price Editor | `Tools` menu (same names where the feature exists). | Tools inside `⋯` / Settings; Reconciliation from the register. |
+| File → Import (QIF, …) / File → Export (Accounts, …) | File-level import/export lives in the account/book screens (upload, `.gnucash` export) rather than a `File` menu. | Same, from Settings/Accounts. |
+| Register's Actions → Reconcile… | `Reconcile` screen opened from an account. | Reconcile from the register. |
+| Reports menu (Assets & Liabilities, Income & Expense, Business, …) | `Reports` menu grouped identically for the groups that exist. | `Reports` tab with the same groups. |
+| Tools: General Journal, Price Database, Security Editor, Loan Repayment Calculator, Close Book, Import Map Editor | `Tools` menu (same names where the feature exists). | Tools inside `⋯` / Settings. |
 | Edit → Preferences | Settings screen with the same groups (Accounting Period, Register, Business, Warnings). | Settings tab, same groups. |
 | Help: Contents, Tutorial & Concepts Guide, About | Help overlay with the same chapter structure, search, and per-screen context help. | Help inside Settings plus `?` on every screen. |
 | Window menu / open windows | Browser tabs and in-app tab strip. | Recent screens and register tabs. |
@@ -35,10 +37,13 @@ labels such as *File*, *Reports*, *Help*, and accounting terms.
   neither do we. Its children are the top level of the tree.
 - **New Book wizard**: company name, template, currency, fiscal year start.
 - The Accounts window shows a **Balance** per account and a rolled-up **Total**
-  for parents, then **Net assets** (assets − liabilities) and **Profit**
-  (income − expenses) for the book. Amounts use half-even display.
-- Import/export lives in the File/Tools menus: `.gnucash` XML and SQLite first,
-  then QIF, CSV and OFX with mapping and duplicate detection.
+  for parents, then **Net assets** (assets − liabilities) and **Profits**
+  (income − expenses) for the book, matching desktop GnuCash's summary bar
+  ("Net Assets:" / "Profits:"). Amounts use half-even display.
+- Import/export lives in the File menu on desktop GnuCash (File → Import,
+  File → Export), surfaced from the account/book screens here: `.gnucash` XML
+  and SQLite first, then QIF, CSV and OFX with mapping and duplicate
+  detection.
 
 ## 2. Terminology (never paraphrase these)
 
@@ -46,8 +51,12 @@ Assets, Liabilities, Equity, Income, Expenses; Chart of Accounts; Account Type
 (ASSET, BANK, CASH, CREDIT, LIABILITY, INCOME, EXPENSE, EQUITY, RECEIVABLE,
 PAYABLE, ROOT); Placeholder; Hidden; Register; Split; Transfer; Reconciliation
 (Not reconciled / Cleared / Reconciled); Opening Balance; Trial Balance; Balance
-Sheet; Profit & Loss; Retained Earnings; Accounts Receivable/Payable; Tax Table;
-Book Options.
+Sheet; Income Statement (GnuCash also lists the identical report a second time
+under the name Profit & Loss -- use Income Statement as primary, Profit & Loss
+as the recognized synonym); Retained Earnings; Accounts Receivable/Payable;
+Tax Table; Book Options; General Journal (Tools menu -- not "General Ledger");
+Price Database (Tools menu -- not "Price Editor"); Net Assets; Profits (the
+Accounts window's summary-bar totals).
 
 Translations follow `docs/plans/P2.md`: stored account names stay English in the
 file; the UI overlays translated labels.
@@ -87,8 +96,9 @@ Must match GnuCash expectations:
 
 ## 5. Reports
 
-- Menu groups: Assets & Liabilities, Income & Expenses, Business, Sample &
-  Custom, exactly in that order.
+- Menu groups: Assets & Liabilities, Income & Expense, Business, Sample &
+  Custom, exactly in that order. (GnuCash's own menu names the second group
+  "Income & Expense," singular -- not "Income & Expenses.")
 - Report window: title, options bar (date range, account depth, price source),
   body, footer with generated timestamp. "Reload" and "Save report" behave like
   GnuCash's toolbar.
@@ -108,7 +118,7 @@ them; every topic is written by us:
 5. Reports
 6. Business features (customers, invoices, bills, tax tables) — hidden until the
    feature exists
-7. Tools (import/export, general ledger)
+7. Tools (import/export, general journal)
 8. Preferences
 9. FAQ and Troubleshooting
 10. Glossary

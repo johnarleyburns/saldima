@@ -4309,7 +4309,7 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
 <div class="summary">
 <div class="stat accent"><div class="label">Accounts</div><div class="value">${rows.length}</div></div>
 <div class="stat green"><div class="label">Net assets</div><div class="value">${formatMoney(totals.netAssets, 100n)}</div></div>
-<div class="stat blue"><div class="label">Profit</div><div class="value">${formatMoney(totals.profit, 100n)}</div></div>
+<div class="stat blue"><div class="label">Profits</div><div class="value">${formatMoney(totals.profit, 100n)}</div></div>
 </div>
 <p>
 <a class="button secondary" href="/app/books">Back</a>
@@ -4980,7 +4980,7 @@ ${expenseRows || `<tr><td class="indent-1">No expenses in this period.</td><td c
         c,
         "Income Statement",
         `<h1>Income Statement</h1>
-<p class="muted">Revenue and expense activity over a period -- never a single-date snapshot, the same as desktop GnuCash's Profit &amp; Loss. Defaults to year-to-date.</p>
+<p class="muted">Revenue and expense activity over a period -- never a single-date snapshot, the same as desktop GnuCash's Income Statement (also called Profit &amp; Loss -- GnuCash lists both names for the identical report). Defaults to year-to-date.</p>
 <form method="get" action="/app/reports/income-statement" class="card">
 <label for="from">From</label>
 <input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
@@ -5298,7 +5298,7 @@ ${body}
       ],
       [
         "Reports",
-        "Trial balance, balance sheet and profit and loss all read the same posted splits. Change the date range when reports gain options.",
+        "Trial balance, balance sheet and income statement all read the same posted splits. Change the date range when reports gain options.",
       ],
       [
         "Compatible with GnuCash",
@@ -6485,7 +6485,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         c,
         "Prices",
         `<h1>Prices</h1>
-<p class="muted">Manual exchange rates and security prices, like Actions &rarr; Price Editor.</p>
+<p class="muted">Manual exchange rates and security prices, like Tools &rarr; Price Database.</p>
 <p><a href="/app/prices/new" class="cta">New price</a></p>
 ${
   prices.length
