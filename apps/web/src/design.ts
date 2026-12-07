@@ -197,6 +197,45 @@ code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(
   font-size: .9rem; color: var(--muted); display: flex; gap: 1rem; flex-wrap: wrap;
 }
 .appfoot a { color: inherit; }
+/*
+ * Logged-out marketing page (apps/web/src/app.ts's "/" handler) only, below
+ * the hero. One .marketing section per topic, a real-screenshot gallery
+ * (.shotgrid), and a pricing callout (.pricebox) -- everything else on
+ * that page reuses .card/.cta/.grid above.
+ */
+.marketing { margin: 4rem 0; }
+.marketing h2 { font-size: 1.6rem; margin: 0 0 .6rem; }
+.marketing .section-lede { color: var(--muted); max-width: 42rem; font-size: 1.02rem; }
+.eyebrow {
+  display: inline-flex; align-items: center; padding: .3rem .8rem; margin-bottom: 1rem;
+  border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong);
+  font-size: .8rem; font-weight: 650; letter-spacing: .02em;
+}
+/*
+ * Desktop and mobile screenshots show in two separate galleries rather than
+ * side by side in one card: a 390px-wide mobile screenshot and a 1440px
+ * desktop one have very different aspect ratios, and an earlier version
+ * that put both in one flex row let the mobile image overflow its grid
+ * cell into the next column. Desktop shots get a wide card each (one or
+ * two per row); mobile shots get a row of narrow phone-width thumbnails.
+ */
+.shotgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1.75rem; margin-top: 1.75rem; }
+.shotgrid-mobile {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 11rem)); gap: 1.25rem;
+  margin-top: 1.25rem; max-width: 46rem;
+}
+.shot { margin: 0; }
+.shot img {
+  display: block; width: 100%; border-radius: 12px; border: 1px solid var(--border);
+  box-shadow: var(--shadow); background: var(--panel);
+}
+.shot figcaption { margin-top: .6rem; font-size: .92rem; color: var(--muted); }
+.shotgrid-mobile figcaption { font-size: .82rem; }
+.priceboxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; margin-top: 1.5rem; }
+.pricebox { text-align: center; }
+.pricebox .price { font-size: 2.2rem; font-weight: 700; letter-spacing: -0.01em; }
+.pricebox .price small { font-size: 1rem; font-weight: 550; color: var(--muted); }
+.pricebox .save { color: var(--accent-strong); font-weight: 600; font-size: .88rem; }
 .accounts { list-style: none; margin: 0; padding: 0; }
 .accounts li { padding: .1rem 0; }
 .accounts details { margin: 0; }

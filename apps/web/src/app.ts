@@ -106,7 +106,36 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <button type="submit">Continue to secure checkout</button>
 </form>
 </div>
+<p class="muted">Already have a book? <a href="/signin">Sign in</a></p>
 <p class="muted">Prefer no hosting? The iPhone and Android apps work entirely offline.</p>
+</main></body></html>`;
+}
+
+// There is no account-wide "find my book by email" lookup today -- each
+// book lives at its own subdomain (tenantHost()) and nothing server-side
+// indexes bookname by owner email. This page is the honest version of
+// "sign in": it reminds a returning user what their book's own address
+// looks like and, given a name, takes them straight there, rather than
+// promising a lookup that doesn't exist.
+function signinPage(error = ""): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in to Saldima</title>
+<style>${designCss}</style></head>
+<body><main class="narrow">
+<a class="brand" href="/">Saldima</a>
+<h1>Sign in to your book</h1>
+<p class="muted">Every Saldima book lives at its own address, like <code>acme.saldima.com</code> -- not a shared saldima.com login.</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<div class="card">
+<form method="get" action="/signin/go">
+<label for="name">Book address</label>
+<input id="name" name="name" required pattern="[a-z0-9][a-z0-9-]{1,28}[a-z0-9]" placeholder="acme">
+<p class="muted">Takes you to acme.saldima.com to sign in</p>
+<button type="submit">Continue</button>
+</form>
+</div>
+<p class="muted">Forgot your book's address? Check the welcome email from when you signed up.</p>
+<p class="muted">New here? <a href="/signup">Start a book</a></p>
 </main></body></html>`;
 }
 
@@ -120,6 +149,154 @@ function billingPage(title: string, body: string, refreshSeconds?: number): stri
 <a class="brand" href="/">Saldima</a>
 ${body}
 </main></body></html>`;
+}
+
+// Real screenshots of real Saldima pages (fixtures/books/gronewald-gl-2024-12.gnucash,
+// a synthetic/anonymised book -- never customer data), captured by
+// scripts/capture-marketing-screenshots.mjs at an actual desktop width and
+// an actual phone-browser width and checked into
+// apps/web/static/screenshots/ (served by the ASSETS binding, self-hosted,
+// not hotlinked). Dimensions are each PNG's real pixel size, recorded here
+// so the <img> tags can carry width/height and avoid layout shift.
+const PRODUCT_SHOTS: ReadonlyArray<{
+  file: string;
+  caption: string;
+  alt: string;
+  desktop: readonly [number, number];
+  mobile: readonly [number, number];
+}> = [
+  {
+    file: "accounts",
+    caption: "Accounts — the chart of accounts, with real balances rolled up.",
+    alt: "The Accounts page listing a chart of accounts with balances",
+    desktop: [1440, 900],
+    mobile: [390, 844],
+  },
+  {
+    file: "journal",
+    caption: "The General Journal — every transaction, searchable, like GnuCash's own.",
+    alt: "The General Journal page listing posted transactions",
+    desktop: [1440, 900],
+    mobile: [390, 844],
+  },
+  {
+    file: "income-statement",
+    caption: "Income Statement — one of six built-in reports, with real figures.",
+    alt: "The Income Statement report page showing revenue and expense totals",
+    desktop: [1440, 900],
+    mobile: [390, 844],
+  },
+  {
+    file: "receipts",
+    caption: "Receipts — capture a photo, post the expense.",
+    alt: "The Receipts page listing captured receipts with amounts",
+    desktop: [1440, 900],
+    mobile: [390, 844],
+  },
+];
+
+function desktopShotFigures(): string {
+  return PRODUCT_SHOTS.map(
+    (shot) => `<figure class="shot">
+<img src="/screenshots/${shot.file}-desktop.png" width="${shot.desktop[0]}" height="${shot.desktop[1]}" loading="lazy" alt="${escapeHtml(shot.alt)}, desktop view">
+<figcaption>${escapeHtml(shot.caption)}</figcaption>
+</figure>`,
+  ).join("\n");
+}
+
+function mobileShotFigures(): string {
+  return PRODUCT_SHOTS.map(
+    (shot) => `<figure class="shot">
+<img src="/screenshots/${shot.file}-mobile.png" width="${shot.mobile[0]}" height="${shot.mobile[1]}" loading="lazy" alt="${escapeHtml(shot.alt)}, mobile browser view">
+<figcaption>${escapeHtml(shot.caption.split(" — ")[0] ?? shot.caption)}</figcaption>
+</figure>`,
+  ).join("\n");
+}
+
+function landingPage(): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saldima — the web companion for your GnuCash books</title>
+<meta name="description" content="Saldima is a hosted, GnuCash-compatible accounting app. Upload your .gnucash file, work from any browser or phone, and export a 100% compatible .gnucash file any time. $5 a month.">
+<style>${designCss}</style></head>
+<body>
+<header class="appbar"><a class="brand" href="/">Saldima</a><nav><a href="/signin">Sign in</a><a href="/signup">Start</a><a href="https://github.com/johnarleyburns/saldima">Source</a></nav></header>
+<main>
+
+<section class="hero">
+<span class="eyebrow">Compatible with GnuCash</span>
+<h1>Your GnuCash books,<br>in any browser and on your phone.</h1>
+<p class="lede">Saldima is a hosted, GnuCash-compatible accounting app: upload the .gnucash file you already have, keep working in any browser or on your phone, and export a real, 100% compatible .gnucash file back out any time you like. Nothing to migrate, nothing locking you in.</p>
+<a class="cta" href="/signup">Start your book — $5/month</a>
+<a class="cta secondary" href="/signin">Sign in</a>
+<p class="muted">$5 a month or $50 a year (2 months free). Cancel any time from Settings, no hidden fees.</p>
+</section>
+
+<section class="marketing">
+<h2>The same book, on any screen</h2>
+<p class="section-lede">Real Saldima pages from a real book — accounts, the general journal, an income statement and receipt capture. This is the actual web app, responsive from a wide monitor down to your phone's browser; there's no separate app to install.</p>
+<div class="shotgrid">
+${desktopShotFigures()}
+</div>
+<p class="section-lede" style="margin-top:2rem">...and just as usable on your phone, no app required:</p>
+<div class="shotgrid-mobile">
+${mobileShotFigures()}
+</div>
+</section>
+
+<section class="marketing">
+<h2>Leave any time. Zero lock-in.</h2>
+<p class="section-lede">Saldima reads and writes real <a href="https://www.gnucash.org">GnuCash</a> files — not a private format you'd have to get out of later. Import the .gnucash book you already have from Accounts → Import, and every book keeps a one-click Export back to a real, 100% compatible gzip-XML .gnucash file, the same thing desktop GnuCash opens. If Saldima ever isn't for you, take your file and go.</p>
+</section>
+
+<section class="marketing">
+<h2>Your file, encrypted</h2>
+<p class="section-lede">Every version of your .gnucash file is encrypted at rest on our servers (AES-256-GCM) in Cloudflare R2, never sitting around as a plain file on a disk. We're working toward fully end-to-end, zero-knowledge encryption; today, opening and editing your book happens server-side, the same as most hosted accounting software.</p>
+</section>
+
+<section class="marketing">
+<h2>$5 a month. Cancel any time.</h2>
+<p class="section-lede">One plan, every feature included — accounts, the general journal, reports, invoicing, bank-statement import and the AI connector below. No hidden fees, no contracts.</p>
+<div class="priceboxes">
+<div class="card pricebox"><div class="price">$5<small> /month</small></div><p class="muted">Billed monthly</p></div>
+<div class="card pricebox"><div class="price">$50<small> /year</small></div><p class="save">2 months free</p></div>
+</div>
+<p style="margin-top:1.25rem"><a class="cta" href="/signup">Start your book</a></p>
+</section>
+
+<section class="marketing">
+<h2>Connect Claude or ChatGPT to your book — free</h2>
+<p class="section-lede">Every Saldima book includes a built-in AI connector at no extra charge. Once you're signed in, open Settings → Connect AI, add Saldima as a custom connector in Claude or ChatGPT (or any other MCP-compatible assistant), and ask questions about your real numbers over a secure, sign-in-protected connection you approve and control.</p>
+</section>
+
+<section class="marketing">
+<h2>Built on Cloudflare, by a team that's done this before</h2>
+<p class="section-lede">Saldima runs entirely on Cloudflare — Workers, Durable Objects and R2 — often called the backbone of the internet. It's built and run by the team at <a href="https://parso.guru">parso.guru</a>, who bring over 30 years of financial-software experience to it.</p>
+</section>
+
+<section class="marketing">
+<h2>Giving back to GnuCash</h2>
+<p class="section-lede"><a href="https://www.gnucash.org">GnuCash</a> is free, community-built software, and Saldima exists only because of it. A portion of every subscription fee goes back into the GnuCash project.</p>
+</section>
+
+<section class="marketing">
+<h2>Ready when you are</h2>
+<p class="section-lede">Already running GnuCash on the desktop? Bring the file you have. New to double-entry books? Start fresh with a chart of accounts for your situation.</p>
+<a class="cta" href="/signup">Start your book — $5/month</a>
+<a class="cta secondary" href="/signin">Sign in to your book</a>
+<p class="muted">Prefer to self-host instead? Saldima is AGPL-3.0-only — see the source link below.</p>
+</section>
+
+</main>
+<footer class="appfoot">
+<span>AGPL-3.0-only. Compatible with GnuCash; not affiliated with the GnuCash project.</span>
+<a href="https://github.com/johnarleyburns/saldima">Source code</a>
+<a href="https://www.gnucash.org">GnuCash</a>
+<a href="https://parso.guru">parso.guru</a>
+<a href="/signin">Sign in</a>
+<a href="/signup">Start a book</a>
+</footer>
+</body></html>`;
 }
 
 function bookProvisioner(env: AppBindings) {
@@ -173,6 +350,39 @@ export function createApp(): Hono<AppEnv> {
   app.get("/signup", (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);
     return c.html(signupPage(), 200);
+  });
+
+  app.get("/signin", (c) => {
+    if (c.get("tenantId")) return c.text("Not found", 404);
+    return c.html(signinPage(), 200);
+  });
+
+  // Convenience redirect only, not an authentication step: it builds the
+  // same tenantHost() URL /api/signup/checkout uses and sends the browser
+  // there. The destination book's own login page (and its tenantFor()
+  // lookup in the middleware above) is what actually decides whether that
+  // address is real; a wrong guess here just surfaces that page's own
+  // "No book at this address" 404, same as typing the URL directly.
+  //
+  // Scheme, hostname fallback and port all come from one real origin --
+  // APP_ORIGIN in staging/production, or this very request's own origin
+  // locally -- the same fallback /api/signup/checkout's Stripe success/
+  // cancel URLs already use. A hardcoded "https://" with no port here would
+  // be wrong for local dev and e2e (http://*.localhost:8789), which never
+  // set APP_ORIGIN.
+  app.get("/signin/go", (c) => {
+    if (c.get("tenantId")) return c.text("Not found", 404);
+    const name = c.req.query("name") ?? "";
+    const nameError = validateName(name);
+    if (nameError) return c.html(signinPage(nameError), 400);
+    const origin = new URL(c.env.APP_ORIGIN ?? new URL(c.req.url).origin);
+    const host = tenantHost(
+      name,
+      c.env.TENANT_DOMAIN ?? origin.hostname,
+      c.env.TENANT_SUFFIX ?? "",
+    );
+    const port = origin.port ? `:${origin.port}` : "";
+    return c.redirect(`${origin.protocol}//${host}${port}/app`, 302);
   });
 
   app.post("/api/signup/check-name", async (c) => {
@@ -349,26 +559,7 @@ export function createApp(): Hono<AppEnv> {
   app.get("/", (c) => {
     const tenantId = c.get("tenantId");
     if (tenantId) return c.redirect("/app");
-    return c.html(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Saldima — GnuCash-compatible books</title>
-<style>${designCss}</style></head>
-<body>
-<header class="appbar"><a class="brand" href="/">Saldima</a><nav><a href="/signup">Start</a><a href="https://github.com/johnarleyburns/saldima">Source</a></nav></header>
-<main>
-<section class="hero">
-<h1>Your GnuCash books,<br>in any browser and on your phone.</h1>
-<p class="lede">Exact split values, half-up posting and real GnuCash files. Hosted for $5 a month, or fully offline in the mobile apps.</p>
-<a class="cta" href="/signup">Start with Stripe</a>
-<a class="cta secondary" href="https://github.com/johnarleyburns/saldima-ios">iPhone app</a>
-</section>
-<div class="grid">
-<div class="card"><h2 style="margin-top:0">Keeps your files</h2><p class="muted">SQLite and gzip XML books open unchanged. Amounts are exact rationals, never floating point.</p></div>
-<div class="card"><h2 style="margin-top:0">Familiar on purpose</h2><p class="muted">Accounts, registers, reports and help follow the GnuCash desktop layout, so there is nothing to relearn.</p></div>
-<div class="card"><h2 style="margin-top:0">Mobile when you are</h2><p class="muted">The iPhone and Android apps are standalone books with an optional one-time Supporter purchase.</p></div>
-</div>
-</main>
-<footer class="appfoot"><span>AGPL-3.0-only. Compatible with GnuCash; not affiliated with the GnuCash project.</span></footer>
-</body></html>`);
+    return c.html(landingPage());
   });
 
   const forwardToBook = async (c: Context<AppEnv>) => {
