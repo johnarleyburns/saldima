@@ -140,6 +140,37 @@ describe("fetching SimpleFIN accounts", () => {
       /ECONNRESET/,
     );
   });
+
+  it("rejects an account with an unexpected shape (missing id/name) instead of returning it uncaught", async () => {
+    const fetchImpl = fakeFetch(() =>
+      Response.json({ accounts: [{ balance: "1.00", transactions: [] }] }),
+    );
+    await expect(fetchSimplefinAccounts(fetchImpl, ACCESS_URL)).rejects.toThrow(
+      SimplefinError,
+    );
+  });
+
+  it("sends no start-date when none is given (the real bug: real bridges then return no transaction history)", async () => {
+    let calledUrl = "";
+    const fetchImpl = fakeFetch((url) => {
+      calledUrl = url;
+      return Response.json({ accounts: [] });
+    });
+    await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
+    expect(calledUrl).toBe("https://bridge.simplefin.org/simplefin/accounts?version=2");
+  });
+
+  it("sends the real SimpleFIN `start-date` query parameter when given, as whole Unix seconds", async () => {
+    let calledUrl = "";
+    const fetchImpl = fakeFetch((url) => {
+      calledUrl = url;
+      return Response.json({ accounts: [] });
+    });
+    await fetchSimplefinAccounts(fetchImpl, ACCESS_URL, 1_700_000_000.9);
+    expect(calledUrl).toBe(
+      "https://bridge.simplefin.org/simplefin/accounts?version=2&start-date=1700000000",
+    );
+  });
 });
 
 describe("SimpleFIN transaction -> ImportRow mapping", () => {
@@ -187,5 +218,51 @@ describe("SimpleFIN transaction -> ImportRow mapping", () => {
       ],
     };
     expect(mapSimplefinTransactionsToImportRows(account)).toEqual([]);
+  });
+
+  it("treats a real bridge omitting `transactions` entirely (an optional field per the SimpleFIN protocol spec) as none, not a crash", () => {
+    // Real production bug, reproduced with a real stack trace before this
+    // fix: `for (const transaction of account.transactions)` threw
+    // "TypeError: account.transactions is not iterable" and crashed the
+    // whole sync request with an uncaught exception when a real bridge
+    // sent no `transactions` key at all.
+    const account = {
+      id: "acct-1",
+      name: "Checking",
+      balance: "100.00",
+    } as unknown as SimplefinAccount;
+    expect(mapSimplefinTransactionsToImportRows(account)).toEqual([]);
+  });
+
+  it("rejects a non-array `transactions` field with a SimplefinError, not an uncaught exception", () => {
+    const account = {
+      id: "acct-1",
+      name: "Checking",
+      balance: "100.00",
+      transactions: "not an array",
+    } as unknown as SimplefinAccount;
+    expect(() => mapSimplefinTransactionsToImportRows(account)).toThrow(SimplefinError);
+  });
+
+  it("rejects a transaction with an unexpected shape with a SimplefinError, not an uncaught exception", () => {
+    const account = {
+      id: "acct-1",
+      name: "Checking",
+      balance: "100.00",
+      transactions: [{ id: "txn-1", posted: 1705320000 }],
+    } as unknown as SimplefinAccount;
+    expect(() => mapSimplefinTransactionsToImportRows(account)).toThrow(SimplefinError);
+  });
+
+  it("rejects a transaction with an unparsable amount with a SimplefinError, not an uncaught exception", () => {
+    const account: SimplefinAccount = {
+      id: "acct-1",
+      name: "Checking",
+      balance: "100.00",
+      transactions: [
+        { id: "txn-1", posted: 1705320000, amount: "not a number", description: "x" },
+      ],
+    };
+    expect(() => mapSimplefinTransactionsToImportRows(account)).toThrow(SimplefinError);
   });
 });

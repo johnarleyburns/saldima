@@ -70,11 +70,29 @@ export async function setUpOwnerAndSignIn(
   await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
 }
 
-/** Nav links live behind a collapsed Menu toggle below the desktop breakpoint. */
+/**
+ * Nav links live behind a collapsed Menu toggle below the desktop
+ * breakpoint, and -- since the hierarchical main menu (#136) -- most links
+ * also live inside a `<details class="nav-group">` disclosure that starts
+ * closed, so an unopened group's own links are present in the DOM but not
+ * visible/clickable. Opens that link's own group first if needed (same
+ * `.nav-group` + `<summary>` pattern `nav-hierarchy.spec.ts`/
+ * `mobile-nav.spec.ts` use directly) before clicking it.
+ */
 export async function clickNavLink(page: Page, name: string): Promise<void> {
   const toggle = page.locator(".nav-toggle-label");
   if (await toggle.isVisible()) await toggle.click();
-  await page.getByRole("navigation").getByRole("link", { name }).click();
+  const link = page.getByRole("navigation").getByRole("link", { name });
+  if (!(await link.isVisible().catch(() => false))) {
+    // Matching by text, same as `nav-hierarchy.spec.ts`/`mobile-nav.spec.ts`
+    // do directly: a `has: link` filter here can't work, since `link` is
+    // itself qualified by an ancestor `role=navigation` locator, which
+    // `.nav-group` (nested *inside* `<nav>`, not the other way around)
+    // can never contain as a descendant.
+    const group = page.locator(".nav-group", { hasText: name }).first();
+    if ((await group.count()) > 0) await group.locator("summary").click();
+  }
+  await link.click();
 }
 
 export async function addAccount(

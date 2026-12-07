@@ -22,9 +22,36 @@ describe("FakeSimplefin", () => {
     await expect(claimSetupToken(fake.fetch, setupToken)).resolves.toBe(accessUrl);
     expect(fake.claims).toHaveLength(1);
 
-    const accounts = await fetchSimplefinAccounts(fake.fetch, accessUrl);
+    const accounts = await fetchSimplefinAccounts(fake.fetch, accessUrl, 0);
     expect(accounts).toEqual([ACCOUNT]);
     expect(fake.accountFetches).toContain(accessUrl);
+  });
+
+  it("models the real bug this fake exists to catch: without a `start-date`, a real bridge returns no transaction history, even for an account with real history", async () => {
+    const fake = new FakeSimplefin();
+    const { accessUrl } = fake.addConnection([ACCOUNT]);
+    const accounts = await fetchSimplefinAccounts(fake.fetch, accessUrl);
+    expect(accounts).toEqual([{ ...ACCOUNT, transactions: [] }]);
+  });
+
+  it("filters transactions by `start-date`, always keeping pending (posted === 0) ones", async () => {
+    const fake = new FakeSimplefin();
+    const account = {
+      id: "acct-1",
+      name: "Checking",
+      balance: "100.00",
+      transactions: [
+        { id: "txn-old", posted: 1_000, amount: "-1.00", description: "Old" },
+        { id: "txn-new", posted: 2_000, amount: "-2.00", description: "New" },
+        { id: "txn-pending", posted: 0, amount: "-3.00", description: "Pending" },
+      ],
+    };
+    const { accessUrl } = fake.addConnection([account]);
+    const accounts = await fetchSimplefinAccounts(fake.fetch, accessUrl, 1_500);
+    expect(accounts[0]?.transactions.map((t) => t.id)).toEqual([
+      "txn-new",
+      "txn-pending",
+    ]);
   });
 
   it("rejects claiming the same setup token twice, matching SimpleFIN's one-time semantics", async () => {

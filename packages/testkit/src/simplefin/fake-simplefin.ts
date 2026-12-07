@@ -75,9 +75,13 @@ export class FakeSimplefin {
       this.claims.push(url);
       return new Response(this.accessUrlByClaimUrl.get(url) ?? "");
     }
-    const match = /^(.*)\/accounts\?version=2$/.exec(url);
+    const match = /^(.*)\/accounts\?(.*)$/.exec(url);
     const credentialFreeBase = match?.[1];
-    if (credentialFreeBase) {
+    const queryString = match?.[2];
+    if (credentialFreeBase && queryString !== undefined) {
+      const params = new URLSearchParams(queryString);
+      if (params.get("version") !== "2")
+        return new Response("not found", { status: 404 });
       this.faults.throwIfPlanned("simplefin.accounts");
       const entry = this.findByCredentialFreeUrl(credentialFreeBase);
       if (!entry) return new Response("unknown access url", { status: 403 });
@@ -89,7 +93,38 @@ export class FakeSimplefin {
         });
       }
       this.accountFetches.push(entry.accessUrl);
-      return Response.json({ accounts: entry.accounts });
+      const startDateParam = params.get("start-date");
+      // Real fidelity, confirmed against real SimpleFIN client
+      // implementations: the protocol spec marks `start-date` optional and
+      // never documents a default, but real bridges do not return "all
+      // history" when it's omitted -- they return no transaction history
+      // at all, even for an account with real history. This is the exact
+      // real bug ("sync said 0 transactions") this fake exists to let a
+      // test reproduce; production must always send `start-date` (see
+      // `fetchSimplefinAccounts` in `@saldima/importers`'s `simplefin.ts`).
+      const accounts =
+        startDateParam === null
+          ? entry.accounts.map((account) => ({ ...account, transactions: [] }))
+          : entry.accounts.map((account) => ({
+              ...account,
+              // `account.transactions` is itself allowed to be absent -- a
+              // test deliberately registering a malformed/incomplete
+              // real-world response (the field is optional per the real
+              // SimpleFIN protocol spec) -- and this fake stays a
+              // faithful transport in that case: it reflects that exact
+              // missing shape back out (`JSON.stringify` drops an
+              // `undefined` value, so the key disappears entirely, same
+              // as a real bridge omitting it) rather than itself
+              // papering over a shape production code must handle.
+              transactions: account.transactions
+                ? account.transactions.filter(
+                    (transaction) =>
+                      transaction.posted === 0 ||
+                      transaction.posted >= Number(startDateParam),
+                  )
+                : account.transactions,
+            }));
+      return Response.json({ accounts });
     }
     return new Response("not found", { status: 404 });
   };
