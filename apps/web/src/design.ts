@@ -46,7 +46,7 @@ body {
   line-height: 1.55;
 }
 main { width: min(64rem, 100% - 2.5rem); margin: 0 auto; padding: 2rem 0 5rem; }
-main.narrow, main:has(> form) { width: min(28rem, 100% - 2.5rem); }
+main.narrow { width: min(28rem, 100% - 2.5rem); }
 h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 .4rem; }
 h2 { font-size: 1.2rem; margin: 2rem 0 .75rem; letter-spacing: -0.01em; }
 p { margin: .4rem 0 1rem; }
@@ -105,10 +105,24 @@ a { color: var(--accent-strong); }
 .nav-group-items {
   display: flex; flex-direction: column; gap: .1rem; padding: .3rem 0 .3rem 1.3rem;
 }
-@media (min-width: 56rem) {
+/*
+ * The hierarchical nav (Books, 5 disclosure groups incl. "Connect AI", Help)
+ * needs ~1030px of real viewport width before it fits the appbar on one
+ * row in both desktop-chromium and desktop-firefox (measured: wraps to two
+ * cramped rows at 1020px in Chromium and 1030px in Firefox, inside what
+ * this breakpoint used to call "desktop"). 72rem (1152px) keeps a real
+ * margin above that measured fit point -- rather than matching it exactly
+ * and risking the same silent-wrap regression the next time a nav item is
+ * added -- so there is no viewport width where "desktop mode" is active
+ * but the row still wraps. flex-wrap: nowrap below makes that a guarantee
+ * instead of a hope: if a future nav addition ever doesn't fit here, it
+ * overflows visibly (easy to spot in review) instead of silently folding
+ * into the cramped, ambiguous two-row state this was fixing.
+ */
+@media (min-width: 72rem) {
   .nav-toggle-label { display: none; }
   .nav-panel {
-    display: flex !important; flex-direction: row; flex-wrap: wrap; gap: .35rem;
+    display: flex !important; flex-direction: row; flex-wrap: nowrap; gap: .35rem;
     position: static; min-width: 0; background: none; border: 0; box-shadow: none; padding: 0;
   }
   .appbar nav a, .nav-ai-link { border-radius: 999px; }

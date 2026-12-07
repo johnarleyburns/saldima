@@ -833,7 +833,26 @@ function oauthConsentBody(
 </form>`;
 }
 
-function page(title: string, body: string): string {
+/**
+ * `narrow` (default true) picks the page's own width explicitly, rather
+ * than the CSS guessing it from whether the body happens to contain a
+ * bare `<form>`: that heuristic (`main:has(> form)`, since removed from
+ * design.ts) used to also match any `appPage()` route whose body put a
+ * form directly under the heading instead of inside a `.card` -- Settings,
+ * Add account, every dedicated report page, Audit, the Journal page and
+ * more -- squeezing the *entire app shell*, nav included, down to the
+ * 28rem width meant only for a standalone login/signup-style card. The nav
+ * itself stayed in its desktop (horizontal, unwrapped) form the whole
+ * time, because its own breakpoint is keyed to the viewport, not to
+ * `<main>`'s now-tiny rendered width -- so the nav rendered as a full
+ * desktop row forced into a 28rem box: exactly the "scrunched, narrow"
+ * look reported on real desktop windows. The 9 pre-auth call sites below
+ * (login, setup, TOTP enrol/reset, OAuth authorize) are real single-form
+ * cards and keep `narrow: true` unchanged; `appPage()` is the one caller
+ * that passes `narrow: false` for the full-width app shell.
+ */
+function page(title: string, body: string, options: { narrow?: boolean } = {}): string {
+  const narrow = options.narrow ?? true;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -843,7 +862,7 @@ function page(title: string, body: string): string {
 <title>${escapeHtml(title)} — Saldima</title>
 <style>${designCss}</style>
 </head>
-<body><main>${body}</main></body>
+<body><main${narrow ? ' class="narrow"' : ""}>${body}</main></body>
 </html>`;
 }
 
@@ -6934,6 +6953,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </div>
 ${body}
 <footer class="appfoot"><a href="https://github.com/johnarleyburns/saldima">Source code</a> · AGPL-3.0-only</footer>`,
+      { narrow: false },
     );
   }
 
