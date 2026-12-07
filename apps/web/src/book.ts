@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  ACCOUNT_TYPES,
+  type AccountType,
+  accountTypeLabel,
   addMoney,
   amountInWords,
   type BookSnapshot,
+  type BookTemplate,
   type DueScheduledInstance,
   equalsMoney,
+  flattenTemplate,
   formatMoney,
   GncXmlDocument,
   GncXmlError,
@@ -19,6 +24,10 @@ import {
   parseMoneyHalfUp,
   type Recurrence,
   readBookSnapshot,
+  TEMPLATE_IDS,
+  type TemplateId,
+  templateById,
+  templateLabel,
   type WeekendAdjust,
   type XmlAccount,
   type XmlCustomer,
@@ -172,17 +181,6 @@ import {
   transactionReport,
   trialBalance,
 } from "./reports.ts";
-import {
-  ACCOUNT_TYPES,
-  type AccountType,
-  accountTypeLabel,
-  type BookTemplate,
-  flattenTemplate,
-  TEMPLATE_IDS,
-  type TemplateId,
-  templateById,
-  templateLabel,
-} from "./templates.ts";
 import {
   epochMs,
   epochMsOf,

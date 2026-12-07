@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { GncXmlDocument, money, newGuid, writeGnuCashXml } from "@saldima/gnucash";
+import {
+  GncXmlDocument,
+  money,
+  newGuid,
+  TEMPLATE_IDS,
+  writeGnuCashXml,
+} from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import {
   MCP_TOOL_DEFINITIONS,
@@ -19,7 +25,6 @@ import {
   toolSearchTransactions,
   toolTrialBalance,
 } from "./mcp-tools.ts";
-import { TEMPLATE_IDS } from "./templates.ts";
 
 const USD = { space: "CURRENCY", id: "USD" };
 

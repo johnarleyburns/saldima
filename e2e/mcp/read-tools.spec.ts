@@ -58,7 +58,7 @@ interface AccountView {
 /**
  * Every read-only MCP tool, called for real over the network against a
  * freshly-provisioned "personal" template book -- the known fixture is the
- * template's own fixed chart of accounts (`apps/web/src/templates.ts`'s
+ * template's own fixed chart of accounts (`packages/gnucash/src/templates.ts`'s
  * `PERSONAL`), not anything this test seeds itself, so a result that
  * doesn't match it is a real bug in the tool, not a fixture mismatch.
  */

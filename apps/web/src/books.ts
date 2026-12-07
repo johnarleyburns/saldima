@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { isTemplateId, type TemplateId } from "./templates.ts";
+import { isTemplateId, type TemplateId } from "@saldima/gnucash";
 
 export const BOOK_COOKIE = "book";
 export const DEFAULT_BOOK_ID = "main";

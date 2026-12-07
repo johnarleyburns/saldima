@@ -22,7 +22,13 @@
  * 100n)`), rather than resolving each commodity's own fraction.
  */
 
-import { formatMoney, type GncXmlDocument, GncXmlError } from "@saldima/gnucash";
+import {
+  formatMoney,
+  type GncXmlDocument,
+  GncXmlError,
+  TEMPLATE_IDS,
+  templateLabel,
+} from "@saldima/gnucash";
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
 import { accountBalanceAsOf, type DatedSplitAmount } from "./balances.ts";
 import {
@@ -33,7 +39,6 @@ import {
   trialBalance,
 } from "./reports.ts";
 import { type StatementView, toStatementView } from "./statement-view.ts";
-import { TEMPLATE_IDS, templateLabel } from "./templates.ts";
 import { searchTransactions } from "./transaction-search.ts";
 
 /** This app's fixed display fraction for every amount an MCP tool returns. */
