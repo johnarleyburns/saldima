@@ -7630,7 +7630,27 @@ ${
       payload: encodeImportRows(rows),
       createdAt,
     });
-    updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt);
+    // Only advance the watermark when this sync actually found a real
+    // transaction. PR #151 restored a 90-day lookback on a link's *first*
+    // sync (`lastSyncedAt` still null) but unconditionally advanced
+    // `lastSyncedAt` to "now" on every sync, including one that returned
+    // zero rows -- for any reason, not just a bug: a real bridge with a
+    // dormant stretch, a transient empty response, or (before #151 merged)
+    // every single pre-fix sync, which always returned zero because
+    // `start-date` was never sent at all. Once advanced, every later sync
+    // computes its start-date as `lastSyncedAt - 1 day` (see
+    // `SIMPLEFIN_SYNC_OVERLAP_SECONDS` above), never the full lookback
+    // again -- so a link whose first real data ever came back empty is
+    // stuck re-querying a shrinking window forever and can never recover
+    // real history, no matter how much of it exists, which is the exact
+    // "simplefin always has business checking 0 transactions" regression
+    // reported right after #151 merged. Leaving `lastSyncedAt` at `null`
+    // (or unchanged) when `rows` is empty means the next sync still uses
+    // the full lookback computed from the real current time instead of a
+    // stale one, until a sync actually returns real transactions.
+    if (rows.length > 0) {
+      updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt);
+    }
     this.logAudit(
       bookId,
       this.actorForSession(session),
