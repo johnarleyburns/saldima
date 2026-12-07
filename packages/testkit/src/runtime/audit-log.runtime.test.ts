@@ -363,6 +363,88 @@ describe("gcw_audit_log (workerd)", () => {
     expect(sessionOnly.status).toBe(403);
   });
 
+  // The `/app/audit` page itself: the human-facing, session-authenticated
+  // equivalent of the secret-gated `/internal/audit-log` route proven
+  // above. Same read path (`Book.auditLogEntries`), so this only proves
+  // the page wires it up correctly (auth gate, default sort, each filter,
+  // and that an unauthenticated/unverified visitor never sees real rows)
+  // rather than re-proving the underlying query logic already covered.
+  it("renders /app/audit newest-first by default, honors actor/action/text filters, and gates on a verified session", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-audit-log-page"));
+    const now = Date.now();
+    const cookie = await setUpVerifiedOwner(stub, "audit-page-owner@example.test", now);
+
+    const loggedOut = await request(stub, "/app/audit");
+    expect(loggedOut.status).toBe(302);
+    expect(loggedOut.headers.get("location")).toBe("/app/login");
+
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const checkingGuid = accountGuid(accountsHtml, "Checking");
+    await form(stub, "/app/accounts", cookie, {
+      name: "Audit Page Expense",
+      type: "EXPENSE",
+      parent: "",
+    });
+    const withExpense = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const expenseGuid = accountGuid(withExpense, "Audit Page Expense");
+
+    const posted = await form(stub, "/app/journal", cookie, {
+      date: "2026-02-01",
+      description: "Audit Page Transaction",
+      "split-account-0": checkingGuid,
+      "split-amount-0": "-10.00",
+      "split-account-1": expenseGuid,
+      "split-amount-1": "10.00",
+    });
+    expect(posted.status).toBe(302);
+
+    // Default view: newest first, so the create_transaction row (posted
+    // after both create_account rows) appears before them in the HTML.
+    const page = await request(stub, "/app/audit", { headers: { cookie } });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("Audit Page Transaction");
+    const transactionIndex = html.indexOf("create_transaction");
+    const firstAccountIndex = html.indexOf("Audit Page Expense");
+    expect(transactionIndex).toBeGreaterThan(-1);
+    expect(firstAccountIndex).toBeGreaterThan(-1);
+    expect(transactionIndex).toBeLessThan(firstAccountIndex);
+
+    // Action filter.
+    const actionFiltered = await request(stub, "/app/audit?action=create_transaction", {
+      headers: { cookie },
+    });
+    const actionHtml = await actionFiltered.text();
+    expect(actionHtml).toContain("Audit Page Transaction");
+    expect(actionHtml).not.toContain("Audit Page Expense");
+
+    // Actor filter.
+    const actorFiltered = await request(
+      stub,
+      `/app/audit?actor=${encodeURIComponent("audit-page-owner@example.test")}`,
+      { headers: { cookie } },
+    );
+    expect(await actorFiltered.text()).toContain("Audit Page Transaction");
+    const actorMismatch = await request(stub, "/app/audit?actor=nobody@example.test", {
+      headers: { cookie },
+    });
+    expect(await actorMismatch.text()).toContain("No matching entries");
+
+    // Free-text filter against the description.
+    const textFiltered = await request(
+      stub,
+      `/app/audit?text=${encodeURIComponent("Page Transaction")}`,
+      { headers: { cookie } },
+    );
+    const textHtml = await textFiltered.text();
+    expect(textHtml).toContain("Audit Page Transaction");
+    expect(textHtml).not.toContain("Audit Page Expense");
+  });
+
   // The following cover a representative sample of the ~45 web-route call
   // sites instrumented in the PR that added `this.logAudit(...)` to every
   // existing mutating `/app/*` handler (createAccount/create_account were

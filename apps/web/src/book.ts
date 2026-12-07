@@ -84,6 +84,7 @@ import {
   signInBookName,
 } from "./books.ts";
 import {
+  AUDIT_ACTIONS,
   type AuditAction,
   type AuditActor,
   type AuditLogRow,
@@ -1027,6 +1028,7 @@ export class Book {
     app.put("/app/vault/snapshots/:id", (c) => this.vaultPutSnapshot(c));
     app.get("/app/vault/bundle-check", (c) => this.vaultBundleCheckPage(c));
     app.get("/app/help", (c) => this.helpPage(c));
+    app.get("/app/audit", (c) => this.auditPage(c));
     app.get("/app/journal", (c) => this.journalPage(c));
     app.get("/app/journal/new", (c) => this.newTransactionPage(c));
     app.post("/app/journal", (c) => this.createTransaction(c));
@@ -4256,6 +4258,65 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
   }
 
   /**
+   * The write-only audit trail: every real mutating action any actor --
+   * a human web session or an MCP client -- has performed against this
+   * book, newest first by default. `this.auditLogEntries` (built in the
+   * PR that added `gcw_audit_log`) is the sole read path; this page is
+   * read-only in every sense -- there is no form here that could ever
+   * update or delete a row, matching the write-only guarantee enforced
+   * at the SQL layer itself.
+   */
+  private async auditPage(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const actor = (c.req.query("actor") ?? "").trim();
+    const action = (c.req.query("action") ?? "").trim();
+    const text = (c.req.query("text") ?? "").trim();
+    const rows = this.auditLogEntries({
+      bookId,
+      ...(actor ? { actor } : {}),
+      ...(action ? { action } : {}),
+      ...(text ? { text } : {}),
+      limit: 200,
+    });
+    const actionOptions = AUDIT_ACTIONS.map(
+      (candidate) =>
+        `<option value="${escapeHtml(candidate)}"${candidate === action ? " selected" : ""}>${escapeHtml(candidate)}</option>`,
+    ).join("");
+    const resultRows = rows
+      .map(
+        (row) =>
+          `<tr><td>${escapeHtml(row.created_at.replace("T", " ").slice(0, 19))}</td><td>${escapeHtml(row.actor_label)} <span class="chip">${escapeHtml(row.actor_kind)}</span></td><td>${escapeHtml(row.action)}</td><td>${escapeHtml(row.description)}</td></tr>`,
+      )
+      .join("");
+    return c.html(
+      this.appPage(
+        "Audit",
+        `<h1>Audit</h1>
+<p class="muted">Every mutating action any user or MCP client has performed on this book, newest first. Write-only: nothing here can ever be edited or deleted.</p>
+<form method="get" action="/app/audit">
+<label for="audit-actor">Actor</label>
+<input id="audit-actor" name="actor" type="text" value="${escapeHtml(actor)}" placeholder="email or MCP client name">
+<label for="audit-action">Action</label>
+<select id="audit-action" name="action">
+<option value="">All actions</option>
+${actionOptions}
+</select>
+<label for="audit-text">Description contains</label>
+<input id="audit-text" name="text" type="text" value="${escapeHtml(text)}" placeholder="free text">
+<button type="submit">Search</button>
+${actor || action || text ? `<a class="button secondary" href="/app/audit">Clear</a>` : ""}
+</form>
+<table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Description</th></tr></thead><tbody>${resultRows || `<tr><td colspan="4"><span class="muted">No matching entries.</span></td></tr>`}</tbody></table>
+${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching entries.</p>` : ""}`,
+      ),
+      200,
+    );
+  }
+
+  /**
    * Scheduled transactions, "check on open": whenever the journal loads,
    * compute everything due. `autoPost`/`autoPostNotify` instances post
    * immediately and silently (notify ones are still listed below, for
@@ -5832,7 +5893,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <a class="brand" href="/app/books">Saldima</a>
 <input type="checkbox" id="nav-toggle" class="nav-toggle-checkbox">
 <label for="nav-toggle" class="nav-toggle-label"><span>Menu</span></label>
-<nav class="nav-panel"><a href="/app/accounts">Accounts</a><a href="/app/journal">Journal</a><a href="/app/scheduled">Scheduled</a><a href="/app/budgets">Budgets</a><a href="/app/prices">Prices</a><a href="/app/invoices">Invoices</a><a href="/app/bills">Bills</a><a href="/app/receipts">Receipts</a><a href="/app/reports">Reports</a><a href="/app/vault/setup">Vault</a><a href="/app/books">Books</a><a href="/app/help">Help</a><a href="/app/settings">Settings</a></nav>
+<!-- A simple top-level link for now: the concurrent web-menu-redesign
+     task (nav restructuring into collapsible groups) already left a
+     marker comment for this exact link inside its new "Settings" group,
+     right after Vault -- once that PR merges, move this link there and
+     drop this flat one. -->
+<nav class="nav-panel"><a href="/app/accounts">Accounts</a><a href="/app/journal">Journal</a><a href="/app/scheduled">Scheduled</a><a href="/app/budgets">Budgets</a><a href="/app/prices">Prices</a><a href="/app/invoices">Invoices</a><a href="/app/bills">Bills</a><a href="/app/receipts">Receipts</a><a href="/app/reports">Reports</a><a href="/app/vault/setup">Vault</a><a href="/app/books">Books</a><a href="/app/audit">Audit</a><a href="/app/help">Help</a><a href="/app/settings">Settings</a></nav>
 </header>
 ${body}
 <footer class="appfoot"><a href="https://github.com/johnarleyburns/saldima">Source code</a> · AGPL-3.0-only</footer>`,
