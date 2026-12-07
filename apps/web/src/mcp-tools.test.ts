@@ -3,6 +3,7 @@
 import { GncXmlDocument, money, newGuid, writeGnuCashXml } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import {
+  MCP_TOOL_DEFINITIONS,
   toolBalanceSheet,
   toolFindAccount,
   toolGetAccountBalance,
@@ -18,6 +19,7 @@ import {
   toolSearchTransactions,
   toolTrialBalance,
 } from "./mcp-tools.ts";
+import { TEMPLATE_IDS } from "./templates.ts";
 
 const USD = { space: "CURRENCY", id: "USD" };
 
@@ -475,5 +477,20 @@ describe("toolListScheduledTransactions", () => {
   it("returns an empty list for a book with no scheduled transactions", () => {
     const { document } = buildFixture();
     expect(toolListScheduledTransactions(document).scheduled_transactions).toEqual([]);
+  });
+});
+
+describe("create_book tool schema stays in sync with the template registry", () => {
+  it("offers exactly the template registry's ids, in the registry's own order", () => {
+    const createBook = MCP_TOOL_DEFINITIONS.find((tool) => tool.name === "create_book");
+    expect(createBook).toBeDefined();
+    const templateProperty = createBook?.inputSchema.properties.template as
+      | { readonly enum?: readonly string[] }
+      | undefined;
+    // This is the regression this template audit surfaced: nothing previously
+    // asserted that create_book's MCP schema enum and the web UI's template
+    // dropdown (apps/web/src/book.ts, both `<select>`s) stay derived from the
+    // same TEMPLATE_IDS array rather than a hand-copied list that can drift.
+    expect(templateProperty?.enum).toEqual([...TEMPLATE_IDS]);
   });
 });

@@ -44,3 +44,36 @@ test("books: renaming the active company through Settings sticks across a book s
   await clickNavLink(page, "Settings");
   await expect(page.getByText(/Active company: Ophelia Consulting/)).toBeVisible();
 });
+
+test("books: the property-rental industry template seeds landlord accounts", async ({
+  page,
+}, testInfo) => {
+  const book = "mullins";
+  const email = `mullins-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+  await clickNavLink(page, "Books");
+  // The dropdown offers the industry template alongside personal/small-business.
+  await expect(
+    page
+      .getByLabel("Chart of accounts")
+      .locator("option", { hasText: "Property rental" }),
+  ).toHaveCount(1);
+
+  await page.getByLabel("Company name").fill("Mullins Rental Property");
+  await page.getByLabel("Chart of accounts").selectOption("property-rental");
+  await page.getByRole("button", { name: "Create company" }).click();
+  await expect(page.getByText(/Company: Mullins Rental Property/)).toBeVisible();
+
+  // Landlord-specific accounts from the property-rental template are seeded...
+  await expect(
+    page.getByRole("link", { name: "Security Deposits Held", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Rental Property", exact: true }),
+  ).toBeVisible();
+  // ...and it's not just the small-business template under a different name.
+  await expect(
+    page.getByRole("link", { name: "Business Checking", exact: true }),
+  ).toHaveCount(0);
+});
