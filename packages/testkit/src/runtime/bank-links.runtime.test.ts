@@ -63,6 +63,10 @@ function accountGuid(html: string, name: string): string {
   return match[1];
 }
 
+function count(html: string, text: string): number {
+  return html.split(text).length - 1;
+}
+
 async function setupTenant(stub: {
   fetch(request: Request): Promise<Response>;
 }): Promise<{ cookie: string; checking: string }> {
@@ -277,6 +281,24 @@ describe("SimpleFIN bank-account linking: claim and link flow", () => {
   });
 });
 
+/**
+ * Finds the real link id for a given SimpleFIN account name on the linked
+ * bank accounts list -- by name, not by taking the first `.../delete` match
+ * in the page, since with more than one link in the same test (the bulk
+ * "sync all" scenario) the first match is not reliably the one that was
+ * just linked. Relies on each link's `<li ... id="bank-link-<guid>">`.
+ */
+function bankLinkIdFor(listHtml: string, simplefinAccountName: string): string {
+  const items = listHtml.split('<li class="card" id="bank-link-').slice(1);
+  for (const item of items) {
+    if (item.includes(`<strong>${simplefinAccountName}</strong>`)) {
+      const id = /^([0-9a-f]{32})"/.exec(item)?.[1];
+      if (id) return id;
+    }
+  }
+  throw new Error(`missing link id for "${simplefinAccountName}" in list page`);
+}
+
 async function claimAndLink(
   stub: { fetch(request: Request): Promise<Response> },
   cookie: string,
@@ -298,20 +320,18 @@ async function claimAndLink(
   if (!connectionId || !simplefinAccountId) {
     throw new Error("missing claimed-connection fields in response");
   }
+  const simplefinAccountName = simplefinAccounts[0]?.name ?? "";
   const linked = await form(stub, "/app/settings/bank-accounts/new", cookie, {
     connection_id: connectionId,
     simplefin_account_id: simplefinAccountId,
-    simplefin_account_name: simplefinAccounts[0]?.name ?? "",
+    simplefin_account_name: simplefinAccountName,
     target_account: targetGuid,
   });
   if (linked.status !== 302) throw new Error("linking the account failed");
   const listHtml = await (
     await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
   ).text();
-  const linkId = /\/app\/settings\/bank-accounts\/([0-9a-f]{32})\/delete/.exec(
-    listHtml,
-  )?.[1];
-  if (!linkId) throw new Error("missing link id in list page");
+  const linkId = bankLinkIdFor(listHtml, simplefinAccountName);
   return { linkId, accessUrl };
 }
 
@@ -695,5 +715,532 @@ describe("SimpleFIN bank-account linking: sync now", () => {
     );
     expect(synced.status).toBe(200);
     expect(await synced.text()).toContain("no longer exists");
+  });
+});
+
+describe("SimpleFIN bank-account linking: first-sync lookback is 365 days", () => {
+  let originalFetch: typeof fetch;
+  let fake: FakeSimplefin;
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    fake = new FakeSimplefin();
+    globalThis.fetch = fake.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("a brand-new link's first sync requests a 365-day lookback, not the old 90-day one", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-365-lookback"));
+    const { cookie, checking } = await setupTenant(stub);
+    // 200 days ago is outside a 90-day window but inside a 365-day one --
+    // this transaction tells the two policies apart for real.
+    const postedDaysAgo = Math.floor(Date.now() / 1000) - 200 * 86400;
+    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "500.00",
+        transactions: [
+          {
+            id: "txn-200-days",
+            posted: postedDaysAgo,
+            amount: "-12.00",
+            description: "Two Hundred Days Ago Widget",
+          },
+        ],
+      },
+    ]);
+    const synced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(synced.status).toBe(302);
+    const mappingHtml = await (
+      await request(stub, synced.headers.get("location") ?? "", { headers: { cookie } })
+    ).text();
+    expect(mappingHtml).toContain("1 transaction");
+    expect(mappingHtml).toContain("Two Hundred Days Ago Widget");
+  });
+});
+
+describe("SimpleFIN bank-account linking: adjustable resync", () => {
+  let originalFetch: typeof fetch;
+  let fake: FakeSimplefin;
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    fake = new FakeSimplefin();
+    globalThis.fetch = fake.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("rejects a resync lookback outside the 1-1095 day bounds, and a non-numeric one, without staging anything", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-resync-bounds"));
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "0.00",
+        transactions: [],
+      },
+    ]);
+    for (const invalid of ["0", "-5", "1096", "3.5", "abc", ""]) {
+      const resynced = await form(
+        stub,
+        `/app/settings/bank-accounts/${linkId}/resync`,
+        cookie,
+        { lookback_days: invalid },
+      );
+      expect(resynced.status).toBe(200);
+      expect(await resynced.text()).toContain("between 1 and 1095");
+    }
+  });
+
+  it("the resync action requests the owner-chosen lookback regardless of lastSyncedAt, reaching history a normal incremental sync cannot", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-resync-lookback"));
+    const { cookie, checking } = await setupTenant(stub);
+    const recentPosted = Math.floor(Date.now() / 1000) - 2 * 86400;
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [
+          {
+            id: "txn-recent",
+            posted: recentPosted,
+            amount: "-5.00",
+            description: "Recent Coffee",
+          },
+        ],
+      },
+    ]);
+    const firstSync = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(firstSync.status).toBe(302);
+    // `lastSyncedAt` is now set to roughly now, from the sync above.
+
+    // 200 days ago is well outside the next normal sync's 1-day overlap
+    // window, but inside a 300-day owner-chosen resync.
+    const oldPosted = Math.floor(Date.now() / 1000) - 200 * 86400;
+    fake.setAccounts(accessUrl, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [
+          {
+            id: "txn-recent",
+            posted: recentPosted,
+            amount: "-5.00",
+            description: "Recent Coffee",
+          },
+          {
+            id: "txn-old",
+            posted: oldPosted,
+            amount: "-77.00",
+            description: "Old Equipment Purchase",
+          },
+        ],
+      },
+    ]);
+
+    const normalSync = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(normalSync.status).toBe(302);
+    const normalHtml = await (
+      await request(stub, normalSync.headers.get("location") ?? "", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(normalHtml).not.toContain("Old Equipment Purchase");
+
+    const resynced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/resync`,
+      cookie,
+      { lookback_days: "300" },
+    );
+    expect(resynced.status).toBe(302);
+    const resyncHtml = await (
+      await request(stub, resynced.headers.get("location") ?? "", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(resyncHtml).toContain("Old Equipment Purchase");
+  });
+});
+
+describe("SimpleFIN bank-account linking: dedup holds across every sync path", () => {
+  let originalFetch: typeof fetch;
+  let fake: FakeSimplefin;
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    fake = new FakeSimplefin();
+    globalThis.fetch = fake.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("two consecutive normal syncs whose 1-day overlap window re-fetches an already-imported transaction do not double-post it (the everyday 'just bring it up to date' case)", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-overlap-dedup"));
+    const { cookie, checking } = await setupTenant(stub);
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const sales = accountGuid(accountsHtml, "Sales");
+    const sharedPosted = Math.floor(Date.now() / 1000) - 1 * 86400;
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [
+          {
+            id: "txn-a",
+            posted: sharedPosted,
+            amount: "-33.00",
+            description: "Overlap Widget A",
+          },
+        ],
+      },
+    ]);
+    const firstSync = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    const firstLocation = firstSync.headers.get("location") ?? "";
+    const committedFirst = await form(stub, firstLocation, cookie, {
+      default_account: sales,
+      category_0: sales,
+    });
+    expect(committedFirst.status).toBe(302);
+
+    // The real bank bridge still reports the same transaction, posted
+    // within the normal sync's 1-day overlap window, alongside one
+    // genuinely new one -- this is the real, everyday shape of a second
+    // "just bring the account up to date" sync, not a contrived one.
+    fake.setAccounts(accessUrl, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [
+          {
+            id: "txn-a",
+            posted: sharedPosted,
+            amount: "-33.00",
+            description: "Overlap Widget A",
+          },
+          {
+            id: "txn-b",
+            posted: Math.floor(Date.now() / 1000),
+            amount: "-44.00",
+            description: "Overlap Widget B",
+          },
+        ],
+      },
+    ]);
+    const secondSync = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    const secondLocation = secondSync.headers.get("location") ?? "";
+    const secondMappingHtml = await (
+      await request(stub, secondLocation, { headers: { cookie } })
+    ).text();
+    expect(secondMappingHtml).toContain("1 possible duplicate");
+    const committedSecond = await form(stub, secondLocation, cookie, {
+      default_account: sales,
+      category_0: sales,
+    });
+    expect(committedSecond.status).toBe(302);
+
+    const journalHtml = await (
+      await request(stub, "/app/journal", { headers: { cookie } })
+    ).text();
+    // The real assertion: exactly one real posting of the overlapping
+    // transaction, never two, while the genuinely new one still lands.
+    expect(count(journalHtml, "Overlap Widget A")).toBe(1);
+    expect(count(journalHtml, "Overlap Widget B")).toBe(1);
+  });
+
+  it("a resync whose lookback overlaps already-imported history does not double-post those transactions, even at a wide (year-plus) window", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-resync-dedup"));
+    const { cookie, checking } = await setupTenant(stub);
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const sales = accountGuid(accountsHtml, "Sales");
+    const oldPosted = Math.floor(Date.now() / 1000) - 100 * 86400;
+    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [
+          {
+            id: "txn-old",
+            posted: oldPosted,
+            amount: "-55.55",
+            description: "Resync Overlap Widget",
+          },
+        ],
+      },
+    ]);
+    const firstSync = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    const committed = await form(
+      stub,
+      firstSync.headers.get("location") ?? "",
+      cookie,
+      {
+        default_account: sales,
+        category_0: sales,
+      },
+    );
+    expect(committed.status).toBe(302);
+
+    // A wide resync (the owner's actual use case: pulling in more history
+    // than a normal sync ever requested) re-fetches that exact same,
+    // already-imported transaction -- SimpleFIN has no concept of
+    // "already seen", it only ever reports what's inside the requested
+    // window.
+    const resynced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/resync`,
+      cookie,
+      { lookback_days: "365" },
+    );
+    expect(resynced.status).toBe(302);
+    const resyncLocation = resynced.headers.get("location") ?? "";
+    const resyncHtml = await (
+      await request(stub, resyncLocation, { headers: { cookie } })
+    ).text();
+    expect(resyncHtml).toContain("1 possible duplicate");
+    const committedResync = await form(stub, resyncLocation, cookie, {
+      default_account: sales,
+      category_0: sales,
+    });
+    // The only staged row is a possible duplicate and the checkbox was not
+    // ticked, so nothing new is selected to commit.
+    expect(committedResync.status).toBe(200);
+    expect(await committedResync.text()).toContain("Every row looks like a duplicate");
+
+    const journalHtml = await (
+      await request(stub, "/app/journal", { headers: { cookie } })
+    ).text();
+    expect(count(journalHtml, "Resync Overlap Widget")).toBe(1);
+  });
+});
+
+describe("Accounts page: bulk 'Sync all linked bank accounts'", () => {
+  let originalFetch: typeof fetch;
+  let fake: FakeSimplefin;
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    fake = new FakeSimplefin();
+    globalThis.fetch = fake.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("syncs every linked bank account with the normal incremental lookback, staging one batch per link", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-sync-all"));
+    const { cookie, checking } = await setupTenant(stub);
+    const secondCreated = await form(stub, "/app/accounts", cookie, {
+      name: "Second Checking",
+      type: "BANK",
+    });
+    expect(secondCreated.status).toBe(302);
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const secondGuid = accountGuid(accountsHtml, "Second Checking");
+
+    const { linkId: firstLinkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-1",
+        name: "Everyday Checking",
+        balance: "0.00",
+        transactions: [
+          {
+            id: "txn-1",
+            posted: Math.floor(Date.now() / 1000) - 5 * 86400,
+            amount: "-10.00",
+            description: "Bulk Sync Widget One",
+          },
+        ],
+      },
+    ]);
+    const { linkId: secondLinkId } = await claimAndLink(
+      stub,
+      cookie,
+      fake,
+      secondGuid,
+      [
+        {
+          id: "acct-2",
+          name: "Second Bank",
+          balance: "0.00",
+          transactions: [
+            {
+              id: "txn-2",
+              posted: Math.floor(Date.now() / 1000) - 5 * 86400,
+              amount: "-20.00",
+              description: "Bulk Sync Widget Two",
+            },
+          ],
+        },
+      ],
+    );
+    expect(firstLinkId).not.toBe(secondLinkId);
+
+    const bulkSynced = await form(stub, "/app/accounts/bank-links/sync", cookie, {});
+    expect(bulkSynced.status).toBe(200);
+    const summaryHtml = await bulkSynced.text();
+    expect(summaryHtml).toContain("Everyday Checking");
+    expect(summaryHtml).toContain("Second Bank");
+    expect(count(summaryHtml, "transaction found")).toBe(2);
+
+    const batchIds = [
+      ...summaryHtml.matchAll(/\/app\/import\/transactions\/([0-9a-f]{32})/g),
+    ]
+      .map((match) => match[1])
+      .filter((value): value is string => Boolean(value));
+    expect(batchIds).toHaveLength(2);
+    for (const batchId of batchIds) {
+      const mapping = await request(stub, `/app/import/transactions/${batchId}`, {
+        headers: { cookie },
+      });
+      expect(mapping.status).toBe(200);
+      expect(await mapping.text()).toContain("1 transaction");
+    }
+
+    // Both links' watermarks advanced, same as a normal single sync.
+    const linksHtml = await (
+      await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
+    ).text();
+    expect(count(linksHtml, "Never")).toBe(0);
+  });
+
+  it("shows 'No bank accounts linked yet' instead of an empty summary when nothing is linked", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-sync-all-empty"));
+    const { cookie } = await setupTenant(stub);
+    const bulkSynced = await form(stub, "/app/accounts/bank-links/sync", cookie, {});
+    expect(bulkSynced.status).toBe(200);
+    expect(await bulkSynced.text()).toContain("No bank accounts linked yet");
+  });
+});
+
+describe("per-account bank-link discoverability (the account's own edit page)", () => {
+  let originalFetch: typeof fetch;
+  let fake: FakeSimplefin;
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    fake = new FakeSimplefin();
+    globalThis.fetch = fake.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("shows a 'Link bank account' action, pre-selecting this account on the next page, for an unlinked BANK account", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-discoverability"));
+    const { cookie, checking } = await setupTenant(stub);
+    const editPage = await request(stub, `/app/accounts/${checking}/edit`, {
+      headers: { cookie },
+    });
+    expect(editPage.status).toBe(200);
+    const editHtml = await editPage.text();
+    expect(editHtml).toContain("Link bank account");
+    expect(editHtml).toContain(`/app/settings/bank-accounts/new?target=${checking}`);
+
+    const newPage = await request(
+      stub,
+      `/app/settings/bank-accounts/new?target=${checking}`,
+      { headers: { cookie } },
+    );
+    expect(newPage.status).toBe(200);
+    expect(await newPage.text()).toContain(
+      `<input type="hidden" name="preselect_target" value="${checking}">`,
+    );
+  });
+
+  it("shows 'View bank account link' linking straight to the real link once one exists", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-discoverability-linked"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "0.00",
+        transactions: [],
+      },
+    ]);
+    const editPage = await request(stub, `/app/accounts/${checking}/edit`, {
+      headers: { cookie },
+    });
+    const editHtml = await editPage.text();
+    expect(editHtml).toContain("View bank account link");
+    expect(editHtml).toContain(`/app/settings/bank-accounts#bank-link-${linkId}`);
+    expect(editHtml).not.toContain("Link bank account");
+
+    const linksPage = await request(stub, "/app/settings/bank-accounts", {
+      headers: { cookie },
+    });
+    expect(await linksPage.text()).toContain(`id="bank-link-${linkId}"`);
+  });
+
+  it("shows no bank-link action at all for a non-BANK account", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-discoverability-non-bank"),
+    );
+    const { cookie } = await setupTenant(stub);
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const sales = accountGuid(accountsHtml, "Sales");
+    const editPage = await request(stub, `/app/accounts/${sales}/edit`, {
+      headers: { cookie },
+    });
+    const editHtml = await editPage.text();
+    expect(editHtml).not.toContain("Link bank account");
+    expect(editHtml).not.toContain("Bank link");
   });
 });

@@ -167,7 +167,7 @@ describe("bank statement import", () => {
     const mappingHtml = await mapping.text();
     expect(mappingHtml).toContain("Client payment");
     expect(mappingHtml).toContain("Sales");
-    expect(mappingHtml).toContain("Imports");
+    expect(mappingHtml).toContain("Imbalance");
     expect(mappingHtml).not.toContain("Possible duplicate");
 
     // Commit: one 100.00 deposit mapped to Sales.
@@ -371,5 +371,140 @@ describe("bank statement import", () => {
       headers: { cookie },
     });
     expect(gone.status).toBe(404);
+  });
+});
+
+describe('legacy "Imports" equity account is renamed to "Imbalance"', () => {
+  it('renames a pre-existing real "Imports" account in place instead of creating a second one', async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-imports-legacy-rename"));
+    const setup = await form(stub, "/app/setup", "", {
+      token: "local-setup-token",
+      name: "Legacy Imports Owner",
+      email: "legacy-imports@example.test",
+      password: PASSWORD,
+      template: "personal",
+    });
+    expect(setup.status).toBe(302);
+    const cookie = cookieFrom(setup);
+    const enrollment = await request(stub, "/app/security/totp", {
+      headers: { cookie },
+    });
+    const secret = /data-secret="([A-Z2-7]+)"/.exec(await enrollment.text())?.[1];
+    if (!secret) throw new Error("missing TOTP secret");
+    await form(stub, "/app/security/totp", cookie, {
+      code: await totpCode(secret, Date.now()),
+    });
+
+    // Models a real book created by an earlier version of this app, before
+    // this placeholder account was renamed from "Imports" to GnuCash
+    // desktop's own "Imbalance" convention: a BANK account plus a real
+    // "Imports" EQUITY account already holding the role, imported as a
+    // real .gnucash file -- the same path a real owner's existing book
+    // would take, not a freshly created book that never saw the old name.
+    const rootGuid = "a".repeat(32);
+    const bankGuid = "b".repeat(32);
+    const legacyImportsGuid = "c".repeat(32);
+    const legacyXml = writeGnuCashXml({
+      bookGuid: "d".repeat(32),
+      currencyCode: "USD",
+      fraction: 100,
+      accounts: [
+        {
+          guid: rootGuid,
+          name: "Root Account",
+          type: "ROOT",
+          parentGuid: null,
+          commodityCode: null,
+          code: "",
+          description: "",
+        },
+        {
+          guid: bankGuid,
+          name: "Checking",
+          type: "BANK",
+          parentGuid: rootGuid,
+          commodityCode: "USD",
+          code: "",
+          description: "",
+        },
+        {
+          guid: legacyImportsGuid,
+          name: "Imports",
+          type: "EQUITY",
+          parentGuid: rootGuid,
+          commodityCode: "USD",
+          code: "",
+          description: "",
+        },
+      ],
+      transactions: [],
+    });
+    const legacyUpload = new FormData();
+    legacyUpload.set(
+      "file",
+      new File([await gzipText(legacyXml)], "legacy.gnucash", {
+        type: "application/gzip",
+      }),
+    );
+    const imported = await request(stub, "/app/import", {
+      method: "POST",
+      headers: { cookie },
+      body: legacyUpload,
+    });
+    expect(imported.status).toBe(302);
+
+    const beforeHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    expect(beforeHtml).toContain(">Imports<");
+    expect(beforeHtml).not.toContain(">Imbalance<");
+    expect(accountGuid(beforeHtml, "Imports")).toBe(legacyImportsGuid);
+    const checking = accountGuid(beforeHtml, "Checking");
+
+    // Staging a statement with one uncategorized row and landing on the
+    // mapping screen is what actually triggers `ensureImportsAccount`.
+    const uncategorizedQif = `!Type:Bank
+D01/15/2024
+T-50.00
+PUncategorized widget
+N1002
+^
+`;
+    const staged = await upload(stub, cookie, checking, "legacy.qif", uncategorizedQif);
+    expect(staged.status).toBe(302);
+    const batchId = importId(staged);
+    const mapping = await request(stub, `/app/import/transactions/${batchId}`, {
+      headers: { cookie },
+    });
+    expect(mapping.status).toBe(200);
+    const mappingHtml = await mapping.text();
+    expect(mappingHtml).toContain("Imbalance");
+    expect(mappingHtml).not.toContain("Imports");
+
+    // Renamed in place -- same guid, now called "Imbalance" -- never
+    // duplicated into a second account that would have started a second,
+    // disconnected history.
+    const afterHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    expect(afterHtml).not.toContain(">Imports<");
+    expect(afterHtml).toContain(">Imbalance<");
+    expect(accountGuid(afterHtml, "Imbalance")).toBe(legacyImportsGuid);
+
+    // Committing the uncategorized row posts to that same renamed account,
+    // not a newly created one.
+    const committed = await form(stub, `/app/import/transactions/${batchId}`, cookie, {
+      default_account: legacyImportsGuid,
+    });
+    expect(committed.status).toBe(302);
+    const journalHtml = await (
+      await request(stub, "/app/journal", { headers: { cookie } })
+    ).text();
+    expect(journalHtml).toContain("Uncategorized widget");
+    const finalAccountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    expect(finalAccountsHtml).not.toContain("Imports");
+    expect(accountGuid(finalAccountsHtml, "Imbalance")).toBe(legacyImportsGuid);
   });
 });

@@ -156,3 +156,160 @@ test("bank-link sync: real click path -- link a bank account, sync, see real tra
     server.close();
   }
 });
+
+/**
+ * A fake bridge with one recent transaction (well inside the normal
+ * 365-day first-sync lookback) and one old transaction 500 real days back
+ * (outside it), both filtered by the real `start-date` query param exactly
+ * like the fake above -- lets a test tell apart "the normal sync found
+ * this" from "only the wider resync found this".
+ */
+function startFakeSimplefinServerWithOldHistory(): Promise<{
+  server: Server;
+  port: number;
+  requestedUrls: string[];
+}> {
+  const requestedUrls: string[] = [];
+  const recentTimestamp = Math.floor(Date.now() / 1000) - 10 * 86400;
+  const oldTimestamp = Math.floor(Date.now() / 1000) - 500 * 86400;
+  return new Promise((resolve) => {
+    const server = createServer((req: IncomingMessage, res) => {
+      const url = req.url ?? "";
+      requestedUrls.push(url);
+      if (req.method === "POST" && url === "/claim") {
+        const address = server.address();
+        const port = typeof address === "object" && address ? address.port : 0;
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`http://e2euser:e2epass@127.0.0.1:${port}/simplefin`);
+        return;
+      }
+      if (req.method === "GET" && url.startsWith("/simplefin/accounts")) {
+        const query = new URL(url, "http://localhost").searchParams;
+        const startDate = Number(query.get("start-date") ?? "0");
+        const transactions = [
+          {
+            id: "e2e-resync-recent",
+            posted: recentTimestamp,
+            amount: "-19.99",
+            description: "E2E Coffee Roasters",
+          },
+          {
+            id: "e2e-resync-old",
+            posted: oldTimestamp,
+            amount: "-42.42",
+            description: "E2E Old Supplies",
+          },
+        ].filter((transaction) => transaction.posted >= startDate);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            accounts: [
+              {
+                id: "e2e-resync-checking",
+                name: "E2E Resync Checking",
+                balance: "500.00",
+                transactions,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      resolve({ server, port, requestedUrls });
+    });
+  });
+}
+
+test("bank-link resync: real click path -- a normal sync misses 500-day-old history, the adjustable resync pulls it in without duplicating what was already imported", async ({
+  page,
+}, testInfo) => {
+  const { server, port, requestedUrls } =
+    await startFakeSimplefinServerWithOldHistory();
+  try {
+    const book = "priya-resync";
+    const email = `priya-resync-${testInfo.project.name}@example.test`;
+    await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+    await clickNavLink(page, "Accounts");
+    await page.getByRole("link", { name: "Add account" }).click();
+    await page.getByLabel("Name").fill("E2E Resync Checking");
+    await page.getByLabel("Type").selectOption("BANK");
+    await page.getByRole("button", { name: "Add account" }).click();
+    await expect(page.getByText("E2E Resync Checking")).toBeVisible();
+
+    await clickNavLink(page, "Settings");
+    await page.getByRole("link", { name: "Linked bank accounts" }).click();
+    await page.getByRole("link", { name: "Link a bank account" }).click();
+    await expect(page.locator("#setup-token")).toBeVisible();
+
+    const claimUrl = `http://127.0.0.1:${port}/claim`;
+    const setupToken = Buffer.from(claimUrl).toString("base64");
+    await page.locator("#setup-token").fill(setupToken);
+    await page.getByRole("button", { name: "Claim setup token" }).click();
+
+    await expect(
+      page.getByRole("heading", { name: "Choose an account" }),
+    ).toBeVisible();
+    await page
+      .getByLabel("Saldima account")
+      .selectOption({ label: "E2E Resync Checking" });
+    await page.getByRole("button", { name: "Link this account" }).click();
+
+    // A normal "Sync now" uses the default lookback (365 days): it finds
+    // the recent transaction but not the one 500 real days back.
+    await expect(
+      page.getByRole("heading", { name: "Linked bank accounts" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Sync now" }).click();
+    await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
+    await expect(page.getByText("E2E Coffee Roasters")).toBeVisible();
+    await expect(page.getByText("E2E Old Supplies")).toHaveCount(0);
+    await page.getByRole("button", { name: "Import 1 transaction" }).click();
+    await expect(page.getByRole("heading", { name: "Journal" })).toBeVisible();
+    await expect(page.getByText("E2E Coffee Roasters")).toHaveCount(1);
+
+    // The owner-adjustable resync action: a custom lookback wide enough to
+    // reach the 500-day-old transaction, regardless of this link's own
+    // `lastSyncedAt` watermark from the sync above.
+    await clickNavLink(page, "Settings");
+    await page.getByRole("link", { name: "Linked bank accounts" }).click();
+    await page.locator("summary", { hasText: "Resync history" }).click();
+    await page.getByLabel("Days of history to pull, starting from today").fill("600");
+    await page.getByRole("button", { name: "Resync" }).click();
+
+    await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
+    // Both transactions come back from the wider window, but the one
+    // already imported is flagged, not silently re-imported.
+    await expect(page.getByText("E2E Old Supplies")).toBeVisible();
+    await expect(page.getByText("E2E Coffee Roasters")).toBeVisible();
+    await expect(page.getByText("1 possible duplicate")).toBeVisible();
+    await page.getByRole("button", { name: "Import 2 transactions" }).click();
+
+    await expect(page.getByRole("heading", { name: "Journal" })).toBeVisible();
+    await expect(page.getByText("E2E Old Supplies")).toBeVisible();
+    // The real assertion this test exists for: the already-imported
+    // transaction appears exactly once in the real ledger, never twice.
+    await expect(page.getByText("E2E Coffee Roasters")).toHaveCount(1);
+
+    // Confirms the real fix: the resync actually requested a wider window
+    // than the normal sync's default, not just a UI label change.
+    const requestedStartDates = requestedUrls
+      .map((requested) =>
+        new URL(requested, "http://localhost").searchParams.get("start-date"),
+      )
+      .filter((value): value is string => value !== null)
+      .map(Number);
+    const widestRequested = Math.min(...requestedStartDates);
+    const sixHundredDaysAgo = Math.floor(Date.now() / 1000) - 600 * 86400;
+    // Allow generous slack for real wall-clock time elapsed during the test.
+    expect(widestRequested).toBeLessThanOrEqual(sixHundredDaysAgo + 3600);
+  } finally {
+    server.close();
+  }
+});
