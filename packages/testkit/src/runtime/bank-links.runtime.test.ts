@@ -388,7 +388,7 @@ describe("SimpleFIN bank-account linking: sync now", () => {
     ).text();
     expect(journalHtml).toContain("Coffee shop");
     const reportsHtml = await (
-      await request(stub, "/app/reports", { headers: { cookie } })
+      await request(stub, "/app/reports/trial-balance", { headers: { cookie } })
     ).text();
     expect(reportsHtml).toContain("42.50");
 

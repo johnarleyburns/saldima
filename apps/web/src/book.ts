@@ -158,9 +158,14 @@ import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { totpQrSvg } from "./qr.ts";
 import { ReceiptStore } from "./receipt-store.ts";
 import {
+  type AccountSummaryRow,
+  accountSummary,
   balanceSheet,
+  cashFlowStatement,
   incomeStatement,
   type ReportAccount,
+  type ReportSplit,
+  transactionReport,
   trialBalance,
 } from "./reports.ts";
 import {
@@ -227,6 +232,81 @@ function quarterRange(today: string): { from: string; to: string } {
 function yearRange(today: string): { from: string; to: string } {
   const year = today.slice(0, 4);
   return { from: `${year}-01-01`, to: `${year}-12-31` };
+}
+
+/** "This month/quarter/year/All time" links for a period-ranged report (income statement, cash flow, transaction report). */
+function periodPresetLinks(
+  basePath: string,
+  today: string,
+  fromRaw: string,
+  toRaw: string,
+  extraParams: Record<string, string> = {},
+): string {
+  const presetLink = (
+    label: string,
+    range: { from: string; to: string } | null,
+  ): string => {
+    const params = new URLSearchParams(extraParams);
+    params.set("from", range?.from ?? "");
+    params.set("to", range?.to ?? "");
+    const active =
+      range === null
+        ? !fromRaw && !toRaw
+        : range.from === fromRaw && range.to === toRaw;
+    return `<a class="button secondary${active ? " active" : ""}" href="${basePath}?${params.toString()}">${escapeHtml(label)}</a>`;
+  };
+  return `${presetLink("This month", monthRange(today))}
+${presetLink("This quarter", quarterRange(today))}
+${presetLink("This year", yearRange(today))}
+${presetLink("All time", null)}`;
+}
+
+/** Indentation for a hierarchical report row (account summary, balance sheet detail); capped so deep trees don't run off the printed page. */
+function indentClass(depth: number): string {
+  return depth > 0 ? ` class="indent-${Math.min(depth, 4)}"` : "";
+}
+
+/**
+ * A standalone, chrome-free HTML page for one report, printable as-is or
+ * via the browser's own "Print to PDF" -- the same zero-dependency
+ * approach `printCheckPage` already uses for printing a check. There is
+ * no pure-JS PDF library this app can add without either a GPL/AGPL
+ * license (ruled out by CLAUDE.md) or Node-native dependencies this
+ * Workers runtime can't load; a real downloadable-PDF button is tracked
+ * separately (see the Reports PR description).
+ */
+function reportPrintPage(title: string, metaLine: string, bodyHtml: string): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 2rem; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: #17171d; background: #fff; }
+  .no-print { margin-bottom: 1.5rem; font-family: inherit; }
+  .no-print button { font: inherit; padding: .5rem 1rem; border-radius: 10px; border: 1px solid #c7c7d6; background: #f6f6fb; cursor: pointer; }
+  h1 { font-size: 1.4rem; margin: 0 0 .15rem; }
+  .meta { color: #5d5d6b; font-size: .9rem; margin: 0 0 1.25rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #d8d8e0; vertical-align: top; }
+  th.amount, td.amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.total td { font-weight: 700; border-top: 2px solid #17171d; border-bottom: none; }
+  td.indent-1 { padding-left: 1.75rem; }
+  td.indent-2 { padding-left: 3.25rem; }
+  td.indent-3 { padding-left: 4.75rem; }
+  td.indent-4 { padding-left: 6.25rem; }
+  @media print { .no-print { display: none; } @page { margin: 1.5cm; } }
+</style>
+</head>
+<body>
+<div class="no-print"><button onclick="window.print()">Print / Save as PDF</button></div>
+<h1>${escapeHtml(title)}</h1>
+<p class="meta">${metaLine}</p>
+${bodyHtml}
+</body>
+</html>`;
 }
 
 export interface BookEnv {
@@ -1040,6 +1120,24 @@ export class Book {
       this.cancelTransactionImport(c),
     );
     app.get("/app/reports", (c) => this.reportsPage(c));
+    app.get("/app/reports/balance-sheet", (c) => this.balanceSheetPage(c));
+    app.get("/app/reports/balance-sheet/print", (c) => this.balanceSheetPage(c, true));
+    app.get("/app/reports/income-statement", (c) => this.incomeStatementPage(c));
+    app.get("/app/reports/income-statement/print", (c) =>
+      this.incomeStatementPage(c, true),
+    );
+    app.get("/app/reports/trial-balance", (c) => this.trialBalancePage(c));
+    app.get("/app/reports/trial-balance/print", (c) => this.trialBalancePage(c, true));
+    app.get("/app/reports/cash-flow", (c) => this.cashFlowPage(c));
+    app.get("/app/reports/cash-flow/print", (c) => this.cashFlowPage(c, true));
+    app.get("/app/reports/account-summary", (c) => this.accountSummaryPage(c));
+    app.get("/app/reports/account-summary/print", (c) =>
+      this.accountSummaryPage(c, true),
+    );
+    app.get("/app/reports/transaction", (c) => this.transactionReportPage(c));
+    app.get("/app/reports/transaction/print", (c) =>
+      this.transactionReportPage(c, true),
+    );
     app.get("/app/vault/setup", (c) => this.vaultSetupPage(c));
     app.get("/app/vault/keys", (c) => this.vaultGetKeys(c));
     app.put("/app/vault/keys", (c) => this.vaultPutKeys(c));
@@ -3194,12 +3292,11 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       guid: row.guid,
       name: row.name,
       account_type: row.account_type,
+      parent_guid: row.parent_guid,
     }));
   }
 
-  private async splitRows(
-    bookId: string,
-  ): Promise<Array<{ accountGuid: string; value: Money; date: string }>> {
+  private async splitRows(bookId: string): Promise<ReportSplit[]> {
     const document = await this.store.get(bookId);
     if (!document) return [];
     return document.transactions().flatMap((transaction) =>
@@ -3207,6 +3304,8 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         accountGuid: split.accountGuid,
         value: split.value,
         date: transaction.datePosted,
+        transactionGuid: transaction.guid,
+        description: transaction.description,
       })),
     );
   }
@@ -4283,83 +4382,435 @@ ${
     });
   }
 
+  /**
+   * The Reports landing page is deliberately just a list of report names --
+   * no dates, no preview figures. Each report type has its own real date
+   * semantics (a single as-of date for Balance Sheet/Trial Balance, a
+   * date range for Income Statement/Cash Flow), which only make sense once
+   * you're on that specific report's own page -- a single shared "Period"
+   * form here was a lossy compromise, not a feature. (Owner's own
+   * instruction, 2026-12-06: "what I actually want to see on Reports is a
+   * list of reports (NO dates)... then I click a report and I can enter
+   * the date range.")
+   */
   private async reportsPage(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    return c.html(
+      this.appPage(
+        "Reports",
+        `<h1>Reports</h1>
+<p class="muted">Grouped the way desktop GnuCash orders its own Reports menu, as far as this app's data model supports today. Each one has its own page with its own date range or as-of date, a full account breakdown, and a print view the browser's own "Print to PDF" can turn into a PDF for an accountant.</p>
+<div class="grid">
+<div class="card"><h3 style="margin-top:0">Assets &amp; Liabilities</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/balance-sheet">Balance Sheet</a></li><li><a href="/app/reports/trial-balance">Trial Balance</a></li></ul></div>
+<div class="card"><h3 style="margin-top:0">Income &amp; Expense</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/income-statement">Income Statement</a></li><li><a href="/app/reports/cash-flow">Cash Flow Statement</a></li></ul></div>
+<div class="card"><h3 style="margin-top:0">More reports</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/account-summary">Account Summary</a></li><li><a href="/app/reports/transaction">Transaction Report</a></li></ul></div>
+</div>
+<p class="muted">Not yet built, because this app doesn't model the data they need or it isn't a priority yet: Budget reports (Budgets already has its own page), Business reports (customers/vendors/jobs aren't modelled), Reconciliation Report, Tax Schedule Report &amp; TXF Export, Future Scheduled Transactions Summary, Saved Report Configurations, Multicolumn reports.</p>`,
+      ),
+      200,
+    );
+  }
+
+  // MARK: - Dedicated report pages
+  //
+  // Each report below is a real, GnuCash-shaped report (a full account
+  // breakdown, not a one-line summary), with its own period/as-of
+  // controls, and a `/print` sibling route that drops the app chrome to a
+  // bare, printable page -- the browser's own "Print to PDF" turns that
+  // into a PDF for an accountant, the same zero-dependency approach
+  // `printCheckPage` already uses for checks (see `reportPrintPage`'s doc
+  // comment for why there's no downloadable-PDF *button* yet).
+
+  private async balanceSheetPage(c: BookContext, print = false): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
     const splits = await this.splitRows(bookId);
-
     const today = nowIso().slice(0, 10);
-    const asOf = (c.req.query("as_of") ?? today).trim();
+    const asOf = (c.req.query("as_of") ?? today).trim() || today;
+
+    const sheet = balanceSheet(accounts, splits, asOf);
+    const summary = accountSummary(accounts, splits, asOf);
+    const sectionRows = (types: ReadonlySet<string>): string =>
+      summary.rows
+        .filter((row: AccountSummaryRow) => types.has(row.accountType))
+        .map(
+          (row) =>
+            `<tr><td${indentClass(row.depth)}>${escapeHtml(row.name)}</td><td class="amount">${formatMoney(row.total, 100n)}</td></tr>`,
+        )
+        .join("");
+    const assetRows = sectionRows(new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]));
+    const liabilityRows = sectionRows(new Set(["LIABILITY", "CREDIT", "PAYABLE"]));
+    const equityRows = sectionRows(new Set(["EQUITY"]));
+
+    const body = `<table>
+<thead><tr><th>Account</th><th class="amount">Balance</th></tr></thead>
+<tbody>
+<tr><td><strong>Assets</strong></td><td class="amount"></td></tr>
+${assetRows || `<tr><td class="indent-1">No asset accounts yet.</td><td class="amount"></td></tr>`}
+<tr class="total"><td>Total assets</td><td class="amount">${formatMoney(sheet.assets, 100n)}</td></tr>
+<tr><td><strong>Liabilities</strong></td><td class="amount"></td></tr>
+${liabilityRows || `<tr><td class="indent-1">No liability accounts yet.</td><td class="amount"></td></tr>`}
+<tr class="total"><td>Total liabilities</td><td class="amount">${formatMoney(sheet.liabilities, 100n)}</td></tr>
+<tr><td><strong>Equity</strong></td><td class="amount"></td></tr>
+${equityRows || `<tr><td class="indent-1">No equity accounts yet.</td><td class="amount"></td></tr>`}
+<tr class="total"><td>Total equity</td><td class="amount">${formatMoney(sheet.equity, 100n)}</td></tr>
+<tr><td class="indent-1">Retained earnings (net income to date)</td><td class="amount">${formatMoney(sheet.retainedEarnings, 100n)}</td></tr>
+<tr class="total"><td>Total liabilities &amp; equity</td><td class="amount">${formatMoney(sheet.total, 100n)}</td></tr>
+</tbody>
+</table>
+<p class="muted">${sheet.balanced ? "Assets equal total liabilities and equity." : "Out of balance -- check for unposted or misclassified splits."}</p>`;
+
+    if (print) {
+      return c.html(
+        reportPrintPage("Balance Sheet", `as of ${escapeHtml(asOf)}`, body),
+        200,
+      );
+    }
+    return c.html(
+      this.appPage(
+        "Balance Sheet",
+        `<h1>Balance Sheet</h1>
+<p class="muted">Assets, liabilities and equity as of a single date -- never a range, the same as desktop GnuCash's own Balance Sheet.</p>
+<form method="get" action="/app/reports/balance-sheet" class="card">
+<label for="as_of">As of</label>
+<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
+<button type="submit">Apply</button>
+</form>
+<div class="card" style="margin-top:1rem">
+${body}
+</div>
+<p><a href="/app/reports/balance-sheet/print?as_of=${encodeURIComponent(asOf)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async incomeStatementPage(c: BookContext, print = false): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const accounts = await this.reportAccountRows(bookId);
+    const splits = await this.splitRows(bookId);
+    const today = nowIso().slice(0, 10);
     const fromRaw = (c.req.query("from") ?? "").trim();
     const toRaw = (c.req.query("to") ?? "").trim();
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
 
-    const trial = trialBalance(accounts, splits, asOf || undefined);
-    const sheet = balanceSheet(accounts, splits, asOf || undefined);
     const pnl = incomeStatement(accounts, splits, period);
-    const trialRows = trial.rows
-      .map(
-        (row) =>
-          `<li><span>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.type.toLowerCase())}">${escapeHtml(accountTypeLabel(row.type))}</span></span><span class="amount">${formatMoney(row.debit.num === 0n ? row.credit : row.debit, 100n)}</span></li>`,
-      )
-      .join("");
-    const presetLink = (
-      label: string,
-      range: { from: string; to: string } | null,
-    ): string => {
-      const query = range
-        ? `?as_of=${encodeURIComponent(asOf)}&from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`
-        : `?as_of=${encodeURIComponent(asOf)}&from=&to=`;
-      const active =
-        range === null
-          ? !fromRaw && !toRaw
-          : range.from === fromRaw && range.to === toRaw;
-      return `<a class="button secondary${active ? " active" : ""}" href="/app/reports${query}">${escapeHtml(label)}</a>`;
-    };
+    const rowsHtml = (type: "INCOME" | "EXPENSE"): string =>
+      pnl.rows
+        .filter((row) => row.type === type)
+        .map(
+          (row) =>
+            `<tr><td class="indent-1">${escapeHtml(row.name)}</td><td class="amount">${formatMoney(row.amount, 100n)}</td></tr>`,
+        )
+        .join("");
+    const periodLabel =
+      fromRaw || toRaw
+        ? `${escapeHtml(fromRaw || "the start")} to ${escapeHtml(toRaw || "now")}`
+        : "all time";
+
+    const body = `<table>
+<thead><tr><th>Account</th><th class="amount">Amount</th></tr></thead>
+<tbody>
+<tr><td><strong>Revenue</strong></td><td class="amount"></td></tr>
+${rowsHtml("INCOME") || `<tr><td class="indent-1">No revenue in this period.</td><td class="amount"></td></tr>`}
+<tr class="total"><td>Total revenue</td><td class="amount">${formatMoney(pnl.revenue, 100n)}</td></tr>
+<tr><td><strong>Expenses</strong></td><td class="amount"></td></tr>
+${rowsHtml("EXPENSE") || `<tr><td class="indent-1">No expenses in this period.</td><td class="amount"></td></tr>`}
+<tr class="total"><td>Total expenses</td><td class="amount">${formatMoney(pnl.expenses, 100n)}</td></tr>
+<tr class="total"><td>Net income</td><td class="amount">${formatMoney(pnl.netIncome, 100n)}</td></tr>
+</tbody>
+</table>`;
+
+    if (print) {
+      return c.html(reportPrintPage("Income Statement", periodLabel, body), 200);
+    }
     return c.html(
       this.appPage(
-        "Reports",
-        `<h1>Reports</h1>
-<p class="muted">Same reports and kernel as the apps. Amounts are half-even for display.</p>
-<form method="get" action="/app/reports" class="card">
-<h2 style="margin-top:0">Period</h2>
-<label for="as_of">Balance sheet &amp; trial balance, as of</label>
-<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
-<label for="from">Profit &amp; loss, from</label>
+        "Income Statement",
+        `<h1>Income Statement</h1>
+<p class="muted">Revenue and expense activity over a period -- never a single-date snapshot, the same as desktop GnuCash's Profit &amp; Loss.</p>
+<form method="get" action="/app/reports/income-statement" class="card">
+<label for="from">From</label>
 <input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
-<label for="to">to</label>
+<label for="to">To</label>
 <input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
 <button type="submit">Apply</button>
-<p class="muted" style="margin-top:0.75rem">
-${presetLink("This month", monthRange(today))}
-${presetLink("This quarter", quarterRange(today))}
-${presetLink("This year", yearRange(today))}
-${presetLink("All time", null)}
-</p>
+<p class="muted" style="margin-top:0.75rem">${periodPresetLinks("/app/reports/income-statement", today, fromRaw, toRaw)}</p>
 </form>
-<div class="summary">
-<div class="stat accent"><div class="label">Net assets</div><div class="value">${formatMoney(sheet.assets, 100n)}</div></div>
-<div class="stat green"><div class="label">Profit</div><div class="value">${formatMoney(pnl.netIncome, 100n)}</div></div>
-<div class="stat blue"><div class="label">Trial balance</div><div class="value">${trial.balanced ? "Balanced" : "Out"}</div></div>
+<div class="card" style="margin-top:1rem">
+<p class="muted" style="margin-top:0">${periodLabel}</p>
+${body}
 </div>
-<div class="card"><h2 style="margin-top:0">Trial balance</h2><p class="muted" style="margin-top:-0.5rem">as of ${escapeHtml(asOf)}</p><ul class="journal">${trialRows || `<li><span class="muted">No postings yet.</span></li>`}</ul></div>
-<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Balance sheet</h2>
-<p class="muted" style="margin-top:-0.5rem">as of ${escapeHtml(asOf)}</p>
-<ul class="journal">
-<li><span>Assets</span><span class="amount">${formatMoney(sheet.assets, 100n)}</span></li>
-<li><span>Liabilities</span><span class="amount">${formatMoney(sheet.liabilities, 100n)}</span></li>
-<li><span>Equity</span><span class="amount">${formatMoney(addMoney(sheet.equity, sheet.retainedEarnings), 100n)}</span></li>
-</ul></div>
-<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Profit &amp; loss</h2>
-<p class="muted" style="margin-top:-0.5rem">${fromRaw || toRaw ? `${escapeHtml(fromRaw || "the start")} to ${escapeHtml(toRaw || "now")}` : "all time"}</p>
-<ul class="journal">
-<li><span>Revenue</span><span class="amount">${formatMoney(pnl.revenue, 100n)}</span></li>
-<li><span>Expenses</span><span class="amount">${formatMoney(pnl.expenses, 100n)}</span></li>
-<li><span><strong>Net income</strong></span><span class="amount"><strong>${formatMoney(pnl.netIncome, 100n)}</strong></span></li>
-</ul></div>`,
+<p><a href="/app/reports/income-statement/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async trialBalancePage(c: BookContext, print = false): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const accounts = await this.reportAccountRows(bookId);
+    const splits = await this.splitRows(bookId);
+    const today = nowIso().slice(0, 10);
+    const asOf = (c.req.query("as_of") ?? today).trim() || today;
+
+    const trial = trialBalance(accounts, splits, asOf);
+    const rowsHtml = trial.rows
+      .map(
+        (row) =>
+          `<tr><td>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.type.toLowerCase())}">${escapeHtml(accountTypeLabel(row.type))}</span></td><td class="amount">${row.debit.num !== 0n ? formatMoney(row.debit, 100n) : ""}</td><td class="amount">${row.credit.num !== 0n ? formatMoney(row.credit, 100n) : ""}</td></tr>`,
+      )
+      .join("");
+
+    const body = `<table>
+<thead><tr><th>Account</th><th class="amount">Debit</th><th class="amount">Credit</th></tr></thead>
+<tbody>
+${rowsHtml || `<tr><td>No postings yet.</td><td class="amount"></td><td class="amount"></td></tr>`}
+<tr class="total"><td>Total</td><td class="amount">${formatMoney(trial.totalDebits, 100n)}</td><td class="amount">${formatMoney(trial.totalCredits, 100n)}</td></tr>
+</tbody>
+</table>
+<p class="muted">${trial.balanced ? "Debits equal credits." : "Out of balance -- check for unposted or misclassified splits."}</p>`;
+
+    if (print) {
+      return c.html(
+        reportPrintPage("Trial Balance", `as of ${escapeHtml(asOf)}`, body),
+        200,
+      );
+    }
+    return c.html(
+      this.appPage(
+        "Trial Balance",
+        `<h1>Trial Balance</h1>
+<p class="muted">Every account's cumulative balance since the book's inception, as of a single date.</p>
+<form method="get" action="/app/reports/trial-balance" class="card">
+<label for="as_of">As of</label>
+<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
+<button type="submit">Apply</button>
+</form>
+<div class="card" style="margin-top:1rem">
+${body}
+</div>
+<p><a href="/app/reports/trial-balance/print?as_of=${encodeURIComponent(asOf)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async cashFlowPage(c: BookContext, print = false): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const accounts = await this.reportAccountRows(bookId);
+    const splits = await this.splitRows(bookId);
+    const today = nowIso().slice(0, 10);
+    const fromRaw = (c.req.query("from") ?? "").trim();
+    const toRaw = (c.req.query("to") ?? "").trim();
+    const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
+
+    const flow = cashFlowStatement(accounts, splits, period);
+    const rowsHtml = flow.rows
+      .map(
+        (row) =>
+          `<tr><td class="indent-1">${escapeHtml(row.account)}</td><td class="amount">${formatMoney(row.amount, 100n)}</td></tr>`,
+      )
+      .join("");
+    const periodLabel =
+      fromRaw || toRaw
+        ? `${escapeHtml(fromRaw || "the start")} to ${escapeHtml(toRaw || "now")}`
+        : "all time";
+
+    const body = `<table>
+<thead><tr><th>Account</th><th class="amount">Cash in / out</th></tr></thead>
+<tbody>
+<tr><td>Beginning cash</td><td class="amount">${formatMoney(flow.beginningCash, 100n)}</td></tr>
+${rowsHtml || `<tr><td class="indent-1">No cash activity in this period.</td><td class="amount"></td></tr>`}
+<tr class="total"><td>Total cash in</td><td class="amount">${formatMoney(flow.cashIn, 100n)}</td></tr>
+<tr class="total"><td>Total cash out</td><td class="amount">${formatMoney(negateMoney(flow.cashOut), 100n)}</td></tr>
+<tr class="total"><td>Net change in cash</td><td class="amount">${formatMoney(flow.netChange, 100n)}</td></tr>
+<tr class="total"><td>Ending cash</td><td class="amount">${formatMoney(flow.endingCash, 100n)}</td></tr>
+</tbody>
+</table>
+<p class="muted">A simplified, direct-method cash flow: cash in/out from bank and cash accounts, grouped by the other account each transaction touched. Transfers between two cash accounts (e.g. an ATM withdrawal into petty cash) net to zero and aren't shown. This app doesn't model GnuCash's Operating/Investing/Financing classification, so there's one list rather than three sections.</p>`;
+
+    if (print) {
+      return c.html(reportPrintPage("Cash Flow Statement", periodLabel, body), 200);
+    }
+    return c.html(
+      this.appPage(
+        "Cash Flow Statement",
+        `<h1>Cash Flow Statement</h1>
+<p class="muted">Cash in and out of bank/cash accounts over a period.</p>
+<form method="get" action="/app/reports/cash-flow" class="card">
+<label for="from">From</label>
+<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
+<label for="to">To</label>
+<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
+<button type="submit">Apply</button>
+<p class="muted" style="margin-top:0.75rem">${periodPresetLinks("/app/reports/cash-flow", today, fromRaw, toRaw)}</p>
+</form>
+<div class="card" style="margin-top:1rem">
+<p class="muted" style="margin-top:0">${periodLabel}</p>
+${body}
+</div>
+<p><a href="/app/reports/cash-flow/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async accountSummaryPage(c: BookContext, print = false): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const accounts = await this.reportAccountRows(bookId);
+    const splits = await this.splitRows(bookId);
+    const today = nowIso().slice(0, 10);
+    const asOf = (c.req.query("as_of") ?? today).trim() || today;
+
+    const summary = accountSummary(accounts, splits, asOf);
+    const rowsHtml = summary.rows
+      .map(
+        (row) =>
+          `<tr><td${indentClass(row.depth)}>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.accountType.toLowerCase())}">${escapeHtml(accountTypeLabel(row.accountType))}</span></td><td class="amount">${formatMoney(row.balance, 100n)}</td><td class="amount">${formatMoney(row.total, 100n)}</td></tr>`,
+      )
+      .join("");
+    const totalsHtml = [...summary.totalsByType.entries()]
+      .filter(([, total]) => total.num !== 0n)
+      .map(
+        ([type, total]) =>
+          `<tr><td>${escapeHtml(accountTypeLabel(type))}</td><td class="amount">${formatMoney(total, 100n)}</td></tr>`,
+      )
+      .join("");
+
+    const body = `<table>
+<thead><tr><th>Account</th><th class="amount">Own balance</th><th class="amount">Total (incl. children)</th></tr></thead>
+<tbody>
+${rowsHtml || `<tr><td>No accounts yet.</td><td class="amount"></td><td class="amount"></td></tr>`}
+</tbody>
+</table>
+<h2>Totals by account type</h2>
+<table>
+<thead><tr><th>Type</th><th class="amount">Total</th></tr></thead>
+<tbody>${totalsHtml}</tbody>
+</table>`;
+
+    if (print) {
+      return c.html(
+        reportPrintPage("Account Summary", `as of ${escapeHtml(asOf)}`, body),
+        200,
+      );
+    }
+    return c.html(
+      this.appPage(
+        "Account Summary",
+        `<h1>Account Summary</h1>
+<p class="muted">The whole account tree as of a single date: each account's own balance, and the rolled-up total of itself plus every child.</p>
+<form method="get" action="/app/reports/account-summary" class="card">
+<label for="as_of">As of</label>
+<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
+<button type="submit">Apply</button>
+</form>
+<div class="card" style="margin-top:1rem">
+${body}
+</div>
+<p><a href="/app/reports/account-summary/print?as_of=${encodeURIComponent(asOf)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async transactionReportPage(
+    c: BookContext,
+    print = false,
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const accounts = await this.reportAccountRows(bookId);
+    const splits = await this.splitRows(bookId);
+    const today = nowIso().slice(0, 10);
+    const fromRaw = (c.req.query("from") ?? "").trim();
+    const toRaw = (c.req.query("to") ?? "").trim();
+    const accountGuid = (c.req.query("account") ?? "").trim();
+    const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
+
+    const report = transactionReport(accounts, splits, {
+      period,
+      ...(accountGuid && { accountGuid }),
+    });
+    // Mutually exclusive: an account filter swaps the Account column for a
+    // running-balance column, the "register" vs. "general ledger" split
+    // desktop GnuCash's own Transaction Report makes.
+    const showAccountColumn = !accountGuid;
+    const showRunningBalance = Boolean(accountGuid);
+    const rowsHtml = report.rows
+      .map(
+        (row) =>
+          `<tr><td>${escapeHtml(row.date.slice(0, 10))}</td><td>${escapeHtml(row.description)}</td>${
+            showAccountColumn ? `<td>${escapeHtml(row.account)}</td>` : ""
+          }<td class="amount">${row.debit.num !== 0n ? formatMoney(row.debit, 100n) : ""}</td><td class="amount">${row.credit.num !== 0n ? formatMoney(row.credit, 100n) : ""}</td>${
+            showRunningBalance
+              ? `<td class="amount">${formatMoney(row.runningBalance ?? money(0n), 100n)}</td>`
+              : ""
+          }</tr>`,
+      )
+      .join("");
+    const periodLabel =
+      fromRaw || toRaw
+        ? `${escapeHtml(fromRaw || "the start")} to ${escapeHtml(toRaw || "now")}`
+        : "all time";
+    const accountOptions = accounts
+      .map(
+        (account) =>
+          `<option value="${escapeHtml(account.guid)}"${account.guid === accountGuid ? " selected" : ""}>${escapeHtml(account.name)}</option>`,
+      )
+      .join("");
+
+    const body = `<table>
+<thead><tr><th>Date</th><th>Description</th>${showAccountColumn ? "<th>Account</th>" : ""}<th class="amount">Debit</th><th class="amount">Credit</th>${showRunningBalance ? `<th class="amount">Balance</th>` : ""}</tr></thead>
+<tbody>
+${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
+<tr class="total"><td colspan="${showAccountColumn ? 3 : 2}">Total</td><td class="amount">${formatMoney(report.totalDebits, 100n)}</td><td class="amount">${formatMoney(report.totalCredits, 100n)}</td>${showRunningBalance ? "<td></td>" : ""}</tr>
+</tbody>
+</table>`;
+
+    if (print) {
+      return c.html(reportPrintPage("Transaction Report", periodLabel, body), 200);
+    }
+    return c.html(
+      this.appPage(
+        "Transaction Report",
+        `<h1>Transaction Report</h1>
+<p class="muted">Every posting in a period. Pick one account for a register with a running balance, or leave it as "All accounts" for a general-ledger listing.</p>
+<form method="get" action="/app/reports/transaction" class="card">
+<label for="account">Account</label>
+<select id="account" name="account"><option value="">All accounts</option>${accountOptions}</select>
+<label for="from">From</label>
+<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
+<label for="to">To</label>
+<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
+<button type="submit">Apply</button>
+<p class="muted" style="margin-top:0.75rem">${periodPresetLinks("/app/reports/transaction", today, fromRaw, toRaw, accountGuid ? { account: accountGuid } : {})}</p>
+</form>
+<div class="card" style="margin-top:1rem">
+<p class="muted" style="margin-top:0">${periodLabel}</p>
+${body}
+</div>
+<p><a href="/app/reports/transaction/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}&account=${encodeURIComponent(accountGuid)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
       ),
       200,
     );

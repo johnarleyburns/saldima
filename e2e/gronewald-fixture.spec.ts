@@ -105,7 +105,44 @@ test("gronewald: bulk-imports a complex German SME ledger and the numbers tie ou
   // balance once rolled up into a trial balance by this app's own engine.
   await expect(page.getByText("Balanced")).toBeVisible();
 
-  await clickNavLink(page, "Journal");
+  // The dedicated report pages (balance sheet, income statement, trial
+  // balance, cash flow, account summary, transaction report) all read this
+  // same imported fixture through their own route -- a real multi-
+  // thousand-transaction GnuCash book, not a hand-built toy one.
+  await page.getByRole("link", { name: "Balance Sheet" }).click();
+  await expect(page.getByRole("heading", { name: "Balance Sheet" })).toBeVisible();
+  await expect(
+    page.getByText("Assets equal total liabilities and equity."),
+  ).toBeVisible();
+
+  await page.goto(bookUrl("gronewald", testInfo, "/app/reports/trial-balance"));
+  await expect(page.getByRole("heading", { name: "Trial Balance" })).toBeVisible();
+  await expect(page.getByText("Debits equal credits.")).toBeVisible();
+
+  await page.goto(bookUrl("gronewald", testInfo, "/app/reports/income-statement"));
+  await expect(page.getByRole("heading", { name: "Income Statement" })).toBeVisible();
+  await expect(page.getByText("Total revenue")).toBeVisible();
+
+  await page.goto(bookUrl("gronewald", testInfo, "/app/reports/cash-flow"));
+  await expect(
+    page.getByRole("heading", { name: "Cash Flow Statement" }),
+  ).toBeVisible();
+  await expect(page.getByText("Ending cash")).toBeVisible();
+
+  await page.goto(bookUrl("gronewald", testInfo, "/app/reports/account-summary"));
+  await expect(page.getByRole("heading", { name: "Account Summary" })).toBeVisible();
+  await expect(page.getByText("Bank (Postbank)")).toBeVisible();
+
+  await page.goto(bookUrl("gronewald", testInfo, "/app/reports/transaction"));
+  await expect(page.getByRole("heading", { name: "Transaction Report" })).toBeVisible();
+
+  // The print view drops the app chrome (no nav bar) but keeps the report.
+  await page.goto(bookUrl("gronewald", testInfo, "/app/reports/balance-sheet/print"));
+  await expect(page.getByRole("heading", { name: "Balance Sheet" })).toBeVisible();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Print / Save as PDF" })).toBeVisible();
+
+  await page.goto(bookUrl("gronewald", testInfo, "/app/journal"));
   await expect(
     page.getByText("Showing the most recent 200 of 3305 transactions."),
   ).toBeVisible();

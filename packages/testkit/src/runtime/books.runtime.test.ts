@@ -192,7 +192,7 @@ describe("multi-company books", () => {
       headers: { cookie: activeCookie },
     });
     expect(await journalB.text()).toContain("Acme sale");
-    const reportsB = await request(stub, "/app/reports", {
+    const reportsB = await request(stub, "/app/reports/trial-balance", {
       headers: { cookie: activeCookie },
     });
     const reportsBHtml = await reportsB.text();
@@ -203,7 +203,7 @@ describe("multi-company books", () => {
       headers: { cookie },
     });
     expect(await journalA.text()).not.toContain("Acme sale");
-    const reportsA = await request(stub, "/app/reports", {
+    const reportsA = await request(stub, "/app/reports/trial-balance", {
       headers: { cookie },
     });
     expect(await reportsA.text()).not.toContain("250.00");

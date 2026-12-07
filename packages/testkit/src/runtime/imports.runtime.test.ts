@@ -181,7 +181,9 @@ describe("bank statement import", () => {
     const journal = await request(stub, "/app/journal", { headers: { cookie } });
     const journalHtml = await journal.text();
     expect(count(journalHtml, "Client payment")).toBe(1);
-    const reports = await request(stub, "/app/reports", { headers: { cookie } });
+    const reports = await request(stub, "/app/reports/trial-balance", {
+      headers: { cookie },
+    });
     expect(await reports.text()).toContain("100.00");
 
     // The same file is flagged and skipped by default.
@@ -242,7 +244,9 @@ describe("bank statement import", () => {
     ).text();
     expect(afterCsv).toContain("Coffee");
     expect(
-      await (await request(stub, "/app/reports", { headers: { cookie } })).text(),
+      await (
+        await request(stub, "/app/reports/trial-balance", { headers: { cookie } })
+      ).text(),
     ).toContain("95.50");
 
     // A second company imports independently.
