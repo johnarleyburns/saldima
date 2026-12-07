@@ -9,11 +9,41 @@
  * gates) -- one implementation of the flow, not two drifting copies.
  */
 
+import { runInDurableObject } from "cloudflare:test";
 import { expect } from "vitest";
 import { sha256Base64Url, totpCode } from "../../../../apps/web/src/auth.ts";
 
 export interface BookStubLike {
   fetch(request: Request): Promise<Response>;
+}
+
+interface SqlStateLike {
+  storage: {
+    sql: { exec(query: string, ...bindings: unknown[]): { toArray(): unknown[] } };
+  };
+}
+
+/**
+ * Reaches past the Book DO's own `fetch` handler, straight into its real
+ * SQLite storage, to back-date every session row this tenant has -- the
+ * deterministic, no-sleeping way to put a session outside its 1-hour
+ * inactivity window (see `INACTIVITY_SECONDS` in `book.ts`) for OAuth-flow
+ * tests that need a session cookie which *exists* but fails the inactivity
+ * check, as opposed to no cookie at all.
+ */
+export async function setSessionLastActiveAt(
+  stub: BookStubLike,
+  iso: string,
+): Promise<void> {
+  await runInDurableObject(
+    stub as Parameters<typeof runInDurableObject>[0],
+    (_instance: unknown, state: unknown) => {
+      (state as SqlStateLike).storage.sql.exec(
+        "UPDATE gcw_sessions SET last_active_at = ?",
+        iso,
+      );
+    },
+  );
 }
 
 export function cookieFrom(response: Response): string {

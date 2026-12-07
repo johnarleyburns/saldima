@@ -553,6 +553,24 @@ async function setSessionLastActiveAt(stub: BookStub, iso: string): Promise<void
   );
 }
 
+/**
+ * Puts the session row back into the pre-migration state this test's bug
+ * targets: a row written before `last_active_at` existed (or simply never
+ * touched since) has a genuine SQL NULL there, not an ISO string -- which
+ * `setSessionLastActiveAt` above cannot express since it only accepts a
+ * string.
+ */
+async function clearSessionLastActiveAt(stub: BookStub): Promise<void> {
+  await runInDurableObject(
+    stub as Parameters<typeof runInDurableObject>[0],
+    (_instance: unknown, state: unknown) => {
+      (state as SqlStateLike).storage.sql.exec(
+        "UPDATE gcw_sessions SET last_active_at = NULL",
+      );
+    },
+  );
+}
+
 async function readSessionLastActiveAt(stub: BookStub): Promise<string | null> {
   return runInDurableObject(
     stub as Parameters<typeof runInDurableObject>[0],
@@ -767,6 +785,35 @@ describe("Book session 1-hour inactivity timeout", () => {
     const after = await readSessionLastActiveAt(stub);
     expect(after).not.toBe(staleEnough);
     expect(after).not.toBeNull();
+  });
+
+  it("backfills a NULL last_active_at (a pre-migration session row) to a real timestamp on its very first request, not forever", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-inactivity-null-backfill"));
+    const { cookie } = await setUpOwnerAndSignIn(
+      stub,
+      "inactivity-null-backfill@example.test",
+    );
+
+    // Simulate a session row that predates the `last_active_at` migration
+    // (or was otherwise never touched): a genuine SQL NULL, not an old ISO
+    // string.
+    await clearSessionLastActiveAt(stub);
+    expect(await readSessionLastActiveAt(stub)).toBeNull();
+
+    // `currentSession` treats a NULL as "active right now" so this first
+    // request must not be logged out...
+    const res = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(res.status).toBe(200);
+
+    // ...but it must have backfilled the NULL to a real timestamp rather
+    // than leaving it NULL forever: the bug this guards against is that the
+    // backfill was gated behind the 60s touch-throttle check, which -- fed
+    // "now" compared against "now" -- can never fire, so the column stayed
+    // NULL on every single request and the 1-hour inactivity timeout could
+    // never apply to this session.
+    const backfilled = await readSessionLastActiveAt(stub);
+    expect(backfilled).not.toBeNull();
+    expect(Date.now() - new Date(backfilled as string).getTime()).toBeLessThan(5000);
   });
 });
 
