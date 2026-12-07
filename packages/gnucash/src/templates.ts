@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-export type AccountType =
-  | "ASSET"
-  | "BANK"
-  | "CASH"
-  | "CREDIT"
-  | "LIABILITY"
-  | "INCOME"
-  | "EXPENSE"
-  | "EQUITY"
-  | "RECEIVABLE"
-  | "PAYABLE";
+import type { AccountType } from "./ledger.ts";
 
 export interface TemplateAccount {
   readonly name: string;
