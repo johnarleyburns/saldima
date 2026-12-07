@@ -76,8 +76,7 @@ async function openNavPanel(page: Page): Promise<void> {
 // the app's actual existing feature set -- nothing invented -- grouped per
 // the redesign (Accounts/Register together; Invoices/Customers/Bills/
 // Vendors/Receipts under Business; Reports/Budgets together; Scheduled/
-// Prices under Tools; Settings/Vault together, with room left for the
-// audit-log link a sibling task is adding).
+// Prices under Tools; Settings/Vault/Audit together).
 const GROUPS: Record<string, Array<{ link: string; heading: string | RegExp }>> = {
   Accounts: [
     { link: "Accounts", heading: "Accounts" },
@@ -91,7 +90,7 @@ const GROUPS: Record<string, Array<{ link: string; heading: string | RegExp }>> 
     { link: "Receipts", heading: "Receipts" },
   ],
   Reports: [
-    { link: "Reports", heading: "Reports" },
+    { link: "Reports", heading: /^Reports$/ },
     { link: "Budgets", heading: "Budgets" },
   ],
   Tools: [
@@ -101,6 +100,7 @@ const GROUPS: Record<string, Array<{ link: string; heading: string | RegExp }>> 
   Settings: [
     { link: "Settings", heading: "Settings" },
     { link: "Vault", heading: "Zero-knowledge vault" },
+    { link: "Audit", heading: /^Audit$/ },
   ],
 };
 

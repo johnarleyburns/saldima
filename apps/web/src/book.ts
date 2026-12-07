@@ -4525,6 +4525,7 @@ ${
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     return c.html(
       this.appPage(
+        c,
         "Reports",
         `<h1>Reports</h1>
 <p class="muted">Grouped the way desktop GnuCash orders its own Reports menu, as far as this app's data model supports today. Each one has its own page with its own date range or as-of date, a full account breakdown, and a print view the browser's own "Print to PDF" can turn into a PDF for an accountant.</p>
@@ -4599,6 +4600,7 @@ ${equityRows || `<tr><td class="indent-1">No equity accounts yet.</td><td class=
     }
     return c.html(
       this.appPage(
+        c,
         "Balance Sheet",
         `<h1>Balance Sheet</h1>
 <p class="muted">Assets, liabilities and equity as of a single date -- never a range, the same as desktop GnuCash's own Balance Sheet.</p>
@@ -4717,6 +4719,7 @@ ${rowsHtml || `<tr><td>No postings yet.</td><td class="amount"></td><td class="a
     }
     return c.html(
       this.appPage(
+        c,
         "Trial Balance",
         `<h1>Trial Balance</h1>
 <p class="muted">Every account's cumulative balance since the book's inception, as of a single date.</p>
@@ -4776,6 +4779,7 @@ ${rowsHtml || `<tr><td class="indent-1">No cash activity in this period.</td><td
     }
     return c.html(
       this.appPage(
+        c,
         "Cash Flow Statement",
         `<h1>Cash Flow Statement</h1>
 <p class="muted">Cash in and out of bank/cash accounts over a period.</p>
@@ -4842,6 +4846,7 @@ ${rowsHtml || `<tr><td>No accounts yet.</td><td class="amount"></td><td class="a
     }
     return c.html(
       this.appPage(
+        c,
         "Account Summary",
         `<h1>Account Summary</h1>
 <p class="muted">The whole account tree as of a single date: each account's own balance, and the rolled-up total of itself plus every child.</p>
@@ -4920,6 +4925,7 @@ ${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
     }
     return c.html(
       this.appPage(
+        c,
         "Transaction Report",
         `<h1>Transaction Report</h1>
 <p class="muted">Every posting in a period. Pick one account for a register with a running balance, or leave it as "All accounts" for a general-ledger listing.</p>
@@ -5026,6 +5032,7 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Audit",
         `<h1>Audit</h1>
 <p class="muted">Every mutating action any user or MCP client has performed on this book, newest first. Write-only: nothing here can ever be edited or deleted.</p>
@@ -8828,6 +8835,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const memo = tx.splits.find((split) => split.memo)?.memo ?? "";
     return c.html(
       this.appPage(
+        c,
         "Receipt",
         `<h1>Receipt</h1>
 <div class="card">
