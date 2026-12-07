@@ -79,8 +79,15 @@ test("vault: set up a passphrase and recovery code, back up and verify a real bo
   await expect(page.getByText("Vault Bank")).toBeVisible();
 
   await page.goto(bookUrl(book, testInfo, "/app/vault/setup"));
+  await expect(page.getByRole("heading", { name: "Backup vault" })).toBeVisible();
+
+  // The page must not read as a blanket claim that the whole app is
+  // zero-knowledge: it should say this backup is zero-knowledge while also
+  // saying day-to-day use of the rest of the app is not (see README.md's
+  // "Encryption" section and docs/architecture/TECHNICAL-DESIGN.md §8.2).
+  await expect(page.getByText("for this backup only")).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Zero-knowledge vault" }),
+    page.getByText("still go through Saldima's servers, which can read"),
   ).toBeVisible();
 
   // Before any setup, the page must honestly report that this book has no

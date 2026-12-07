@@ -7011,7 +7011,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </div></details>
 <details class="nav-group"><summary>Settings</summary><div class="nav-group-items">
 <a href="/app/settings">Settings</a>
-<a href="/app/vault/setup">Vault</a>
+<a href="/app/vault/setup">Backup vault</a>
 <a href="/app/audit">Audit</a>
 </div></details>
 <details class="nav-group"><summary>Connect AI</summary><div class="nav-group-items">
@@ -7231,6 +7231,16 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
    * builds the actual setup/backup/verify UI and does every crypto
    * operation in the browser. This handler never sees a passphrase, a
    * recovery code, or a key.
+   *
+   * The copy below deliberately does not lead with "zero-knowledge" as an
+   * unqualified claim about the product (see `docs/architecture/
+   * TECHNICAL-DESIGN.md` §8.2: "Do not market the system as 'zero
+   * knowledge' without explaining what that does and doesn't cover").
+   * This backup is genuinely zero-knowledge, but day-to-day use of the
+   * rest of the app -- opening this book, entering transactions, every
+   * other save -- still runs on server-held-key encryption (see
+   * `README.md`'s "Encryption" section), so the page says both halves of
+   * that explicitly rather than implying the whole app works this way.
    */
   private async vaultSetupPage(c: BookContext): Promise<Response> {
     const session = await this.currentSession(c);
@@ -7240,9 +7250,11 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     return c.html(
       this.appPage(
         c,
-        "Vault",
-        `<h1>Zero-knowledge vault</h1>
-<p class="muted">Encrypts a backup of this book entirely in your browser. Saldima never sees your passphrase, your key, or your recovery code. If you lose both your passphrase and your recovery code, this backup cannot be recovered -- by design.</p>
+        "Backup vault",
+        `<h1>Backup vault</h1>
+<p class="muted">An optional, separate backup of this book. Setup and encryption happen entirely in your browser: Saldima's servers store and return only the encrypted result -- never your passphrase, your key, or your recovery code. That is genuinely zero-knowledge encryption, for this backup only.</p>
+<p class="muted">It does not change how the rest of the app works. Opening this book, entering transactions, and every other save here still go through Saldima's servers, which can read the book's contents while handling those requests. Use this vault to keep an extra copy only you can unlock, not as your way of editing day to day.</p>
+<p class="muted">If you lose both your passphrase and your recovery code, this backup cannot be recovered -- by design.</p>
 <div id="vault-app" data-book-id="${escapeHtml(bookId)}">Loading…</div>
 <script type="module" src="/vault.js"></script>`,
       ),
