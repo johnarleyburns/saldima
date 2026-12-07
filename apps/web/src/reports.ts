@@ -321,19 +321,27 @@ export interface AccountSummaryReport {
 }
 
 /**
- * The account tree as of a single date (defaults to no bound, i.e. "now"),
- * each row carrying its own balance and the rolled-up subtotal of itself
- * plus every descendant -- the same shape as desktop GnuCash's Account
- * Summary report. Rows are pre-order (a parent immediately precedes its
- * children); siblings are alphabetical. An account whose `parent_guid`
- * points outside the given `accounts` (or is absent) is treated as a root.
+ * The account tree as of a single date, or over a period range (defaults to
+ * no bound, i.e. all time), each row carrying its own balance and the
+ * rolled-up subtotal of itself plus every descendant -- the same shape as
+ * desktop GnuCash's Account Summary report. A plain `YYYY-MM-DD` string is
+ * shorthand for `{ to: asOf }` (cumulative since inception, as the single
+ * as-of date every point-in-time report here uses); a `ReportPeriod`
+ * (`{ from, to }`) sums only activity in that range, which is what a
+ * range report (e.g. an income statement) needs to show its own hierarchy
+ * with the same rollup rather than a second tree-walk. Rows are pre-order (a
+ * parent immediately precedes its children); siblings are alphabetical. An
+ * account whose `parent_guid` points outside the given `accounts` (or is
+ * absent) is treated as a root.
  */
 export function accountSummary(
   accounts: readonly ReportAccount[],
   splits: readonly ReportSplit[],
-  asOf?: string,
+  asOf?: string | ReportPeriod,
 ): AccountSummaryReport {
-  const totals = balances(splits, asOf ? { to: asOf } : undefined);
+  const period: ReportPeriod | undefined =
+    asOf === undefined ? undefined : typeof asOf === "string" ? { to: asOf } : asOf;
+  const totals = balances(splits, period);
   const byGuid = new Map(accounts.map((account) => [account.guid, account]));
   const childrenOf = new Map<string, ReportAccount[]>();
   const roots: ReportAccount[] = [];

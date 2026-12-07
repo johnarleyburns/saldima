@@ -219,7 +219,7 @@ function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-function monthRange(today: string): { from: string; to: string } {
+export function monthRange(today: string): { from: string; to: string } {
   const year = Number(today.slice(0, 4));
   const month = Number(today.slice(5, 7));
   return {
@@ -228,7 +228,7 @@ function monthRange(today: string): { from: string; to: string } {
   };
 }
 
-function quarterRange(today: string): { from: string; to: string } {
+export function quarterRange(today: string): { from: string; to: string } {
   const year = Number(today.slice(0, 4));
   const month = Number(today.slice(5, 7));
   const startMonth = Math.floor((month - 1) / 3) * 3 + 1;
@@ -239,7 +239,7 @@ function quarterRange(today: string): { from: string; to: string } {
   };
 }
 
-function yearRange(today: string): { from: string; to: string } {
+export function yearRange(today: string): { from: string; to: string } {
   const year = today.slice(0, 4);
   return { from: `${year}-01-01`, to: `${year}-12-31` };
 }
@@ -271,9 +271,126 @@ ${presetLink("This year", yearRange(today))}
 ${presetLink("All time", null)}`;
 }
 
+/**
+ * `from`/`to` for a date-range report (income statement, cash flow,
+ * transaction report): an explicit `from`/`to` query param -- even an empty
+ * one, e.g. the "All time" preset link's own `from=&to=` -- always wins and
+ * is passed straight through to the underlying report function unchanged
+ * (empty means "no bound" there). Only when *neither* param is present at
+ * all -- a fresh visit to the report with no query string -- does this
+ * default to year-to-date (`yearRange`) instead of the report function's
+ * own "no bound at all means all time" default.
+ *
+ * Takes the two raw query values (`undefined` when the param is absent from
+ * the URL at all, `""` when present but empty) and an already-known `today`
+ * rather than a request/context, so it's pure calendar-string math with no
+ * clock of its own to fake -- the same shape `monthRange`/`quarterRange`/
+ * `yearRange` already use. The one call to the real wall clock stays where
+ * every report page already makes it, `nowIso().slice(0, 10)`.
+ *
+ * Year-to-date means January 1 of the current year *through today*, not
+ * through year end: `yearRange(today).to` is December 31 (the "This year"
+ * preset's full calendar year, including dates that haven't happened yet),
+ * so only `yearRange`'s `from` is reused here -- `to` is `today` itself.
+ */
+export function resolveDateRange(
+  fromParam: string | undefined,
+  toParam: string | undefined,
+  today: string,
+): { from: string; to: string } {
+  const noParamsGiven = fromParam === undefined && toParam === undefined;
+  const fallback = noParamsGiven
+    ? { from: yearRange(today).from, to: today }
+    : { from: "", to: "" };
+  return {
+    from: (fromParam ?? fallback.from).trim(),
+    to: (toParam ?? fallback.to).trim(),
+  };
+}
+
 /** Indentation for a hierarchical report row (account summary, balance sheet detail); capped so deep trees don't run off the printed page. */
-function indentClass(depth: number): string {
+export function indentClass(depth: number): string {
   return depth > 0 ? ` class="indent-${Math.min(depth, 4)}"` : "";
+}
+
+/**
+ * GAAP-style amount for a financial-statement table cell: a negative value
+ * is parenthesized (e.g. "(1,234.56)"), never shown with a bare minus sign
+ * -- the standard convention real financial statements (and GnuCash's own
+ * reports) use. `formatMoney` itself stays sign-agnostic (minus sign) since
+ * it's also used for plain data entry/display outside a statement (the
+ * register, forms, the API); this wrapper is report-table-only.
+ */
+export function formatReportMoney(value: Money, fraction: bigint = 100n): string {
+  const negative = value.num < 0n;
+  const formatted = formatMoney(negative ? negateMoney(value) : value, fraction);
+  return negative ? `(${formatted})` : formatted;
+}
+
+/** Which breakdown level a report with a real account hierarchy to roll up (balance sheet, income statement, account summary) shows. Reports with no hierarchy (trial balance, cash flow, transaction report) don't offer this toggle and are always "detailed". */
+export type ReportView = "summary" | "detailed";
+
+/** `?view=summary|detailed`, defaulting to "detailed" (today's existing, only) behaviour so this toggle never changes what an existing link/bookmark shows. */
+export function resolveReportView(viewParam: string | undefined): ReportView {
+  return viewParam === "summary" ? "summary" : "detailed";
+}
+
+/** "Summary / Detailed" toggle links for a report with a real account hierarchy, following `periodPresetLinks`' own query-param-driven toggle pattern. */
+export function viewToggleLinks(
+  basePath: string,
+  view: ReportView,
+  extraParams: Record<string, string> = {},
+): string {
+  const link = (label: string, value: ReportView): string => {
+    const params = new URLSearchParams(extraParams);
+    params.set("view", value);
+    const active = value === view;
+    return `<a class="button secondary${active ? " active" : ""}" href="${basePath}?${params.toString()}">${escapeHtml(label)}</a>`;
+  };
+  return `${link("Summary", "summary")}${link("Detailed", "detailed")}`;
+}
+
+/**
+ * Renders one financial-statement section's rows (e.g. a balance sheet's
+ * "Assets", an income statement's "Revenue") from `accountSummary`'s
+ * rolled-up tree -- the one account-rollup algorithm every hierarchical
+ * report here shares, never a second tree-walk. In "detailed" view (today's
+ * existing behaviour), every matching account at its own indented depth. In
+ * "summary" view, collapsed to just the section's top-level accounts (depth
+ * 0 -- the account(s) with no parent among the ones shown) with their full
+ * rolled-up total; no child account breakdown.
+ *
+ * `negate` flips the stored, credit-normal sign to the natural-positive
+ * display sign a liability/equity/income section shows -- the same
+ * convention `balanceSheet()`/`incomeStatement()` already apply to their
+ * own section totals, so each row's sign matches the total below it.
+ *
+ * `accountSummary()` itself carries every account in the chart regardless
+ * of activity (by design -- it's also the whole-tree Account Summary
+ * report); a row with a zero rolled-up total (itself and every descendant
+ * inactive) is dropped here so an unused account/placeholder doesn't show
+ * up as new noise on a statement that, before this hierarchy existed,
+ * never listed an inactive account (income statement) or already read a
+ * row's own total either way (balance sheet) -- a nonzero *total* (not
+ * just an account's own balance) still shows a placeholder whose only
+ * activity is in a descendant.
+ */
+export function reportSectionRows(
+  rows: readonly AccountSummaryRow[],
+  types: ReadonlySet<string>,
+  view: ReportView,
+  negate = false,
+): string {
+  const matched = rows.filter(
+    (row) => types.has(row.accountType) && row.total.num !== 0n,
+  );
+  const shown = view === "summary" ? matched.filter((row) => row.depth === 0) : matched;
+  return shown
+    .map((row) => {
+      const amount = negate ? negateMoney(row.total) : row.total;
+      return `<tr><td${indentClass(row.depth)}>${escapeHtml(row.name)}</td><td class="amount">${formatReportMoney(amount)}</td></tr>`;
+    })
+    .join("");
 }
 
 /**
@@ -303,6 +420,7 @@ function reportPrintPage(title: string, metaLine: string, bodyHtml: string): str
   th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #d8d8e0; vertical-align: top; }
   th.amount, td.amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   tr.total td { font-weight: 700; border-top: 2px solid #17171d; border-bottom: none; }
+  tr.total.grand-total td { border-bottom: 3px double #17171d; }
   td.indent-1 { padding-left: 1.75rem; }
   td.indent-2 { padding-left: 3.25rem; }
   td.indent-3 { padding-left: 4.75rem; }
@@ -4559,35 +4677,37 @@ ${
     const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
     const asOf = (c.req.query("as_of") ?? today).trim() || today;
+    const view = resolveReportView(c.req.query("view"));
 
     const sheet = balanceSheet(accounts, splits, asOf);
     const summary = accountSummary(accounts, splits, asOf);
-    const sectionRows = (types: ReadonlySet<string>): string =>
-      summary.rows
-        .filter((row: AccountSummaryRow) => types.has(row.accountType))
-        .map(
-          (row) =>
-            `<tr><td${indentClass(row.depth)}>${escapeHtml(row.name)}</td><td class="amount">${formatMoney(row.total, 100n)}</td></tr>`,
-        )
-        .join("");
-    const assetRows = sectionRows(new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]));
-    const liabilityRows = sectionRows(new Set(["LIABILITY", "CREDIT", "PAYABLE"]));
-    const equityRows = sectionRows(new Set(["EQUITY"]));
+    const assetRows = reportSectionRows(
+      summary.rows,
+      new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]),
+      view,
+    );
+    const liabilityRows = reportSectionRows(
+      summary.rows,
+      new Set(["LIABILITY", "CREDIT", "PAYABLE"]),
+      view,
+      true,
+    );
+    const equityRows = reportSectionRows(summary.rows, new Set(["EQUITY"]), view, true);
 
     const body = `<table>
 <thead><tr><th>Account</th><th class="amount">Balance</th></tr></thead>
 <tbody>
 <tr><td><strong>Assets</strong></td><td class="amount"></td></tr>
 ${assetRows || `<tr><td class="indent-1">No asset accounts yet.</td><td class="amount"></td></tr>`}
-<tr class="total"><td>Total assets</td><td class="amount">${formatMoney(sheet.assets, 100n)}</td></tr>
+<tr class="total"><td>Total assets</td><td class="amount">${formatReportMoney(sheet.assets)}</td></tr>
 <tr><td><strong>Liabilities</strong></td><td class="amount"></td></tr>
 ${liabilityRows || `<tr><td class="indent-1">No liability accounts yet.</td><td class="amount"></td></tr>`}
-<tr class="total"><td>Total liabilities</td><td class="amount">${formatMoney(sheet.liabilities, 100n)}</td></tr>
+<tr class="total"><td>Total liabilities</td><td class="amount">${formatReportMoney(sheet.liabilities)}</td></tr>
 <tr><td><strong>Equity</strong></td><td class="amount"></td></tr>
 ${equityRows || `<tr><td class="indent-1">No equity accounts yet.</td><td class="amount"></td></tr>`}
-<tr class="total"><td>Total equity</td><td class="amount">${formatMoney(sheet.equity, 100n)}</td></tr>
-<tr><td class="indent-1">Retained earnings (net income to date)</td><td class="amount">${formatMoney(sheet.retainedEarnings, 100n)}</td></tr>
-<tr class="total"><td>Total liabilities &amp; equity</td><td class="amount">${formatMoney(sheet.total, 100n)}</td></tr>
+<tr class="total"><td>Total equity</td><td class="amount">${formatReportMoney(sheet.equity)}</td></tr>
+<tr><td class="indent-1">Retained earnings (net income to date)</td><td class="amount">${formatReportMoney(sheet.retainedEarnings)}</td></tr>
+<tr class="total grand-total"><td>Total liabilities &amp; equity</td><td class="amount">${formatReportMoney(sheet.total)}</td></tr>
 </tbody>
 </table>
 <p class="muted">${sheet.balanced ? "Assets equal total liabilities and equity." : "Out of balance -- check for unposted or misclassified splits."}</p>`;
@@ -4608,11 +4728,12 @@ ${equityRows || `<tr><td class="indent-1">No equity accounts yet.</td><td class=
 <label for="as_of">As of</label>
 <input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
 <button type="submit">Apply</button>
+<p class="muted" style="margin-top:0.75rem">${viewToggleLinks("/app/reports/balance-sheet", view, { as_of: asOf })}</p>
 </form>
 <div class="card" style="margin-top:1rem">
 ${body}
 </div>
-<p><a href="/app/reports/balance-sheet/print?as_of=${encodeURIComponent(asOf)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+<p><a href="/app/reports/balance-sheet/print?as_of=${encodeURIComponent(asOf)}&view=${encodeURIComponent(view)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
       ),
       200,
     );
@@ -4626,19 +4747,23 @@ ${body}
     const accounts = await this.reportAccountRows(bookId);
     const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
-    const fromRaw = (c.req.query("from") ?? "").trim();
-    const toRaw = (c.req.query("to") ?? "").trim();
+    const { from: fromRaw, to: toRaw } = resolveDateRange(
+      c.req.query("from"),
+      c.req.query("to"),
+      today,
+    );
+    const view = resolveReportView(c.req.query("view"));
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
 
     const pnl = incomeStatement(accounts, splits, period);
-    const rowsHtml = (type: "INCOME" | "EXPENSE"): string =>
-      pnl.rows
-        .filter((row) => row.type === type)
-        .map(
-          (row) =>
-            `<tr><td class="indent-1">${escapeHtml(row.name)}</td><td class="amount">${formatMoney(row.amount, 100n)}</td></tr>`,
-        )
-        .join("");
+    const hierarchy = accountSummary(accounts, splits, period);
+    const revenueRows = reportSectionRows(
+      hierarchy.rows,
+      new Set(["INCOME"]),
+      view,
+      true,
+    );
+    const expenseRows = reportSectionRows(hierarchy.rows, new Set(["EXPENSE"]), view);
     const periodLabel =
       fromRaw || toRaw
         ? `${escapeHtml(fromRaw || "the start")} to ${escapeHtml(toRaw || "now")}`
@@ -4648,12 +4773,12 @@ ${body}
 <thead><tr><th>Account</th><th class="amount">Amount</th></tr></thead>
 <tbody>
 <tr><td><strong>Revenue</strong></td><td class="amount"></td></tr>
-${rowsHtml("INCOME") || `<tr><td class="indent-1">No revenue in this period.</td><td class="amount"></td></tr>`}
-<tr class="total"><td>Total revenue</td><td class="amount">${formatMoney(pnl.revenue, 100n)}</td></tr>
+${revenueRows || `<tr><td class="indent-1">No revenue in this period.</td><td class="amount"></td></tr>`}
+<tr class="total"><td>Total revenue</td><td class="amount">${formatReportMoney(pnl.revenue)}</td></tr>
 <tr><td><strong>Expenses</strong></td><td class="amount"></td></tr>
-${rowsHtml("EXPENSE") || `<tr><td class="indent-1">No expenses in this period.</td><td class="amount"></td></tr>`}
-<tr class="total"><td>Total expenses</td><td class="amount">${formatMoney(pnl.expenses, 100n)}</td></tr>
-<tr class="total"><td>Net income</td><td class="amount">${formatMoney(pnl.netIncome, 100n)}</td></tr>
+${expenseRows || `<tr><td class="indent-1">No expenses in this period.</td><td class="amount"></td></tr>`}
+<tr class="total"><td>Total expenses</td><td class="amount">${formatReportMoney(pnl.expenses)}</td></tr>
+<tr class="total grand-total"><td>Net income</td><td class="amount">${formatReportMoney(pnl.netIncome)}</td></tr>
 </tbody>
 </table>`;
 
@@ -4665,20 +4790,21 @@ ${rowsHtml("EXPENSE") || `<tr><td class="indent-1">No expenses in this period.</
         c,
         "Income Statement",
         `<h1>Income Statement</h1>
-<p class="muted">Revenue and expense activity over a period -- never a single-date snapshot, the same as desktop GnuCash's Profit &amp; Loss.</p>
+<p class="muted">Revenue and expense activity over a period -- never a single-date snapshot, the same as desktop GnuCash's Profit &amp; Loss. Defaults to year-to-date.</p>
 <form method="get" action="/app/reports/income-statement" class="card">
 <label for="from">From</label>
 <input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
 <label for="to">To</label>
 <input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
 <button type="submit">Apply</button>
-<p class="muted" style="margin-top:0.75rem">${periodPresetLinks("/app/reports/income-statement", today, fromRaw, toRaw)}</p>
+<p class="muted" style="margin-top:0.75rem">${periodPresetLinks("/app/reports/income-statement", today, fromRaw, toRaw, { view })}</p>
+<p class="muted" style="margin-top:0.5rem">${viewToggleLinks("/app/reports/income-statement", view, { from: fromRaw, to: toRaw })}</p>
 </form>
 <div class="card" style="margin-top:1rem">
 <p class="muted" style="margin-top:0">${periodLabel}</p>
 ${body}
 </div>
-<p><a href="/app/reports/income-statement/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+<p><a href="/app/reports/income-statement/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}&view=${encodeURIComponent(view)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
       ),
       200,
     );
@@ -4698,7 +4824,7 @@ ${body}
     const rowsHtml = trial.rows
       .map(
         (row) =>
-          `<tr><td>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.type.toLowerCase())}">${escapeHtml(accountTypeLabel(row.type))}</span></td><td class="amount">${row.debit.num !== 0n ? formatMoney(row.debit, 100n) : ""}</td><td class="amount">${row.credit.num !== 0n ? formatMoney(row.credit, 100n) : ""}</td></tr>`,
+          `<tr><td>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.type.toLowerCase())}">${escapeHtml(accountTypeLabel(row.type))}</span></td><td class="amount">${row.debit.num !== 0n ? formatReportMoney(row.debit) : ""}</td><td class="amount">${row.credit.num !== 0n ? formatReportMoney(row.credit) : ""}</td></tr>`,
       )
       .join("");
 
@@ -4706,7 +4832,7 @@ ${body}
 <thead><tr><th>Account</th><th class="amount">Debit</th><th class="amount">Credit</th></tr></thead>
 <tbody>
 ${rowsHtml || `<tr><td>No postings yet.</td><td class="amount"></td><td class="amount"></td></tr>`}
-<tr class="total"><td>Total</td><td class="amount">${formatMoney(trial.totalDebits, 100n)}</td><td class="amount">${formatMoney(trial.totalCredits, 100n)}</td></tr>
+<tr class="total grand-total"><td>Total</td><td class="amount">${formatReportMoney(trial.totalDebits)}</td><td class="amount">${formatReportMoney(trial.totalCredits)}</td></tr>
 </tbody>
 </table>
 <p class="muted">${trial.balanced ? "Debits equal credits." : "Out of balance -- check for unposted or misclassified splits."}</p>`;
@@ -4745,15 +4871,18 @@ ${body}
     const accounts = await this.reportAccountRows(bookId);
     const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
-    const fromRaw = (c.req.query("from") ?? "").trim();
-    const toRaw = (c.req.query("to") ?? "").trim();
+    const { from: fromRaw, to: toRaw } = resolveDateRange(
+      c.req.query("from"),
+      c.req.query("to"),
+      today,
+    );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
 
     const flow = cashFlowStatement(accounts, splits, period);
     const rowsHtml = flow.rows
       .map(
         (row) =>
-          `<tr><td class="indent-1">${escapeHtml(row.account)}</td><td class="amount">${formatMoney(row.amount, 100n)}</td></tr>`,
+          `<tr><td class="indent-1">${escapeHtml(row.account)}</td><td class="amount">${formatReportMoney(row.amount)}</td></tr>`,
       )
       .join("");
     const periodLabel =
@@ -4764,12 +4893,12 @@ ${body}
     const body = `<table>
 <thead><tr><th>Account</th><th class="amount">Cash in / out</th></tr></thead>
 <tbody>
-<tr><td>Beginning cash</td><td class="amount">${formatMoney(flow.beginningCash, 100n)}</td></tr>
+<tr><td>Beginning cash</td><td class="amount">${formatReportMoney(flow.beginningCash)}</td></tr>
 ${rowsHtml || `<tr><td class="indent-1">No cash activity in this period.</td><td class="amount"></td></tr>`}
-<tr class="total"><td>Total cash in</td><td class="amount">${formatMoney(flow.cashIn, 100n)}</td></tr>
-<tr class="total"><td>Total cash out</td><td class="amount">${formatMoney(negateMoney(flow.cashOut), 100n)}</td></tr>
-<tr class="total"><td>Net change in cash</td><td class="amount">${formatMoney(flow.netChange, 100n)}</td></tr>
-<tr class="total"><td>Ending cash</td><td class="amount">${formatMoney(flow.endingCash, 100n)}</td></tr>
+<tr class="total"><td>Total cash in</td><td class="amount">${formatReportMoney(flow.cashIn)}</td></tr>
+<tr class="total"><td>Total cash out</td><td class="amount">${formatReportMoney(negateMoney(flow.cashOut))}</td></tr>
+<tr class="total"><td>Net change in cash</td><td class="amount">${formatReportMoney(flow.netChange)}</td></tr>
+<tr class="total grand-total"><td>Ending cash</td><td class="amount">${formatReportMoney(flow.endingCash)}</td></tr>
 </tbody>
 </table>
 <p class="muted">A simplified, direct-method cash flow: cash in/out from bank and cash accounts, grouped by the other account each transaction touched. Transfers between two cash accounts (e.g. an ATM withdrawal into petty cash) net to zero and aren't shown. This app doesn't model GnuCash's Operating/Investing/Financing classification, so there's one list rather than three sections.</p>`;
@@ -4782,7 +4911,7 @@ ${rowsHtml || `<tr><td class="indent-1">No cash activity in this period.</td><td
         c,
         "Cash Flow Statement",
         `<h1>Cash Flow Statement</h1>
-<p class="muted">Cash in and out of bank/cash accounts over a period.</p>
+<p class="muted">Cash in and out of bank/cash accounts over a period. Defaults to year-to-date.</p>
 <form method="get" action="/app/reports/cash-flow" class="card">
 <label for="from">From</label>
 <input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
@@ -4810,19 +4939,22 @@ ${body}
     const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
     const asOf = (c.req.query("as_of") ?? today).trim() || today;
+    const view = resolveReportView(c.req.query("view"));
 
     const summary = accountSummary(accounts, splits, asOf);
-    const rowsHtml = summary.rows
+    const shownRows =
+      view === "summary" ? summary.rows.filter((row) => row.depth === 0) : summary.rows;
+    const rowsHtml = shownRows
       .map(
         (row) =>
-          `<tr><td${indentClass(row.depth)}>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.accountType.toLowerCase())}">${escapeHtml(accountTypeLabel(row.accountType))}</span></td><td class="amount">${formatMoney(row.balance, 100n)}</td><td class="amount">${formatMoney(row.total, 100n)}</td></tr>`,
+          `<tr><td${indentClass(row.depth)}>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.accountType.toLowerCase())}">${escapeHtml(accountTypeLabel(row.accountType))}</span></td><td class="amount">${formatReportMoney(row.balance)}</td><td class="amount">${formatReportMoney(row.total)}</td></tr>`,
       )
       .join("");
     const totalsHtml = [...summary.totalsByType.entries()]
       .filter(([, total]) => total.num !== 0n)
       .map(
         ([type, total]) =>
-          `<tr><td>${escapeHtml(accountTypeLabel(type))}</td><td class="amount">${formatMoney(total, 100n)}</td></tr>`,
+          `<tr><td>${escapeHtml(accountTypeLabel(type))}</td><td class="amount">${formatReportMoney(total)}</td></tr>`,
       )
       .join("");
 
@@ -4854,11 +4986,12 @@ ${rowsHtml || `<tr><td>No accounts yet.</td><td class="amount"></td><td class="a
 <label for="as_of">As of</label>
 <input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
 <button type="submit">Apply</button>
+<p class="muted" style="margin-top:0.75rem">${viewToggleLinks("/app/reports/account-summary", view, { as_of: asOf })}</p>
 </form>
 <div class="card" style="margin-top:1rem">
 ${body}
 </div>
-<p><a href="/app/reports/account-summary/print?as_of=${encodeURIComponent(asOf)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+<p><a href="/app/reports/account-summary/print?as_of=${encodeURIComponent(asOf)}&view=${encodeURIComponent(view)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
       ),
       200,
     );
@@ -4875,8 +5008,11 @@ ${body}
     const accounts = await this.reportAccountRows(bookId);
     const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
-    const fromRaw = (c.req.query("from") ?? "").trim();
-    const toRaw = (c.req.query("to") ?? "").trim();
+    const { from: fromRaw, to: toRaw } = resolveDateRange(
+      c.req.query("from"),
+      c.req.query("to"),
+      today,
+    );
     const accountGuid = (c.req.query("account") ?? "").trim();
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
 
@@ -4894,9 +5030,9 @@ ${body}
         (row) =>
           `<tr><td>${escapeHtml(row.date.slice(0, 10))}</td><td>${escapeHtml(row.description)}</td>${
             showAccountColumn ? `<td>${escapeHtml(row.account)}</td>` : ""
-          }<td class="amount">${row.debit.num !== 0n ? formatMoney(row.debit, 100n) : ""}</td><td class="amount">${row.credit.num !== 0n ? formatMoney(row.credit, 100n) : ""}</td>${
+          }<td class="amount">${row.debit.num !== 0n ? formatReportMoney(row.debit) : ""}</td><td class="amount">${row.credit.num !== 0n ? formatReportMoney(row.credit) : ""}</td>${
             showRunningBalance
-              ? `<td class="amount">${formatMoney(row.runningBalance ?? money(0n), 100n)}</td>`
+              ? `<td class="amount">${formatReportMoney(row.runningBalance ?? money(0n))}</td>`
               : ""
           }</tr>`,
       )
@@ -4916,7 +5052,7 @@ ${body}
 <thead><tr><th>Date</th><th>Description</th>${showAccountColumn ? "<th>Account</th>" : ""}<th class="amount">Debit</th><th class="amount">Credit</th>${showRunningBalance ? `<th class="amount">Balance</th>` : ""}</tr></thead>
 <tbody>
 ${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
-<tr class="total"><td colspan="${showAccountColumn ? 3 : 2}">Total</td><td class="amount">${formatMoney(report.totalDebits, 100n)}</td><td class="amount">${formatMoney(report.totalCredits, 100n)}</td>${showRunningBalance ? "<td></td>" : ""}</tr>
+<tr class="total grand-total"><td colspan="${showAccountColumn ? 3 : 2}">Total</td><td class="amount">${formatReportMoney(report.totalDebits)}</td><td class="amount">${formatReportMoney(report.totalCredits)}</td>${showRunningBalance ? "<td></td>" : ""}</tr>
 </tbody>
 </table>`;
 
@@ -4928,7 +5064,7 @@ ${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
         c,
         "Transaction Report",
         `<h1>Transaction Report</h1>
-<p class="muted">Every posting in a period. Pick one account for a register with a running balance, or leave it as "All accounts" for a general-ledger listing.</p>
+<p class="muted">Every posting in a period. Pick one account for a register with a running balance, or leave it as "All accounts" for a general-ledger listing. Defaults to year-to-date.</p>
 <form method="get" action="/app/reports/transaction" class="card">
 <label for="account">Account</label>
 <select id="account" name="account"><option value="">All accounts</option>${accountOptions}</select>

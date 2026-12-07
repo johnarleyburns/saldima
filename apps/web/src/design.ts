@@ -204,6 +204,26 @@ code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(
 }
 .accounts a { color: var(--text); text-decoration: none; }
 .amount { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
+/*
+ * Financial-statement table conventions (balance sheet, income statement,
+ * trial balance, cash flow, account summary, transaction report): dollar
+ * amounts right-aligned in their own column, sub-accounts indented under
+ * their parent, a rule above a subtotal, and the final grand total of a
+ * statement double-ruled -- the same conventions desktop GnuCash's own HTML
+ * reports and standard practice (QuickBooks, Xero) use. Negative amounts on
+ * these reports are parenthesized, never a bare minus sign (see
+ * formatReportMoney in book.ts); this table CSS only handles layout.
+ */
+table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+table th, table td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+table th.amount, table td.amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: 0; }
+table tr.total td { font-weight: 700; border-top: 2px solid var(--text); }
+table tr.total.grand-total td { border-bottom: 3px double var(--text); }
+table td.indent-1 { padding-left: 1.75rem; }
+table td.indent-2 { padding-left: 3.25rem; }
+table td.indent-3 { padding-left: 4.75rem; }
+table td.indent-4 { padding-left: 6.25rem; }
+.button.active, button.active { background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent); box-shadow: none; }
 .journal { list-style: none; margin: .5rem 0 0; padding: 0; }
 .journal li { display: flex; justify-content: space-between; gap: 1rem; padding: .3rem 0; border-bottom: 1px solid var(--border); }
 .chip {
