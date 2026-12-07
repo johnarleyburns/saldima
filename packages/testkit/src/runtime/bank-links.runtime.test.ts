@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env } from "cloudflare:test";
-import type { SimplefinAccount } from "@saldima/importers";
+import { fetchSimplefinAccounts, type SimplefinAccount } from "@saldima/importers";
 import { FakeSimplefin } from "@saldima/testkit";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { totpCode } from "../../../../apps/web/src/auth.ts";
@@ -337,6 +337,12 @@ describe("SimpleFIN bank-account linking: sync now", () => {
     ).text();
     const sales = accountGuid(accountsHtml, "Sales");
 
+    // Recent-relative-to-now, not a fixed historical epoch: a real sync
+    // now always sends a `start-date` (see `SIMPLEFIN_FIRST_SYNC_LOOKBACK_
+    // SECONDS` in book.ts), which the fake enforces for real, so a fixed
+    // timestamp from the past would eventually fall outside that window
+    // and silently stop being returned.
+    const postedRecently = Math.floor(Date.now() / 1000) - 3 * 86400;
     const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
       {
         id: "acct-checking",
@@ -345,7 +351,7 @@ describe("SimpleFIN bank-account linking: sync now", () => {
         transactions: [
           {
             id: "txn-1",
-            posted: 1_705_320_000,
+            posted: postedRecently,
             amount: "-42.50",
             description: "Coffee shop",
           },
@@ -396,6 +402,170 @@ describe("SimpleFIN bank-account linking: sync now", () => {
       await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
     ).text();
     expect(listHtml).not.toContain("Never");
+  });
+
+  it("real bug repro: a first sync without an explicit start-date returns 0 transactions for an account with real history; with the fix it does not", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-zero-tx-bug"));
+    const { cookie, checking } = await setupTenant(stub);
+    const historied = Math.floor(Date.now() / 1000) - 10 * 86400;
+    const { setupToken, accessUrl } = fake.addConnection([
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "500.00",
+        transactions: [
+          {
+            id: "txn-1",
+            posted: historied,
+            amount: "-42.50",
+            description: "Coffee shop",
+          },
+        ],
+      },
+    ]);
+
+    // The bug this test guards against: the real production code used to
+    // call `fetchSimplefinAccounts(fetchImpl, accessUrl)` with no third
+    // argument at all, which this fake models faithfully (see
+    // fake-simplefin.ts) as a real SimpleFIN bridge: no `start-date` means
+    // no transaction history back, even though the account has real
+    // history. Confirm that's still true of the raw library call (the
+    // fake's own fidelity)...
+    const withoutStartDate = await fetchSimplefinAccounts(fake.fetch, accessUrl);
+    expect(withoutStartDate[0]?.transactions).toEqual([]);
+
+    // ...then confirm the real web route no longer makes that call: it
+    // always sends a start-date now, so a real sync gets the real history.
+    const claimed = await form(stub, "/app/settings/bank-accounts/new", cookie, {
+      setup_token: setupToken,
+    });
+    const claimedHtml = await claimed.text();
+    const connectionId = /name="connection_id" value="([0-9a-f]{32})"/.exec(
+      claimedHtml,
+    )?.[1];
+    const simplefinAccountId = /name="simplefin_account_id" value="([^"]+)"/.exec(
+      claimedHtml,
+    )?.[1];
+    if (!connectionId || !simplefinAccountId) throw new Error("missing claim fields");
+    const linked = await form(stub, "/app/settings/bank-accounts/new", cookie, {
+      connection_id: connectionId,
+      simplefin_account_id: simplefinAccountId,
+      simplefin_account_name: "Everyday Checking",
+      target_account: checking,
+    });
+    expect(linked.status).toBe(302);
+    const listHtml = await (
+      await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
+    ).text();
+    const linkId = /\/app\/settings\/bank-accounts\/([0-9a-f]{32})\/delete/.exec(
+      listHtml,
+    )?.[1];
+    if (!linkId) throw new Error("missing link id");
+
+    const synced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(synced.status).toBe(302);
+    const mappingHtml = await (
+      await request(stub, synced.headers.get("location") ?? "", { headers: { cookie } })
+    ).text();
+    expect(mappingHtml).toContain("1 transaction");
+    expect(mappingHtml).toContain("Coffee shop");
+    expect(mappingHtml).not.toContain("0 transactions");
+  });
+
+  it("real bug repro: a real bridge omitting `transactions` entirely used to crash the sync route with an uncaught exception; it now surfaces a friendly error instead", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-malformed-tx-bug"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "500.00",
+        transactions: [],
+      },
+    ]);
+    // Simulate a real bridge response that omits the (per the SimpleFIN
+    // protocol spec, optional) `transactions` field entirely for this
+    // account on this particular sync -- the shape that, before this fix,
+    // threw an uncaught "TypeError: account.transactions is not iterable"
+    // inside `mapSimplefinTransactionsToImportRows` and crashed the whole
+    // request with a raw, unbranded 500, which read to a real user as
+    // "the import action errored and redirected away from Saldima".
+    fake.setAccounts(accessUrl, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "500.00",
+      } as unknown as SimplefinAccount,
+    ]);
+
+    const synced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    // Before this fix this request threw inside the Worker (a real,
+    // reproduced stack trace: "TypeError: account.transactions is not
+    // iterable" at mapSimplefinTransactionsToImportRows, called from
+    // Book.syncBankAccountLink) and surfaced as a raw 500 "Internal Server
+    // Error" with none of the app's own markup -- this assertion is the
+    // regression test for that crash. With the fix, a missing
+    // `transactions` field is treated as no transactions, same as a real
+    // `[]`, so the sync still succeeds.
+    expect(synced.status).not.toBe(500);
+    expect(synced.status).toBe(302);
+    const mapping = await request(stub, synced.headers.get("location") ?? "", {
+      headers: { cookie },
+    });
+    expect(mapping.status).toBe(200);
+    expect(await mapping.text()).toContain("0 transactions");
+  });
+
+  it("surfaces a friendly error, not a 500, when a transaction itself has an unparsable amount", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-malformed-amount-bug"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "500.00",
+        transactions: [],
+      },
+    ]);
+    fake.setAccounts(accessUrl, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "500.00",
+        transactions: [
+          {
+            id: "txn-1",
+            posted: Math.floor(Date.now() / 1000) - 86400,
+            amount: "not-a-number",
+            description: "Garbled row",
+          },
+        ],
+      },
+    ]);
+
+    const synced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(synced.status).not.toBe(500);
+    expect(synced.status).toBe(200);
+    expect(await synced.text()).toContain("could not be read");
   });
 
   it("reports an error and does not stage a batch when SimpleFIN no longer lists the linked account", async () => {

@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createServer, type IncomingMessage, type Server } from "node:http";
+
+import { expect, test } from "@playwright/test";
+
+import { clickNavLink, setUpOwnerAndSignIn } from "./helpers.ts";
+
+test.setTimeout(60_000);
+
+/**
+ * The real owner-reported bug this spec exists to catch end to end: linking
+ * a real SimpleFIN account worked, but syncing it reported "0 transactions"
+ * for an account with real history, and some real-world bridge responses
+ * (the `transactions` field is optional per the SimpleFIN protocol spec, see
+ * `packages/importers/src/simplefin.ts`) crashed the sync route outright
+ * with an unhandled exception -- a raw, unbranded 500 that looked to the
+ * owner like being "redirected away from Saldima". Neither half of this was
+ * ever covered end to end: `bank-link.spec.ts` deliberately stops short of
+ * any network call (see its own doc comment) because this repo has no
+ * injectable `FETCH` port reachable from a real `wrangler dev` process.
+ *
+ * This spec closes that gap a different way: `wrangler dev` is real
+ * workerd, which really can make outbound `fetch()` calls to `127.0.0.1`
+ * like any other local dev server, so a tiny real HTTP server standing in
+ * for simplefin.org/the user's bank bridge lets every click -- including
+ * the two real network calls (claim, then list accounts) -- run for real,
+ * covering the exact click path a real owner takes: link bank account ->
+ * sync -> see real transactions -> import.
+ */
+function startFakeSimplefinServer(): Promise<{
+  server: Server;
+  port: number;
+  requestedUrls: string[];
+}> {
+  const requestedUrls: string[] = [];
+  return new Promise((resolve) => {
+    const server = createServer((req: IncomingMessage, res) => {
+      const url = req.url ?? "";
+      requestedUrls.push(url);
+      if (req.method === "POST" && url === "/claim") {
+        const address = server.address();
+        const port = typeof address === "object" && address ? address.port : 0;
+        res.writeHead(200, { "content-type": "text/plain" });
+        // A real SimpleFIN permanent Access URL: HTTP Basic-Auth
+        // credentials embedded directly in the URL (see PR #133 /
+        // `splitAccessUrl` for why that matters).
+        res.end(`http://e2euser:e2epass@127.0.0.1:${port}/simplefin`);
+        return;
+      }
+      if (req.method === "GET" && url.startsWith("/simplefin/accounts")) {
+        const auth = req.headers.authorization;
+        const expected = `Basic ${Buffer.from("e2euser:e2epass").toString("base64")}`;
+        if (auth !== expected) {
+          res.writeHead(403);
+          res.end("missing or incorrect Authorization header");
+          return;
+        }
+        const query = new URL(url, "http://localhost").searchParams;
+        const startDate = query.get("start-date");
+        const realHistoryTimestamp = Math.floor(Date.now() / 1000) - 5 * 86400;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            accounts: [
+              {
+                id: "e2e-checking",
+                name: "E2E Real Checking",
+                balance: "1234.56",
+                // Models the real bug this spec exists to catch: without
+                // an explicit `start-date`, a real bridge sends back no
+                // transaction history at all, even though the account
+                // genuinely has some.
+                transactions:
+                  startDate === null
+                    ? []
+                    : [
+                        {
+                          id: "e2e-txn-1",
+                          posted: realHistoryTimestamp,
+                          amount: "-19.99",
+                          description: "E2E Coffee Roasters",
+                        },
+                      ],
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      resolve({ server, port, requestedUrls });
+    });
+  });
+}
+
+test("bank-link sync: real click path -- link a bank account, sync, see real transactions, and import them", async ({
+  page,
+}, testInfo) => {
+  const { server, port, requestedUrls } = await startFakeSimplefinServer();
+  try {
+    const book = "priya";
+    const email = `priya-${testInfo.project.name}@example.test`;
+    await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+    await clickNavLink(page, "Accounts");
+    await page.getByRole("link", { name: "Add account" }).click();
+    await page.getByLabel("Name").fill("E2E Checking");
+    await page.getByLabel("Type").selectOption("BANK");
+    await page.getByRole("button", { name: "Add account" }).click();
+    await expect(page.getByText("E2E Checking")).toBeVisible();
+
+    await clickNavLink(page, "Settings");
+    await page.getByRole("link", { name: "Linked bank accounts" }).click();
+    await page.getByRole("link", { name: "Link a bank account" }).click();
+    await expect(page.locator("#setup-token")).toBeVisible();
+
+    const claimUrl = `http://127.0.0.1:${port}/claim`;
+    const setupToken = Buffer.from(claimUrl).toString("base64");
+    await page.locator("#setup-token").fill(setupToken);
+    await page.getByRole("button", { name: "Claim setup token" }).click();
+
+    await expect(
+      page.getByRole("heading", { name: "Choose an account" }),
+    ).toBeVisible();
+    await expect(page.getByText("E2E Real Checking")).toBeVisible();
+    await page.getByLabel("Saldima account").selectOption({ label: "E2E Checking" });
+    await page.getByRole("button", { name: "Link this account" }).click();
+
+    await expect(
+      page.getByRole("heading", { name: "Linked bank accounts" }),
+    ).toBeVisible();
+    await expect(page.getByText("E2E Real Checking")).toBeVisible();
+    await page.getByRole("button", { name: "Sync now" }).click();
+
+    await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
+    // The real regression check: a real account with real history shows
+    // its real transaction, not "0 transactions".
+    await expect(page.getByText("1 transaction")).toBeVisible();
+    await expect(page.getByText("0 transactions")).toHaveCount(0);
+    await expect(page.getByText("E2E Coffee Roasters")).toBeVisible();
+
+    await page.getByRole("button", { name: "Import 1 transaction" }).click();
+    await expect(page.getByRole("heading", { name: "Journal" })).toBeVisible();
+    await expect(page.getByText("E2E Coffee Roasters")).toBeVisible();
+
+    // Confirms the real fix: production sent a `start-date` on this sync.
+    expect(requestedUrls.some((requested) => requested.includes("start-date="))).toBe(
+      true,
+    );
+  } finally {
+    server.close();
+  }
+});

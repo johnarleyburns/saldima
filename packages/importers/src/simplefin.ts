@@ -112,16 +112,36 @@ function splitAccessUrl(accessUrl: string): {
   };
 }
 
-/** `GET <accessUrl>/accounts?version=2`, the only read this feature ever makes. */
+/**
+ * `GET <accessUrl>/accounts?version=2[&start-date=...]`, the only read this
+ * feature ever makes.
+ *
+ * `startDateSeconds` (Unix epoch seconds) is SimpleFIN's own `start-date`
+ * query parameter (see the protocol spec at simplefin.org/protocol.html):
+ * "transactions will be restricted to those on or after this Unix epoch
+ * timestamp" -- but the spec never defines what a real bridge does when
+ * it's omitted. In practice this is not safe to leave unset: omitting it
+ * was confirmed (both by reading real-world SimpleFIN client
+ * implementations and by this package's own `fake-simplefin.ts`, written
+ * to match) to make real bridges return no transaction history at all, even
+ * for an account with real history, rather than "all of it" -- exactly the
+ * "sync said 0 transactions" bug this parameter exists to fix. Every
+ * caller that wants transactions back must pass one explicitly.
+ */
 export async function fetchSimplefinAccounts(
   fetchImpl: typeof fetch,
   accessUrl: string,
+  startDateSeconds?: number,
 ): Promise<readonly SimplefinAccount[]> {
   const { url, authorizationHeader } = splitAccessUrl(accessUrl);
   const base = url.endsWith("/") ? url.slice(0, -1) : url;
+  const query =
+    startDateSeconds === undefined
+      ? "version=2"
+      : `version=2&start-date=${Math.floor(startDateSeconds)}`;
   let response: Response;
   try {
-    response = await fetchImpl(`${base}/accounts?version=2`, {
+    response = await fetchImpl(`${base}/accounts?${query}`, {
       headers: authorizationHeader ? { Authorization: authorizationHeader } : {},
     });
   } catch (error) {
@@ -138,6 +158,18 @@ export async function fetchSimplefinAccounts(
   if (!Array.isArray(payload.accounts)) {
     throw new SimplefinError("SimpleFIN returned an unexpected accounts response.");
   }
+  for (const account of payload.accounts) {
+    if (
+      typeof account !== "object" ||
+      account === null ||
+      typeof (account as { id?: unknown }).id !== "string" ||
+      typeof (account as { name?: unknown }).name !== "string"
+    ) {
+      throw new SimplefinError(
+        "SimpleFIN returned an account with an unexpected shape.",
+      );
+    }
+  }
   return payload.accounts as SimplefinAccount[];
 }
 
@@ -150,17 +182,54 @@ export async function fetchSimplefinAccounts(
  * category, same as a plain OFX/QIF row; `reference` is the SimpleFIN
  * transaction id (not used by `isLikelyDuplicate`, which stays amount + date
  * based for every import source).
+ *
+ * `account.transactions` is a third party's JSON response, never trusted at
+ * the type level alone: the real protocol marks it optional on an Account
+ * object (simplefin.org/protocol.html), so a real bridge can and does omit
+ * it entirely instead of sending `[]` -- confirmed to throw an uncaught,
+ * unhandled `TypeError` here ("account.transactions is not iterable") and
+ * crash the whole sync request with a raw 500 before this fix, which is the
+ * real cause of the "clicked Import/Sync and got a page error" bug report.
+ * Every field actually read off a transaction is checked before use for the
+ * same reason -- a malformed field now surfaces as a caught `SimplefinError`
+ * with a real message instead of an uncaught exception.
  */
 export function mapSimplefinTransactionsToImportRows(
   account: SimplefinAccount,
 ): ImportRow[] {
+  const transactions = account.transactions ?? [];
+  if (!Array.isArray(transactions)) {
+    throw new SimplefinError(
+      `SimpleFIN returned an unexpected transactions list for "${account.name}".`,
+    );
+  }
   const rows: ImportRow[] = [];
-  for (const transaction of account.transactions) {
+  for (const transaction of transactions) {
+    if (
+      typeof transaction !== "object" ||
+      transaction === null ||
+      typeof (transaction as { id?: unknown }).id !== "string" ||
+      typeof (transaction as { amount?: unknown }).amount !== "string" ||
+      typeof (transaction as { posted?: unknown }).posted !== "number" ||
+      typeof (transaction as { description?: unknown }).description !== "string"
+    ) {
+      throw new SimplefinError(
+        `SimpleFIN returned a transaction with an unexpected shape for "${account.name}".`,
+      );
+    }
     if (transaction.posted === 0) continue;
+    let amount: ReturnType<typeof parseMoneyHalfUp>;
+    try {
+      amount = parseMoneyHalfUp(transaction.amount, 100n);
+    } catch {
+      throw new SimplefinError(
+        `SimpleFIN returned a transaction with an unparsable amount for "${account.name}".`,
+      );
+    }
     const days = Math.floor(transaction.posted / 86400);
     rows.push({
       date: addDays("1970-01-01", days),
-      amount: parseMoneyHalfUp(transaction.amount, 100n),
+      amount,
       payee: transaction.description,
       memo: "",
       reference: transaction.id,

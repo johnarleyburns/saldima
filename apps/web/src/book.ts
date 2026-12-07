@@ -717,6 +717,25 @@ const IMPORT_TARGET_TYPES = new Set([
 const SIMPLEFIN_TARGET_TYPES = new Set(["BANK"]);
 
 /**
+ * `start-date` lookback for a bank link's first-ever sync. SimpleFIN's own
+ * protocol spec (simplefin.org/protocol.html) never defines what a real
+ * bridge does when `start-date` is omitted entirely -- confirmed (both by
+ * reading real SimpleFIN client implementations and by this app's own fake
+ * testkit, written to match) that real bridges return no transaction
+ * history at all without it, even for an account with real history. 90
+ * days matches what other real SimpleFIN clients (Actual Budget, Firefly
+ * III) request on a first sync.
+ */
+const SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS = 90 * 24 * 60 * 60;
+
+/**
+ * Overlap requested on every sync after the first, so a transaction that
+ * posts with a lag (bank-side settlement delay) relative to when it was
+ * last synced is never permanently missed.
+ */
+const SIMPLEFIN_SYNC_OVERLAP_SECONDS = 24 * 60 * 60;
+
+/**
  * MCP connector OAuth 2.1 (RFC 6749/7636/7591/8414/9728), hand-rolled per
  * owner decision rather than a third-party OAuth/MCP package -- this repo's
  * crypto is already hand-rolled (see auth.ts), and `agents`/`@cloudflare/
@@ -7552,9 +7571,17 @@ ${
       );
     }
     const fetchImpl = c.env.FETCH ?? fetch;
+    const nowSeconds = Math.floor(epochMs() / 1000);
+    const startDateSeconds = Math.max(
+      0,
+      link.lastSyncedAt
+        ? Math.floor(epochMsOf(link.lastSyncedAt) / 1000) -
+            SIMPLEFIN_SYNC_OVERLAP_SECONDS
+        : nowSeconds - SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS,
+    );
     let accounts: readonly SimplefinAccount[];
     try {
-      accounts = await fetchSimplefinAccounts(fetchImpl, accessUrl);
+      accounts = await fetchSimplefinAccounts(fetchImpl, accessUrl, startDateSeconds);
     } catch (error) {
       console.error(
         "simplefin_sync_accounts_list_failed",
@@ -7578,7 +7605,22 @@ ${
         "SimpleFIN no longer lists that account for this connection.",
       );
     }
-    const rows = mapSimplefinTransactionsToImportRows(account);
+    let rows: ImportRow[];
+    try {
+      rows = mapSimplefinTransactionsToImportRows(account);
+    } catch (error) {
+      console.error(
+        "simplefin_sync_transactions_map_failed",
+        error instanceof Error ? error.message : String(error),
+      );
+      const detail =
+        error instanceof SimplefinError ? error.message : "an unexpected error";
+      return this.bankAccountsPage(
+        c,
+        "",
+        `SimpleFIN returned transactions that could not be read (${detail}). Try again shortly.`,
+      );
+    }
     const batchId = newGuid();
     const createdAt = nowIso();
     deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
