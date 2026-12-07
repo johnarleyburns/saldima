@@ -847,6 +847,110 @@ describe("Book root-cause investigation: session-expiry and idle-cache-eviction 
   });
 });
 
+describe("Hierarchical main menu", () => {
+  it("groups the flat link list into named, collapsible sections", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-nav-groups"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "nav-groups@example.test");
+
+    const books = await request(stub, "/app/books", { headers: { cookie } });
+    expect(books.status).toBe(200);
+    const html = await books.text();
+
+    for (const group of [
+      "Accounts",
+      "Business",
+      "Reports",
+      "Tools",
+      "Settings",
+      "Connect AI",
+    ]) {
+      expect(html).toContain(`<details class="nav-group"><summary>${group}</summary>`);
+    }
+  });
+
+  it("every link reachable through the grouped nav resolves to a real page, not just a string in the markup", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-nav-reachability"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "nav-reach@example.test");
+
+    const books = await request(stub, "/app/books", { headers: { cookie } });
+    const html = await books.text();
+    const navPanel = /<nav class="nav-panel">([\s\S]*?)<\/nav>/.exec(html)?.[1];
+    if (!navPanel) throw new Error("missing nav panel in rendered page");
+
+    // Collect every link reachable by expanding each group in turn -- the
+    // same links a person clicking through the hierarchy would reach.
+    const hrefs = [...navPanel.matchAll(/href="(\/app\/[^"]+)"/g)]
+      .map((m) => m[1])
+      .filter((href): href is string => href !== undefined);
+    expect(hrefs).toEqual(
+      expect.arrayContaining([
+        "/app/books",
+        "/app/accounts",
+        "/app/journal",
+        "/app/invoices",
+        "/app/customers",
+        "/app/bills",
+        "/app/vendors",
+        "/app/receipts",
+        "/app/reports",
+        "/app/budgets",
+        "/app/scheduled",
+        "/app/prices",
+        "/app/settings",
+        "/app/vault/setup",
+        "/app/help",
+      ]),
+    );
+
+    for (const href of hrefs) {
+      const page = await request(stub, href, { headers: { cookie } });
+      expect(page.status, `expected ${href} to be reachable`).toBe(200);
+    }
+  });
+
+  it("renders the request's own hostname in every AI provider's /mcp URL, not a hardcoded host", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-nav-ai-popovers"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "nav-ai@example.test");
+
+    const onAlice = await request(stub, "/app/books", { headers: { cookie } });
+    const aliceHtml = await onAlice.text();
+    const aliceOccurrences = aliceHtml.split("https://alice.localhost/mcp").length - 1;
+    // One popover per supported provider (Claude, ChatGPT, Gemini).
+    expect(aliceOccurrences).toBe(3);
+
+    const onOtherHost = await stub.fetch(
+      new Request("https://a-tenants-own-domain.example/app/books", {
+        headers: { cookie, Origin: "https://a-tenants-own-domain.example" },
+      }),
+    );
+    expect(onOtherHost.status).toBe(200);
+    const otherHtml = await onOtherHost.text();
+    expect(otherHtml).not.toContain("alice.localhost");
+    const otherOccurrences =
+      otherHtml.split("https://a-tenants-own-domain.example/mcp").length - 1;
+    expect(otherOccurrences).toBe(3);
+  });
+
+  it("each AI provider's popover gives real, correct connector setup steps and a direct link to that provider", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-nav-ai-copy"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "nav-ai-copy@example.test");
+
+    const html = await (
+      await request(stub, "/app/books", { headers: { cookie } })
+    ).text();
+
+    expect(html).toContain("Settings → Connectors");
+    expect(html).toContain("Add custom connector");
+    expect(html).toContain('href="https://claude.ai"');
+
+    expect(html).toContain("Customize ChatGPT → Connectors");
+    expect(html).toContain('href="https://chatgpt.com"');
+
+    expect(html).toContain("Settings → Connected apps");
+    expect(html).toContain('href="https://gemini.google.com"');
+  });
+});
+
 function accountGuidFrom(html: string, name: string): string {
   const pattern = new RegExp(
     `data-account-guid="([0-9a-f]{32})" data-account-name="${name}"`,

@@ -3729,6 +3729,7 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
     );
     return c.html(
       this.appPage(
+        c,
         "Edit account",
         `<h1>Edit account</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -3903,6 +3904,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       .join("");
     return c.html(
       this.appPage(
+        c,
         `Reconcile ${account.name}`,
         `<h1>Reconcile ${escapeHtml(account.name)}</h1>
 <p class="muted">Check off every transaction that appears on your statement. The cleared total must match the statement's ending balance before you can finish.</p>
@@ -4007,6 +4009,7 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
     const totals = bookTotals(rows, balances);
     return c.html(
       this.appPage(
+        c,
         "Accounts",
         `<h1>Accounts</h1>
 <p class="muted">Company: <strong>${escapeHtml(book.name)}</strong> · Chart of accounts</p>
@@ -4033,6 +4036,7 @@ ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     return c.html(
       this.appPage(
+        c,
         "Import a book",
         `<h1>Import a GnuCash book</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -4097,6 +4101,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const targets = await this.importTargetAccounts(bookId);
     return c.html(
       this.appPage(
+        c,
         "Import transactions",
         `<h1>Import bank transactions</h1>
 <p class="muted">QIF, CSV or OFX/QFX. Nothing is posted until you map the categories on the next screen.</p>
@@ -4234,6 +4239,7 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Map transactions",
         `<h1>Map transactions</h1>
 <p class="muted">${escapeHtml(batch.source.toUpperCase())} statement for <strong>${escapeHtml(target.name)}</strong> · ${rows.length} transaction${rows.length === 1 ? "" : "s"}${duplicateCount > 0 ? ` · <strong>${duplicateCount} possible duplicate${duplicateCount === 1 ? "" : "s"}</strong>` : ""}</p>
@@ -4519,6 +4525,7 @@ ${
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     return c.html(
       this.appPage(
+        c,
         "Reports",
         `<h1>Reports</h1>
 <p class="muted">Grouped the way desktop GnuCash orders its own Reports menu, as far as this app's data model supports today. Each one has its own page with its own date range or as-of date, a full account breakdown, and a print view the browser's own "Print to PDF" can turn into a PDF for an accountant.</p>
@@ -4593,6 +4600,7 @@ ${equityRows || `<tr><td class="indent-1">No equity accounts yet.</td><td class=
     }
     return c.html(
       this.appPage(
+        c,
         "Balance Sheet",
         `<h1>Balance Sheet</h1>
 <p class="muted">Assets, liabilities and equity as of a single date -- never a range, the same as desktop GnuCash's own Balance Sheet.</p>
@@ -4654,6 +4662,7 @@ ${rowsHtml("EXPENSE") || `<tr><td class="indent-1">No expenses in this period.</
     }
     return c.html(
       this.appPage(
+        c,
         "Income Statement",
         `<h1>Income Statement</h1>
 <p class="muted">Revenue and expense activity over a period -- never a single-date snapshot, the same as desktop GnuCash's Profit &amp; Loss.</p>
@@ -4710,6 +4719,7 @@ ${rowsHtml || `<tr><td>No postings yet.</td><td class="amount"></td><td class="a
     }
     return c.html(
       this.appPage(
+        c,
         "Trial Balance",
         `<h1>Trial Balance</h1>
 <p class="muted">Every account's cumulative balance since the book's inception, as of a single date.</p>
@@ -4769,6 +4779,7 @@ ${rowsHtml || `<tr><td class="indent-1">No cash activity in this period.</td><td
     }
     return c.html(
       this.appPage(
+        c,
         "Cash Flow Statement",
         `<h1>Cash Flow Statement</h1>
 <p class="muted">Cash in and out of bank/cash accounts over a period.</p>
@@ -4835,6 +4846,7 @@ ${rowsHtml || `<tr><td>No accounts yet.</td><td class="amount"></td><td class="a
     }
     return c.html(
       this.appPage(
+        c,
         "Account Summary",
         `<h1>Account Summary</h1>
 <p class="muted">The whole account tree as of a single date: each account's own balance, and the rolled-up total of itself plus every child.</p>
@@ -4913,6 +4925,7 @@ ${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
     }
     return c.html(
       this.appPage(
+        c,
         "Transaction Report",
         `<h1>Transaction Report</h1>
 <p class="muted">Every posting in a period. Pick one account for a register with a running balance, or leave it as "All accounts" for a general-ledger listing.</p>
@@ -4972,6 +4985,7 @@ ${body}
     ];
     return c.html(
       this.appPage(
+        c,
         "Help",
         `<h1>Help</h1>
 <p class="muted">The same chapter structure as the desktop manual, written for this app.</p>
@@ -5018,6 +5032,7 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Audit",
         `<h1>Audit</h1>
 <p class="muted">Every mutating action any user or MCP client has performed on this book, newest first. Write-only: nothing here can ever be edited or deleted.</p>
@@ -5178,6 +5193,7 @@ ${
         : "";
     return c.html(
       this.appPage(
+        c,
         "General Journal",
         `<h1>General Journal</h1>
 <p class="muted">Every transaction in this book, like Tools → General Journal.</p>
@@ -5227,6 +5243,7 @@ ${options}
     ).join("\n");
     return c.html(
       this.appPage(
+        c,
         "New transaction",
         `<h1>New transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -5366,6 +5383,7 @@ ${rows}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Scheduled transactions",
         `<h1>Scheduled transactions</h1>
 <p class="muted">Recurring bills, invoices and transfers, like Actions → Scheduled Transactions. Due instances are checked whenever you open the <a href="/app/journal">journal</a>.</p>
@@ -5412,6 +5430,7 @@ ${options}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "New scheduled transaction",
         `<h1>New scheduled transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -5614,6 +5633,7 @@ ${rows}
     if (!sx) return c.text("Scheduled transaction not found", 404);
     return c.html(
       this.appPage(
+        c,
         "Edit scheduled transaction",
         `<h1>Edit scheduled transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -5782,6 +5802,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Budgets",
         `<h1>Budgets</h1>
 <p class="muted">Budgeted vs. actual by account and period, like Actions → Budget.</p>
@@ -5805,6 +5826,7 @@ ${rows || `<p class="muted">No budgets yet.</p>`}`,
       .join("");
     return c.html(
       this.appPage(
+        c,
         "New budget",
         `<h1>New budget</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -5915,6 +5937,7 @@ ${periodOptions}
     if (!budget) return c.text("Budget not found", 404);
     return c.html(
       this.appPage(
+        c,
         "Edit budget",
         `<h1>Edit budget</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -6048,6 +6071,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 
     return c.html(
       this.appPage(
+        c,
         `Budget: ${budget.name}`,
         `<h1>${escapeHtml(budget.name)}</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -6132,6 +6156,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Prices",
         `<h1>Prices</h1>
 <p class="muted">Manual exchange rates and security prices, like Actions &rarr; Price Editor.</p>
@@ -6171,6 +6196,7 @@ ${
     const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
     return c.html(
       this.appPage(
+        c,
         "New price",
         `<h1>New price</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -6252,6 +6278,7 @@ ${this.priceFormFields(undefined, defaultCurrency)}
     if (!price) return c.text("Price not found", 404);
     return c.html(
       this.appPage(
+        c,
         "Edit price",
         `<h1>Edit price</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -6464,6 +6491,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         .join("");
       return c.html(
         this.appPage(
+          c,
           "Print check",
           `<h1>Print check</h1>
 <p class="muted">This transaction touches more than one bank account. Which one are you writing the check from?</p>
@@ -6476,6 +6504,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (chosen.split.value.num >= 0n) {
       return c.html(
         this.appPage(
+          c,
           "Print check",
           `<h1>Print check</h1>
 <p class="error">${escapeHtml(chosen.accountName)} doesn't lose money in this transaction, so there's nothing to write a check for.</p>
@@ -6492,6 +6521,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     } catch {
       return c.html(
         this.appPage(
+          c,
           "Print check",
           `<h1>Print check</h1>
 <p class="error">That amount can't be printed on a check.</p>
@@ -6547,6 +6577,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       : "/app/accounts";
     return c.html(
       this.appPage(
+        c,
         "Add account",
         `<h1>Add account</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -6611,20 +6642,90 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     return c.redirect("/app/accounts");
   }
 
-  private appPage(title: string, body: string): string {
+  /**
+   * A hierarchical main menu: a few frequently-used flat links plus
+   * `<details>`/`<summary>` disclosure groups for related features
+   * (Accounts, Business, Reports, Tools, Settings, Connect AI). This is
+   * plain server-rendered HTML -- no client-side framework -- consistent
+   * with every other page in the app. Groups mirror real precedent: desktop
+   * GnuCash's own menu bar (File/Edit/View/Actions/Business/Reports/Tools/
+   * Windows/Help, with Business split into Customer/Vendor/Employee) and,
+   * for a web app's left-nav/hamburger conventions specifically, Zoho
+   * Books' and Xero's own feature taxonomies (sales-side items grouped
+   * together, purchases/expenses grouped together, reporting separate).
+   */
+  private appPage(c: BookContext, title: string, body: string): string {
+    const mcpUrl = `${new URL(c.req.url).origin}/mcp`;
     return page(
       title,
       `<header class="appbar">
 <a class="brand" href="/app/books">Saldima</a>
 <input type="checkbox" id="nav-toggle" class="nav-toggle-checkbox">
 <label for="nav-toggle" class="nav-toggle-label"><span>Menu</span></label>
-<!-- A simple top-level link for now: the concurrent web-menu-redesign
-     task (nav restructuring into collapsible groups) already left a
-     marker comment for this exact link inside its new "Settings" group,
-     right after Vault -- once that PR merges, move this link there and
-     drop this flat one. -->
-<nav class="nav-panel"><a href="/app/accounts">Accounts</a><a href="/app/journal">Journal</a><a href="/app/scheduled">Scheduled</a><a href="/app/budgets">Budgets</a><a href="/app/prices">Prices</a><a href="/app/invoices">Invoices</a><a href="/app/bills">Bills</a><a href="/app/receipts">Receipts</a><a href="/app/reports">Reports</a><a href="/app/vault/setup">Vault</a><a href="/app/books">Books</a><a href="/app/audit">Audit</a><a href="/app/help">Help</a><a href="/app/settings">Settings</a></nav>
+<nav class="nav-panel">
+<a href="/app/books">Books</a>
+<details class="nav-group"><summary>Accounts</summary><div class="nav-group-items">
+<a href="/app/accounts">Accounts</a>
+<a href="/app/journal">Journal</a>
+</div></details>
+<details class="nav-group"><summary>Business</summary><div class="nav-group-items">
+<a href="/app/invoices">Invoices</a>
+<a href="/app/customers">Customers</a>
+<a href="/app/bills">Bills</a>
+<a href="/app/vendors">Vendors</a>
+<a href="/app/receipts">Receipts</a>
+</div></details>
+<details class="nav-group"><summary>Reports</summary><div class="nav-group-items">
+<a href="/app/reports">Reports</a>
+<a href="/app/budgets">Budgets</a>
+</div></details>
+<details class="nav-group"><summary>Tools</summary><div class="nav-group-items">
+<a href="/app/scheduled">Scheduled</a>
+<a href="/app/prices">Prices</a>
+</div></details>
+<details class="nav-group"><summary>Settings</summary><div class="nav-group-items">
+<a href="/app/settings">Settings</a>
+<a href="/app/vault/setup">Vault</a>
+<a href="/app/audit">Audit</a>
+</div></details>
+<details class="nav-group"><summary>Connect AI</summary><div class="nav-group-items">
+<button type="button" class="nav-ai-link" popovertarget="ai-popover-claude">Claude</button>
+<button type="button" class="nav-ai-link" popovertarget="ai-popover-chatgpt">ChatGPT</button>
+<button type="button" class="nav-ai-link" popovertarget="ai-popover-gemini">Gemini</button>
+</div></details>
+<a href="/app/help">Help</a>
+</nav>
 </header>
+<div id="ai-popover-claude" popover class="ai-popover">
+<h2>Connect Claude</h2>
+<ol>
+<li>In Claude, open <strong>Settings → Connectors</strong>.</li>
+<li>Choose <strong>Add custom connector</strong>.</li>
+<li>Enter <code>${escapeHtml(mcpUrl)}</code> and finish connecting.</li>
+</ol>
+<p><a href="https://claude.ai" target="_blank" rel="noopener noreferrer">Open claude.ai →</a></p>
+<button type="button" class="secondary" popovertarget="ai-popover-claude" popovertargetaction="hide">Close</button>
+</div>
+<div id="ai-popover-chatgpt" popover class="ai-popover">
+<h2>Connect ChatGPT</h2>
+<ol>
+<li>In ChatGPT, open <strong>Customize ChatGPT → Connectors</strong>.</li>
+<li>Click <strong>+ Add</strong>, then <strong>Add custom connector</strong>.</li>
+<li>Enter <code>${escapeHtml(mcpUrl)}</code>, continue, and confirm the sign-in method.</li>
+</ol>
+<p><a href="https://chatgpt.com" target="_blank" rel="noopener noreferrer">Open chatgpt.com →</a></p>
+<button type="button" class="secondary" popovertarget="ai-popover-chatgpt" popovertargetaction="hide">Close</button>
+</div>
+<div id="ai-popover-gemini" popover class="ai-popover">
+<h2>Connect Gemini</h2>
+<ol>
+<li>In Gemini, open <strong>Settings → Connected apps</strong>.</li>
+<li>Connect a custom third-party MCP server.</li>
+<li>Enter <code>${escapeHtml(mcpUrl)}</code> and confirm you trust this server.</li>
+</ol>
+<p><a href="https://gemini.google.com" target="_blank" rel="noopener noreferrer">Open gemini.google.com →</a></p>
+<button type="button" class="secondary" popovertarget="ai-popover-gemini" popovertargetaction="hide">Close</button>
+</div>
 ${body}
 <footer class="appfoot"><a href="https://github.com/johnarleyburns/saldima">Source code</a> · AGPL-3.0-only</footer>`,
     );
@@ -6649,6 +6750,7 @@ ${body}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Books",
         `<h1>Books</h1>
 <p class="muted">Each book is one company, like a GnuCash file. Importing or exporting touches only the active company.</p>
@@ -6776,6 +6878,7 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     const book = this.activeBook(c);
     return c.html(
       this.appPage(
+        c,
         "Settings",
         `<h1>Settings</h1>
 <p class="muted">Book ${escapeHtml(c.get("tenantId"))}</p>
@@ -6809,6 +6912,7 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     const bookId = c.get("bookId");
     return c.html(
       this.appPage(
+        c,
         "Vault",
         `<h1>Zero-knowledge vault</h1>
 <p class="muted">Encrypts a backup of this book entirely in your browser. Saldima never sees your passphrase, your key, or your recovery code. If you lose both your passphrase and your recovery code, this backup cannot be recovered -- by design.</p>
@@ -6885,6 +6989,7 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     return c.html(
       this.appPage(
+        c,
         "Vault bundle check",
         `<h1>Vault bundle check</h1>
 <p>Client bundle status: <strong data-vault-bundle-status>pending</strong></p>
@@ -6922,6 +7027,7 @@ ${
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Backups and version history",
         `<h1>Backups and version history</h1>
 <p class="muted">Every save keeps the version before it. Restoring copies an old version back as the newest one -- nothing is deleted, so you can always change your mind again.</p>
@@ -7012,6 +7118,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
     );
     return c.html(
       this.appPage(
+        c,
         "Linked bank accounts",
         `<h1>Linked bank accounts</h1>
 <p class="muted">SimpleFIN Bridge connects your own bank login directly to your books -- you pay SimpleFIN directly for your own access (not Saldima), the same bring-your-own-credential pattern Actual Budget and Firefly III use. Bank accounts only this round. Syncing is always something you tap below; nothing syncs automatically.</p>
@@ -7037,6 +7144,7 @@ ${
     const targets = await this.bankLinkTargetAccounts(bookId);
     return c.html(
       this.appPage(
+        c,
         "Link a bank account",
         `<h1>Link a bank account</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -7091,6 +7199,7 @@ ${targetOptions}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Choose an account",
         `<h1>Choose an account to link</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -7397,6 +7506,7 @@ ${
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Clients",
         `<h1>Clients</h1>
 ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
@@ -7413,6 +7523,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     return c.html(
       this.appPage(
+        c,
         "Add client",
         `<h1>Add client</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -7492,6 +7603,7 @@ ${this.customerFormFields()}
     if (!customer) return c.text("Client not found", 404);
     return c.html(
       this.appPage(
+        c,
         "Edit client",
         `<h1>Edit client</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -7617,6 +7729,7 @@ ${this.customerFormFields(customer)}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Invoices",
         `<h1>Invoices</h1>
 <p>
@@ -7641,6 +7754,7 @@ ${this.customerFormFields(customer)}
     if (customers.length === 0) {
       return c.html(
         this.appPage(
+          c,
           "New invoice",
           `<h1>New invoice</h1>
 <p class="error">Add a client before creating an invoice.</p>
@@ -7657,6 +7771,7 @@ ${this.customerFormFields(customer)}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "New invoice",
         `<h1>New invoice</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -7790,6 +7905,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </form>`;
     return c.html(
       this.appPage(
+        c,
         invoice.invoiceNumber || "Invoice",
         `<h1>${escapeHtml(invoice.invoiceNumber || "Invoice")}</h1>
 ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
@@ -7997,6 +8113,7 @@ ${actions}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Vendors",
         `<h1>Vendors</h1>
 ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
@@ -8013,6 +8130,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     return c.html(
       this.appPage(
+        c,
         "Add vendor",
         `<h1>Add vendor</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -8092,6 +8210,7 @@ ${this.vendorFormFields()}
     if (!vendor) return c.text("Vendor not found", 404);
     return c.html(
       this.appPage(
+        c,
         "Edit vendor",
         `<h1>Edit vendor</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -8217,6 +8336,7 @@ ${this.vendorFormFields(vendor)}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Bills",
         `<h1>Bills</h1>
 <p>
@@ -8241,6 +8361,7 @@ ${this.vendorFormFields(vendor)}
     if (vendors.length === 0) {
       return c.html(
         this.appPage(
+          c,
           "New bill",
           `<h1>New bill</h1>
 <p class="error">Add a vendor before creating a bill.</p>
@@ -8257,6 +8378,7 @@ ${this.vendorFormFields(vendor)}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "New bill",
         `<h1>New bill</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -8390,6 +8512,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </form>`;
     return c.html(
       this.appPage(
+        c,
         bill.billNumber || "Bill",
         `<h1>${escapeHtml(bill.billNumber || "Bill")}</h1>
 ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
@@ -8609,6 +8732,7 @@ ${escapeHtml(tx.description)} &middot; ${escapeHtml(tx.datePosted.slice(0, 10))}
       .join("");
     return c.html(
       this.appPage(
+        c,
         "Receipts",
         `<h1>Receipts</h1>
 <p class="muted">Capture a receipt to post the expense it documents.</p>
@@ -8668,6 +8792,7 @@ ${escapeHtml(tx.description)} &middot; ${escapeHtml(tx.datePosted.slice(0, 10))}
     const defaultDate = localDateFor(nowIso(), requestTimezone(c.req.raw));
     return c.html(
       this.appPage(
+        c,
         "Add receipt",
         `<h1>Add receipt</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -8710,6 +8835,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const memo = tx.splits.find((split) => split.memo)?.memo ?? "";
     return c.html(
       this.appPage(
+        c,
         "Receipt",
         `<h1>Receipt</h1>
 <div class="card">
