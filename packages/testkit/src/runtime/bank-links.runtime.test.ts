@@ -477,6 +477,83 @@ describe("SimpleFIN bank-account linking: sync now", () => {
     expect(mappingHtml).not.toContain("0 transactions");
   });
 
+  it("real bug repro: a zero-transaction sync must not advance the watermark, or a later sync can never recover real history even with hundreds of transactions this year", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-stuck-watermark-bug"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+
+    // Link an account that starts out with zero transactions -- this models
+    // every real-world way a link's *first* sync can come back empty: the
+    // pre-#151 bug (start-date omitted entirely), a dormant stretch, or a
+    // transient empty response. PR #151 only restores the 90-day lookback
+    // when `lastSyncedAt` is still null; it never asks whether that first
+    // sync actually found anything before treating the link as "caught up".
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "12345.67",
+        transactions: [],
+      },
+    ]);
+
+    const firstSync = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(firstSync.status).toBe(302);
+    const firstMappingHtml = await (
+      await request(stub, firstSync.headers.get("location") ?? "", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(firstMappingHtml).toContain("0 transactions");
+
+    // Now hundreds of real transactions exist -- the exact owner-reported
+    // shape ("hundreds of transactions in my bank account this year").
+    // Every one is well inside a fresh 90-day lookback (5-89 days ago), but
+    // older than the 1-day-overlap window a *second* sync would use if the
+    // empty first sync had wrongly advanced the watermark to "now".
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const manyTransactions = Array.from({ length: 250 }, (_, i) => ({
+      id: `txn-${i}`,
+      posted: nowSeconds - (5 + (i % 85)) * 86400,
+      amount: i % 2 === 0 ? "-12.34" : "56.78",
+      description: `Business expense ${i}`,
+    }));
+    fake.setAccounts(accessUrl, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "12345.67",
+        transactions: manyTransactions,
+      },
+    ]);
+
+    const secondSync = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/sync`,
+      cookie,
+      {},
+    );
+    expect(secondSync.status).toBe(302);
+    const secondMappingHtml = await (
+      await request(stub, secondSync.headers.get("location") ?? "", {
+        headers: { cookie },
+      })
+    ).text();
+    // With the fix: the empty first sync never advanced the watermark, so
+    // this sync still uses the full 90-day lookback and finds the real
+    // history instead of being stuck re-querying a 1-day window forever.
+    expect(secondMappingHtml).toContain("250 transactions");
+    expect(secondMappingHtml).not.toContain(
+      "SIMPLEFIN statement for <strong>Business Checking</strong> · 0 transactions",
+    );
+  });
+
   it("real bug repro: a real bridge omitting `transactions` entirely used to crash the sync route with an uncaught exception; it now surfaces a friendly error instead", async () => {
     const stub = env.BOOK.get(
       env.BOOK.idFromName("tenant-bank-links-malformed-tx-bug"),
