@@ -52,7 +52,9 @@ books cannot leak into each other.
 
 1. QIF/CSV export on web (remaining #52).
 2. iOS Reconcile tab + statement importer (in progress, see table above).
-3. 100 industry templates and country overlays (`P2.md` track 2).
+3. 100 industry templates and country overlays (`P2.md` track 2) -- 9 more
+   real US-shaped templates shipped via the existing simple registry
+   (12 of ~100, no registry schema/country overlays yet).
 4. GnuCash locale set with machine-marked translations (`P2.md` track 3).
 5. Interface parity remainders: register columns/reconcile, report options,
    keyboard shortcuts, Actions/Business/Tools menus.
