@@ -233,7 +233,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "list_prices",
     description:
-      "List the price database (desktop GnuCash's Price Editor): manual exchange rates and security prices.",
+      "List the price database (desktop GnuCash's Price Database, Tools menu): manual exchange rates and security prices.",
     inputSchema: schema({}),
   },
   {
