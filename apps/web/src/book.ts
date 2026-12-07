@@ -720,11 +720,18 @@ const SIMPLEFIN_TARGET_TYPES = new Set(["BANK"]);
  * bridge does when `start-date` is omitted entirely -- confirmed (both by
  * reading real SimpleFIN client implementations and by this app's own fake
  * testkit, written to match) that real bridges return no transaction
- * history at all without it, even for an account with real history. 90
- * days matches what other real SimpleFIN clients (Actual Budget, Firefly
- * III) request on a first sync.
+ * history at all without it, even for an account with real history. 90 days
+ * had matched what other real SimpleFIN clients (Actual Budget, Firefly III)
+ * request on a first sync, but a real owner wanted their full year's
+ * history pulled in on first link, so this now requests 365 days instead.
+ *
+ * This is a request, not a promise: SimpleFIN itself and real bank bridges
+ * do not guarantee returning a full year of history just because a wider
+ * `start-date` was sent -- some bridges only retain or sync a shorter real
+ * history regardless of what's requested. What we send here is an upper
+ * bound on how far back we ask, never a guarantee of what comes back.
  */
-const SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS = 90 * 24 * 60 * 60;
+const SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS = 365 * 24 * 60 * 60;
 
 /**
  * Overlap requested on every sync after the first, so a transaction that
@@ -732,6 +739,31 @@ const SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS = 90 * 24 * 60 * 60;
  * last synced is never permanently missed.
  */
 const SIMPLEFIN_SYNC_OVERLAP_SECONDS = 24 * 60 * 60;
+
+/**
+ * Bounds on the owner-chosen lookback for the "resync history" action below
+ * (adjustable per the real owner request: pulling the default first-sync
+ * lookback further back after a link already exists, without unlinking and
+ * relinking). 1 day is the floor because 0 or negative would be nonsensical;
+ * 1095 days (3 years) is a sane ceiling so the action can't be pointed at an
+ * absurd span -- same honest caveat as above applies: this is the upper
+ * bound we request, not a guarantee of what a real bridge returns.
+ */
+const SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS = 1;
+const SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS = 1095;
+
+/**
+ * Result of `Book.stageBankLinkSync`: fetched SimpleFIN, mapped its rows and
+ * staged them into `gcw_import_batches`, or didn't. Deliberately carries no
+ * `Response` -- it's shared by the single-link sync/resync routes (which
+ * redirect straight to the new batch's mapping screen) and the "sync all
+ * linked bank accounts" bulk action (which stages every link in a loop and
+ * then renders one summary page), so the actual SimpleFIN-talking and
+ * staging logic exists exactly once regardless of which route triggered it.
+ */
+type BankLinkSyncOutcome =
+  | { readonly ok: true; readonly batchId: string; readonly rowCount: number }
+  | { readonly ok: false; readonly message: string };
 
 /**
  * MCP connector OAuth 2.1 (RFC 6749/7636/7591/8414/9728), hand-rolled per
@@ -1239,10 +1271,15 @@ export class Book {
     app.get("/app/settings/versions", (c) => this.versionsPage(c));
     app.post("/app/settings/versions/:id/restore", (c) => this.restoreVersion(c));
     app.get("/app/settings/bank-accounts", (c) => this.bankAccountsPage(c));
-    app.get("/app/settings/bank-accounts/new", (c) => this.newBankAccountPage(c));
+    app.get("/app/settings/bank-accounts/new", (c) =>
+      this.newBankAccountPage(c, "", c.req.query("target") ?? ""),
+    );
     app.post("/app/settings/bank-accounts/new", (c) => this.claimOrLinkBankAccount(c));
     app.post("/app/settings/bank-accounts/:id/sync", (c) =>
       this.syncBankAccountLink(c),
+    );
+    app.post("/app/settings/bank-accounts/:id/resync", (c) =>
+      this.resyncBankAccountLink(c),
     );
     app.post("/app/settings/bank-accounts/:id/delete", (c) =>
       this.deleteBankAccountLink(c),
@@ -1253,6 +1290,7 @@ export class Book {
     app.post("/app/books/:id/rename", (c) => this.renameBook(c));
     app.post("/app/books/:id/delete", (c) => this.deleteBook(c));
     app.get("/app/accounts", (c) => this.accountsPage(c));
+    app.post("/app/accounts/bank-links/sync", (c) => this.syncAllBankLinks(c));
     app.get("/app/accounts/new", (c) => this.newAccountPage(c));
     app.post("/app/accounts", (c) => this.createAccount(c));
     app.get("/app/accounts/:guid/edit", (c) =>
@@ -3819,24 +3857,56 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
     return accounts.filter((account) => IMPORT_TARGET_TYPES.has(account.account_type));
   }
 
-  /** Unmatched rows post to a visible "Imports" equity account. */
+  /**
+   * Unmatched import rows post to a visible "Imbalance" equity account --
+   * the same name and role GnuCash desktop itself uses for this exact
+   * "other side of a transaction that wasn't individually categorized"
+   * placeholder. This app originally called it "Imports", which a real
+   * owner found confusing on the mapping screen (read as "where my bank
+   * transactions post to", which is actually fixed to the target account
+   * chosen on the previous screen, not this one); "Imbalance" is the
+   * established GnuCash term for the role and needs no extra explanation.
+   *
+   * A real book created by an earlier version of this app may already have
+   * an account literally named "Imports" from that earlier convention,
+   * holding real past uncategorized transactions. Looking it up by the new
+   * name alone and creating a fresh "Imbalance" account alongside it would
+   * silently split that one account's history into two going forward, so
+   * the lookup also matches a legacy "Imports" account by name and renames
+   * it to "Imbalance" in place (same guid, same transactions, same
+   * balance) the first time this runs for that book, rather than ever
+   * creating a second account.
+   */
   private async ensureImportsAccount(bookId: string): Promise<string> {
     const document = await this.store.get(bookId);
     if (!document) throw new Error("book not found");
-    const existing = document
-      .accounts()
-      .find((account) => account.name.trim().toLowerCase() === "imports");
-    if (existing) {
-      if (existing.hidden || existing.placeholder) {
-        document.updateAccount(existing.guid, { hidden: false, placeholder: false });
+    const accounts = document.accounts();
+    const imbalance = accounts.find(
+      (account) => account.name.trim().toLowerCase() === "imbalance",
+    );
+    if (imbalance) {
+      if (imbalance.hidden || imbalance.placeholder) {
+        document.updateAccount(imbalance.guid, { hidden: false, placeholder: false });
         await this.store.save(bookId, document, nowIso());
       }
-      return existing.guid;
+      return imbalance.guid;
+    }
+    const legacyImports = accounts.find(
+      (account) => account.name.trim().toLowerCase() === "imports",
+    );
+    if (legacyImports) {
+      document.updateAccount(legacyImports.guid, {
+        name: "Imbalance",
+        hidden: false,
+        placeholder: false,
+      });
+      await this.store.save(bookId, document, nowIso());
+      return legacyImports.guid;
     }
     const currency = this.bookById(bookId)?.currency ?? "USD";
     const created = document.createAccount(
       {
-        name: "Imports",
+        name: "Imbalance",
         type: "EQUITY",
         parentGuid: null,
         commodity: { space: "CURRENCY", id: currency },
@@ -3934,12 +4004,27 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
       excluded,
       account.parent_guid ?? "",
     );
+    const existingBankLink = SIMPLEFIN_TARGET_TYPES.has(account.account_type)
+      ? this.bankLinksForBook(bookId).find((link) => link.targetAccountGuid === guid)
+      : undefined;
+    const bankLinkSection = !SIMPLEFIN_TARGET_TYPES.has(account.account_type)
+      ? ""
+      : existingBankLink
+        ? `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Bank link</h2>
+<p class="muted">This account is linked to SimpleFIN bank account <strong>${escapeHtml(existingBankLink.simplefinAccountName)}</strong>.</p>
+<p><a class="button secondary" href="/app/settings/bank-accounts#bank-link-${escapeHtml(existingBankLink.id)}">View bank account link</a></p>
+</div>`
+        : `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Bank link</h2>
+<p class="muted">Connect this account directly to your real bank through SimpleFIN Bridge, so you can pull in its real transaction history instead of uploading statements by hand: get a one-time Setup Token from your SimpleFIN Bridge account at simplefin.org, then paste it in to link it here.</p>
+<p><a class="button secondary" href="/app/settings/bank-accounts/new?target=${escapeHtml(guid)}">Link bank account</a></p>
+</div>`;
     return c.html(
       this.appPage(
         c,
         "Edit account",
         `<h1>Edit account</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${bankLinkSection}
 <form method="post" action="/app/accounts/${escapeHtml(guid)}">
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(account.name)}">
@@ -4214,6 +4299,7 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
     const rows = await this.visibleAccountRows(bookId);
     const tree = await this.accountsTree(bookId);
     const totals = bookTotals(rows, balances);
+    const bankLinkCount = this.bankLinksForBook(bookId).length;
     return c.html(
       this.appPage(
         c,
@@ -4231,6 +4317,13 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
 <a class="button secondary" href="/app/import">Import</a>
 <a class="button secondary" href="/app/export/xml">Export</a>
 </p>
+${
+  bankLinkCount > 0
+    ? `<form method="post" action="/app/accounts/bank-links/sync">
+<button type="submit" class="secondary">Sync all linked bank accounts</button>
+</form>`
+    : ""
+}
 ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
       ),
       200,
@@ -4419,8 +4512,16 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
     const history = await this.splitHistory(bookId, target.guid);
     const duplicates = rows.map((row) => isLikelyDuplicate(row, history));
     const duplicateCount = duplicates.filter(Boolean).length;
-    const accounts = await this.importAccounts(bookId);
+    // `ensureImportsAccount` runs *before* `importAccounts` loads the
+    // rendered list: when it renames a legacy "Imports" account to
+    // "Imbalance" in place (same guid), that guid already exists in this
+    // book, so `importAccounts` must be re-read after the rename to pick
+    // up the new name -- fetching it first would otherwise cache the
+    // pre-rename name into `accounts` for the rest of this request, since
+    // a guid match alone can't tell a freshly-created account from one
+    // that just got renamed under it.
     const importsGuid = await this.ensureImportsAccount(bookId);
+    const accounts = await this.importAccounts(bookId);
     if (!accounts.some((account) => account.guid === importsGuid)) {
       const imports = await this.accountByGuid(importsGuid, bookId);
       if (imports) accounts.push(imports);
@@ -7334,10 +7435,18 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
     const rows = await Promise.all(
       links.map(async (link) => {
         const target = await this.accountByGuid(link.targetAccountGuid, bookId);
-        return `<li class="card" style="margin-bottom:1rem" data-link-id="${escapeHtml(link.id)}">
+        return `<li class="card" id="bank-link-${escapeHtml(link.id)}" style="margin-bottom:1rem" data-link-id="${escapeHtml(link.id)}">
 <strong>${escapeHtml(link.simplefinAccountName)}</strong> &rarr; ${escapeHtml(target?.name ?? "(account removed)")}
 <p class="muted">Last synced: ${link.lastSyncedAt ? escapeHtml(link.lastSyncedAt) : "Never"}</p>
 <form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/sync"><button type="submit">Sync now</button></form>
+<details><summary>Resync history&hellip;</summary>
+<form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/resync">
+<label for="resync-days-${escapeHtml(link.id)}">Days of history to pull, starting from today</label>
+<input id="resync-days-${escapeHtml(link.id)}" name="lookback_days" type="number" min="${SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS}" max="${SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS}" value="365" required>
+<p class="muted">Pulls this many days of history regardless of when this account last synced -- use it to backfill more history than the normal first sync requested. Transactions already imported from a normal sync are skipped the same way, so this is safe to run again. SimpleFIN and your bank's own bridge don't guarantee returning everything you ask for; some only retain a shorter real history no matter what we request.</p>
+<button type="submit">Resync</button>
+</form>
+</details>
 <form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/delete"><button type="submit" class="danger">Unlink</button></form>
 </li>`;
       }),
@@ -7362,12 +7471,17 @@ ${
     );
   }
 
-  private async newBankAccountPage(c: BookContext, error = ""): Promise<Response> {
+  private async newBankAccountPage(
+    c: BookContext,
+    error = "",
+    preselectGuid = "",
+  ): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const targets = await this.bankLinkTargetAccounts(bookId);
+    const preselectAccount = targets.find((account) => account.guid === preselectGuid);
     return c.html(
       this.appPage(
         c,
@@ -7378,8 +7492,10 @@ ${
   targets.length === 0
     ? `<p class="error">Add a bank account first, so there's somewhere to link it to.</p>
 <p><a href="/app/accounts/new">Add account</a></p>`
-    : `<p class="muted">Paste the one-time Setup Token from your SimpleFIN Bridge account (simplefin.org). It can only be claimed once, so if you've used it elsewhere already, generate a new one.</p>
+    : `${preselectAccount ? `<p class="muted">Linking to <strong>${escapeHtml(preselectAccount.name)}</strong>.</p>` : ""}
+<p class="muted">Paste the one-time Setup Token from your SimpleFIN Bridge account (simplefin.org). It can only be claimed once, so if you've used it elsewhere already, generate a new one.</p>
 <form method="post" action="/app/settings/bank-accounts/new">
+${preselectAccount ? `<input type="hidden" name="preselect_target" value="${escapeHtml(preselectAccount.guid)}">` : ""}
 <label for="setup-token">Setup token</label>
 <textarea id="setup-token" name="setup_token" rows="3" required></textarea>
 <button type="submit">Claim setup token</button>
@@ -7396,13 +7512,14 @@ ${
     connectionId: string,
     accounts: readonly SimplefinAccount[],
     error = "",
+    preselectGuid = "",
   ): Promise<Response> {
     const bookId = c.get("bookId");
     const targets = await this.bankLinkTargetAccounts(bookId);
     const targetOptions = targets
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}"${account.guid === preselectGuid ? " selected" : ""}>${escapeHtml(account.name)}</option>`,
       )
       .join("");
     const rows = accounts
@@ -7469,8 +7586,14 @@ ${
     body: Record<string, unknown>,
   ): Promise<Response> {
     const setupToken = formValue(body, "setup_token").trim();
+    // Carries the account the owner started from (via the "Link bank
+    // account" action on that account's own page, which passes `?target=`
+    // through to this form as a hidden field) all the way to the account
+    // picker below, so it arrives pre-selected instead of making the owner
+    // find the same account again in a dropdown.
+    const preselectGuid = formValue(body, "preselect_target");
     if (!setupToken) {
-      return this.newBankAccountPage(c, "Paste a setup token.");
+      return this.newBankAccountPage(c, "Paste a setup token.", preselectGuid);
     }
     const targets = await this.bankLinkTargetAccounts(c.get("bookId"));
     if (targets.length === 0) {
@@ -7478,7 +7601,7 @@ ${
       // only, so there is no point spending the user's token on a
       // connection that has nowhere to link to yet. newBankAccountPage
       // renders its own "Add a bank account first" guidance for this case.
-      return this.newBankAccountPage(c);
+      return this.newBankAccountPage(c, "", preselectGuid);
     }
     const fetchImpl = c.env.FETCH ?? fetch;
     let accessUrl: string;
@@ -7492,6 +7615,7 @@ ${
       return this.newBankAccountPage(
         c,
         `That setup token could not be claimed: ${message}`,
+        preselectGuid,
       );
     }
     let accounts: readonly SimplefinAccount[];
@@ -7507,6 +7631,7 @@ ${
       return this.newBankAccountPage(
         c,
         `The setup token was claimed, but its accounts could not be listed (${detail}). Try again with a new setup token.`,
+        preselectGuid,
       );
     }
     const encryptedAccessUrl = await encryptSimplefinAccessUrl(
@@ -7520,7 +7645,7 @@ ${
       encryptedAccessUrl,
       createdAt: nowIso(),
     });
-    return this.pickBankAccountPage(c, connectionId, accounts);
+    return this.pickBankAccountPage(c, connectionId, accounts, "", preselectGuid);
   }
 
   private async linkBankAccount(
@@ -7597,14 +7722,81 @@ ${
   /**
    * The only route that ever calls SimpleFIN for transactions, and only
    * because a logged-in user tapped "Sync now" on this exact request --
-   * never scheduled, never a DO alarm, never a Cron Trigger. Stages the
-   * mapped rows into the same, unmodified `gcw_import_batches` pipeline a
-   * file-based statement import uses, so they land on the real mapping/
-   * preview/commit screen.
+   * never scheduled, never a DO alarm, never a Cron Trigger. Computes the
+   * normal incremental `start-date` (full first-sync lookback when
+   * `lastSyncedAt` is still null, otherwise a 1-day overlap on top of it),
+   * then hands off to `runBankLinkSync`, the one place that actually talks
+   * to SimpleFIN and stages the result -- shared with `resyncBankAccountLink`
+   * below so both paths stage through the exact same
+   * `gcw_import_batches` pipeline and so get the exact same duplicate
+   * detection at the mapping/commit screen (`isLikelyDuplicate`, amount +
+   * date based against this book's real posted history). Neither path
+   * invents a second dedup mechanism.
    */
   private async syncBankAccountLink(c: BookContext): Promise<Response> {
+    return this.resolveAndRunBankLinkSync(
+      c,
+      (link) => this.incrementalStartDateSeconds(link),
+      "sync_bank_link",
+      (name) => `Synced bank account "${name}"`,
+    );
+  }
+
+  /**
+   * The owner-chosen "Resync history" action on an *existing* link: pulls a
+   * `lookback_days`-wide window (1-1095 days, validated below) ending now,
+   * regardless of `lastSyncedAt` -- unlike `syncBankAccountLink` above, this
+   * never uses the 1-day incremental overlap, so it can backfill real
+   * history an earlier, narrower sync already passed over, without the
+   * owner having to unlink and relink (which would also lose the existing
+   * `lastSyncedAt` watermark and re-trigger the full first-sync lookback
+   * for no reason). Reuses `runBankLinkSync`, so a transaction already
+   * imported by a normal sync is skipped by the exact same dedup
+   * (`isLikelyDuplicate`) a normal sync's mapping/commit screen uses -- see
+   * the comment on `syncBankAccountLink`.
+   */
+  private async resyncBankAccountLink(c: BookContext): Promise<Response> {
     if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
     const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const body = (await c.req.parseBody()) as Record<string, unknown>;
+    const rawDays = formValue(body, "lookback_days");
+    const lookbackDays = Number(rawDays);
+    if (
+      !rawDays ||
+      !Number.isInteger(lookbackDays) ||
+      lookbackDays < SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS ||
+      lookbackDays > SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS
+    ) {
+      return this.bankAccountsPage(
+        c,
+        "",
+        `Choose a number of days to resync between ${SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS} and ${SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS}.`,
+      );
+    }
+    return this.resolveAndRunBankLinkSync(
+      c,
+      () => {
+        const nowSeconds = Math.floor(epochMs() / 1000);
+        return Math.max(0, nowSeconds - lookbackDays * 24 * 60 * 60);
+      },
+      "resync_bank_link",
+      (name) => `Resynced bank account "${name}" (${lookbackDays} days of history)`,
+      session,
+    );
+  }
+
+  /** Shared link/target lookup for both `sync` and `resync`, then `runBankLinkSync`. */
+  private async resolveAndRunBankLinkSync(
+    c: BookContext,
+    startDateSecondsFor: (link: BankLink) => number,
+    auditAction: AuditAction,
+    auditMessage: (accountName: string) => string,
+    knownSession?: SessionRow,
+  ): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = knownSession ?? (await this.currentSession(c));
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
@@ -7619,13 +7811,49 @@ ${
         "That linked account no longer exists. Unlink and link a new one.",
       );
     }
+    return this.runBankLinkSync(
+      c,
+      bookId,
+      link,
+      target,
+      session,
+      startDateSecondsFor(link),
+      auditAction,
+      auditMessage,
+    );
+  }
+
+  /**
+   * The one place that actually calls SimpleFIN for transactions and stages
+   * the result into `gcw_import_batches` -- the exact same, unmodified
+   * pipeline a file-based statement import uses, so a staged SimpleFIN batch
+   * lands on the real mapping/preview/commit screen and gets the real
+   * duplicate detection there (`isLikelyDuplicate` in
+   * `importMappingPage`/`commitTransactions`, amount + date based against
+   * this book's actual posted splits in the target account -- not a
+   * SimpleFIN-specific or sync-specific mechanism, and not reimplemented
+   * here). Every caller -- `syncBankAccountLink` (normal incremental sync),
+   * `resyncBankAccountLink` (owner-chosen wider lookback) and
+   * `syncAllBankLinks` (bulk "sync all linked bank accounts") below --
+   * reaches SimpleFIN only through this one method, so there is exactly one
+   * `start-date`-to-staged-batch code path and therefore exactly one dedup
+   * mechanism for all of them to inherit: none of them can double-import a
+   * transaction any differently than any other, since none of them import
+   * anything at all -- they only ever stage, same as a QIF/CSV/OFX upload.
+   */
+  private async stageBankLinkSync(
+    bookId: string,
+    link: BankLink,
+    target: AccountRow,
+    startDateSeconds: number,
+    fetchImpl: typeof fetch,
+  ): Promise<BankLinkSyncOutcome> {
     const connection = this.simplefinConnectionById(link.connectionId);
     if (!connection) {
-      return this.bankAccountsPage(
-        c,
-        "",
-        "That connection no longer exists. Unlink and relink.",
-      );
+      return {
+        ok: false,
+        message: "That connection no longer exists. Unlink and relink.",
+      };
     }
     let accessUrl: string;
     try {
@@ -7635,21 +7863,11 @@ ${
         connection.encryptedAccessUrl,
       );
     } catch {
-      return this.bankAccountsPage(
-        c,
-        "",
-        "That connection's credential could not be read. Unlink and relink.",
-      );
+      return {
+        ok: false,
+        message: "That connection's credential could not be read. Unlink and relink.",
+      };
     }
-    const fetchImpl = c.env.FETCH ?? fetch;
-    const nowSeconds = Math.floor(epochMs() / 1000);
-    const startDateSeconds = Math.max(
-      0,
-      link.lastSyncedAt
-        ? Math.floor(epochMsOf(link.lastSyncedAt) / 1000) -
-            SIMPLEFIN_SYNC_OVERLAP_SECONDS
-        : nowSeconds - SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS,
-    );
     let accounts: readonly SimplefinAccount[];
     try {
       accounts = await fetchSimplefinAccounts(fetchImpl, accessUrl, startDateSeconds);
@@ -7660,21 +7878,19 @@ ${
       );
       const detail =
         error instanceof SimplefinError ? error.message : "an unexpected error";
-      return this.bankAccountsPage(
-        c,
-        "",
-        `Could not reach SimpleFIN to sync right now (${detail}). Try again shortly.`,
-      );
+      return {
+        ok: false,
+        message: `Could not reach SimpleFIN to sync right now (${detail}). Try again shortly.`,
+      };
     }
     const account = accounts.find(
       (candidate) => candidate.id === link.simplefinAccountId,
     );
     if (!account) {
-      return this.bankAccountsPage(
-        c,
-        "",
-        "SimpleFIN no longer lists that account for this connection.",
-      );
+      return {
+        ok: false,
+        message: "SimpleFIN no longer lists that account for this connection.",
+      };
     }
     let rows: ImportRow[];
     try {
@@ -7686,11 +7902,10 @@ ${
       );
       const detail =
         error instanceof SimplefinError ? error.message : "an unexpected error";
-      return this.bankAccountsPage(
-        c,
-        "",
-        `SimpleFIN returned transactions that could not be read (${detail}). Try again shortly.`,
-      );
+      return {
+        ok: false,
+        message: `SimpleFIN returned transactions that could not be read (${detail}). Try again shortly.`,
+      };
     }
     const batchId = newGuid();
     const createdAt = nowIso();
@@ -7720,18 +7935,153 @@ ${
     // reported right after #151 merged. Leaving `lastSyncedAt` at `null`
     // (or unchanged) when `rows` is empty means the next sync still uses
     // the full lookback computed from the real current time instead of a
-    // stale one, until a sync actually returns real transactions.
+    // stale one, until a sync actually returns real transactions. The same
+    // reasoning applies to a resync or a bulk sync-all: each only advances
+    // the watermark on a real find, and when it does, a later plain
+    // "Sync now" correctly continues from this sync's own `createdAt` with
+    // the normal 1-day overlap rather than re-requesting the wider window
+    // again.
     if (rows.length > 0) {
       updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt);
+    }
+    return { ok: true, batchId, rowCount: rows.length };
+  }
+
+  /**
+   * Thin wrapper around `stageBankLinkSync` for the two single-link routes
+   * (`syncBankAccountLink`, `resyncBankAccountLink`): on success, audits and
+   * redirects straight to the new batch's mapping screen; on failure, shows
+   * the error on the linked-accounts list, exactly as before the refactor.
+   */
+  private async runBankLinkSync(
+    c: BookContext,
+    bookId: string,
+    link: BankLink,
+    target: AccountRow,
+    session: SessionRow,
+    startDateSeconds: number,
+    auditAction: AuditAction,
+    auditMessage: (accountName: string) => string,
+  ): Promise<Response> {
+    const fetchImpl = c.env.FETCH ?? fetch;
+    const outcome = await this.stageBankLinkSync(
+      bookId,
+      link,
+      target,
+      startDateSeconds,
+      fetchImpl,
+    );
+    if (!outcome.ok) {
+      return this.bankAccountsPage(c, "", outcome.message);
     }
     this.logAudit(
       bookId,
       this.actorForSession(session),
-      "sync_bank_link",
-      `Synced bank account "${link.simplefinAccountName}"`,
+      auditAction,
+      auditMessage(link.simplefinAccountName),
       link.id,
     );
-    return c.redirect(`/app/import/transactions/${batchId}`);
+    return c.redirect(`/app/import/transactions/${outcome.batchId}`);
+  }
+
+  /**
+   * Normal incremental `start-date` for a link, shared by the plain
+   * "Sync now" route and the bulk "Sync all linked bank accounts" action on
+   * the Accounts page -- both use the everyday incremental window, never
+   * the owner-chosen wide resync window.
+   */
+  private incrementalStartDateSeconds(link: BankLink): number {
+    const nowSeconds = Math.floor(epochMs() / 1000);
+    return Math.max(
+      0,
+      link.lastSyncedAt
+        ? Math.floor(epochMsOf(link.lastSyncedAt) / 1000) -
+            SIMPLEFIN_SYNC_OVERLAP_SECONDS
+        : nowSeconds - SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS,
+    );
+  }
+
+  /**
+   * The Accounts-page bulk action: a normal incremental sync (never the
+   * long-lookback resync window) for every linked bank account in one
+   * click, since staging (not importing) is always safe to repeat. Each
+   * link stages its own batch through the exact same `stageBankLinkSync`
+   * as a single "Sync now" click, so gets the exact same duplicate
+   * detection downstream; this method only fans the same call out over
+   * every link and collects the results onto one summary page, since a
+   * bulk action can't redirect to more than one mapping screen at once.
+   */
+  private async syncAllBankLinks(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const fetchImpl = c.env.FETCH ?? fetch;
+    const links = this.bankLinksForBook(bookId);
+    const results: Array<{ name: string; outcome: BankLinkSyncOutcome }> = [];
+    for (const link of links) {
+      const target = await this.accountByGuid(link.targetAccountGuid, bookId);
+      if (!target) {
+        results.push({
+          name: link.simplefinAccountName,
+          outcome: {
+            ok: false,
+            message: "That linked account no longer exists. Unlink and link a new one.",
+          },
+        });
+        continue;
+      }
+      const outcome = await this.stageBankLinkSync(
+        bookId,
+        link,
+        target,
+        this.incrementalStartDateSeconds(link),
+        fetchImpl,
+      );
+      if (outcome.ok) {
+        this.logAudit(
+          bookId,
+          this.actorForSession(session),
+          "sync_bank_link",
+          `Synced bank account "${link.simplefinAccountName}"`,
+          link.id,
+        );
+      }
+      results.push({ name: link.simplefinAccountName, outcome });
+    }
+    return this.bankLinksSyncSummaryPage(c, results);
+  }
+
+  private bankLinksSyncSummaryPage(
+    c: BookContext,
+    results: ReadonlyArray<{ name: string; outcome: BankLinkSyncOutcome }>,
+  ): Response {
+    const rows = results
+      .map(({ name, outcome }) =>
+        outcome.ok
+          ? `<li>${escapeHtml(name)}: ${outcome.rowCount} transaction${outcome.rowCount === 1 ? "" : "s"} found${
+              outcome.rowCount > 0
+                ? ` -- <a href="/app/import/transactions/${escapeHtml(outcome.batchId)}">review and import</a>`
+                : ""
+            }</li>`
+          : `<li>${escapeHtml(name)}: <span class="error">${escapeHtml(outcome.message)}</span></li>`,
+      )
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        "Synced linked bank accounts",
+        `<h1>Synced linked bank accounts</h1>
+${
+  results.length === 0
+    ? `<p class="muted">No bank accounts linked yet.</p><p><a href="/app/settings/bank-accounts/new">Link a bank account</a></p>`
+    : `<ul class="journal">${rows}</ul>`
+}
+<p><a href="/app/accounts">Back to accounts</a></p>`,
+      ),
+      200,
+    );
   }
 
   private async deleteBankAccountLink(c: BookContext): Promise<Response> {

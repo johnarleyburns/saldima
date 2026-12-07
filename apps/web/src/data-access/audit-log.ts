@@ -85,6 +85,7 @@ export const AUDIT_ACTIONS = [
   "switch_book",
   "create_bank_link",
   "sync_bank_link",
+  "resync_bank_link",
   "delete_bank_link",
   "restore_version",
 ] as const;

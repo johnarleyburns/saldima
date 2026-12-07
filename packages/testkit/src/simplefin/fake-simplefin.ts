@@ -32,14 +32,29 @@ export class FakeSimplefin {
    * Access URL that will then list `accounts`. Returns the base64 Setup
    * Token a user would paste in, and the Access URL it claims to (useful for
    * asserting what a test expects back).
+   *
+   * Each connection gets its own host (`bridge<N>.simplefin.test`), not just
+   * its own credentials on a shared host: `findByCredentialFreeUrl` below
+   * looks a stored connection up by its credential-free URL (production
+   * strips credentials before ever making the real request -- see
+   * `splitAccessUrl` in `@saldima/importers`), so two connections sharing
+   * one host would be indistinguishable there regardless of their
+   * different usernames/passwords, and the lookup would silently resolve
+   * to whichever one happened to be inserted first. Real distinct
+   * SimpleFIN connections (different bridges, or even the same bridge
+   * claimed twice) are never actually ambiguous like that, so this fake
+   * isn't either -- this matters for real multi-link scenarios like the
+   * Accounts page's "Sync all linked bank accounts" bulk action, which a
+   * test needs to exercise against more than one real connection at once.
    */
   addConnection(accounts: SimplefinAccount[] = []): {
     setupToken: string;
     accessUrl: string;
   } {
     this.counter += 1;
-    const claimUrl = `https://bridge.simplefin.test/claim/${this.counter}`;
-    const accessUrl = `https://user${this.counter}:pass${this.counter}@bridge.simplefin.test/simplefin`;
+    const host = `bridge${this.counter}.simplefin.test`;
+    const claimUrl = `https://${host}/claim/${this.counter}`;
+    const accessUrl = `https://user${this.counter}:pass${this.counter}@${host}/simplefin`;
     this.accessUrlByClaimUrl.set(claimUrl, accessUrl);
     this.accountsByAccessUrl.set(accessUrl, accounts);
     return { setupToken: btoa(claimUrl), accessUrl };

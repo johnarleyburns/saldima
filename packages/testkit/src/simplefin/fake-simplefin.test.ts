@@ -78,6 +78,26 @@ describe("FakeSimplefin", () => {
     ]);
   });
 
+  it("keeps two concurrent connections distinct, never confusing one's accounts or credentials for the other's", async () => {
+    const fake = new FakeSimplefin();
+    const first = fake.addConnection([
+      { id: "acct-first", name: "First Bank", balance: "1.00", transactions: [] },
+    ]);
+    const second = fake.addConnection([
+      { id: "acct-second", name: "Second Bank", balance: "2.00", transactions: [] },
+    ]);
+    expect(first.accessUrl).not.toBe(second.accessUrl);
+
+    const firstAccounts = await fetchSimplefinAccounts(fake.fetch, first.accessUrl, 0);
+    expect(firstAccounts.map((account) => account.name)).toEqual(["First Bank"]);
+    const secondAccounts = await fetchSimplefinAccounts(
+      fake.fetch,
+      second.accessUrl,
+      0,
+    );
+    expect(secondAccounts.map((account) => account.name)).toEqual(["Second Bank"]);
+  });
+
   it("can fail on demand like every other testkit fake", async () => {
     const faults = new FaultInjector();
     const fake = new FakeSimplefin(faults);
