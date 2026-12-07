@@ -140,7 +140,7 @@ test("bank-link sync: real click path -- link a bank account, sync, see real tra
     await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
     // The real regression check: a real account with real history shows
     // its real transaction, not "0 transactions".
-    await expect(page.getByText("1 transaction")).toBeVisible();
+    await expect(page.locator("p.muted").getByText("1 transaction")).toBeVisible();
     await expect(page.getByText("0 transactions")).toHaveCount(0);
     await expect(page.getByText("E2E Coffee Roasters")).toBeVisible();
 

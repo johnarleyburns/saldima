@@ -84,7 +84,12 @@ export async function clickNavLink(page: Page, name: string): Promise<void> {
   if (await toggle.isVisible()) await toggle.click();
   const link = page.getByRole("navigation").getByRole("link", { name });
   if (!(await link.isVisible().catch(() => false))) {
-    const group = page.locator(".nav-group").filter({ has: link });
+    // Matching by text, same as `nav-hierarchy.spec.ts`/`mobile-nav.spec.ts`
+    // do directly: a `has: link` filter here can't work, since `link` is
+    // itself qualified by an ancestor `role=navigation` locator, which
+    // `.nav-group` (nested *inside* `<nav>`, not the other way around)
+    // can never contain as a descendant.
+    const group = page.locator(".nav-group", { hasText: name }).first();
     if ((await group.count()) > 0) await group.locator("summary").click();
   }
   await link.click();
