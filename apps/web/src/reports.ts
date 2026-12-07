@@ -6,6 +6,8 @@ export interface ReportAccount {
   readonly guid: string;
   readonly name: string;
   readonly account_type: string;
+  /** `null`/absent for a root account. Optional so existing callers need not change. */
+  readonly parent_guid?: string | null;
 }
 
 export interface ReportSplit {
@@ -13,6 +15,14 @@ export interface ReportSplit {
   readonly value: Money;
   /** The owning transaction's posted date, `YYYY-MM-DD...`; used to filter by period. */
   readonly date: string;
+  /**
+   * The owning transaction's guid. Optional (existing callers that only need
+   * per-account totals never set it); required for any report that needs to
+   * see a transaction's other splits, e.g. {@linkcode cashFlowStatement}.
+   */
+  readonly transactionGuid?: string | undefined;
+  /** The owning transaction's description. Used by {@linkcode transactionReport}. */
+  readonly description?: string | undefined;
 }
 
 export interface ReportPeriod {
@@ -51,10 +61,19 @@ export interface BalanceSheetReport {
   readonly balanced: boolean;
 }
 
+export interface IncomeStatementRow {
+  readonly name: string;
+  readonly type: "INCOME" | "EXPENSE";
+  /** Always positive -- revenue's raw (credit-normal) balance is sign-flipped, same convention as `revenue` itself. */
+  readonly amount: Money;
+}
+
 export interface IncomeStatementReport {
   readonly revenue: Money;
   readonly expenses: Money;
   readonly netIncome: Money;
+  /** Every non-zero revenue/expense account active in the period, revenue accounts first, alphabetical within each. */
+  readonly rows: readonly IncomeStatementRow[];
 }
 
 const ASSETS = new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]);
@@ -159,11 +178,290 @@ export function incomeStatement(
   const totals = balances(splits, period);
   let revenue = money(0n);
   let expenses = money(0n);
+  const incomeRows: IncomeStatementRow[] = [];
+  const expenseRows: IncomeStatementRow[] = [];
   for (const account of accounts) {
     const balance = totals.get(account.guid) ?? money(0n);
-    if (account.account_type === "INCOME")
-      revenue = addMoney(revenue, negateMoney(balance));
-    else if (account.account_type === "EXPENSE") expenses = addMoney(expenses, balance);
+    if (balance.num === 0n) continue;
+    if (account.account_type === "INCOME") {
+      const amount = negateMoney(balance);
+      revenue = addMoney(revenue, amount);
+      incomeRows.push({ name: account.name, type: "INCOME", amount });
+    } else if (account.account_type === "EXPENSE") {
+      expenses = addMoney(expenses, balance);
+      expenseRows.push({ name: account.name, type: "EXPENSE", amount: balance });
+    }
   }
-  return { revenue, expenses, netIncome: addMoney(revenue, negateMoney(expenses)) };
+  const byName = (a: IncomeStatementRow, b: IncomeStatementRow): number =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  const rows = [...incomeRows.sort(byName), ...expenseRows.sort(byName)];
+  return {
+    revenue,
+    expenses,
+    netIncome: addMoney(revenue, negateMoney(expenses)),
+    rows,
+  };
+}
+
+const CASH_TYPES = new Set(["BANK", "CASH"]);
+
+export interface CashFlowRow {
+  readonly account: string;
+  /** Positive is cash in, negative is cash out. */
+  readonly amount: Money;
+}
+
+export interface CashFlowReport {
+  readonly rows: readonly CashFlowRow[];
+  readonly cashIn: Money;
+  readonly cashOut: Money;
+  readonly netChange: Money;
+  /** Cumulative cash-account balance strictly before the period (0 when the period has no lower bound). */
+  readonly beginningCash: Money;
+  readonly endingCash: Money;
+}
+
+/**
+ * A simplified, direct-method statement of cash flows over a period
+ * (defaults to no bound, i.e. every transaction ever posted): for each
+ * posted transaction that touches both a cash account (bank or cash) and a
+ * non-cash account, attributes that transaction's net cash movement to the
+ * non-cash account(s) it touched. A transfer between two cash accounts
+ * (e.g. an ATM withdrawal from checking into petty cash) nets to zero
+ * across the cash accounts and is excluded, the same as desktop GnuCash's
+ * own Cash Flow report excludes transfers among the accounts it is run
+ * over. A transaction with more than one non-cash leg is grouped under
+ * "Split transaction" rather than guessing an allocation across legs.
+ *
+ * This app does not model GnuCash's Operating/Investing/Financing
+ * classification (that lives in each account's own report metadata in
+ * desktop GnuCash, which this engine does not read), so this is a single
+ * list of cash in/out by counter-account rather than a three-section
+ * statement -- see the Reports PR description for why.
+ */
+export function cashFlowStatement(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  period?: ReportPeriod,
+): CashFlowReport {
+  const byGuid = new Map(accounts.map((account) => [account.guid, account]));
+  const isCash = (guid: string): boolean => {
+    const type = byGuid.get(guid)?.account_type;
+    return type !== undefined && CASH_TYPES.has(type);
+  };
+  const sum = (rows: readonly ReportSplit[]): Money =>
+    rows.reduce((total, split) => addMoney(total, split.value), money(0n));
+
+  const from = period?.from;
+  const beginningCash = from
+    ? sum(
+        splits.filter(
+          (split) => isCash(split.accountGuid) && split.date.slice(0, 10) < from,
+        ),
+      )
+    : money(0n);
+
+  const byTransaction = new Map<string, ReportSplit[]>();
+  let fallbackIndex = 0;
+  for (const split of splits) {
+    if (!inPeriod(split.date, period)) continue;
+    const key = split.transactionGuid ?? `__no_tx_${fallbackIndex++}`;
+    const list = byTransaction.get(key) ?? [];
+    list.push(split);
+    byTransaction.set(key, list);
+  }
+
+  const rowTotals = new Map<string, Money>();
+  let cashIn = money(0n);
+  let cashOut = money(0n);
+  for (const txSplits of byTransaction.values()) {
+    const cashSplits = txSplits.filter((split) => isCash(split.accountGuid));
+    if (cashSplits.length === 0) continue;
+    const nonCashSplits = txSplits.filter((split) => !isCash(split.accountGuid));
+    if (nonCashSplits.length === 0) continue; // pure cash-to-cash transfer
+    const netCash = sum(cashSplits);
+    if (netCash.num === 0n) continue;
+    const soleNonCash = nonCashSplits.length === 1 ? nonCashSplits[0] : undefined;
+    const label = soleNonCash
+      ? (byGuid.get(soleNonCash.accountGuid)?.name ?? "(unknown account)")
+      : "Split transaction";
+    rowTotals.set(label, addMoney(rowTotals.get(label) ?? money(0n), netCash));
+    if (netCash.num > 0n) cashIn = addMoney(cashIn, netCash);
+    else cashOut = addMoney(cashOut, negateMoney(netCash));
+  }
+
+  const rows = [...rowTotals.entries()]
+    .map(([account, amount]) => ({ account, amount }))
+    .sort((a, b) => (a.account < b.account ? -1 : a.account > b.account ? 1 : 0));
+  const netChange = addMoney(cashIn, negateMoney(cashOut));
+  return {
+    rows,
+    cashIn,
+    cashOut,
+    netChange,
+    beginningCash,
+    endingCash: addMoney(beginningCash, netChange),
+  };
+}
+
+export interface AccountSummaryRow {
+  readonly guid: string;
+  readonly name: string;
+  readonly accountType: string;
+  readonly depth: number;
+  /** This account's own balance, excluding descendants. */
+  readonly balance: Money;
+  /** This account's balance plus every descendant's -- the subtotal a parent/placeholder account shows. */
+  readonly total: Money;
+}
+
+export interface AccountSummaryReport {
+  readonly rows: readonly AccountSummaryRow[];
+  readonly totalsByType: ReadonlyMap<string, Money>;
+}
+
+/**
+ * The account tree as of a single date (defaults to no bound, i.e. "now"),
+ * each row carrying its own balance and the rolled-up subtotal of itself
+ * plus every descendant -- the same shape as desktop GnuCash's Account
+ * Summary report. Rows are pre-order (a parent immediately precedes its
+ * children); siblings are alphabetical. An account whose `parent_guid`
+ * points outside the given `accounts` (or is absent) is treated as a root.
+ */
+export function accountSummary(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  asOf?: string,
+): AccountSummaryReport {
+  const totals = balances(splits, asOf ? { to: asOf } : undefined);
+  const byGuid = new Map(accounts.map((account) => [account.guid, account]));
+  const childrenOf = new Map<string, ReportAccount[]>();
+  const roots: ReportAccount[] = [];
+  for (const account of accounts) {
+    const parent = account.parent_guid;
+    if (parent && byGuid.has(parent)) {
+      const list = childrenOf.get(parent) ?? [];
+      list.push(account);
+      childrenOf.set(parent, list);
+    } else {
+      roots.push(account);
+    }
+  }
+  const byName = (a: ReportAccount, b: ReportAccount): number =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+
+  const totalsByType = new Map<string, Money>();
+  for (const account of accounts) {
+    const balance = totals.get(account.guid) ?? money(0n);
+    totalsByType.set(
+      account.account_type,
+      addMoney(totalsByType.get(account.account_type) ?? money(0n), balance),
+    );
+  }
+
+  // Pass 1: compute each account's rolled-up total (own balance plus every
+  // descendant's) bottom-up, independent of row order.
+  const totalsMap = new Map<string, Money>();
+  const computeTotal = (account: ReportAccount): Money => {
+    let total = totals.get(account.guid) ?? money(0n);
+    for (const child of childrenOf.get(account.guid) ?? []) {
+      total = addMoney(total, computeTotal(child));
+    }
+    totalsMap.set(account.guid, total);
+    return total;
+  };
+  for (const root of roots) computeTotal(root);
+
+  // Pass 2: walk the tree pre-order (parent immediately before its
+  // children) to build the rows the report actually shows.
+  const rows: AccountSummaryRow[] = [];
+  const visit = (account: ReportAccount, depth: number): void => {
+    rows.push({
+      guid: account.guid,
+      name: account.name,
+      accountType: account.account_type,
+      depth,
+      balance: totals.get(account.guid) ?? money(0n),
+      total: totalsMap.get(account.guid) ?? money(0n),
+    });
+    for (const child of [...(childrenOf.get(account.guid) ?? [])].sort(byName)) {
+      visit(child, depth + 1);
+    }
+  };
+  for (const root of [...roots].sort(byName)) visit(root, 0);
+
+  return { rows, totalsByType };
+}
+
+export interface TransactionReportRow {
+  readonly transactionGuid?: string | undefined;
+  readonly date: string;
+  readonly description: string;
+  readonly account: string;
+  readonly debit: Money;
+  readonly credit: Money;
+  /**
+   * Set only when `options.accountGuid` is given: the cumulative balance of
+   * that one account through this row, in date order (the classic
+   * "register" shape). Omitted for the general-ledger shape (every
+   * account's activity, no single running balance to show).
+   */
+  readonly runningBalance?: Money;
+}
+
+export interface TransactionReportOptions {
+  readonly period?: ReportPeriod;
+  readonly accountGuid?: string;
+}
+
+export interface TransactionReport {
+  readonly rows: readonly TransactionReportRow[];
+  readonly totalDebits: Money;
+  readonly totalCredits: Money;
+}
+
+/**
+ * Every split in a period (defaults to no bound), one row per split, oldest
+ * first. With `options.accountGuid`, restricted to that account's own
+ * splits and carrying a running balance, matching desktop GnuCash's
+ * Transaction Report run over a single account (its "register" shape);
+ * without it, every account's activity in the period with no running
+ * balance (its general-ledger shape).
+ */
+export function transactionReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  options?: TransactionReportOptions,
+): TransactionReport {
+  const byGuid = new Map(accounts.map((account) => [account.guid, account]));
+  const filtered = splits.filter(
+    (split) =>
+      inPeriod(split.date, options?.period) &&
+      (!options?.accountGuid || split.accountGuid === options.accountGuid),
+  );
+  const sorted = [...filtered].sort((a, b) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
+  );
+
+  let totalDebits = money(0n);
+  let totalCredits = money(0n);
+  let running = money(0n);
+  const rows: TransactionReportRow[] = [];
+  for (const split of sorted) {
+    const debit = split.value.num > 0n ? split.value : money(0n);
+    const credit = split.value.num < 0n ? negateMoney(split.value) : money(0n);
+    totalDebits = addMoney(totalDebits, debit);
+    totalCredits = addMoney(totalCredits, credit);
+    if (options?.accountGuid) running = addMoney(running, split.value);
+    rows.push({
+      transactionGuid: split.transactionGuid,
+      date: split.date,
+      description: split.description ?? "",
+      account: byGuid.get(split.accountGuid)?.name ?? "(unknown account)",
+      debit,
+      credit,
+      ...(options?.accountGuid ? { runningBalance: running } : {}),
+    });
+  }
+  return { rows, totalDebits, totalCredits };
 }
