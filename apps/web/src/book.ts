@@ -1514,13 +1514,22 @@ export class Book {
     }
     // A row written before `last_active_at` existed has no value yet --
     // treat that as "active right now" rather than forcing an immediate,
-    // migration-triggered logout (see the field's own doc comment).
+    // migration-triggered logout (see the field's own doc comment). That
+    // "now" is only a default for *this* comparison, though: it must still
+    // be written back unconditionally below, not left gated behind the
+    // throttle check, which -- comparing "now" against "now" -- would never
+    // see enough elapsed time to fire and so would never actually backfill
+    // the column, leaving it NULL (and the inactivity timeout permanently
+    // bypassed for this session) forever.
     const lastActiveMs = row.last_active_at ? epochMsOf(row.last_active_at) : epochMs();
     if (epochMs() - lastActiveMs > INACTIVITY_SECONDS * 1000) {
       deleteSession(this.sql, hash);
       return null;
     }
-    if (epochMs() - lastActiveMs >= LAST_ACTIVE_TOUCH_THROTTLE_SECONDS * 1000) {
+    if (
+      !row.last_active_at ||
+      epochMs() - lastActiveMs >= LAST_ACTIVE_TOUCH_THROTTLE_SECONDS * 1000
+    ) {
       touchSessionLastActive(this.sql, hash, now);
     }
     return row;
@@ -2558,8 +2567,39 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
    * token gated only -- never the TOTP session cookie. `initialize` and
    * `tools/list` are the entire surface a zero-tool server needs; later
    * phases add real tool dispatch here.
+   *
+   * This method owns its own error boundary (the `try`/`catch` around
+   * `mcpDispatch` below) rather than relying on `buildApp`'s global
+   * `app.onError` (`handleUnhandledError`): that handler was written for
+   * human browser routes and reacts to "no session" by redirecting to the
+   * HTML `/app/login` page -- exactly correct for a `<form>` submission,
+   * but a JSON-RPC client fed that same 302 gets an unparseable response
+   * it can only read as "the connector is broken", not a clean, retryable
+   * JSON-RPC error. A bearer-token `/mcp` request never carries that
+   * session cookie in the first place, so *any* future bug anywhere in
+   * `mcpDispatch` would otherwise always take this path.
    */
   private async mcp(c: BookContext): Promise<Response> {
+    try {
+      return await this.mcpDispatch(c);
+    } catch (error) {
+      console.error(
+        "mcp_error",
+        error instanceof Error ? error.message : String(error),
+      );
+      if (error instanceof Error && error.stack) console.error(error.stack);
+      return c.json(
+        {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32603, message: "Internal error" },
+        },
+        500,
+      );
+    }
+  }
+
+  private async mcpDispatch(c: BookContext): Promise<Response> {
     const resourceMetadataUrl = `${new URL(c.req.url).origin}/.well-known/oauth-protected-resource`;
     const header = c.req.header("authorization") ?? "";
     const match = /^Bearer\s+(.+)$/i.exec(header);
@@ -2579,6 +2619,19 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     if (!row || row.access_expires_at <= nowIso()) {
       return this.oauthBearerChallenge(resourceMetadataUrl);
     }
+    // Secret-gated, same convention as `/internal/test-support/throw` --
+    // exists only so a runtime test can make a real, authenticated /mcp
+    // request throw a real, uncaught error and check how this endpoint's
+    // own error boundary reacts, without needing to find (or wait for) a
+    // genuine production bug to reproduce it. Never reachable without the
+    // provision secret.
+    if (
+      this.env.PROVISION_SECRET &&
+      c.req.header("x-test-support-throw") === this.env.PROVISION_SECRET
+    ) {
+      throw new Error("deliberate mcp test-support failure");
+    }
+
     const mcpActor = this.actorForMcpToken(row.user_id, row.client_id);
     // This token's own book, independent of any `book` cookie -- see
     // `resolveMcpBookId` and `switch_book`.

@@ -9,6 +9,7 @@ import {
   type BookStubLike,
   registerClient,
   request,
+  setSessionLastActiveAt,
   setUpVerifiedOwner,
 } from "./mcp-oauth-helpers.ts";
 
@@ -20,6 +21,7 @@ interface BookNamespaceLike {
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     BOOK: BookNamespaceLike;
+    PROVISION_SECRET: string;
   }
 }
 
@@ -518,6 +520,54 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
     expect(correctVerifierTooLate.status).toBe(400);
   });
 
+  it("GET /oauth/authorize with a session cookie that exists but fails the 1-hour inactivity check redirects cleanly to login, never 500s", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-stale-session"));
+    const cookie = await setUpVerifiedOwner(
+      stub,
+      "stale-session@example.test",
+      Date.now(),
+    );
+    const clientId = await registerClient(stub, "https://mcp-client.example/callback");
+    const verifier = "stale-session-verifier-0123456789abcdefghijklmnop";
+    const challenge = await sha256Base64Url(verifier);
+
+    // Back-date the owner's session past the 1-hour inactivity window --
+    // this cookie is real and was genuinely valid at sign-in, unlike the
+    // "no cookie at all" case already covered above.
+    await setSessionLastActiveAt(
+      stub,
+      new Date(Date.now() - 61 * 60 * 1000).toISOString(),
+    );
+
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: "https://mcp-client.example/callback",
+      scope: "mcp",
+      state: "stale-state",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    }).toString();
+    const staleAuthorize = await request(stub, `/oauth/authorize?${query}`, {
+      headers: { cookie },
+    });
+    expect(staleAuthorize.status).toBe(302);
+    expect(staleAuthorize.headers.get("location")).toBe(
+      `/app/login?continue=${encodeURIComponent(`/oauth/authorize?${query}`)}`,
+    );
+
+    // The POST decision endpoint must behave the same way for a stale
+    // session presenting a (now-nonexistent, since nothing above ever
+    // reached the consent page) handle.
+    const staleDecision = await request(stub, "/oauth/authorize", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ handle: "irrelevant", decision: "approve" }),
+    });
+    expect(staleDecision.status).toBe(302);
+    expect(staleDecision.headers.get("location")).toBe("/app/login");
+  });
+
   it("rejects dynamic client registration without a usable redirect_uri", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-dcr-validation"));
     const badHttp = await request(stub, "/oauth/register", {
@@ -627,6 +677,81 @@ describe("MCP endpoint auth gate (workerd)", () => {
     });
     expect(getAttempt.status).toBe(405);
     expect(getAttempt.headers.get("allow")).toBe("POST");
+  });
+
+  /**
+   * Root-cause investigation for the owner's report that ChatGPT's "Saldima
+   * MCP" connector persistently fails ("didn't expose a book-listing tool
+   * in this chat"): `/mcp` is bearer-token gated and never sends the TOTP
+   * session cookie a real MCP client would never have, yet the app's
+   * *only* unhandled-error backstop (`Book.handleUnhandledError`, see
+   * `book.runtime.test.ts`'s "an unhandled error on a request with no
+   * valid session redirects to login instead of 500ing") was written for
+   * human browser routes: it reacts to "no session" by redirecting to an
+   * HTML `/app/login` page. Any exception thrown inside `/mcp` after
+   * bearer-auth succeeds -- today, none has been found to actually occur
+   * in production; the sandbox used to investigate this had no Cloudflare
+   * credentials to check real Worker logs either -- would, before this
+   * test's fix, escape to that same global backstop and hand a JSON-RPC
+   * client an HTML 302 redirect instead of a parseable response, which is
+   * exactly the kind of failure an MCP client would surface as "the
+   * connector is broken" / an empty tool list.
+   */
+  it("an unhandled error inside an authenticated /mcp request returns a JSON-RPC error, never an HTML login redirect", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-error-boundary"));
+    const cookie = await setUpVerifiedOwner(
+      stub,
+      "owner-mcp-error@example.test",
+      Date.now(),
+    );
+    const clientId = await registerClient(stub, "https://mcp-client.example/callback");
+    const verifier = "mcp-error-boundary-verifier-0123456789abcdefghijk";
+    const challenge = await sha256Base64Url(verifier);
+    const code = await authorizeAndApprove(
+      stub,
+      cookie,
+      clientId,
+      "https://mcp-client.example/callback",
+      challenge,
+      "s1",
+    );
+    const tokenResponse = await request(stub, "/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: "https://mcp-client.example/callback",
+        client_id: clientId,
+        code_verifier: verifier,
+      }),
+    });
+    const { access_token } = (await tokenResponse.json()) as { access_token: string };
+
+    const res = await request(stub, "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${access_token}`,
+        "content-type": "application/json",
+        "x-test-support-throw": env.PROVISION_SECRET,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+
+    // Never an HTML redirect to a login page -- a JSON-RPC client cannot
+    // follow that, and "redirect: manual" means we'd see the 302 directly
+    // if the generic session-based backstop caught this instead of /mcp's
+    // own error boundary.
+    expect(res.status).not.toBe(302);
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.headers.get("content-type")).toContain("application/json");
+    const body = (await res.json()) as {
+      jsonrpc: string;
+      id: null | number;
+      error?: { code: number; message: string };
+    };
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.error?.code).toBe(-32603);
   });
 });
 
