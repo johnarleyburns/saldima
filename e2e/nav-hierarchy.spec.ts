@@ -99,7 +99,7 @@ const GROUPS: Record<string, Array<{ link: string; heading: string | RegExp }>> 
   ],
   Settings: [
     { link: "Settings", heading: "Settings" },
-    { link: "Vault", heading: "Zero-knowledge vault" },
+    { link: "Backup vault", heading: "Backup vault" },
     { link: "Audit", heading: /^Audit$/ },
   ],
 };
