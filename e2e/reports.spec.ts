@@ -104,28 +104,42 @@ test("reports: a period filter changes P&L and the as-of date changes the balanc
   await page.getByRole("button", { name: "Post transaction" }).click();
   await expect(page.getByRole("heading", { name: "General Journal" })).toBeVisible();
 
-  const pnlCard = page.locator(".card").filter({ hasText: "Profit & loss" });
-
-  // All time: both sales count.
+  // The Reports landing page itself is just a list of report names -- no
+  // dates, no preview figures. Each report's own date semantics (a range
+  // for Income Statement, a single as-of date for Balance Sheet) only
+  // make sense on that report's own page.
   await page.goto(bookUrl(book, testInfo, "/app/reports"));
-  await expect(pnlCard.getByText("140.00").first()).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Reports", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("#from")).toHaveCount(0);
+  await expect(page.locator("#as_of")).toHaveCount(0);
+
+  const incomeTable = page.locator("table");
+
+  // Income Statement, all time: both sales count.
+  await page.getByRole("link", { name: "Income Statement" }).click();
+  await expect(page.getByRole("heading", { name: "Income Statement" })).toBeVisible();
+  await expect(incomeTable.getByText("140.00").first()).toBeVisible();
 
   // January only: just the January sale.
   await page.locator("#from").fill("2026-01-01");
   await page.locator("#to").fill("2026-01-31");
   await page.getByRole("button", { name: "Apply" }).click();
-  await expect(pnlCard.getByText("100.00").first()).toBeVisible();
-  await expect(pnlCard.getByText("140.00")).toHaveCount(0);
+  await expect(incomeTable.getByText("100.00").first()).toBeVisible();
+  await expect(incomeTable.getByText("140.00")).toHaveCount(0);
 
-  // As-of the end of January: the February sale hasn't happened yet, so
-  // the bank balance should only reflect the January sale.
+  // "All time" clears the range and lands back on the full total.
+  await page.getByRole("link", { name: "All time" }).click();
+  await expect(incomeTable.getByText("140.00").first()).toBeVisible();
+
+  // Balance Sheet, as of the end of January: the February sale hasn't
+  // happened yet, so total assets should only reflect the January sale.
+  await page.goto(bookUrl(book, testInfo, "/app/reports/balance-sheet"));
+  await expect(page.getByRole("heading", { name: "Balance Sheet" })).toBeVisible();
   await page.locator("#as_of").fill("2026-01-31");
   await page.getByRole("button", { name: "Apply" }).click();
-  await expect(page.getByText("as of 2026-01-31")).toHaveCount(2);
-  const netAssets = page.locator(".stat.accent .value");
-  await expect(netAssets).toHaveText("100.00");
-
-  // "All time" clears both the range and lands back on the full total.
-  await page.getByRole("link", { name: "All time" }).click();
-  await expect(pnlCard.getByText("140.00").first()).toBeVisible();
+  await expect(page.locator("#as_of")).toHaveValue("2026-01-31");
+  const totalAssetsRow = page.locator("tr", { hasText: "Total assets" });
+  await expect(totalAssetsRow.locator(".amount")).toHaveText("100.00");
 });

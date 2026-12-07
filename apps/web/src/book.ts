@@ -3776,85 +3776,26 @@ ${
     });
   }
 
+  /**
+   * The Reports landing page is deliberately just a list of report names --
+   * no dates, no preview figures. Each report type has its own real date
+   * semantics (a single as-of date for Balance Sheet/Trial Balance, a
+   * date range for Income Statement/Cash Flow), which only make sense once
+   * you're on that specific report's own page -- a single shared "Period"
+   * form here was a lossy compromise, not a feature. (Owner's own
+   * instruction, 2026-12-06: "what I actually want to see on Reports is a
+   * list of reports (NO dates)... then I click a report and I can enter
+   * the date range.")
+   */
   private async reportsPage(c: BookContext): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
-    const bookId = c.get("bookId");
-    const accounts = await this.reportAccountRows(bookId);
-    const splits = await this.splitRows(bookId);
-
-    const today = nowIso().slice(0, 10);
-    const asOf = (c.req.query("as_of") ?? today).trim();
-    const fromRaw = (c.req.query("from") ?? "").trim();
-    const toRaw = (c.req.query("to") ?? "").trim();
-    const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
-
-    const trial = trialBalance(accounts, splits, asOf || undefined);
-    const sheet = balanceSheet(accounts, splits, asOf || undefined);
-    const pnl = incomeStatement(accounts, splits, period);
-    const trialRows = trial.rows
-      .map(
-        (row) =>
-          `<li><span>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.type.toLowerCase())}">${escapeHtml(accountTypeLabel(row.type))}</span></span><span class="amount">${formatMoney(row.debit.num === 0n ? row.credit : row.debit, 100n)}</span></li>`,
-      )
-      .join("");
-    const presetLink = (
-      label: string,
-      range: { from: string; to: string } | null,
-    ): string => {
-      const query = range
-        ? `?as_of=${encodeURIComponent(asOf)}&from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`
-        : `?as_of=${encodeURIComponent(asOf)}&from=&to=`;
-      const active =
-        range === null
-          ? !fromRaw && !toRaw
-          : range.from === fromRaw && range.to === toRaw;
-      return `<a class="button secondary${active ? " active" : ""}" href="/app/reports${query}">${escapeHtml(label)}</a>`;
-    };
     return c.html(
       this.appPage(
         "Reports",
         `<h1>Reports</h1>
-<p class="muted">Same reports and kernel as the apps. Amounts are half-even for display.</p>
-<form method="get" action="/app/reports" class="card">
-<h2 style="margin-top:0">Period</h2>
-<label for="as_of">Balance sheet &amp; trial balance, as of</label>
-<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
-<label for="from">Profit &amp; loss, from</label>
-<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
-<label for="to">to</label>
-<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
-<button type="submit">Apply</button>
-<p class="muted" style="margin-top:0.75rem">
-${presetLink("This month", monthRange(today))}
-${presetLink("This quarter", quarterRange(today))}
-${presetLink("This year", yearRange(today))}
-${presetLink("All time", null)}
-</p>
-</form>
-<div class="summary">
-<div class="stat accent"><div class="label">Net assets</div><div class="value">${formatMoney(sheet.assets, 100n)}</div></div>
-<div class="stat green"><div class="label">Profit</div><div class="value">${formatMoney(pnl.netIncome, 100n)}</div></div>
-<div class="stat blue"><div class="label">Trial balance</div><div class="value">${trial.balanced ? "Balanced" : "Out"}</div></div>
-</div>
-<div class="card"><h2 style="margin-top:0">Trial balance</h2><p class="muted" style="margin-top:-0.5rem">as of ${escapeHtml(asOf)}</p><ul class="journal">${trialRows || `<li><span class="muted">No postings yet.</span></li>`}</ul></div>
-<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Balance sheet</h2>
-<p class="muted" style="margin-top:-0.5rem">as of ${escapeHtml(asOf)}</p>
-<ul class="journal">
-<li><span>Assets</span><span class="amount">${formatMoney(sheet.assets, 100n)}</span></li>
-<li><span>Liabilities</span><span class="amount">${formatMoney(sheet.liabilities, 100n)}</span></li>
-<li><span>Equity</span><span class="amount">${formatMoney(addMoney(sheet.equity, sheet.retainedEarnings), 100n)}</span></li>
-</ul></div>
-<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Profit &amp; loss</h2>
-<p class="muted" style="margin-top:-0.5rem">${fromRaw || toRaw ? `${escapeHtml(fromRaw || "the start")} to ${escapeHtml(toRaw || "now")}` : "all time"}</p>
-<ul class="journal">
-<li><span>Revenue</span><span class="amount">${formatMoney(pnl.revenue, 100n)}</span></li>
-<li><span>Expenses</span><span class="amount">${formatMoney(pnl.expenses, 100n)}</span></li>
-<li><span><strong>Net income</strong></span><span class="amount"><strong>${formatMoney(pnl.netIncome, 100n)}</strong></span></li>
-</ul></div>
-<h2>All reports</h2>
-<p class="muted">Grouped the way desktop GnuCash orders its own Reports menu, as far as this app's data model supports today. Each one has its own page with a full account breakdown, and a print view the browser's own "Print to PDF" can turn into a PDF for an accountant.</p>
+<p class="muted">Grouped the way desktop GnuCash orders its own Reports menu, as far as this app's data model supports today. Each one has its own page with its own date range or as-of date, a full account breakdown, and a print view the browser's own "Print to PDF" can turn into a PDF for an accountant.</p>
 <div class="grid">
 <div class="card"><h3 style="margin-top:0">Assets &amp; Liabilities</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/balance-sheet">Balance Sheet</a></li><li><a href="/app/reports/trial-balance">Trial Balance</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">Income &amp; Expense</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/income-statement">Income Statement</a></li><li><a href="/app/reports/cash-flow">Cash Flow Statement</a></li></ul></div>
