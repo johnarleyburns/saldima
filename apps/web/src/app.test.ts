@@ -117,6 +117,97 @@ describe("tenant resolution before routing", () => {
   });
 });
 
+describe("the logged-out marketing page", () => {
+  it("states positioning, pricing, zero lock-in, encryption and the real GnuCash/parso.guru links", async () => {
+    const app = createApp();
+    const response = await app.request("http://localhost/", {}, env());
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain("Compatible with GnuCash");
+    expect(html).toContain("$5");
+    expect(html).toContain("$50");
+    expect(html).toContain("Zero lock-in");
+    expect(html).toContain("encrypted at rest");
+    expect(html).toContain("https://www.gnucash.org");
+    expect(html).toContain("https://parso.guru");
+    expect(html).toContain("Connect Claude or ChatGPT");
+    expect(html).toContain("/signup");
+    expect(html).toContain("/signin");
+  });
+
+  it("serves every product screenshot self-hosted under /screenshots/, never hotlinked", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    const srcs = [...html.matchAll(/<img[^>]+src="([^"]+)"/g)].map((match) => match[1]);
+    expect(srcs.length).toBeGreaterThanOrEqual(8); // 4 pages x desktop + mobile
+    for (const src of srcs) expect(src).toMatch(/^\/screenshots\/[\w-]+\.png$/);
+  });
+
+  it("loads no third-party script, font or analytics/ad tag", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/i);
+    expect(html).not.toMatch(
+      /googletagmanager|google-analytics|gtag\(|plausible\.io|cdn\.segment|doubleclick/i,
+    );
+    // Every external link is one of the few real, owner-approved destinations.
+    const hrefs = [...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map(
+      (match) => match[1],
+    );
+    const allowed = [
+      "https://github.com/johnarleyburns/saldima",
+      "https://www.gnucash.org",
+      "https://parso.guru",
+    ];
+    for (const href of hrefs) expect(allowed).toContain(href);
+  });
+
+  it("keeps the AGPL source offer in the footer", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    expect(html).toContain("AGPL-3.0-only");
+    expect(html).toContain("github.com/johnarleyburns/saldima");
+  });
+});
+
+describe("sign in to your own book's address", () => {
+  it("explains book addresses and redirects a valid name to its tenant host", async () => {
+    const app = createApp();
+    const page = await app.request("http://localhost/signin", {}, env());
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("own address");
+
+    const redirect = await app.request(
+      "http://localhost/signin/go?name=acme",
+      { redirect: "manual" },
+      env(),
+    );
+    expect(redirect.status).toBe(302);
+    // No APP_ORIGIN configured, so it falls back to this request's own
+    // origin -- http://localhost, no port, matching the request made above.
+    expect(redirect.headers.get("location")).toBe("http://acme.localhost/app");
+  });
+
+  it("rejects an invalid book name with the same validation signup uses", async () => {
+    const app = createApp();
+    const response = await app.request(
+      "http://localhost/signin/go?name=not_valid!",
+      {},
+      env(),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("lowercase letters");
+  });
+
+  it("404s on a tenant host, same as /signup", async () => {
+    const app = createApp();
+    const kv = new InMemoryKeyValueStore();
+    const response = await app.request("http://alice.localhost/signin", {}, env(kv));
+    expect(response.status).toBe(404);
+  });
+});
+
 describe("Stripe signup", () => {
   function signing(payload: string, secret: string, timestamp: number) {
     return (async () => {
