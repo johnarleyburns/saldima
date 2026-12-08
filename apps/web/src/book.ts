@@ -349,6 +349,47 @@ export function viewToggleLinks(
 }
 
 /**
+ * A report's own date window, threaded through to the register drill-down
+ * link below: `to` alone for a single-date snapshot (balance sheet, trial
+ * balance, account summary -- "cumulative through this date", the same
+ * semantics those reports already compute with), or both `from`/`to` for a
+ * range report (income statement, cash flow, transaction report). Either
+ * side absent/empty means that bound stays open in the register, exactly
+ * matching how `resolveDateRange`'s own empty string already means "no
+ * bound" rather than guessing a default.
+ */
+export interface RegisterLinkPeriod {
+  readonly from?: string;
+  readonly to?: string;
+}
+
+/**
+ * The account-name cell for a report row: a link to the General Journal --
+ * this app's register-equivalent on web today (`docs/plans/STATUS.md`'s
+ * "Journal / register" row) -- filtered to this account and the report's
+ * own period, the same convention real desktop GnuCash uses to let a user
+ * double-click a report amount and land on that account's register (see
+ * `gnucash`'s `report-register-hooks.scm` and the `balsheet-eg` report's
+ * `gnc-register:acct-guid=` anchors, read for behaviour only). Falls back
+ * to a plain escaped label with no link when there's no real account to
+ * jump to: no guid at all, or a placeholder account, which can never
+ * receive a posting (`docs/spec/INTERFACE.md` section 3) so its register
+ * is always empty.
+ */
+export function accountRegisterLink(
+  name: string,
+  guid: string | undefined,
+  placeholder: boolean | undefined,
+  period: RegisterLinkPeriod = {},
+): string {
+  if (!guid || placeholder) return escapeHtml(name);
+  const params = new URLSearchParams({ account: guid });
+  if (period.from) params.set("from", period.from);
+  if (period.to) params.set("to", period.to);
+  return `<a href="/app/journal?${params.toString()}">${escapeHtml(name)}</a>`;
+}
+
+/**
  * Renders one financial-statement section's rows (e.g. a balance sheet's
  * "Assets", an income statement's "Revenue") from `accountSummary`'s
  * rolled-up tree -- the one account-rollup algorithm every hierarchical
@@ -372,12 +413,17 @@ export function viewToggleLinks(
  * row's own total either way (balance sheet) -- a nonzero *total* (not
  * just an account's own balance) still shows a placeholder whose only
  * activity is in a descendant.
+ *
+ * `period` carries the report's own date window through to each row's
+ * register drill-down link (see `accountRegisterLink`); it defaults to no
+ * bound at all only for callers (tests) that don't care about the link.
  */
 export function reportSectionRows(
   rows: readonly AccountSummaryRow[],
   types: ReadonlySet<string>,
   view: ReportView,
   negate = false,
+  period: RegisterLinkPeriod = {},
 ): string {
   const matched = rows.filter(
     (row) => types.has(row.accountType) && row.total.num !== 0n,
@@ -386,7 +432,8 @@ export function reportSectionRows(
   return shown
     .map((row) => {
       const amount = negate ? negateMoney(row.total) : row.total;
-      return `<tr><td${indentClass(row.depth)}>${escapeHtml(row.name)}</td><td class="amount">${formatReportMoney(amount)}</td></tr>`;
+      const label = accountRegisterLink(row.name, row.guid, row.placeholder, period);
+      return `<tr><td${indentClass(row.depth)}>${label}</td><td class="amount">${formatReportMoney(amount)}</td></tr>`;
     })
     .join("");
 }
@@ -3671,6 +3718,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       name: row.name,
       account_type: row.account_type,
       parent_guid: row.parent_guid,
+      placeholder: row.placeholder,
     }));
   }
 
@@ -4884,18 +4932,28 @@ ${
 
     const sheet = balanceSheet(accounts, splits, asOf);
     const summary = accountSummary(accounts, splits, asOf);
+    const registerPeriod = { to: asOf };
     const assetRows = reportSectionRows(
       summary.rows,
       new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]),
       view,
+      false,
+      registerPeriod,
     );
     const liabilityRows = reportSectionRows(
       summary.rows,
       new Set(["LIABILITY", "CREDIT", "PAYABLE"]),
       view,
       true,
+      registerPeriod,
     );
-    const equityRows = reportSectionRows(summary.rows, new Set(["EQUITY"]), view, true);
+    const equityRows = reportSectionRows(
+      summary.rows,
+      new Set(["EQUITY"]),
+      view,
+      true,
+      registerPeriod,
+    );
 
     const body = `<table>
 <thead><tr><th>Account</th><th class="amount">Balance</th></tr></thead>
@@ -4960,13 +5018,21 @@ ${body}
 
     const pnl = incomeStatement(accounts, splits, period);
     const hierarchy = accountSummary(accounts, splits, period);
+    const registerPeriod = { from: fromRaw, to: toRaw };
     const revenueRows = reportSectionRows(
       hierarchy.rows,
       new Set(["INCOME"]),
       view,
       true,
+      registerPeriod,
     );
-    const expenseRows = reportSectionRows(hierarchy.rows, new Set(["EXPENSE"]), view);
+    const expenseRows = reportSectionRows(
+      hierarchy.rows,
+      new Set(["EXPENSE"]),
+      view,
+      false,
+      registerPeriod,
+    );
     const periodLabel =
       fromRaw || toRaw
         ? `${escapeHtml(fromRaw || "the start")} to ${escapeHtml(toRaw || "now")}`
@@ -5024,10 +5090,11 @@ ${body}
     const asOf = (c.req.query("as_of") ?? today).trim() || today;
 
     const trial = trialBalance(accounts, splits, asOf);
+    const trialRegisterPeriod = { to: asOf };
     const rowsHtml = trial.rows
       .map(
         (row) =>
-          `<tr><td>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.type.toLowerCase())}">${escapeHtml(accountTypeLabel(row.type))}</span></td><td class="amount">${row.debit.num !== 0n ? formatReportMoney(row.debit) : ""}</td><td class="amount">${row.credit.num !== 0n ? formatReportMoney(row.credit) : ""}</td></tr>`,
+          `<tr><td>${accountRegisterLink(row.name, row.guid, row.placeholder, trialRegisterPeriod)} <span class="chip type-${escapeHtml(row.type.toLowerCase())}">${escapeHtml(accountTypeLabel(row.type))}</span></td><td class="amount">${row.debit.num !== 0n ? formatReportMoney(row.debit) : ""}</td><td class="amount">${row.credit.num !== 0n ? formatReportMoney(row.credit) : ""}</td></tr>`,
       )
       .join("");
 
@@ -5082,10 +5149,11 @@ ${body}
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
 
     const flow = cashFlowStatement(accounts, splits, period);
+    const cashFlowRegisterPeriod = { from: fromRaw, to: toRaw };
     const rowsHtml = flow.rows
       .map(
         (row) =>
-          `<tr><td class="indent-1">${escapeHtml(row.account)}</td><td class="amount">${formatReportMoney(row.amount)}</td></tr>`,
+          `<tr><td class="indent-1">${accountRegisterLink(row.account, row.guid, row.placeholder, cashFlowRegisterPeriod)}</td><td class="amount">${formatReportMoney(row.amount)}</td></tr>`,
       )
       .join("");
     const periodLabel =
@@ -5145,12 +5213,13 @@ ${body}
     const view = resolveReportView(c.req.query("view"));
 
     const summary = accountSummary(accounts, splits, asOf);
+    const summaryRegisterPeriod = { to: asOf };
     const shownRows =
       view === "summary" ? summary.rows.filter((row) => row.depth === 0) : summary.rows;
     const rowsHtml = shownRows
       .map(
         (row) =>
-          `<tr><td${indentClass(row.depth)}>${escapeHtml(row.name)} <span class="chip type-${escapeHtml(row.accountType.toLowerCase())}">${escapeHtml(accountTypeLabel(row.accountType))}</span></td><td class="amount">${formatReportMoney(row.balance)}</td><td class="amount">${formatReportMoney(row.total)}</td></tr>`,
+          `<tr><td${indentClass(row.depth)}>${accountRegisterLink(row.name, row.guid, row.placeholder, summaryRegisterPeriod)} <span class="chip type-${escapeHtml(row.accountType.toLowerCase())}">${escapeHtml(accountTypeLabel(row.accountType))}</span></td><td class="amount">${formatReportMoney(row.balance)}</td><td class="amount">${formatReportMoney(row.total)}</td></tr>`,
       )
       .join("");
     const totalsHtml = [...summary.totalsByType.entries()]
@@ -5228,11 +5297,14 @@ ${body}
     // desktop GnuCash's own Transaction Report makes.
     const showAccountColumn = !accountGuid;
     const showRunningBalance = Boolean(accountGuid);
+    const transactionRegisterPeriod = { from: fromRaw, to: toRaw };
     const rowsHtml = report.rows
       .map(
         (row) =>
           `<tr><td>${escapeHtml(row.date.slice(0, 10))}</td><td>${escapeHtml(row.description)}</td>${
-            showAccountColumn ? `<td>${escapeHtml(row.account)}</td>` : ""
+            showAccountColumn
+              ? `<td>${accountRegisterLink(row.account, row.accountGuid, row.placeholder, transactionRegisterPeriod)}</td>`
+              : ""
           }<td class="amount">${row.debit.num !== 0n ? formatReportMoney(row.debit) : ""}</td><td class="amount">${row.credit.num !== 0n ? formatReportMoney(row.credit) : ""}</td>${
             showRunningBalance
               ? `<td class="amount">${formatReportMoney(row.runningBalance ?? money(0n))}</td>`
@@ -5476,7 +5548,22 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
       [...accountRows.entries()].map(([guid, row]) => [guid, row.name]),
     );
     const query = (c.req.query("q") ?? "").trim();
-    const txs = document ? searchTransactions(document, { query }) : [];
+    // A report's account/date-range drill-down link lands here, e.g.
+    // `/app/journal?account=<guid>&from=...&to=...`: all three optional and
+    // independent of the text search above. Absent (a plain, unfiltered
+    // visit, or the pre-existing `q`-only search) behaves exactly as
+    // before -- this never changes the no-params default.
+    const accountFilter = (c.req.query("account") ?? "").trim();
+    const fromFilter = (c.req.query("from") ?? "").trim();
+    const toFilter = (c.req.query("to") ?? "").trim();
+    const txs = document
+      ? searchTransactions(document, {
+          query,
+          ...(accountFilter && { accountGuid: accountFilter }),
+          ...(fromFilter && { from: fromFilter }),
+          ...(toFilter && { to: toFilter }),
+        })
+      : [];
     const items = txs
       .slice(0, 200)
       .map((tx) => {
@@ -5530,6 +5617,21 @@ ${
       : due.autoPosted
         ? `<p class="muted">${due.autoPosted} scheduled transaction${due.autoPosted === 1 ? "" : "s"} posted automatically.</p>`
         : "";
+    // The banner a report's drill-down link lands on: which account (if
+    // any) and which date range this view is restricted to, with a link
+    // back to the unfiltered journal (any text search in `q` survives the
+    // clear; the account/date filter does not).
+    const accountFilterName = accountFilter
+      ? (accounts.get(accountFilter) ?? "(unknown account)")
+      : "";
+    const filterBanner =
+      accountFilter || fromFilter || toFilter
+        ? `<p class="muted">Showing ${accountFilter ? `only <strong>${escapeHtml(accountFilterName)}</strong>` : "all accounts"}${
+            fromFilter || toFilter
+              ? `, ${escapeHtml(fromFilter || "the start")} to ${escapeHtml(toFilter || "now")}`
+              : ""
+          }. <a href="/app/journal${query ? `?q=${encodeURIComponent(query)}` : ""}">Clear filter</a></p>`
+        : "";
     return c.html(
       this.appPage(
         c,
@@ -5538,6 +5640,7 @@ ${
 <p class="muted">Every transaction in this book, like Tools → General Journal.</p>
 <p><a href="/app/journal/new" class="cta">New transaction</a> · <a href="/app/scheduled">Scheduled transactions</a></p>
 ${reviewBanner}
+${filterBanner}
 <form method="get" action="/app/journal" class="card" style="margin-bottom:1rem">
 <label for="journal-search">Find transactions</label>
 <input id="journal-search" name="q" type="text" placeholder="Description, memo or account" value="${escapeHtml(query)}">
