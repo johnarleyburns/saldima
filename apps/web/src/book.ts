@@ -1235,6 +1235,19 @@ export class Book {
       // `IDLE_CACHE_EVICTION_MS`.
       await this.state.storage.setAlarm(epochMs() + IDLE_CACHE_EVICTION_MS);
       await next();
+      // `currentSession`'s 1-hour inactivity timeout (and session validity
+      // generally) is a server-side check that only ever runs when a real
+      // request reaches this DO. A browser's back/forward cache -- and, for
+      // a plain GET with no caching headers at all, its disk cache on a
+      // history navigation -- is free to replay an already-rendered
+      // response, including one that shows signed-in content, without
+      // making a network request at all, unless the response explicitly
+      // says not to. Every response from this app (signed in or not: the
+      // login page itself must never let a logged-out replay land on a
+      // stale signed-in page underneath it) disables that, on every route,
+      // including ones that redirect -- this is a blanket response header,
+      // not something each route has to remember.
+      c.header("Cache-Control", "no-store");
     });
 
     app.onError((error, c) => this.handleUnhandledError(error, c));
