@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkoutParams,
   createStripeCheckout,
+  extractBookAddress,
   tenantHost,
   validateEmail,
   validateName,
@@ -29,6 +30,52 @@ describe("signup names", () => {
       expect(validateName(name), name).not.toBeNull();
     }
     expect(validateEmail("nope")).toBe(false);
+  });
+});
+
+describe("extractBookAddress (sign-in's address field)", () => {
+  it("passes a bare subdomain label through unchanged", () => {
+    expect(extractBookAddress("acme")).toBe("acme");
+    expect(extractBookAddress("acme-dev")).toBe("acme-dev");
+  });
+
+  it("never re-applies an environment suffix: the typed label is the real, complete one", () => {
+    // The real incident this fixes: a tenant's actual host is
+    // "acme-dev.saldima.com" (TENANT_SUFFIX "-dev" applied once, at
+    // signup). Signing back in by typing that same real label must
+    // resolve to that same host, not double the suffix.
+    const name = extractBookAddress("acme-dev");
+    expect(tenantHost(name, "saldima.com")).toBe("acme-dev.saldima.com");
+  });
+
+  it("extracts the subdomain label from a full hostname pasted in", () => {
+    expect(extractBookAddress("acme-dev.saldima.com")).toBe("acme-dev");
+    expect(extractBookAddress("ACME-DEV.SALDIMA.COM")).toBe("acme-dev");
+  });
+
+  it("extracts the subdomain label from a full URL pasted in", () => {
+    expect(extractBookAddress("https://acme-dev.saldima.com/app")).toBe("acme-dev");
+    expect(extractBookAddress("http://acme-dev.saldima.com:8787/app?x=1")).toBe(
+      "acme-dev",
+    );
+  });
+
+  it("strips a bare host:port pasted without a scheme", () => {
+    expect(extractBookAddress("acme-dev.saldima.com:8787")).toBe("acme-dev");
+  });
+
+  it("trims surrounding whitespace", () => {
+    expect(extractBookAddress("  acme  ")).toBe("acme");
+  });
+
+  it("passes invalid input through for validateName to reject", () => {
+    expect(extractBookAddress("not_valid!")).toBe("not_valid!");
+    expect(validateName(extractBookAddress("not_valid!"))).not.toBeNull();
+  });
+
+  it("returns an empty string for empty input", () => {
+    expect(extractBookAddress("")).toBe("");
+    expect(extractBookAddress("   ")).toBe("");
   });
 });
 

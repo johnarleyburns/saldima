@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
 
+import { FakeEmail } from "../../../packages/testkit/src/email/fake-email.ts";
 import { InMemoryKeyValueStore } from "../../../packages/testkit/src/storage/memory-kv.ts";
 import { createApp } from "./app.ts";
+import { indexEmailForHost } from "./email-lookup.ts";
 
 function env(kv = new InMemoryKeyValueStore()) {
   return { KV: kv, R2: {} as never, BOOK: {} as never };
@@ -213,6 +215,146 @@ describe("sign in to your own book's address", () => {
     const app = createApp();
     const kv = new InMemoryKeyValueStore();
     const response = await app.request("http://alice.localhost/signin", {}, env(kv));
+    expect(response.status).toBe(404);
+  });
+
+  it("looks up a real, already-suffixed tenant name without doubling the suffix (#169)", async () => {
+    // Real incident: TENANT_SUFFIX="-dev" means a tenant signed up as
+    // "test3" really lives at "test3-dev.saldima.com" (tenantHost() applies
+    // the suffix once, at signup). Typing that same real, complete label
+    // back in at sign-in must resolve to that same host, not
+    // "test3-dev-dev.saldima.com".
+    const app = createApp();
+    const redirect = await app.request(
+      "http://dev.saldima.com/signin/go?name=test3-dev",
+      { redirect: "manual" },
+      {
+        ...env(),
+        TENANT_DOMAIN: "saldima.com",
+        TENANT_SUFFIX: "-dev",
+        APP_ORIGIN: "https://dev.saldima.com",
+      },
+    );
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get("location")).toBe("https://test3-dev.saldima.com/app");
+  });
+
+  it("accepts a full hostname pasted into the same field", async () => {
+    const app = createApp();
+    const redirect = await app.request(
+      "http://dev.saldima.com/signin/go?name=test3-dev.saldima.com",
+      { redirect: "manual" },
+      {
+        ...env(),
+        TENANT_DOMAIN: "saldima.com",
+        TENANT_SUFFIX: "-dev",
+        APP_ORIGIN: "https://dev.saldima.com",
+      },
+    );
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get("location")).toBe("https://test3-dev.saldima.com/app");
+  });
+
+  it("accepts a full URL pasted into the same field", async () => {
+    const app = createApp();
+    const redirect = await app.request(
+      `http://dev.saldima.com/signin/go?name=${encodeURIComponent(
+        "https://test3-dev.saldima.com/app",
+      )}`,
+      { redirect: "manual" },
+      {
+        ...env(),
+        TENANT_DOMAIN: "saldima.com",
+        TENANT_SUFFIX: "-dev",
+        APP_ORIGIN: "https://dev.saldima.com",
+      },
+    );
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get("location")).toBe("https://test3-dev.saldima.com/app");
+  });
+});
+
+describe("email me my book's address", () => {
+  it("emails the real book address for a known email, via the fake email port", async () => {
+    const app = createApp();
+    const kv = new InMemoryKeyValueStore();
+    await indexEmailForHost(kv, "owner@example.test", "acme-dev.saldima.com");
+    const fakeEmail = new FakeEmail();
+
+    const response = await app.request(
+      "http://dev.saldima.com/signin/email",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "owner@example.test" }),
+      },
+      { ...env(kv), EMAIL: fakeEmail },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(
+      "If that email is linked to a Saldima book, we've emailed its address",
+    );
+    expect(fakeEmail.messages).toHaveLength(1);
+    expect(fakeEmail.messages[0]?.to).toBe("owner@example.test");
+    expect(fakeEmail.messages[0]?.text).toContain("https://acme-dev.saldima.com");
+  });
+
+  it("sends nothing and reveals nothing for an unknown email, with the identical response", async () => {
+    const app = createApp();
+    const kv = new InMemoryKeyValueStore();
+    await indexEmailForHost(kv, "owner@example.test", "acme-dev.saldima.com");
+    const fakeEmail = new FakeEmail();
+
+    const known = await app.request(
+      "http://dev.saldima.com/signin/email",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "owner@example.test" }),
+      },
+      { ...env(kv), EMAIL: fakeEmail },
+    );
+    const unknown = await app.request(
+      "http://dev.saldima.com/signin/email",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "nobody@example.test" }),
+      },
+      { ...env(kv), EMAIL: fakeEmail },
+    );
+
+    expect(unknown.status).toBe(known.status);
+    expect(await unknown.text()).toBe(await known.text());
+    // Only the one real send from the first (known-email) request above.
+    expect(fakeEmail.messages).toHaveLength(1);
+  });
+
+  it("rejects a syntactically invalid email without touching the lookup or the email port", async () => {
+    const app = createApp();
+    const fakeEmail = new FakeEmail();
+    const response = await app.request(
+      "http://dev.saldima.com/signin/email",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "not-an-email" }),
+      },
+      { ...env(), EMAIL: fakeEmail },
+    );
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("Enter a valid email.");
+    expect(fakeEmail.messages).toHaveLength(0);
+  });
+
+  it("404s on a tenant host, same as /signin", async () => {
+    const app = createApp();
+    const response = await app.request(
+      "http://alice.localhost/signin/email",
+      { method: "POST" },
+      env(),
+    );
     expect(response.status).toBe(404);
   });
 });

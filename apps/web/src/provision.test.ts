@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { InMemoryKeyValueStore } from "../../../packages/testkit/src/storage/memory-kv.ts";
+import { hostsForEmail } from "./email-lookup.ts";
 import { InMemoryFaux } from "./provision.test-fakes.ts";
 import { provisionTenant, TenantExistsError } from "./provision.ts";
 
@@ -36,6 +37,12 @@ describe("tenant provisioning", () => {
     expect(d.email.messages).toHaveLength(1);
     expect(d.email.messages[0]?.to).toBe("owner@example.test");
     expect(d.email.messages[0]?.text).toContain(result.setupUrl);
+
+    // Indexed so /signin's "email me my book's address" option (#169) can
+    // map this owner's email back to their real tenant host.
+    expect(await hostsForEmail(d.kv, "owner@example.test")).toEqual([
+      "acme-dev.saldima.com",
+    ]);
   });
 
   it("refuses an already-claimed host", async () => {
