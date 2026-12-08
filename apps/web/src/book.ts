@@ -3,6 +3,7 @@ import {
   ACCOUNT_TYPES,
   type AccountType,
   accountTypeLabel,
+  addDays,
   addMoney,
   amountInWords,
   type BookSnapshot,
@@ -43,6 +44,7 @@ import {
   decodeImportRows,
   encodeImportRows,
   fetchSimplefinAccounts,
+  guessDateRangeCapDays,
   ImportFormatError,
   type ImportResult,
   type ImportRow,
@@ -51,7 +53,7 @@ import {
   parseImportFile,
   planImport,
   type SimplefinAccount,
-  type SimplefinErrlistEntry,
+  type SimplefinAccountsResult,
   SimplefinError,
   serializeCsv,
   serializeQif,
@@ -113,6 +115,7 @@ import {
   insertBankLink,
   insertSimplefinConnection,
   type SimplefinConnection,
+  updateBankLinkEarliestSyncedAt,
   updateBankLinkSyncedAt,
 } from "./data-access/bank-links.ts";
 import { deleteBook } from "./data-access/books.ts";
@@ -121,6 +124,7 @@ import {
   deleteStaleImportBatches,
   insertImportBatch,
   type StagedImport,
+  updateImportBatchPayload,
 } from "./data-access/imports.ts";
 import {
   deleteOauthCode,
@@ -801,6 +805,58 @@ const SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS = 1;
 const SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS = 1095;
 
 /**
+ * Real external constraint confirmed by a real owner incident right after
+ * PR #156 shipped the adjustable resync lookback above: a real, live
+ * SimpleFIN-linked account's own bank bridge rejected (by silently
+ * narrowing, with an honest `errlist` entry -- see PR #163) a single
+ * request wider than 90 days: "Requested date range exceeds limit of 90
+ * days and was capped." There is no protocol-level pagination to request
+ * around this with (simplefin.org/protocol.html defines no date-range
+ * limit and no pagination at all), so any lookback wider than this must be
+ * split into multiple sequential requests, each within a safe width,
+ * rather than trusting one bridge to honour an arbitrarily wide single
+ * request.
+ *
+ * 90 is not a safety-margin guess: it is the *exact* cap this real bridge
+ * reported, so a chunk at exactly this width should never even trigger
+ * that bridge's own capping in the first place. A different institution's
+ * bridge may still cap tighter -- `stageBankLinkSync` watches every
+ * chunk's own response for a fresh capped-range signal (see
+ * `guessDateRangeCapDays`) and narrows every chunk *after* that one
+ * accordingly, rather than assuming 90 is safe forever.
+ */
+const SIMPLEFIN_BACKFILL_CHUNK_DAYS = 90;
+
+/**
+ * Floor on how narrow a single backfill request is ever allowed to shrink
+ * to, even after a bridge keeps reporting a tighter and tighter cap.
+ * Below this, narrowing further mostly just multiplies the number of
+ * requests for little benefit -- a bridge still capping this tight is a
+ * hard limit worth living with (and, via `warning`, reporting honestly),
+ * not chasing down to zero.
+ */
+const SIMPLEFIN_BACKFILL_MIN_CHUNK_DAYS = 7;
+
+/**
+ * How many sequential chunk requests one single sync/resync/backfill click
+ * will issue before stopping and reporting partial progress, so a very wide
+ * owner-chosen lookback (up to the 1095-day ceiling above) against a bridge
+ * that keeps capping down toward the floor above can never turn one click
+ * into 100+ sequential subrequests in a single Worker invocation. Whatever
+ * was already fetched and staged stays staged (see `earliestSyncedAt` on
+ * `BankLink`), and clicking the same action again resumes exactly where
+ * this call left off rather than starting over.
+ */
+const SIMPLEFIN_BACKFILL_MAX_CHUNKS_PER_CALL = 20;
+
+/** Shown on a sync/resync result page when a backfill stops before fully
+ * reaching the requested target, whatever the reason -- a chunk's own
+ * network error, SimpleFIN no longer listing the account partway through,
+ * or simply running out of this call's own chunk budget above. */
+const SIMPLEFIN_BACKFILL_CONTINUE_HINT =
+  'Click "Pull back further" again to continue earlier.';
+
+/**
  * Result of `Book.stageBankLinkSync`: fetched SimpleFIN, mapped its rows and
  * staged them into `gcw_import_batches`, or didn't. Deliberately carries no
  * `Response` -- it's shared by the single-link sync/resync routes (which
@@ -963,6 +1019,27 @@ function page(title: string, body: string, options: { narrow?: boolean } = {}): 
 function formValue(body: Record<string, unknown>, key: string): string {
   const value = body[key];
   return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * Pure epoch-seconds -> ISO-8601 instant conversion, for persisting a
+ * SimpleFIN `start-date`/`end-date` chunk boundary (already plain Unix
+ * seconds -- see `stageBankLinkSync`'s chunked backfill) as the same
+ * ISO-instant shape every other timestamp column in this file uses (e.g.
+ * `nowIso()`). Deliberately never uses `new Date` (the AST gate only
+ * allows that construct in `time/system-clock.ts`): reuses the same pure
+ * civil-calendar arithmetic (`addDays`) that `mapSimplefinTransactionsToImportRows`
+ * in `@saldima/importers` already uses for the identical conversion.
+ */
+function isoInstantFromEpochSeconds(seconds: number): string {
+  const wholeSeconds = Math.floor(seconds);
+  const days = Math.floor(wholeSeconds / 86400);
+  const secondsOfDay = wholeSeconds - days * 86400;
+  const hours = Math.floor(secondsOfDay / 3600);
+  const minutes = Math.floor((secondsOfDay % 3600) / 60);
+  const secs = secondsOfDay % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${addDays("1970-01-01", days)}T${pad(hours)}:${pad(minutes)}:${pad(secs)}.000Z`;
 }
 
 /**
@@ -1160,9 +1237,27 @@ export class Book {
         simplefin_account_name TEXT NOT NULL,
         target_account_guid TEXT NOT NULL,
         last_synced_at TEXT,
+        earliest_synced_at TEXT,
         created_at TEXT NOT NULL
       )`,
     );
+    // Schema evolution for a `gcw_bank_links` table that already existed
+    // before `earliest_synced_at` (the chunked-backfill progress marker)
+    // was added -- same pattern as `gcw_sessions`' `last_active_at` above:
+    // `CREATE TABLE IF NOT EXISTS` is a no-op against an existing table, so
+    // add the column here instead, swallowing only the one error a
+    // brand-new table (which already has it from the `CREATE TABLE` above)
+    // throws.
+    try {
+      this.sql.exec("ALTER TABLE gcw_bank_links ADD COLUMN earliest_synced_at TEXT");
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes("duplicate column name")
+      ) {
+        throw error;
+      }
+    }
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS bank_links_book_idx ON gcw_bank_links(book_id)",
     );
@@ -7546,10 +7641,11 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
       simplefin_account_name: string;
       target_account_guid: string;
       last_synced_at: string | null;
+      earliest_synced_at: string | null;
       created_at: string;
     }>(
       `SELECT id, book_id, connection_id, simplefin_account_id, simplefin_account_name,
-              target_account_guid, last_synced_at, created_at
+              target_account_guid, last_synced_at, earliest_synced_at, created_at
        FROM gcw_bank_links WHERE book_id = ? ORDER BY created_at ASC`,
       bookId,
     ).map((row) => ({
@@ -7560,6 +7656,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
       simplefinAccountName: row.simplefin_account_name,
       targetAccountGuid: row.target_account_guid,
       lastSyncedAt: row.last_synced_at,
+      earliestSyncedAt: row.earliest_synced_at,
       createdAt: row.created_at,
     }));
   }
@@ -7588,13 +7685,14 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
         return `<li class="card" id="bank-link-${escapeHtml(link.id)}" style="margin-bottom:1rem" data-link-id="${escapeHtml(link.id)}">
 <strong>${escapeHtml(link.simplefinAccountName)}</strong> &rarr; ${escapeHtml(target?.name ?? "(account removed)")}
 <p class="muted">Last synced: ${link.lastSyncedAt ? escapeHtml(link.lastSyncedAt) : "Never"}</p>
+<p class="muted">History available back to: ${link.earliestSyncedAt ? escapeHtml(link.earliestSyncedAt) : "Not yet pulled"}</p>
 <form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/sync"><button type="submit">Sync now</button></form>
-<details><summary>Resync history&hellip;</summary>
+<details><summary>Pull back further&hellip;</summary>
 <form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/resync">
-<label for="resync-days-${escapeHtml(link.id)}">Days of history to pull, starting from today</label>
+<label for="resync-days-${escapeHtml(link.id)}">Pull history back to approximately this many days ago</label>
 <input id="resync-days-${escapeHtml(link.id)}" name="lookback_days" type="number" min="${SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS}" max="${SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS}" value="365" required>
-<p class="muted">Pulls this many days of history regardless of when this account last synced -- use it to backfill more history than the normal first sync requested. Transactions already imported from a normal sync are skipped the same way, so this is safe to run again. SimpleFIN and your bank's own bridge don't guarantee returning everything you ask for; some only retain a shorter real history no matter what we request.</p>
-<button type="submit">Resync</button>
+<p class="muted">SimpleFIN and your bank's own bridge limit how much history fits in a single request -- confirmed as tight as ${SIMPLEFIN_BACKFILL_CHUNK_DAYS} days for at least one real bank. Saldima now fetches this automatically in several requests and saves progress as it goes (see "History available back to" above), so reaching further back can take more than one click of this button; clicking it again always continues from where the last one left off. Transactions already imported are skipped automatically, so this is always safe to run again. SimpleFIN and your bank's own bridge still don't guarantee returning everything you ask for; some only retain a shorter real history no matter what we request.</p>
+<button type="submit">Fetch earlier history</button>
 </form>
 </details>
 <form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/delete"><button type="submit" class="danger">Unlink</button></form>
@@ -7852,6 +7950,7 @@ ${
       simplefinAccountName,
       targetAccountGuid: target.guid,
       lastSyncedAt: null,
+      earliestSyncedAt: null,
       createdAt: nowIso(),
     });
     this.logAudit(
@@ -8004,6 +8103,36 @@ ${
    * transaction any differently than any other, since none of them import
    * anything at all -- they only ever stage, same as a QIF/CSV/OFX upload.
    */
+  /**
+   * Fetches, maps and stages one SimpleFIN sync's transactions -- a chunked
+   * backfill since the real incident that prompted it (see
+   * `SIMPLEFIN_BACKFILL_CHUNK_DAYS` above): any `[startDateSeconds, now)`
+   * window wider than a single request's safe width is walked backward
+   * from "now" (or from this link's existing `earliestSyncedAt`, when
+   * resuming -- see below) in sequential chunks, each landing in the exact
+   * same `gcw_import_batches` staging row PR #156 built (never a second
+   * pipeline): every chunk's rows accumulate into one payload, deduped by
+   * SimpleFIN transaction id across chunks, and that one payload is
+   * written durably after *each* chunk completes -- not only once the
+   * whole call finishes -- so a later chunk's network error, the owner
+   * navigating away, or a Worker timeout can never lose what already
+   * landed. `earliestSyncedAt` (see `BankLink`) is persisted the same way,
+   * advancing only to real, confirmed-covered history, same "only advance
+   * on real progress" discipline PR #153 established for `lastSyncedAt`
+   * below.
+   *
+   * Resuming: when `startDateSeconds` reaches further back than this
+   * link's current `earliestSyncedAt`, only the remaining gap is fetched
+   * -- the stretch from there up to "now" was already covered by an
+   * earlier sync or backfill, so re-fetching it would waste requests (and
+   * restart any cap-narrowing already learned from scratch). A click that
+   * only reaches part of the requested range (the per-call chunk budget,
+   * or a chunk that failed outright) returns `ok: true` with whatever was
+   * really staged and a `warning` explaining it stopped early -- never
+   * `ok: false` once at least one chunk has already landed, so progress
+   * already made is never thrown away by treating the whole call as a
+   * failure.
+   */
   private async stageBankLinkSync(
     bookId: string,
     link: BankLink,
@@ -8031,84 +8160,216 @@ ${
         message: "That connection's credential could not be read. Unlink and relink.",
       };
     }
-    let accounts: readonly SimplefinAccount[];
-    let errlist: readonly SimplefinErrlistEntry[];
-    try {
-      const fetched = await fetchSimplefinAccounts(
-        fetchImpl,
-        accessUrl,
-        startDateSeconds,
+
+    const nowSeconds = Math.floor(epochMs() / 1000);
+    const targetStartSeconds = Math.max(0, Math.min(startDateSeconds, nowSeconds));
+    const existingEarliestSeconds =
+      link.earliestSyncedAt !== null
+        ? Math.floor(epochMsOf(link.earliestSyncedAt) / 1000)
+        : null;
+    const resuming =
+      existingEarliestSeconds !== null && targetStartSeconds < existingEarliestSeconds;
+    // `+ 1` only on the live "now" boundary (never when resuming from a
+    // previously-computed `earliestSyncedAt`, which needs no slack --
+    // see below): SimpleFIN's `end-date` is exclusive ("before, but not
+    // on"), but `nowSeconds` here and a transaction's own `posted` are
+    // two independent reads of the real clock a few instructions apart.
+    // Without this, a transaction posted in the exact same whole second
+    // as this request falls exactly *on* that exclusive boundary and
+    // silently drops out of the window -- confirmed directly against this
+    // runtime: a same-second "Sync now" test flaked on exactly this.
+    // Every other chunk boundary below is a plain computed number, not a
+    // live clock reading, so it partitions cleanly with no such risk.
+    const rangeEnd = resuming ? existingEarliestSeconds : nowSeconds + 1;
+
+    const accumulatedRows: ImportRow[] = [];
+    const seenReferences = new Set<string>();
+    let batchId: string | null = null;
+    let createdAt = "";
+    let achievedEarliestSeconds = rangeEnd;
+    let informationalWarning: string | undefined;
+    let stoppedEarlyNote: string | undefined;
+    let chunkDays = SIMPLEFIN_BACKFILL_CHUNK_DAYS;
+    let cursor = rangeEnd;
+    let chunksIssued = 0;
+
+    while (cursor > targetStartSeconds) {
+      if (chunksIssued >= SIMPLEFIN_BACKFILL_MAX_CHUNKS_PER_CALL) {
+        stoppedEarlyNote = `Reached this sync's limit of ${SIMPLEFIN_BACKFILL_MAX_CHUNKS_PER_CALL} SimpleFIN requests for one click; pulled history back to ${isoInstantFromEpochSeconds(achievedEarliestSeconds)} so far. ${SIMPLEFIN_BACKFILL_CONTINUE_HINT}`;
+        break;
+      }
+      chunksIssued += 1;
+      const windowEnd = cursor;
+      const windowStart = Math.max(targetStartSeconds, windowEnd - chunkDays * 86400);
+
+      let fetched: SimplefinAccountsResult;
+      try {
+        fetched = await fetchSimplefinAccounts(
+          fetchImpl,
+          accessUrl,
+          windowStart,
+          windowEnd,
+        );
+      } catch (error) {
+        console.error(
+          "simplefin_sync_accounts_list_failed",
+          error instanceof Error ? error.message : String(error),
+        );
+        if (batchId) {
+          stoppedEarlyNote = `Could not reach SimpleFIN to continue the backfill (an unexpected error); pulled history back to ${isoInstantFromEpochSeconds(achievedEarliestSeconds)} so far. ${SIMPLEFIN_BACKFILL_CONTINUE_HINT}`;
+          break;
+        }
+        const detail =
+          error instanceof SimplefinError ? error.message : "an unexpected error";
+        return {
+          ok: false,
+          message: `Could not reach SimpleFIN to sync right now (${detail}). Try again shortly.`,
+        };
+      }
+
+      // The real, honest signal for "SimpleFIN returned less history than
+      // asked for": the protocol's own `errlist` (simplefin.org/
+      // protocol.html), scoped to this account (`accountId` matches) or
+      // unscoped (a connection/general-level entry with no `accountId` at
+      // all -- never one scoped to some *other* account on this same
+      // connection, which isn't this link's problem to report).
+      const relevantErrors = fetched.errlist.filter(
+        (entry) =>
+          entry.accountId === undefined || entry.accountId === link.simplefinAccountId,
       );
-      accounts = fetched.accounts;
-      errlist = fetched.errlist;
-    } catch (error) {
-      console.error(
-        "simplefin_sync_accounts_list_failed",
-        error instanceof Error ? error.message : String(error),
+      if (relevantErrors.length > 0) {
+        informationalWarning = `SimpleFIN reported while syncing "${link.simplefinAccountName}": ${relevantErrors
+          .map((entry) => entry.msg)
+          .join(" ")}`;
+      }
+
+      const account = fetched.accounts.find(
+        (candidate) => candidate.id === link.simplefinAccountId,
       );
-      const detail =
-        error instanceof SimplefinError ? error.message : "an unexpected error";
-      return {
-        ok: false,
-        message: `Could not reach SimpleFIN to sync right now (${detail}). Try again shortly.`,
-      };
+      if (!account) {
+        if (batchId) {
+          stoppedEarlyNote = `${informationalWarning ?? "SimpleFIN no longer lists that account for this connection."} Pulled history back to ${isoInstantFromEpochSeconds(achievedEarliestSeconds)} so far. ${SIMPLEFIN_BACKFILL_CONTINUE_HINT}`;
+          break;
+        }
+        return {
+          ok: false,
+          message:
+            informationalWarning ??
+            "SimpleFIN no longer lists that account for this connection.",
+        };
+      }
+
+      let rows: ImportRow[];
+      try {
+        rows = mapSimplefinTransactionsToImportRows(account);
+      } catch (error) {
+        console.error(
+          "simplefin_sync_transactions_map_failed",
+          error instanceof Error ? error.message : String(error),
+        );
+        const detail =
+          error instanceof SimplefinError ? error.message : "an unexpected error";
+        if (batchId) {
+          stoppedEarlyNote = `SimpleFIN returned transactions that could not be read (${detail}); pulled history back to ${isoInstantFromEpochSeconds(achievedEarliestSeconds)} so far. ${SIMPLEFIN_BACKFILL_CONTINUE_HINT}`;
+          break;
+        }
+        return {
+          ok: false,
+          message: `SimpleFIN returned transactions that could not be read (${detail}). Try again shortly.`,
+        };
+      }
+
+      // Merge this chunk's rows into the one running batch, deduping by
+      // SimpleFIN transaction id across chunks (belt-and-suspenders on top
+      // of the date-window math below, which shouldn't normally overlap,
+      // but a narrowed-and-retried window or an edge-of-day boundary could).
+      // This is in addition to, not instead of, the mapping screen's own
+      // amount+date `isLikelyDuplicate` check against already-*posted*
+      // history -- that one still runs once, on commit, exactly as before.
+      for (const row of rows) {
+        if (row.reference && seenReferences.has(row.reference)) continue;
+        if (row.reference) seenReferences.add(row.reference);
+        accumulatedRows.push(row);
+      }
+
+      if (!batchId) {
+        batchId = newGuid();
+        createdAt = nowIso();
+        deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
+        insertImportBatch(this.sql, {
+          id: batchId,
+          bookId,
+          targetAccountGuid: target.guid,
+          source: "simplefin",
+          payload: encodeImportRows(accumulatedRows),
+          createdAt,
+        });
+      } else {
+        updateImportBatchPayload(
+          this.sql,
+          batchId,
+          bookId,
+          encodeImportRows(accumulatedRows),
+        );
+      }
+
+      // Did the bridge cap *this* request's range tighter than asked (see
+      // `guessDateRangeCapDays`)? Trust whatever it did return as covering
+      // only that narrower window, and shrink every chunk after this one
+      // so the remaining, still-uncovered stretch between `windowStart`
+      // and this chunk's real effective start gets filled in by the next,
+      // narrower chunks -- never lost, just requested again at a safer
+      // width, which is the whole point of chunking in the first place.
+      const cappedDays = relevantErrors
+        .map((entry) => guessDateRangeCapDays(entry.msg))
+        .find((days): days is number => days !== null && days < chunkDays);
+      const effectiveStart =
+        cappedDays !== undefined
+          ? Math.max(targetStartSeconds, windowEnd - cappedDays * 86400)
+          : windowStart;
+      if (cappedDays !== undefined) {
+        chunkDays = Math.max(SIMPLEFIN_BACKFILL_MIN_CHUNK_DAYS, cappedDays);
+      }
+      achievedEarliestSeconds = effectiveStart;
+
+      // Persist real progress as it happens, not only once the whole call
+      // finishes -- see this method's own doc comment. Only ever moves
+      // the watermark earlier (or sets it for the first time), same "only
+      // advance on real progress" rule `updateBankLinkSyncedAt` already
+      // follows below.
+      if (
+        existingEarliestSeconds === null ||
+        achievedEarliestSeconds < existingEarliestSeconds
+      ) {
+        updateBankLinkEarliestSyncedAt(
+          this.sql,
+          link.id,
+          bookId,
+          isoInstantFromEpochSeconds(achievedEarliestSeconds),
+        );
+      }
+
+      cursor = effectiveStart;
     }
-    // The real, honest signal for "SimpleFIN returned less history than
-    // asked for": the protocol's own `errlist` (simplefin.org/protocol.html),
-    // scoped to this account (`accountId` matches) or unscoped (a
-    // connection/general-level entry with no `accountId` at all -- never
-    // one scoped to some *other* account on this same connection, which
-    // isn't this link's problem to report). Built before the `!account`
-    // check below so a bridge that reports `act.failed` for this exact
-    // account id, and therefore also omits it from `accounts` entirely,
-    // still surfaces its real reason instead of the generic "no longer
-    // lists that account" message.
-    const relevantErrors = errlist.filter(
-      (entry) =>
-        entry.accountId === undefined || entry.accountId === link.simplefinAccountId,
-    );
-    const warning =
-      relevantErrors.length > 0
-        ? `SimpleFIN reported while syncing "${link.simplefinAccountName}": ${relevantErrors
-            .map((entry) => entry.msg)
-            .join(" ")}`
-        : undefined;
-    const account = accounts.find(
-      (candidate) => candidate.id === link.simplefinAccountId,
-    );
-    if (!account) {
-      return {
-        ok: false,
-        message:
-          warning ?? "SimpleFIN no longer lists that account for this connection.",
-      };
+
+    if (!batchId) {
+      // The whole requested range was already covered by an earlier sync
+      // or backfill (the resuming branch above found nothing left to
+      // fetch) -- stage an honest empty batch rather than doing nothing
+      // silently, matching what a normal zero-row sync already does.
+      batchId = newGuid();
+      createdAt = nowIso();
+      deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
+      insertImportBatch(this.sql, {
+        id: batchId,
+        bookId,
+        targetAccountGuid: target.guid,
+        source: "simplefin",
+        payload: encodeImportRows(accumulatedRows),
+        createdAt,
+      });
     }
-    let rows: ImportRow[];
-    try {
-      rows = mapSimplefinTransactionsToImportRows(account);
-    } catch (error) {
-      console.error(
-        "simplefin_sync_transactions_map_failed",
-        error instanceof Error ? error.message : String(error),
-      );
-      const detail =
-        error instanceof SimplefinError ? error.message : "an unexpected error";
-      return {
-        ok: false,
-        message: `SimpleFIN returned transactions that could not be read (${detail}). Try again shortly.`,
-      };
-    }
-    const batchId = newGuid();
-    const createdAt = nowIso();
-    deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
-    insertImportBatch(this.sql, {
-      id: batchId,
-      bookId,
-      targetAccountGuid: target.guid,
-      source: "simplefin",
-      payload: encodeImportRows(rows),
-      createdAt,
-    });
+
     // Only advance the watermark when this sync actually found a real
     // transaction. PR #151 restored a 90-day lookback on a link's *first*
     // sync (`lastSyncedAt` still null) but unconditionally advanced
@@ -8127,18 +8388,20 @@ ${
     // (or unchanged) when `rows` is empty means the next sync still uses
     // the full lookback computed from the real current time instead of a
     // stale one, until a sync actually returns real transactions. The same
-    // reasoning applies to a resync or a bulk sync-all: each only advances
-    // the watermark on a real find, and when it does, a later plain
-    // "Sync now" correctly continues from this sync's own `createdAt` with
-    // the normal 1-day overlap rather than re-requesting the wider window
-    // again.
-    if (rows.length > 0) {
-      updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt);
+    // reasoning applies to a resync, a bulk sync-all, or a chunked
+    // backfill: each only advances the watermark on a real find, and when
+    // it does, a later plain "Sync now" correctly continues from this
+    // sync's own `createdAt` with the normal 1-day overlap rather than
+    // re-requesting the wider window again.
+    if (accumulatedRows.length > 0) {
+      updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt || nowIso());
     }
+    const warning =
+      [informationalWarning, stoppedEarlyNote].filter(Boolean).join(" ") || undefined;
     return {
       ok: true,
       batchId,
-      rowCount: rows.length,
+      rowCount: accumulatedRows.length,
       ...(warning ? { warning } : {}),
     };
   }

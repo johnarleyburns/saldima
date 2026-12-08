@@ -279,9 +279,11 @@ test("bank-link resync: real click path -- a normal sync misses 500-day-old hist
     // `lastSyncedAt` watermark from the sync above.
     await clickNavLink(page, "Settings");
     await page.getByRole("link", { name: "Linked bank accounts" }).click();
-    await page.locator("summary", { hasText: "Resync history" }).click();
-    await page.getByLabel("Days of history to pull, starting from today").fill("600");
-    await page.getByRole("button", { name: "Resync" }).click();
+    await page.locator("summary", { hasText: "Pull back further" }).click();
+    await page
+      .getByLabel("Pull history back to approximately this many days ago")
+      .fill("600");
+    await page.getByRole("button", { name: "Fetch earlier history" }).click();
 
     await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
     // Both transactions come back from the wider window, but the one

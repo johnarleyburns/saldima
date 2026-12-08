@@ -144,8 +144,8 @@ function splitAccessUrl(accessUrl: string): {
 }
 
 /**
- * `GET <accessUrl>/accounts?version=2[&start-date=...]`, the only read this
- * feature ever makes.
+ * `GET <accessUrl>/accounts?version=2[&start-date=...][&end-date=...]`, the
+ * only read this feature ever makes.
  *
  * `startDateSeconds` (Unix epoch seconds) is SimpleFIN's own `start-date`
  * query parameter (see the protocol spec at simplefin.org/protocol.html):
@@ -158,6 +158,19 @@ function splitAccessUrl(accessUrl: string): {
  * for an account with real history, rather than "all of it" -- exactly the
  * "sync said 0 transactions" bug this parameter exists to fix. Every
  * caller that wants transactions back must pass one explicitly.
+ *
+ * `endDateSeconds` is the protocol's `end-date`: "transactions will be
+ * restricted to those before (but not on) this Unix epoch timestamp" --
+ * exclusive, per the same spec. Nothing required it until the chunked
+ * backfill feature (see `apps/web/src/book.ts`'s `stageBankLinkSync`): a
+ * real owner's own live bank bridge reported `Requested date range exceeds
+ * limit of 90 days and was capped.` for a single wide `start-date`-only
+ * request (no documented cap exists in the protocol itself -- this is a
+ * genuine, bridge-specific external constraint). Pairing every request
+ * with an explicit `end-date` lets a caller keep each single request's
+ * *width* (`end - start`) safely under a cap like that regardless of how
+ * far in the past the window sits, instead of relying on the bridge to
+ * trim an overly-wide request on its own.
  *
  * Returns both `accounts` and `errlist`: the real protocol's Account Set
  * response always carries an `errlist` field (structured per-connection or
@@ -175,13 +188,18 @@ export async function fetchSimplefinAccounts(
   fetchImpl: typeof fetch,
   accessUrl: string,
   startDateSeconds?: number,
+  endDateSeconds?: number,
 ): Promise<SimplefinAccountsResult> {
   const { url, authorizationHeader } = splitAccessUrl(accessUrl);
   const base = url.endsWith("/") ? url.slice(0, -1) : url;
-  const query =
-    startDateSeconds === undefined
-      ? "version=2"
-      : `version=2&start-date=${Math.floor(startDateSeconds)}`;
+  const queryParts = ["version=2"];
+  if (startDateSeconds !== undefined) {
+    queryParts.push(`start-date=${Math.floor(startDateSeconds)}`);
+  }
+  if (endDateSeconds !== undefined) {
+    queryParts.push(`end-date=${Math.floor(endDateSeconds)}`);
+  }
+  const query = queryParts.join("&");
   let response: Response;
   try {
     response = await fetchImpl(`${base}/accounts?${query}`, {
@@ -263,6 +281,30 @@ function parseSimplefinErrlist(payload: {
     }
   }
   return entries;
+}
+
+/**
+ * Heuristically reads an `errlist` entry's free-text `msg` for the number
+ * of days a bridge says it actually honoured when it capped a request
+ * wider than that -- e.g. the exact real wording one owner's live bank
+ * bridge returned: `Requested date range exceeds limit of 90 days and was
+ * capped.` (see `apps/web/src/book.ts`'s chunked backfill, built in direct
+ * response to that real incident).
+ *
+ * This is deliberately a best-effort reading of free text, not a protocol
+ * feature: the spec only promises `msg` is a "string error suitable for
+ * displaying to users" (simplefin.org/protocol.html) -- no bridge is
+ * obligated to phrase a cap this way, mention a day count at all, or even
+ * mean "days" when a number appears. Returns `null` for any message this
+ * can't confidently read as a day count, so callers can fall back to
+ * narrowing conservatively (e.g. halving the window and retrying) instead
+ * of trusting a wrong guess.
+ */
+export function guessDateRangeCapDays(message: string): number | null {
+  const match = /(\d+)\s*days?\b/i.exec(message);
+  if (!match?.[1]) return null;
+  const days = Number(match[1]);
+  return Number.isInteger(days) && days > 0 ? days : null;
 }
 
 /**

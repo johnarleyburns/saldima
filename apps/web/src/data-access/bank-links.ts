@@ -18,6 +18,18 @@ export interface BankLink {
   readonly simplefinAccountName: string;
   readonly targetAccountGuid: string;
   readonly lastSyncedAt: string | null;
+  /**
+   * The earliest date this link's transaction history has been confirmed
+   * pulled back to, or `null` if no sync has ever confirmed any history at
+   * all. Unlike `lastSyncedAt` (the recent edge, advanced forward by a
+   * normal "Sync now"), this is the backward edge: a chunked backfill
+   * (see `apps/web/src/book.ts`'s `stageBankLinkSync`) advances it earlier
+   * as each chunk succeeds, so the owner can see real progress ("History
+   * available back to: <date>") instead of an opaque day-count input with
+   * no feedback on what was actually pulled, and a later backfill can
+   * resume from here instead of re-fetching already-covered history.
+   */
+  readonly earliestSyncedAt: string | null;
   readonly createdAt: string;
 }
 
@@ -56,8 +68,8 @@ export function insertBankLink(sql: ExecLike, link: BankLink): void {
   sql.exec(
     `INSERT INTO gcw_bank_links
      (id, book_id, connection_id, simplefin_account_id, simplefin_account_name,
-      target_account_guid, last_synced_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      target_account_guid, last_synced_at, earliest_synced_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     link.id,
     link.bookId,
     link.connectionId,
@@ -65,6 +77,7 @@ export function insertBankLink(sql: ExecLike, link: BankLink): void {
     link.simplefinAccountName,
     link.targetAccountGuid,
     link.lastSyncedAt,
+    link.earliestSyncedAt,
     link.createdAt,
   );
 }
@@ -82,6 +95,29 @@ export function updateBankLinkSyncedAt(
   sql.exec(
     "UPDATE gcw_bank_links SET last_synced_at = ? WHERE id = ? AND book_id = ?",
     lastSyncedAt,
+    id,
+    bookId,
+  );
+}
+
+/**
+ * Advances (or, for a link whose backfill is only just starting, sets for
+ * the first time) the earliest-history watermark. Callers are responsible
+ * for only ever calling this with a date earlier than (or equal to) what's
+ * already stored -- see `stageBankLinkSync`'s own "only advance on real
+ * progress" discipline, the same one PR #153 established for
+ * `lastSyncedAt` -- this function itself just writes whatever it's given,
+ * same as `updateBankLinkSyncedAt` above.
+ */
+export function updateBankLinkEarliestSyncedAt(
+  sql: ExecLike,
+  id: string,
+  bookId: string,
+  earliestSyncedAt: string,
+): void {
+  sql.exec(
+    "UPDATE gcw_bank_links SET earliest_synced_at = ? WHERE id = ? AND book_id = ?",
+    earliestSyncedAt,
     id,
     bookId,
   );
