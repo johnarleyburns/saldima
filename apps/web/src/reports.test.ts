@@ -83,6 +83,26 @@ describe("reports", () => {
     );
   });
 
+  // The register drill-down link (`Book.accountRegisterLink`) needs each
+  // row's own guid and placeholder flag -- a placeholder account can never
+  // receive a posting, so never shows a nonzero balance here anyway, but
+  // the field must still carry through correctly for a real leaf account.
+  it("each row carries its account's own guid and placeholder flag", () => {
+    const report = trialBalance(accounts, splits);
+    const bankRow = report.rows.find((row) => row.name === "Bank");
+    expect(bankRow?.guid).toBe("bank");
+    expect(bankRow?.placeholder).toBe(false);
+
+    const placeholderAccounts: ReportAccount[] = [
+      { guid: "assets", name: "Assets", account_type: "ASSET", placeholder: true },
+    ];
+    const placeholderSplits: ReportSplit[] = [
+      { accountGuid: "assets", value: money(5_000n, 100n), date: "2026-01-01" },
+    ];
+    const placeholderReport = trialBalance(placeholderAccounts, placeholderSplits);
+    expect(placeholderReport.rows[0]?.placeholder).toBe(true);
+  });
+
   it("income statement is a range: only activity between from and to counts", () => {
     const wholeYear = incomeStatement(accounts, splits, {
       from: "2026-01-01",
@@ -238,6 +258,16 @@ describe("cashFlowStatement", () => {
     expect(
       equalsMoney(report.rows[0]?.amount ?? money(-1n), money(10_000n, 100n)),
     ).toBe(true);
+    // No single real account to attribute a multi-leg transaction to, so
+    // there's no guid to link a register drill-down to.
+    expect(report.rows[0]?.guid).toBeUndefined();
+  });
+
+  it("carries the single real account's guid on a row attributed to it", () => {
+    const report = cashFlowStatement(cashFlowAccounts, cashFlowSplits);
+    const salesRow = report.rows.find((row) => row.account === "Sales");
+    expect(salesRow?.guid).toBe("sales");
+    expect(salesRow?.placeholder).toBe(false);
   });
 });
 
@@ -288,6 +318,27 @@ describe("accountSummary", () => {
     const assets = beforeAnyPosting.rows.find((row) => row.guid === "assets");
     expect(equalsMoney(assets?.total ?? money(-1n), money(0n))).toBe(true);
   });
+
+  it("carries each account's own placeholder flag, defaulting to false when absent", () => {
+    const report = accountSummary(hierarchyAccounts, hierarchySplits);
+    // None of this fixture's accounts are placeholders.
+    expect(report.rows.every((row) => row.placeholder === false)).toBe(true);
+
+    const withPlaceholder: ReportAccount[] = [
+      { guid: "assets", name: "Assets", account_type: "ASSET", placeholder: true },
+      {
+        guid: "checking",
+        name: "Checking",
+        account_type: "BANK",
+        parent_guid: "assets",
+      },
+    ];
+    const summary = accountSummary(withPlaceholder, hierarchySplits);
+    expect(summary.rows.find((row) => row.guid === "assets")?.placeholder).toBe(true);
+    expect(summary.rows.find((row) => row.guid === "checking")?.placeholder).toBe(
+      false,
+    );
+  });
 });
 
 describe("transactionReport", () => {
@@ -325,6 +376,15 @@ describe("transactionReport", () => {
     expect(report.rows.every((row) => row.runningBalance === undefined)).toBe(true);
     expect(equalsMoney(report.totalDebits, money(25_000n, 100n))).toBe(true);
     expect(equalsMoney(report.totalCredits, money(20_000n, 100n))).toBe(true);
+    // Each row carries its own account's real guid/placeholder flag (the
+    // register drill-down link's "Account" column needs this), independent
+    // of `row.account`'s display name.
+    expect(report.rows.map((row) => row.accountGuid)).toEqual([
+      "bank",
+      "sales",
+      "bank",
+    ]);
+    expect(report.rows.every((row) => row.placeholder === false)).toBe(true);
   });
 
   it("filters to one account and carries a running balance, oldest first", () => {

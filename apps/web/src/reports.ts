@@ -8,6 +8,14 @@ export interface ReportAccount {
   readonly account_type: string;
   /** `null`/absent for a root account. Optional so existing callers need not change. */
   readonly parent_guid?: string | null;
+  /**
+   * A placeholder account can never receive a posting (see
+   * `docs/spec/INTERFACE.md` section 3), so its register is always empty --
+   * report row-rendering uses this to skip the register drill-down link a
+   * real leaf account gets. Optional, defaulting to "not a placeholder", so
+   * existing callers that don't carry this flag need not change.
+   */
+  readonly placeholder?: boolean;
 }
 
 export interface ReportSplit {
@@ -42,10 +50,12 @@ function inPeriod(date: string, period: ReportPeriod | undefined): boolean {
 
 export interface TrialBalanceReport {
   readonly rows: ReadonlyArray<{
+    guid: string;
     name: string;
     type: string;
     debit: Money;
     credit: Money;
+    placeholder: boolean;
   }>;
   readonly totalDebits: Money;
   readonly totalCredits: Money;
@@ -105,7 +115,7 @@ export function trialBalance(
   asOf?: string,
 ): TrialBalanceReport {
   const totals = balances(splits, asOf ? { to: asOf } : undefined);
-  const rows: Array<{ name: string; type: string; debit: Money; credit: Money }> = [];
+  const rows: TrialBalanceReport["rows"][number][] = [];
   let totalDebits = money(0n);
   let totalCredits = money(0n);
   for (const account of accounts) {
@@ -113,7 +123,14 @@ export function trialBalance(
     if (balance.num === 0n) continue;
     const debit = balance.num > 0n ? balance : money(0n);
     const credit = balance.num < 0n ? negateMoney(balance) : money(0n);
-    rows.push({ name: account.name, type: account.account_type, debit, credit });
+    rows.push({
+      guid: account.guid,
+      name: account.name,
+      type: account.account_type,
+      debit,
+      credit,
+      placeholder: Boolean(account.placeholder),
+    });
     totalDebits = addMoney(totalDebits, debit);
     totalCredits = addMoney(totalCredits, credit);
   }
@@ -209,6 +226,14 @@ export interface CashFlowRow {
   readonly account: string;
   /** Positive is cash in, negative is cash out. */
   readonly amount: Money;
+  /**
+   * The row's single real account, when it has one -- absent for a "Split
+   * transaction" row (more than one non-cash leg, no single account to
+   * attribute it to) or if two differently-guid'd accounts ever shared the
+   * same display name and so collapsed into the same row label.
+   */
+  readonly guid?: string | undefined;
+  readonly placeholder?: boolean | undefined;
 }
 
 export interface CashFlowReport {
@@ -272,6 +297,12 @@ export function cashFlowStatement(
   }
 
   const rowTotals = new Map<string, Money>();
+  // `undefined` means "no single real account to link" -- either this
+  // label is the synthetic "Split transaction" grouping, or (rare) two
+  // differently-guid'd accounts share a display name and so collapsed
+  // into the same row; a sentinel distinguishes "not set yet" (unseen) from
+  // "set, but ambiguous" (seen twice with different guids) in the latter case.
+  const rowGuids = new Map<string, string | undefined>();
   let cashIn = money(0n);
   let cashOut = money(0n);
   for (const txSplits of byTransaction.values()) {
@@ -286,12 +317,26 @@ export function cashFlowStatement(
       ? (byGuid.get(soleNonCash.accountGuid)?.name ?? "(unknown account)")
       : "Split transaction";
     rowTotals.set(label, addMoney(rowTotals.get(label) ?? money(0n), netCash));
+    const guid = soleNonCash?.accountGuid;
+    if (!rowGuids.has(label)) {
+      rowGuids.set(label, guid);
+    } else if (rowGuids.get(label) !== guid) {
+      rowGuids.set(label, undefined);
+    }
     if (netCash.num > 0n) cashIn = addMoney(cashIn, netCash);
     else cashOut = addMoney(cashOut, negateMoney(netCash));
   }
 
   const rows = [...rowTotals.entries()]
-    .map(([account, amount]) => ({ account, amount }))
+    .map(([account, amount]) => {
+      const guid = rowGuids.get(account);
+      return {
+        account,
+        amount,
+        guid,
+        placeholder: guid ? Boolean(byGuid.get(guid)?.placeholder) : undefined,
+      };
+    })
     .sort((a, b) => (a.account < b.account ? -1 : a.account > b.account ? 1 : 0));
   const netChange = addMoney(cashIn, negateMoney(cashOut));
   return {
@@ -313,6 +358,8 @@ export interface AccountSummaryRow {
   readonly balance: Money;
   /** This account's balance plus every descendant's -- the subtotal a parent/placeholder account shows. */
   readonly total: Money;
+  /** See `ReportAccount.placeholder` -- a placeholder account can never receive a posting, so its register is always empty. */
+  readonly placeholder: boolean;
 }
 
 export interface AccountSummaryReport {
@@ -391,6 +438,7 @@ export function accountSummary(
       depth,
       balance: totals.get(account.guid) ?? money(0n),
       total: totalsMap.get(account.guid) ?? money(0n),
+      placeholder: Boolean(account.placeholder),
     });
     for (const child of [...(childrenOf.get(account.guid) ?? [])].sort(byName)) {
       visit(child, depth + 1);
@@ -406,6 +454,9 @@ export interface TransactionReportRow {
   readonly date: string;
   readonly description: string;
   readonly account: string;
+  /** The account column's own guid -- present even when the account itself isn't in `accounts` (an "(unknown account)" row keeps the split's real guid, in case the account exists but just wasn't passed in). */
+  readonly accountGuid: string;
+  readonly placeholder?: boolean;
   readonly debit: Money;
   readonly credit: Money;
   /**
@@ -466,6 +517,8 @@ export function transactionReport(
       date: split.date,
       description: split.description ?? "",
       account: byGuid.get(split.accountGuid)?.name ?? "(unknown account)",
+      accountGuid: split.accountGuid,
+      placeholder: Boolean(byGuid.get(split.accountGuid)?.placeholder),
       debit,
       credit,
       ...(options?.accountGuid ? { runningBalance: running } : {}),

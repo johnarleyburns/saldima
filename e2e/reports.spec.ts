@@ -129,6 +129,29 @@ test("reports: a period filter changes P&L and the as-of date changes the balanc
   await expect(incomeTable.getByText("100.00").first()).toBeVisible();
   await expect(incomeTable.getByText("140.00")).toHaveCount(0);
 
+  // Clicking the "E2E Sales" row jumps to that account's register (the
+  // General Journal) pre-filtered to the exact same January period the
+  // report was just showing -- the owner's "I expect to jump to that
+  // account register ... set to the same time period as the report" ask.
+  await page.getByRole("link", { name: "E2E Sales" }).click();
+  await expect(page.getByRole("heading", { name: "General Journal" })).toBeVisible();
+  await expect(page).toHaveURL(
+    /\/app\/journal\?account=\w+&from=2026-01-01&to=2026-01-31/,
+  );
+  await expect(page.getByText("January sale")).toBeVisible();
+  await expect(page.getByText("February sale")).toHaveCount(0);
+  await expect(page.getByText("2026-01-01 to 2026-01-31")).toBeVisible();
+
+  // "Clear filter" returns to the unfiltered journal, showing both sales again.
+  await page.getByRole("link", { name: "Clear filter" }).click();
+  await expect(page.getByText("January sale")).toBeVisible();
+  await expect(page.getByText("February sale")).toBeVisible();
+
+  await page.goto(bookUrl(book, testInfo, "/app/reports/income-statement"));
+  await page.locator("#from").fill("2026-01-01");
+  await page.locator("#to").fill("2026-01-31");
+  await page.getByRole("button", { name: "Apply" }).click();
+
   // "All time" clears the range and lands back on the full total.
   await page.getByRole("link", { name: "All time" }).click();
   await expect(incomeTable.getByText("140.00").first()).toBeVisible();
@@ -142,4 +165,13 @@ test("reports: a period filter changes P&L and the as-of date changes the balanc
   await expect(page.locator("#as_of")).toHaveValue("2026-01-31");
   const totalAssetsRow = page.locator("tr", { hasText: "Total assets" });
   await expect(totalAssetsRow.locator(".amount")).toHaveText("100.00");
+
+  // A snapshot report (balance sheet) links with the as-of date as the
+  // register's upper bound only -- no lower bound, so the register shows
+  // every posting up to that date, not just one period.
+  await page.getByRole("link", { name: "E2E Bank" }).click();
+  await expect(page.getByRole("heading", { name: "General Journal" })).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/journal\?account=\w+&to=2026-01-31/);
+  await expect(page.getByText("January sale")).toBeVisible();
+  await expect(page.getByText("February sale")).toHaveCount(0);
 });

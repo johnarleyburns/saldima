@@ -147,9 +147,16 @@ describe("income statement: year-to-date default and the Summary/Detailed toggle
     // leaves, indented -- but not an inactive sibling leaf ("Services" has
     // never been posted to).
     expect(detailedHtml).toContain(">Income<");
-    expect(detailedHtml).toContain('<td class="indent-1">Sales</td>');
+    // A real leaf account's row links to its register (the General
+    // Journal), scoped to this exact report period -- see the dedicated
+    // "report drill-down links" describe block below for focused coverage.
+    expect(detailedHtml).toContain(
+      `<td class="indent-1"><a href="/app/journal?account=${sales}&from=${yearStart}&to=${today}">Sales</a></td>`,
+    );
     expect(detailedHtml).toContain(">Expenses<");
-    expect(detailedHtml).toContain('<td class="indent-1">Rent</td>');
+    expect(detailedHtml).toContain(
+      `<td class="indent-1"><a href="/app/journal?account=${rent}&from=${yearStart}&to=${today}">Rent</a></td>`,
+    );
     expect(detailedHtml).not.toContain(">Services<");
     expect(detailedHtml).not.toContain(">Payroll<");
 
@@ -185,5 +192,117 @@ describe("income statement: year-to-date default and the Summary/Detailed toggle
     expect(summaryHtml).not.toContain(">Rent<");
     // The toggle itself is on the page, with "Summary" marked active.
     expect(summaryHtml).toMatch(/<a class="button secondary active"[^>]*>Summary<\/a>/);
+  });
+});
+
+// End-to-end wiring for the owner's drill-down request ("if I click a row
+// for a bank account I expect to jump to that account register ... set to
+// the same time period as the report"): a real account row's link really
+// lands on the General Journal (this app's register-equivalent on web,
+// `docs/plans/STATUS.md`'s "Journal / register" row), really filtered to
+// that account, and really restricted to the report's own period -- a
+// wiring mistake the pure `accountRegisterLink`/`reportSectionRows` unit
+// tests in `apps/web/src/book-reports.test.ts` can't catch (e.g. the real
+// route reading a different query param name, or `searchTransactions`'s
+// date filter being off by a day).
+const DRILLDOWN_TENANT = "tenant-report-pages-drilldown";
+
+describe("report drill-down links", () => {
+  it("income statement: a leaf account's link carries the report's own from/to, and following it filters the register to that account and period", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName(DRILLDOWN_TENANT));
+    const { cookie, checking, sales } = await setupTenant(stub);
+
+    const januarySale = await form(stub, "/app/journal", cookie, {
+      date: "2026-01-10",
+      description: "January sale",
+      "split-account-0": checking,
+      "split-amount-0": "50.00",
+      "split-account-1": sales,
+      "split-amount-1": "-50.00",
+    });
+    expect(januarySale.status).toBe(302);
+    const februarySale = await form(stub, "/app/journal", cookie, {
+      date: "2026-02-10",
+      description: "February sale",
+      "split-account-0": checking,
+      "split-amount-0": "30.00",
+      "split-account-1": sales,
+      "split-amount-1": "-30.00",
+    });
+    expect(februarySale.status).toBe(302);
+
+    const incomeStatement = await request(
+      stub,
+      "/app/reports/income-statement?from=2026-01-01&to=2026-01-31",
+      { headers: { cookie } },
+    );
+    expect(incomeStatement.status).toBe(200);
+    const incomeStatementHtml = await incomeStatement.text();
+    expect(incomeStatementHtml).toContain(
+      `<a href="/app/journal?account=${sales}&from=2026-01-01&to=2026-01-31">Sales</a>`,
+    );
+
+    const register = await request(
+      stub,
+      `/app/journal?account=${sales}&from=2026-01-01&to=2026-01-31`,
+      { headers: { cookie } },
+    );
+    expect(register.status).toBe(200);
+    const registerHtml = await register.text();
+    expect(registerHtml).toContain("January sale");
+    expect(registerHtml).not.toContain("February sale");
+    // The filter banner names the account and the period, with a way back
+    // to the unfiltered journal.
+    expect(registerHtml).toContain("Sales");
+    expect(registerHtml).toContain("2026-01-01 to 2026-01-31");
+    expect(registerHtml).toContain('<a href="/app/journal">Clear filter</a>');
+  });
+
+  it("balance sheet: a leaf account's link carries only the as-of date as an upper bound, no lower bound", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName(`${DRILLDOWN_TENANT}-balance-sheet`));
+    const { cookie, checking, sales } = await setupTenant(stub);
+
+    const januarySale = await form(stub, "/app/journal", cookie, {
+      date: "2026-01-10",
+      description: "January sale",
+      "split-account-0": checking,
+      "split-amount-0": "50.00",
+      "split-account-1": sales,
+      "split-amount-1": "-50.00",
+    });
+    expect(januarySale.status).toBe(302);
+    const februarySale = await form(stub, "/app/journal", cookie, {
+      date: "2026-02-10",
+      description: "February sale",
+      "split-account-0": checking,
+      "split-amount-0": "30.00",
+      "split-account-1": sales,
+      "split-amount-1": "-30.00",
+    });
+    expect(februarySale.status).toBe(302);
+
+    const balanceSheet = await request(
+      stub,
+      "/app/reports/balance-sheet?as_of=2026-01-31",
+      { headers: { cookie } },
+    );
+    expect(balanceSheet.status).toBe(200);
+    const balanceSheetHtml = await balanceSheet.text();
+    expect(balanceSheetHtml).toContain(
+      `<a href="/app/journal?account=${checking}&to=2026-01-31">Business Checking</a>`,
+    );
+
+    const register = await request(
+      stub,
+      `/app/journal?account=${checking}&to=2026-01-31`,
+      { headers: { cookie } },
+    );
+    expect(register.status).toBe(200);
+    const registerHtml = await register.text();
+    expect(registerHtml).toContain("January sale");
+    // Open lower bound: no "from" at all, only the as-of date as an upper
+    // bound -- the February posting is excluded because it's after
+    // 2026-01-31, not because of any lower bound.
+    expect(registerHtml).not.toContain("February sale");
   });
 });

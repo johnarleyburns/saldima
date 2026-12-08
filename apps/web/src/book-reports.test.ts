@@ -3,6 +3,7 @@
 import { equalsMoney, money } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import {
+  accountRegisterLink,
   formatReportMoney,
   indentClass,
   reportSectionRows,
@@ -129,9 +130,17 @@ describe("reportSectionRows", () => {
     expect(html).toContain("Checking");
     expect(html).toContain("Savings");
     // The parent is at depth 0 (no indent class); its children are indented.
-    expect(html).toContain("<td>Assets</td>");
-    expect(html).toContain('<td class="indent-1">Checking</td>');
-    expect(html).toContain('<td class="indent-1">Savings</td>');
+    // Every name is a real account with a guid and isn't a placeholder, so
+    // each cell's name is wrapped in a register drill-down link (see the
+    // dedicated "register drill-down link" describe block below for the
+    // href itself).
+    expect(html).toContain('<td><a href="/app/journal?account=assets">Assets</a></td>');
+    expect(html).toContain(
+      '<td class="indent-1"><a href="/app/journal?account=checking">Checking</a></td>',
+    );
+    expect(html).toContain(
+      '<td class="indent-1"><a href="/app/journal?account=savings">Savings</a></td>',
+    );
     // Every amount is right-aligned in its own "amount" column.
     expect(html.match(/class="amount"/g)?.length).toBe(3);
     // The parent's own total already rolls up both children (100000.00).
@@ -212,6 +221,93 @@ describe("reportSectionRows", () => {
     // The placeholder "Income" still shows: its own total rolls up Salary's
     // nonzero activity even though its own balance is zero.
     expect(html).toContain("Income");
+  });
+
+  it("threads the report's own period through to each row's register drill-down link", () => {
+    const summary = accountSummary(hierarchyAccounts, hierarchySplits);
+    const html = reportSectionRows(
+      summary.rows,
+      new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]),
+      "detailed",
+      false,
+      { from: "2026-01-01", to: "2026-01-31" },
+    );
+    expect(html).toContain(
+      'href="/app/journal?account=checking&from=2026-01-01&to=2026-01-31"',
+    );
+    expect(html).toContain(
+      'href="/app/journal?account=savings&from=2026-01-01&to=2026-01-31"',
+    );
+  });
+
+  it("a placeholder account's row is never a register link -- it can never receive a posting, so its register is always empty", () => {
+    const placeholderAccounts: ReportAccount[] = [
+      {
+        guid: "assets",
+        name: "Assets",
+        account_type: "ASSET",
+        parent_guid: null,
+        placeholder: true,
+      },
+      {
+        guid: "checking",
+        name: "Checking",
+        account_type: "BANK",
+        parent_guid: "assets",
+      },
+    ];
+    const summary = accountSummary(placeholderAccounts, hierarchySplits);
+    const html = reportSectionRows(
+      summary.rows,
+      new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]),
+      "detailed",
+    );
+    // The placeholder parent's name renders plain, with no link at all.
+    expect(html).toContain("<td>Assets</td>");
+    expect(html).not.toContain("journal?account=assets");
+    // Its non-placeholder child still links normally.
+    expect(html).toContain('<a href="/app/journal?account=checking">Checking</a>');
+  });
+});
+
+describe("accountRegisterLink", () => {
+  it("links a real account's name to its register, scoped to the account and the given period", () => {
+    expect(
+      accountRegisterLink("Checking", "abc123", false, {
+        from: "2026-01-01",
+        to: "2026-01-31",
+      }),
+    ).toBe(
+      '<a href="/app/journal?account=abc123&from=2026-01-01&to=2026-01-31">Checking</a>',
+    );
+  });
+
+  it("omits an empty from/to bound from the href instead of sending it as a blank param", () => {
+    expect(accountRegisterLink("Checking", "abc123", false, { to: "2026-01-31" })).toBe(
+      '<a href="/app/journal?account=abc123&to=2026-01-31">Checking</a>',
+    );
+    expect(accountRegisterLink("Checking", "abc123", false)).toBe(
+      '<a href="/app/journal?account=abc123">Checking</a>',
+    );
+  });
+
+  it("renders plain, escaped text with no link for a placeholder account", () => {
+    expect(accountRegisterLink("Assets", "abc123", true)).toBe("Assets");
+  });
+
+  it("renders plain text with no link when there's no guid at all (e.g. a 'Split transaction' cash-flow row)", () => {
+    expect(accountRegisterLink("Split transaction", undefined, undefined)).toBe(
+      "Split transaction",
+    );
+  });
+
+  it("escapes the name whether or not it links", () => {
+    expect(accountRegisterLink("<script>", undefined, undefined)).toBe(
+      "&lt;script&gt;",
+    );
+    expect(accountRegisterLink("<script>", "abc123", false)).toBe(
+      '<a href="/app/journal?account=abc123">&lt;script&gt;</a>',
+    );
   });
 });
 
