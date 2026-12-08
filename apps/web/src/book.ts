@@ -114,6 +114,7 @@ import {
 import {
   type BackfillJob,
   type BackfillJobRow,
+  type BackfillMonthResult,
   backfillJobFromRow,
   deleteStaleBackfillJobs,
   insertBackfillJob,
@@ -4291,11 +4292,13 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
       : existingBankLink
         ? `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Bank link</h2>
 <p class="muted">This account is linked to SimpleFIN bank account <strong>${escapeHtml(existingBankLink.simplefinAccountName)}</strong>.</p>
-<p><a class="button secondary" href="/app/settings/bank-accounts#bank-link-${escapeHtml(existingBankLink.id)}">View bank account link</a></p>
+<p><a class="button secondary" href="/app/settings/bank-accounts#bank-link-${escapeHtml(existingBankLink.id)}">View bank account link</a>
+<a class="button secondary" href="/app/settings/bank-accounts">View all linked bank accounts</a></p>
 </div>`
         : `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Bank link</h2>
 <p class="muted">Connect this account directly to your real bank through SimpleFIN Bridge, so you can pull in its real transaction history instead of uploading statements by hand: get a one-time Setup Token from your SimpleFIN Bridge account at simplefin.org, then paste it in to link it here.</p>
-<p><a class="button secondary" href="/app/settings/bank-accounts/new?target=${escapeHtml(guid)}">Link bank account</a></p>
+<p><a class="button secondary" href="/app/settings/bank-accounts/new?target=${escapeHtml(guid)}">Link bank account</a>
+<a class="button secondary" href="/app/settings/bank-accounts">View all linked bank accounts</a></p>
 </div>`;
     return c.html(
       this.appPage(
@@ -8815,6 +8818,58 @@ ${this.backfillProgressFragment(link, job)}`,
    *   the exact same review/dedup/commit screen a normal sync or a file
    *   import already uses. No second import pipeline.
    */
+  /**
+   * Real owner incident, right after this page shipped: a full Jan-Dec
+   * backfill on a real, live account reported "Done. 12 of 12 months
+   * succeeded" with January through August each a plain, unexplained "0
+   * transactions found" -- and the owner confirmed against their own real
+   * bank statement that real history exists from February onward. Every
+   * request-construction path was traced and is provably correct (see
+   * `bank-links.runtime.test.ts`'s own regression test and comment); the
+   * real root cause turned out to be external: at least one real bridge's
+   * backing store simply has no transaction record before a fixed instant
+   * (e.g. the connection only started retaining history once it was
+   * linked) and returns a plain empty `transactions: []` for any window
+   * entirely before that -- no `errlist` entry, since from the bridge's
+   * own point of view nothing is being withheld. No request we send can
+   * retrieve what the bridge itself never kept, so the real fix here isn't
+   * a different request -- it's refusing to let a flat "N of N months
+   * succeeded" imply those early zeros are *confidently* empty, when the
+   * job's own shape says otherwise: a confirmed, unbroken run of
+   * zero-transaction successes at the very start of the range, immediately
+   * followed by a month that did find real transactions, is itself strong
+   * evidence that "0 found" means "the bridge has nothing from here", not
+   * "there was genuinely nothing to find" -- the same distinction PR #163
+   * drew for `errlist`, just for a bridge that never says anything at all.
+   * Returns `""` when the job's results don't show that shape (including
+   * when every month is zero, or zero months are, or an error breaks up
+   * the leading run -- each of those already reads honestly on its own).
+   */
+  private backfillLeadingHistoryGapCaveat(
+    results: readonly BackfillMonthResult[],
+  ): string {
+    let zeroRunEnd = 0;
+    while (
+      zeroRunEnd < results.length &&
+      results[zeroRunEnd]?.status === "success" &&
+      (results[zeroRunEnd]?.rowCount ?? 0) === 0
+    ) {
+      zeroRunEnd += 1;
+    }
+    if (zeroRunEnd === 0 || zeroRunEnd >= results.length) return "";
+    const nextResult = results[zeroRunEnd];
+    if (nextResult?.status !== "success" || !nextResult.rowCount) {
+      return "";
+    }
+    const firstLabel = results[0]?.label ?? "";
+    const lastZeroLabel = results[zeroRunEnd - 1]?.label ?? "";
+    const range =
+      firstLabel === lastZeroLabel
+        ? escapeHtml(firstLabel)
+        : `${escapeHtml(firstLabel)}&ndash;${escapeHtml(lastZeroLabel)}`;
+    return `<p class="notice">No transactions were found for ${range}, but ${escapeHtml(nextResult.label)} right after it did. If you expect real history that far back, your bank's own connection may not actually provide data from that period at all -- some bridges simply have nothing to return before a certain point and don't say so. Check your bank's own statement before assuming there's genuinely nothing to import for ${range}.</p>`;
+  }
+
   private backfillProgressFragment(link: BankLink, job: BackfillJob): string {
     const doneSoFar = job.results.slice(0, job.currentIndex);
     const logRows = doneSoFar
@@ -8838,9 +8893,11 @@ ${this.backfillProgressFragment(link, job)}`,
       const successCount = doneSoFar.filter((r) => r.status === "success").length;
       const errorCount = doneSoFar.filter((r) => r.status === "error").length;
       const totalRows = doneSoFar.reduce((sum, r) => sum + (r.rowCount ?? 0), 0);
+      const historyGapCaveat = this.backfillLeadingHistoryGapCaveat(doneSoFar);
       return `<div id="backfill-progress">
 <progress value="${job.totalMonths}" max="${job.totalMonths}" style="width:100%"></progress>
 <p><strong>Done.</strong> ${successCount} of ${job.totalMonths} month${job.totalMonths === 1 ? "" : "s"} succeeded${errorCount > 0 ? `, ${errorCount} failed` : ""}.</p>
+${historyGapCaveat}
 <ul class="journal">${logRows}</ul>
 ${
   job.batchId && totalRows > 0

@@ -79,6 +79,7 @@ export class FakeSimplefin {
   private readonly errlistByAccessUrl = new Map<string, SimplefinErrlistEntry[]>();
   private readonly transactionCapByAccessUrl = new Map<string, number>();
   private readonly dateRangeCapDaysByAccessUrl = new Map<string, number>();
+  private readonly historyFloorByAccessUrl = new Map<string, number>();
   private readonly claimedUrls = new Set<string>();
   private counter = 0;
 
@@ -190,6 +191,37 @@ export class FakeSimplefin {
     }
   }
 
+  /**
+   * Models a different real, documented-nowhere external constraint than
+   * either cap above: a bridge (or the institution behind it) whose own
+   * backing store simply has no transaction record at all before a fixed
+   * instant -- e.g. because the connection only started retaining history
+   * once it was linked, regardless of how far back a caller's `start-date`
+   * reaches. This is a genuine data-availability floor, not a per-request
+   * limit: unlike `setDateRangeCapDays` (too *wide* a single request gets
+   * narrowed, with an honest `errlist` explanation) or `setTransactionCap`
+   * (too *many* matching transactions in one response get trimmed to the
+   * most recent, also within the requested window), a request entirely
+   * before this floor gets back a plain, empty `transactions: []` -- no
+   * `errlist` entry, because from the bridge's own point of view nothing
+   * is being withheld, there is simply nothing there. Applied *before*
+   * `start-date`/`end-date` filtering (the floor is on what the bridge
+   * even has, not on what it chooses to return from what it has), so a
+   * caller cannot work around it no matter how it shapes its request --
+   * this is the real root cause behind "every month before some point
+   * reports 0 transactions and 'succeeded', with no explanation at all",
+   * as distinct from a narrower per-request cap a caller genuinely can
+   * chunk its way past. Call with no `floorSeconds` (or `undefined`) to
+   * remove a previously-set floor.
+   */
+  setHistoryAvailableFrom(accessUrl: string, floorSeconds: number | undefined): void {
+    if (floorSeconds === undefined) {
+      this.historyFloorByAccessUrl.delete(accessUrl);
+    } else {
+      this.historyFloorByAccessUrl.set(accessUrl, floorSeconds);
+    }
+  }
+
   readonly fetch = async (
     input: string | URL | Request,
     init?: RequestInit,
@@ -236,6 +268,24 @@ export class FakeSimplefin {
       this.accountFetchUrls.push(url);
       const startDateParam = params.get("start-date");
       const endDateParam = params.get("end-date");
+      // History floor: see `setHistoryAvailableFrom`. Applied to the full
+      // registered dataset *before* the request's own `start-date`/
+      // `end-date` filtering below -- this models the bridge's backing
+      // store genuinely having nothing before this instant, not a
+      // per-request cap, so it applies no matter what window is asked for.
+      const historyFloor = this.historyFloorByAccessUrl.get(entry.accessUrl);
+      const withinHistoryFloor =
+        historyFloor === undefined
+          ? entry.accounts
+          : entry.accounts.map((account) => ({
+              ...account,
+              transactions: account.transactions
+                ? account.transactions.filter(
+                    (transaction) =>
+                      transaction.posted === 0 || transaction.posted >= historyFloor,
+                  )
+                : account.transactions,
+            }));
       // Real fidelity, confirmed against real SimpleFIN client
       // implementations: the protocol spec marks `start-date` optional and
       // never documents a default, but real bridges do not return "all
@@ -246,8 +296,8 @@ export class FakeSimplefin {
       // `fetchSimplefinAccounts` in `@saldima/importers`'s `simplefin.ts`).
       const startFiltered =
         startDateParam === null
-          ? entry.accounts.map((account) => ({ ...account, transactions: [] }))
-          : entry.accounts.map((account) => ({
+          ? withinHistoryFloor.map((account) => ({ ...account, transactions: [] }))
+          : withinHistoryFloor.map((account) => ({
               ...account,
               // `account.transactions` is itself allowed to be absent -- a
               // test deliberately registering a malformed/incomplete

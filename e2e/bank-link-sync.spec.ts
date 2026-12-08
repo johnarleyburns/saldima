@@ -232,6 +232,176 @@ function startFakeSimplefinServerWithOldHistory(): Promise<{
   });
 }
 
+/**
+ * A fake bridge whose backing store genuinely has no transaction record
+ * before a fixed instant (`historyFloorSeconds`), applied *before* the
+ * request's own `start-date` filtering -- mirrors `FakeSimplefin`'s
+ * `setHistoryAvailableFrom` (`packages/testkit/src/simplefin/fake-simplefin.ts`)
+ * at the real-HTTP level this file's other fakes use, for the real owner
+ * incident right after the dedicated Backfill page shipped: a full
+ * multi-month backfill reported every month before a certain point as a
+ * plain, unexplained "0 transactions found" even though real transactions
+ * existed there, because that bridge simply had nothing to return for a
+ * window entirely before the point its own history started -- no
+ * `start-date` a caller sends can retrieve what the bridge never kept.
+ */
+function startFakeSimplefinServerWithHistoryFloor(
+  transactions: readonly FakeBridgeTransaction[],
+  historyFloorSeconds: number,
+): Promise<{ server: Server; port: number }> {
+  return new Promise((resolve) => {
+    const server = createServer((req: IncomingMessage, res) => {
+      const url = req.url ?? "";
+      if (req.method === "POST" && url === "/claim") {
+        const address = server.address();
+        const port = typeof address === "object" && address ? address.port : 0;
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`http://e2euser:e2epass@127.0.0.1:${port}/simplefin`);
+        return;
+      }
+      if (req.method === "GET" && url.startsWith("/simplefin/accounts")) {
+        const query = new URL(url, "http://localhost").searchParams;
+        const startDate = Number(query.get("start-date") ?? "0");
+        const endDate = query.has("end-date")
+          ? Number(query.get("end-date"))
+          : Number.POSITIVE_INFINITY;
+        const withinHistory = transactions.filter(
+          (transaction) => transaction.posted >= historyFloorSeconds,
+        );
+        const filtered = withinHistory.filter(
+          (transaction) =>
+            transaction.posted >= startDate && transaction.posted < endDate,
+        );
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            accounts: [
+              {
+                id: "e2e-history-floor-checking",
+                name: "E2E History Floor Checking",
+                balance: "500.00",
+                transactions: filtered,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      resolve({ server, port });
+    });
+  });
+}
+
+test("bank-link backfill: a full multi-month range against a bridge with no history before a fixed point reports every earlier month's real per-month count honestly, with the history-gap caveat shown", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  // A fixed calendar range (not wall-clock-relative) so every month's
+  // expected count is deterministic: Feb-Apr 2024 have one real
+  // transaction each, but the bridge's own history floor is set to May 1st
+  // 2024, so Jan-Apr must all come back as genuine, unexplained zeros even
+  // though Feb-Apr have real registered transactions -- the exact shape of
+  // the real incident this spec exists to catch.
+  const transactions: FakeBridgeTransaction[] = [
+    {
+      id: "e2e-floor-feb",
+      posted: Math.floor(Date.UTC(2024, 1, 15, 12) / 1000),
+      amount: "-11.00",
+      description: "E2E Floor February",
+    },
+    {
+      id: "e2e-floor-mar",
+      posted: Math.floor(Date.UTC(2024, 2, 15, 12) / 1000),
+      amount: "-22.00",
+      description: "E2E Floor March",
+    },
+    {
+      id: "e2e-floor-may",
+      posted: Math.floor(Date.UTC(2024, 4, 15, 12) / 1000),
+      amount: "-33.00",
+      description: "E2E Floor May",
+    },
+  ];
+  const historyFloorSeconds = Math.floor(Date.UTC(2024, 4, 1) / 1000);
+  const { server, port } = await startFakeSimplefinServerWithHistoryFloor(
+    transactions,
+    historyFloorSeconds,
+  );
+  try {
+    const book = "priya-history-floor";
+    const email = `priya-history-floor-${testInfo.project.name}@example.test`;
+    await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+    await clickNavLink(page, "Accounts");
+    await page.getByRole("link", { name: "Add account" }).click();
+    await page.getByLabel("Name").fill("E2E History Floor Checking");
+    await page.getByLabel("Type").selectOption("BANK");
+    await page.getByRole("button", { name: "Add account" }).click();
+    await expect(page.getByText("E2E History Floor Checking")).toBeVisible();
+
+    await clickNavLink(page, "Settings");
+    await page.getByRole("link", { name: "Linked bank accounts" }).click();
+    await page.getByRole("link", { name: "Link a bank account" }).click();
+    await expect(page.locator("#setup-token")).toBeVisible();
+
+    const claimUrl = `http://127.0.0.1:${port}/claim`;
+    const setupToken = Buffer.from(claimUrl).toString("base64");
+    await page.locator("#setup-token").fill(setupToken);
+    await page.getByRole("button", { name: "Claim setup token" }).click();
+
+    await expect(
+      page.getByRole("heading", { name: "Choose an account" }),
+    ).toBeVisible();
+    await page
+      .getByLabel("Saldima account")
+      .selectOption({ label: "E2E History Floor Checking" });
+    await page.getByRole("button", { name: "Link this account" }).click();
+
+    await expect(
+      page.getByRole("heading", { name: "Linked bank accounts" }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Backfill…" }).click();
+    await expect(page.getByRole("heading", { name: /Backfill/ })).toBeVisible();
+    await page.getByLabel("From").fill("2024-01-01");
+    await page.getByLabel("To").fill("2024-05-31");
+    await page.getByRole("button", { name: "Start backfill" }).click();
+
+    await expect(page.getByText("Done.")).toBeVisible({ timeout: 30_000 });
+
+    // Real, correct per-month counts across the *full* range, not just the
+    // months that happened to already work: January (genuinely nothing
+    // registered) and February-April (real transactions registered, but
+    // entirely before the bridge's own history floor) all honestly report
+    // zero, while May -- on or after the floor -- reports its one real
+    // transaction.
+    await expect(page.getByText("January 2024: 0 transactions found")).toBeVisible();
+    await expect(page.getByText("February 2024: 0 transactions found")).toBeVisible();
+    await expect(page.getByText("March 2024: 0 transactions found")).toBeVisible();
+    await expect(page.getByText("April 2024: 0 transactions found")).toBeVisible();
+    await expect(page.getByText("May 2024: 1 transaction found")).toBeVisible();
+    // No fabricated error -- the bridge gave no errlist explanation at all.
+    await expect(page.locator(".error")).toHaveCount(0);
+    // The real fix: an honest caveat instead of a bare "5 of 5 succeeded"
+    // that would otherwise imply January-April are confidently, genuinely
+    // empty.
+    await expect(page.getByText(/bank's own connection|check your/i)).toBeVisible();
+
+    await page.getByRole("link", { name: /Review and import/ }).click();
+    await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
+    await expect(page.getByText("E2E Floor May")).toBeVisible();
+    await expect(page.getByText("E2E Floor February")).toHaveCount(0);
+    await expect(page.getByText("E2E Floor March")).toHaveCount(0);
+  } finally {
+    server.close();
+  }
+});
+
 test("bank-link backfill: real click path -- a normal sync misses older history, the dedicated Backfill page pulls it in month by month without duplicating what was already imported", async ({
   page,
 }, testInfo) => {
