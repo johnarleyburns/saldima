@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { indexEmailForHost } from "./email-lookup.ts";
 import { type SignupInput, tenantHost } from "./signup.ts";
 
 export class TenantExistsError extends Error {
@@ -55,6 +56,9 @@ export async function provisionTenant(
     `tenant:${tenantId}`,
     JSON.stringify({ name: input.name, host, plan: input.plan, email: input.email }),
   );
+  // Lets /signin's email-lookup route map this owner's email back to their
+  // book's real address without a KV scan (see email-lookup.ts).
+  await indexEmailForHost(deps.kv, input.email, host);
 
   const scheme = deps.scheme ?? "https";
   const setupUrl = `${scheme}://${host}/app/setup?token=${encodeURIComponent(setupToken)}`;

@@ -2,11 +2,13 @@
 import { type Context, Hono } from "hono";
 import { designCss } from "./design.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
+import { bookAddressEmailText, hostsForEmail } from "./email-lookup.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
-import { provisionTenant } from "./provision.ts";
+import { type ProvisionEmail, provisionTenant } from "./provision.ts";
 import {
   createStripeCheckout,
+  extractBookAddress,
   type SignupPlan,
   tenantHost,
   validateEmail,
@@ -39,6 +41,10 @@ export interface AppBindings {
   SMTP_PASS?: string;
   FROM_EMAIL?: string;
   FETCH?: typeof fetch;
+  /** Test-only override for the SMTP-backed sender `smtpEmailPort()` builds;
+   * production never sets this. Lets tests use `packages/testkit`'s
+   * `FakeEmail` instead of a real SMTP socket. */
+  EMAIL?: ProvisionEmail;
 }
 
 interface AppVariables {
@@ -111,13 +117,15 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </main></body></html>`;
 }
 
-// There is no account-wide "find my book by email" lookup today -- each
-// book lives at its own subdomain (tenantHost()) and nothing server-side
-// indexes bookname by owner email. This page is the honest version of
-// "sign in": it reminds a returning user what their book's own address
-// looks like and, given a name, takes them straight there, rather than
-// promising a lookup that doesn't exist.
-function signinPage(error = ""): string {
+// Each book lives at its own subdomain (tenantHost()). This page takes a
+// returning owner straight to their own book two ways: (1) the address
+// itself, typed as a bare name or pasted as a full hostname/URL -- looked
+// up exactly as given, with nothing (no environment suffix) added, since
+// the owner already has their real, complete address and isn't choosing a
+// new short name the way signup's own form is; and (2) email, for an
+// owner who no longer has the address at all -- see email-lookup.ts for
+// why that sends only an address reminder, not a passwordless login link.
+function signinPage(error = "", notice = ""): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in to Saldima</title>
 <style>${designCss}</style></head>
@@ -126,15 +134,22 @@ function signinPage(error = ""): string {
 <h1>Sign in to your book</h1>
 <p class="muted">Every Saldima book lives at its own address, like <code>acme.saldima.com</code> -- not a shared saldima.com login.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
 <div class="card">
 <form method="get" action="/signin/go">
 <label for="name">Book address</label>
-<input id="name" name="name" required pattern="[a-z0-9][a-z0-9-]{1,28}[a-z0-9]" placeholder="acme">
-<p class="muted">Takes you to acme.saldima.com to sign in</p>
+<input id="name" name="name" required minlength="3" maxlength="255" placeholder="acme or acme.saldima.com">
+<p class="muted">Enter just your book's name (like <code>acme</code>) or its full address (like <code>acme.saldima.com</code>) -- whatever you type is looked up exactly as entered, nothing added.</p>
 <button type="submit">Continue</button>
 </form>
 </div>
-<p class="muted">Forgot your book's address? Check the welcome email from when you signed up.</p>
+<div class="card">
+<form method="post" action="/signin/email">
+<label for="email">Or email me my book's address</label>
+<input id="email" name="email" type="email" autocomplete="email" required placeholder="you@example.com">
+<button type="submit">Send</button>
+</form>
+</div>
 <p class="muted">New here? <a href="/signup">Start a book</a></p>
 </main></body></html>`;
 }
@@ -320,6 +335,45 @@ function bookProvisioner(env: AppBindings) {
   };
 }
 
+// The one place that builds a real SMTP-backed sender from env secrets --
+// reused by the Stripe webhook's provisioning email and by /signin/email
+// below, rather than each growing its own copy. `env.EMAIL` is a test-only
+// override (see AppBindings); production never sets it. Returns undefined
+// (not an error) when this deployment has no SMTP configured, same as
+// book.ts's analogous totpResetEmailPort().
+function smtpEmailPort(env: AppBindings): ProvisionEmail | undefined {
+  if (env.EMAIL) return env.EMAIL;
+  const host = env.SMTP_HOST;
+  const user = env.SMTP_USER;
+  const pass = env.SMTP_PASS;
+  if (!host || !user || !pass) return undefined;
+  const port = Number(env.SMTP_PORT ?? "587");
+  const from = env.FROM_EMAIL ?? user;
+  return {
+    send: (message) => sendSmtpEmail({ host, port, user, pass, from }, message),
+  };
+}
+
+// Starts `send()` without making the caller's response wait on it, so a
+// slow real SMTP round-trip never shows up as a timing difference between
+// "this email matched a book" and "it didn't" (see /signin/email). Kept on
+// the request's own ExecutionContext via waitUntil() when one exists (the
+// real Workers runtime) so the Worker isn't torn down before it finishes;
+// falls back to just letting it run when there isn't one (Node unit tests
+// have no ExecutionContext, and packages/testkit's FakeEmail resolves
+// synchronously anyway).
+function detachedSend(c: Context<AppEnv>, send: () => Promise<void>): void {
+  const task = send().catch((error) => {
+    console.error("email_send_failed", error);
+  });
+  try {
+    c.executionCtx.waitUntil(task);
+  } catch {
+    // No ExecutionContext in this environment -- `send()` already started
+    // above; nothing more to do.
+  }
+}
+
 export function createApp(): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
@@ -357,12 +411,25 @@ export function createApp(): Hono<AppEnv> {
     return c.html(signinPage(), 200);
   });
 
-  // Convenience redirect only, not an authentication step: it builds the
-  // same tenantHost() URL /api/signup/checkout uses and sends the browser
-  // there. The destination book's own login page (and its tenantFor()
-  // lookup in the middleware above) is what actually decides whether that
-  // address is real; a wrong guess here just surfaces that page's own
-  // "No book at this address" 404, same as typing the URL directly.
+  // Convenience redirect only, not an authentication step: it looks up the
+  // tenant host and sends the browser there. The destination book's own
+  // login page (and its tenantFor() lookup in the middleware above) is
+  // what actually decides whether that address is real; a wrong guess here
+  // just surfaces that page's own "No book at this address" 404, same as
+  // typing the URL directly.
+  //
+  // Unlike /api/signup/check-name and /api/signup/checkout -- which build a
+  // *new* tenant's host by appending TENANT_SUFFIX to a freshly chosen
+  // short name (keeping dev/staging tenants visually distinguishable and
+  // collision-free at signup time) -- sign-in never appends anything. The
+  // owner typing or pasting in this field already has their real, complete
+  // address (e.g. "acme-dev", because that -dev *is* their literal
+  // subdomain, assigned once at signup); appending TENANT_SUFFIX again
+  // here would double it ("acme-dev-dev"), a real incident this fixes.
+  // extractBookAddress() also accepts a full hostname or URL pasted into
+  // the same field ("acme-dev.saldima.com", "https://acme-dev.saldima.com/
+  // app"), extracting just the subdomain label before doing the one real
+  // validateName() shape check.
   //
   // Scheme, hostname fallback and port all come from one real origin --
   // APP_ORIGIN in staging/production, or this very request's own origin
@@ -372,17 +439,45 @@ export function createApp(): Hono<AppEnv> {
   // set APP_ORIGIN.
   app.get("/signin/go", (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);
-    const name = c.req.query("name") ?? "";
+    const name = extractBookAddress(c.req.query("name") ?? "");
     const nameError = validateName(name);
     if (nameError) return c.html(signinPage(nameError), 400);
     const origin = new URL(c.env.APP_ORIGIN ?? new URL(c.req.url).origin);
-    const host = tenantHost(
-      name,
-      c.env.TENANT_DOMAIN ?? origin.hostname,
-      c.env.TENANT_SUFFIX ?? "",
-    );
+    const host = tenantHost(name, c.env.TENANT_DOMAIN ?? origin.hostname);
     const port = origin.port ? `:${origin.port}` : "";
     return c.redirect(`${origin.protocol}//${host}${port}/app`, 302);
+  });
+
+  // The owner's second, separate recovery path: email instead of the
+  // address itself. Simplest and safest version of "enter your email and
+  // the book login will be sent to you" -- an address reminder, not a
+  // passwordless login link (see email-lookup.ts for why). The response
+  // (content, status, and -- since the possible send is detached, not
+  // awaited, below -- timing) is identical whether or not `email` is
+  // known, so an unauthenticated caller can't learn which from this route.
+  app.post("/signin/email", async (c) => {
+    if (c.get("tenantId")) return c.text("Not found", 404);
+    const body = (await c.req.parseBody()) as Record<string, unknown>;
+    const email = typeof body.email === "string" ? body.email.trim() : "";
+    if (!validateEmail(email)) return c.html(signinPage("Enter a valid email."), 400);
+    const hosts = await hostsForEmail(c.env.KV, email);
+    const emailPort = smtpEmailPort(c.env);
+    if (hosts.length > 0 && emailPort) {
+      detachedSend(c, () =>
+        emailPort.send({
+          to: email,
+          subject: "Your Saldima book address",
+          text: bookAddressEmailText(hosts),
+        }),
+      );
+    }
+    return c.html(
+      signinPage(
+        "",
+        "If that email is linked to a Saldima book, we've emailed its address to it.",
+      ),
+      200,
+    );
   });
 
   app.post("/api/signup/check-name", async (c) => {
@@ -523,22 +618,7 @@ export function createApp(): Hono<AppEnv> {
         {
           kv: c.env.KV,
           provisionBook: bookProvisioner(c.env),
-          email:
-            c.env.SMTP_HOST && c.env.SMTP_USER && c.env.SMTP_PASS
-              ? {
-                  send: async (message) =>
-                    sendSmtpEmail(
-                      {
-                        host: c.env.SMTP_HOST ?? "",
-                        port: Number(c.env.SMTP_PORT ?? "587"),
-                        user: c.env.SMTP_USER ?? "",
-                        pass: c.env.SMTP_PASS ?? "",
-                        from: c.env.FROM_EMAIL ?? c.env.SMTP_USER ?? "",
-                      },
-                      message,
-                    ),
-                }
-              : undefined,
+          email: smtpEmailPort(c.env),
           domain: c.env.TENANT_DOMAIN ?? "localhost",
           suffix: c.env.TENANT_SUFFIX ?? "",
           scheme: (c.env.APP_ORIGIN ?? "https://").startsWith("http://")
