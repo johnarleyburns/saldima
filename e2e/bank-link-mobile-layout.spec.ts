@@ -140,7 +140,7 @@ async function linkOneBankAccount(
   ).toBeVisible();
 }
 
-test("mobile: the linked bank accounts page keeps the Sync, Resync and Unlink buttons on screen with no horizontal scroll", async ({
+test("mobile: the linked bank accounts page keeps the Sync, Backfill and Unlink buttons on screen with no horizontal scroll", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -149,20 +149,19 @@ test("mobile: the linked bank accounts page keeps the Sync, Resync and Unlink bu
     await linkOneBankAccount(page, testInfo, port, "mobile-layout");
 
     await assertWithinViewport(page, page.getByRole("button", { name: "Sync now" }));
+    await assertWithinViewport(page, page.getByRole("link", { name: "Backfill…" }));
     await assertWithinViewport(page, page.getByRole("button", { name: "Unlink" }));
     await assertNoHorizontalOverflow(page);
 
-    // Opening the "Pull back further..." disclosure (renamed from "Resync
-    // history..." by the chunked-backfill feature) must not push its own
-    // button or input off screen either.
-    await page.locator("summary", { hasText: "Pull back further" }).click();
+    // The dedicated Backfill page (replaces PR #167's "Pull back
+    // further..." disclosure entirely) must not push its own date inputs
+    // or submit button off screen either.
+    await page.getByRole("link", { name: "Backfill…" }).click();
+    await assertWithinViewport(page, page.getByLabel("From"));
+    await assertWithinViewport(page, page.getByLabel("To"));
     await assertWithinViewport(
       page,
-      page.getByLabel("Pull history back to approximately this many days ago"),
-    );
-    await assertWithinViewport(
-      page,
-      page.getByRole("button", { name: "Fetch earlier history" }),
+      page.getByRole("button", { name: "Start backfill" }),
     );
     await assertNoHorizontalOverflow(page);
   } finally {

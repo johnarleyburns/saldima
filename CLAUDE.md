@@ -42,7 +42,12 @@ relevant plan.
   TECHNICAL-DESIGN.md` §8), bundled by `pnpm build:client` into
   `apps/web/static/` and served by Workers Assets (`wrangler.jsonc`'s
   `assets` binding) — this exists so a passphrase-derived key and the
-  decrypted book data it unlocks never have to leave the browser.
+  decrypted book data it unlocks never have to leave the browser. htmx
+  itself (`apps/web`'s own dependency, 0BSD) is self-hosted the same way —
+  `pnpm build:client` copies `htmx.org/dist/htmx.min.js` into
+  `apps/web/static/` too — never loaded from a CDN, consistent with
+  loading no third-party scripts at all. `page()`'s `htmx` option opts a
+  page into it; most pages don't need it and leave it off.
 - **Data:** GnuCash XML is the sole canonical book (`GncXmlDocument`, via
   `BookXmlStore`). There is no Durable Object accounting store: the `Book`
   DO (`idFromName(tenantId)`) keeps only `gcw_` tables (users, sessions,
