@@ -7612,7 +7612,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${
   rows.length === 0
     ? `<p class="muted">No bank accounts linked yet.</p>`
-    : `<ul class="journal">${rows.join("")}</ul>`
+    : // Each row here is a rich, multi-element card (name, "Last synced" text,
+      // a Sync form, a Resync disclosure with its own form, an Unlink form) --
+      // not the simple two-span name/amount row `.journal li`'s
+      // `display: flex; justify-content: space-between` is meant for (see
+      // real journal/split rows elsewhere in this file). The same plain,
+      // unstyled list every other rich `<li class="card">` list in this file
+      // uses (books, customers, vendors, invoices, bills, receipts) lets each
+      // card's children stack normally instead of being forced into one
+      // unwrapped flex row that squashes text into narrow columns and pushes
+      // trailing buttons off screen on a real phone width.
+      `<ul style="list-style:none;padding:0">${rows.join("")}</ul>`
 }
 <p><a href="/app/settings/bank-accounts/new">Link a bank account</a></p>
 <p><a href="/app/settings">Back to settings</a></p>`,
@@ -7701,7 +7711,10 @@ ${
     ? `<p class="error">Add a bank account first.</p><p><a href="/app/accounts/new">Add account</a></p>`
     : accounts.length === 0
       ? `<p class="muted">SimpleFIN returned no accounts for this connection.</p>`
-      : `<ul class="journal">${rows}</ul>`
+      : // Same rich-card-list fix as bankAccountsPage above: this `<li>`
+        // holds a name plus a whole form (label, select, button), not a
+        // simple two-span row -- `.journal li`'s flex row would squash it.
+        `<ul style="list-style:none;padding:0">${rows}</ul>`
 }
 <p><a href="/app/settings/bank-accounts">Back to linked bank accounts</a></p>`,
       ),
