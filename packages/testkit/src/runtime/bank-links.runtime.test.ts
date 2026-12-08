@@ -452,7 +452,7 @@ describe("SimpleFIN bank-account linking: sync now", () => {
     // history. Confirm that's still true of the raw library call (the
     // fake's own fidelity)...
     const withoutStartDate = await fetchSimplefinAccounts(fake.fetch, accessUrl);
-    expect(withoutStartDate[0]?.transactions).toEqual([]);
+    expect(withoutStartDate.accounts[0]?.transactions).toEqual([]);
 
     // ...then confirm the real web route no longer makes that call: it
     // always sends a start-date now, so a real sync gets the real history.
@@ -885,6 +885,223 @@ describe("SimpleFIN bank-account linking: adjustable resync", () => {
       })
     ).text();
     expect(resyncHtml).toContain("Old Equipment Purchase");
+  });
+
+  // Real incident trace: the owner set the "Resync history" lookback to 365
+  // days on a real, live SimpleFIN-linked account and got back only 50
+  // transactions, all recent -- not spanning anywhere close to a year. One
+  // candidate theory was a wiring bug between the `lookback_days` form
+  // field and the real `start-date` sent over the wire. This test proves
+  // that theory false by asserting the *exact* `start-date` value the real
+  // route sends for `lookback_days=365`, not just that *some* older
+  // transaction eventually comes back (which the test above already
+  // covers, more loosely): `now - 365*86400`, to the second, computed from
+  // the real clock at request time -- never a shorter window silently
+  // substituted somewhere between the form and `fetchSimplefinAccounts`.
+  it("sends the exact start-date computed from a 365-day resync lookback, ruling out a form-to-fetch wiring bug", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-resync-startdate-trace"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [],
+      },
+    ]);
+    const before = Math.floor(Date.now() / 1000);
+    const resynced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/resync`,
+      cookie,
+      { lookback_days: "365" },
+    );
+    const after = Math.floor(Date.now() / 1000);
+    expect(resynced.status).toBe(302);
+
+    const sentUrl = fake.accountFetchUrls.at(-1) ?? "";
+    const startDate = Number(/start-date=(\d+)/.exec(sentUrl)?.[1]);
+    expect(Number.isNaN(startDate)).toBe(false);
+    // Bracket by the real wall-clock window the request ran in, since the
+    // route computes `start-date` from `Date.now()` at request time, not a
+    // value this test controls.
+    expect(startDate).toBeGreaterThanOrEqual(before - 365 * 86400);
+    expect(startDate).toBeLessThanOrEqual(after - 365 * 86400);
+  });
+});
+
+/**
+ * Real incident, step 2: the owner's live resync also never showed any
+ * indication *why* only 50 recent transactions came back instead of a
+ * year's worth. Investigating found the real root cause was not our
+ * `start-date` wiring (proved correct above) but that `fetchSimplefinAccounts`
+ * fetched and silently discarded the one honest signal the real SimpleFIN
+ * protocol gives a bridge for exactly this situation: `errlist`
+ * (simplefin.org/protocol.html v2.0.0), whose `act.missingdata` code means
+ * "Incomplete transaction listing. Try again later." These tests cover the
+ * fix: that signal now reaches the owner on the sync/resync result page
+ * instead of vanishing.
+ */
+describe("SimpleFIN bank-account linking: honest truncation signalling (errlist)", () => {
+  let originalFetch: typeof fetch;
+  let fake: FakeSimplefin;
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    fake = new FakeSimplefin();
+    globalThis.fetch = fake.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("surfaces a real bridge's act.missingdata errlist entry on the resync result page instead of silently showing a shorter history", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-resync-missingdata"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    const recentPosted = Math.floor(Date.now() / 1000) - 5 * 86400;
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [
+          {
+            id: "txn-recent",
+            posted: recentPosted,
+            amount: "-12.00",
+            description: "Recent Groceries",
+          },
+        ],
+      },
+    ]);
+    // A real bridge that only returned the last few months' worth despite
+    // the owner's 365-day request, and said so through the protocol's own
+    // channel for exactly that.
+    fake.setErrlist(accessUrl, [
+      {
+        code: "act.missingdata",
+        msg: "Incomplete transaction listing. Try again later.",
+        accountId: "acct-checking",
+      },
+    ]);
+
+    const resynced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/resync`,
+      cookie,
+      { lookback_days: "365" },
+    );
+    expect(resynced.status).toBe(302);
+    const resyncHtml = await (
+      await request(stub, resynced.headers.get("location") ?? "", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(resyncHtml).toContain("Incomplete transaction listing");
+    // The real data that *did* come back is never hidden just because a
+    // warning also came back -- both are shown.
+    expect(resyncHtml).toContain("Recent Groceries");
+  });
+
+  it("surfaces the same errlist warning on the bulk 'sync all linked bank accounts' summary page", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-syncall-missingdata"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    const { accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [],
+      },
+    ]);
+    fake.setErrlist(accessUrl, [
+      { code: "act.missingdata", msg: "Incomplete transaction listing." },
+    ]);
+
+    const summary = await form(stub, "/app/accounts/bank-links/sync", cookie, {});
+    expect(summary.status).toBe(200);
+    expect(await summary.text()).toContain("Incomplete transaction listing");
+  });
+
+  it("does not surface an errlist entry scoped to a different account on the same connection", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-resync-other-account-error"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [],
+      },
+    ]);
+    fake.setErrlist(accessUrl, [
+      {
+        code: "act.missingdata",
+        msg: "Incomplete transaction listing.",
+        accountId: "some-other-account-entirely",
+      },
+    ]);
+
+    const resynced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/resync`,
+      cookie,
+      { lookback_days: "90" },
+    );
+    expect(resynced.status).toBe(302);
+    const resyncHtml = await (
+      await request(stub, resynced.headers.get("location") ?? "", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(resyncHtml).not.toContain("Incomplete transaction listing");
+  });
+
+  it("real external-limit repro: a bridge that silently caps responses at 50 regardless of start-date, with no errlist, cannot be told apart from genuinely having no more history -- documented honestly rather than guessed at", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-silent-cap"));
+    const { cookie, checking } = await setupTenant(stub);
+    const now = Math.floor(Date.now() / 1000);
+    // 80 real transactions spread across the last year; a real bridge
+    // silently capping at 50 (the exact shape the owner's live report
+    // described) regardless of the 365-day start-date requested.
+    const transactions = Array.from({ length: 80 }, (_, index) => ({
+      id: `txn-${index}`,
+      posted: now - index * 4 * 86400,
+      amount: "-10.00",
+      description: `Spread Transaction ${index}`,
+    }));
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      { id: "acct-checking", name: "Business Checking", balance: "0.00", transactions },
+    ]);
+    fake.setTransactionCap(accessUrl, 50);
+
+    const resynced = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/resync`,
+      cookie,
+      { lookback_days: "365" },
+    );
+    expect(resynced.status).toBe(302);
+    const resyncHtml = await (
+      await request(stub, resynced.headers.get("location") ?? "", {
+        headers: { cookie },
+      })
+    ).text();
+    // The honest outcome with no errlist from the bridge: exactly the
+    // capped count, no warning fabricated out of nothing (we can only
+    // surface what the bridge actually told us -- see `stageBankLinkSync`),
+    // and no crash.
+    expect(resyncHtml).toContain("50 transactions");
+    expect(resyncHtml).not.toContain('class="notice"');
   });
 });
 

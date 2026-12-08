@@ -93,12 +93,13 @@ describe("fetching SimpleFIN accounts", () => {
         ],
       });
     });
-    const accounts = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
+    const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
     expect(calledUrl).toBe("https://bridge.simplefin.org/simplefin/accounts?version=2");
     expect(calledHeaders?.get("Authorization")).toBe(`Basic ${btoa("user:pass")}`);
-    expect(accounts).toEqual([
+    expect(result.accounts).toEqual([
       { id: "acct-1", name: "Checking", balance: "100.00", transactions: [] },
     ]);
+    expect(result.errlist).toEqual([]);
   });
 
   it("sends no Authorization header when the Access URL carries no credentials", async () => {
@@ -170,6 +171,75 @@ describe("fetching SimpleFIN accounts", () => {
     expect(calledUrl).toBe(
       "https://bridge.simplefin.org/simplefin/accounts?version=2&start-date=1700000000",
     );
+  });
+
+  // The real incident this guards against: the owner resynced 365 days of
+  // history on a real, live SimpleFIN-linked account and got back only 50
+  // transactions, all recent. Our own `start-date` wiring and parsing were
+  // both confirmed correct by other tests in this file; these tests cover
+  // the one real, fixable gap found investigating it -- a real bridge's own
+  // documented channel for saying "that's not all of it" (`errlist`,
+  // simplefin.org/protocol.html v2.0.0) was being fetched and silently
+  // discarded. `.accounts` alone cannot distinguish "no more history exists"
+  // from "the bridge has more but didn't send it and said so."
+  it("parses a real `errlist` entry, including its account/connection scoping", async () => {
+    const fetchImpl = fakeFetch(() =>
+      Response.json({
+        accounts: [
+          { id: "acct-1", name: "Checking", balance: "100.00", transactions: [] },
+        ],
+        errlist: [
+          {
+            code: "act.missingdata",
+            msg: "Incomplete transaction listing. Try again later.",
+            account_id: "acct-1",
+          },
+          { code: "con.auth", msg: "Reauthorize this connection.", conn_id: "conn-1" },
+        ],
+      }),
+    );
+    const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
+    expect(result.errlist).toEqual([
+      {
+        code: "act.missingdata",
+        msg: "Incomplete transaction listing. Try again later.",
+        accountId: "acct-1",
+      },
+      { code: "con.auth", msg: "Reauthorize this connection.", connId: "conn-1" },
+    ]);
+  });
+
+  it("falls back to the deprecated `errors` (plain strings) only when `errlist` itself is absent", async () => {
+    const fetchImpl = fakeFetch(() =>
+      Response.json({ accounts: [], errors: ["Something went wrong."] }),
+    );
+    const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
+    expect(result.errlist).toEqual([{ code: "gen.", msg: "Something went wrong." }]);
+  });
+
+  it("ignores a malformed errlist entry instead of failing the whole fetch -- errlist is advisory, not load-bearing", async () => {
+    const fetchImpl = fakeFetch(() =>
+      Response.json({
+        accounts: [
+          { id: "acct-1", name: "Checking", balance: "100.00", transactions: [] },
+        ],
+        errlist: [
+          { code: "act.missingdata" }, // missing msg
+          "not even an object",
+          { code: "act.failed", msg: "Failed to get account information." },
+        ],
+      }),
+    );
+    const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
+    expect(result.errlist).toEqual([
+      { code: "act.failed", msg: "Failed to get account information." },
+    ]);
+  });
+
+  it("returns an empty errlist, never undefined, when the response has neither errlist nor errors", async () => {
+    const fetchImpl = fakeFetch(() => Response.json({ accounts: [] }));
+    const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
+    expect(result.errlist).toEqual([]);
   });
 });
 

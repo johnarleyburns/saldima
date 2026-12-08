@@ -188,6 +188,7 @@ button, .button {
 button.secondary, .button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); box-shadow: none; }
 button.danger, .danger { background: #b91c1c; box-shadow: none; }
 .error { padding: .8rem 1rem; border-radius: 12px; background: #7f1d1d; color: white; }
+.notice { padding: .8rem 1rem; border-radius: 12px; background: #78350f; color: white; }
 code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(--accent-soft); border-radius: 10px; }
 .qr { max-width: 15rem; margin: 1rem auto; padding: .75rem; background: white; border-radius: 16px; }
 .qr svg { display: block; width: 100%; height: auto; }

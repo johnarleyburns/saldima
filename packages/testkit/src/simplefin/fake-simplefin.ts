@@ -1,8 +1,53 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { SimplefinAccount } from "@saldima/importers";
+import type {
+  SimplefinAccount,
+  SimplefinErrlistEntry,
+  SimplefinTransaction,
+} from "@saldima/importers";
 
 import { FaultInjector } from "../faults.ts";
+
+/** The `errlist` shape this fake sends over the wire, mirroring the real
+ * protocol's snake_case field names (`account_id`/`conn_id`) exactly, since
+ * `fetchSimplefinAccounts` parses the response as real JSON off the wire,
+ * not as a `SimplefinErrlistEntry` -- see `parseSimplefinErrlist` in
+ * `@saldima/importers`'s `simplefin.ts`. */
+interface WireErrlistEntry {
+  code: string;
+  msg: string;
+  account_id?: string;
+  conn_id?: string;
+}
+
+function toWireErrlistEntry(entry: SimplefinErrlistEntry): WireErrlistEntry {
+  return {
+    code: entry.code,
+    msg: entry.msg,
+    ...(entry.accountId !== undefined ? { account_id: entry.accountId } : {}),
+    ...(entry.connId !== undefined ? { conn_id: entry.connId } : {}),
+  };
+}
+
+/**
+ * Truncates to the `cap` most-recently-posted transactions, exempting
+ * pending (`posted === 0`) ones -- see `setTransactionCap`. `undefined`
+ * (the field genuinely absent, which the real protocol allows) passes
+ * through unchanged; capping an absent field makes no sense.
+ */
+function applyTransactionCap(
+  transactions: readonly SimplefinTransaction[] | undefined,
+  cap: number,
+): readonly SimplefinTransaction[] | undefined {
+  if (!transactions) return transactions;
+  const pending = transactions.filter((transaction) => transaction.posted === 0);
+  const posted = transactions
+    .filter((transaction) => transaction.posted !== 0)
+    .slice()
+    .sort((a, b) => b.posted - a.posted)
+    .slice(0, cap);
+  return [...pending, ...posted].sort((a, b) => a.posted - b.posted);
+}
 
 /**
  * Fakes SimpleFIN's own two-step HTTP surface (claim a one-time Setup Token,
@@ -20,8 +65,19 @@ import { FaultInjector } from "../faults.ts";
 export class FakeSimplefin {
   readonly claims: string[] = [];
   readonly accountFetches: string[] = [];
+  /**
+   * The exact `<base>/accounts?...` URL (query string and all) sent on
+   * every real account fetch, in order -- unlike `accountFetches` (just
+   * the access URL, for "was this connection ever queried" assertions),
+   * this is what a test needs to trace the real `start-date` value a
+   * caller computed and sent, e.g. to confirm a 365-day resync's lookback
+   * reaches the wire unmolested.
+   */
+  readonly accountFetchUrls: string[] = [];
   private readonly accessUrlByClaimUrl = new Map<string, string>();
   private readonly accountsByAccessUrl = new Map<string, SimplefinAccount[]>();
+  private readonly errlistByAccessUrl = new Map<string, SimplefinErrlistEntry[]>();
+  private readonly transactionCapByAccessUrl = new Map<string, number>();
   private readonly claimedUrls = new Set<string>();
   private counter = 0;
 
@@ -63,6 +119,41 @@ export class FakeSimplefin {
   /** Replaces what an already-claimed Access URL returns on the next sync. */
   setAccounts(accessUrl: string, accounts: SimplefinAccount[]): void {
     this.accountsByAccessUrl.set(accessUrl, accounts);
+  }
+
+  /**
+   * Makes this Access URL's next response carry the given `errlist` entries
+   * (the real protocol's structured diagnostics -- see `SimplefinErrlistEntry`
+   * in `@saldima/importers`), on every account fetch until changed again.
+   * Pass `[]` (the default when never called) to go back to a clean
+   * response with no errors. Useful for testing the honest-truncation path:
+   * a real bridge reporting `act.missingdata` ("Incomplete transaction
+   * listing. Try again later.") for an account instead of silently
+   * returning less history than asked for.
+   */
+  setErrlist(accessUrl: string, entries: SimplefinErrlistEntry[]): void {
+    this.errlistByAccessUrl.set(accessUrl, entries);
+  }
+
+  /**
+   * Simulates a real bridge-side cap: regardless of `start-date` or how
+   * much history is registered via `addConnection`/`setAccounts`, every
+   * account's `transactions` in this Access URL's response is truncated to
+   * at most `cap` entries, keeping the most-recently-posted ones (pending,
+   * `posted === 0`, transactions are exempt from the cap, same as they're
+   * exempt from `start-date` filtering above). This models a real,
+   * documented-nowhere external constraint some bridges are reported to
+   * have -- a hard transaction-count ceiling with no pagination escape
+   * hatch -- as distinct from this fake's `start-date` filtering, which
+   * models the protocol's own documented behaviour. Call with no `cap` (or
+   * `undefined`) to remove a previously-set cap.
+   */
+  setTransactionCap(accessUrl: string, cap: number | undefined): void {
+    if (cap === undefined) {
+      this.transactionCapByAccessUrl.delete(accessUrl);
+    } else {
+      this.transactionCapByAccessUrl.set(accessUrl, cap);
+    }
   }
 
   readonly fetch = async (
@@ -108,6 +199,7 @@ export class FakeSimplefin {
         });
       }
       this.accountFetches.push(entry.accessUrl);
+      this.accountFetchUrls.push(url);
       const startDateParam = params.get("start-date");
       // Real fidelity, confirmed against real SimpleFIN client
       // implementations: the protocol spec marks `start-date` optional and
@@ -139,7 +231,18 @@ export class FakeSimplefin {
                   )
                 : account.transactions,
             }));
-      return Response.json({ accounts });
+      const cap = this.transactionCapByAccessUrl.get(entry.accessUrl);
+      const cappedAccounts =
+        cap === undefined
+          ? accounts
+          : accounts.map((account) => ({
+              ...account,
+              transactions: applyTransactionCap(account.transactions, cap),
+            }));
+      const errlist = (this.errlistByAccessUrl.get(entry.accessUrl) ?? []).map(
+        toWireErrlistEntry,
+      );
+      return Response.json({ accounts: cappedAccounts, errlist });
     }
     return new Response("not found", { status: 404 });
   };

@@ -51,6 +51,7 @@ import {
   parseImportFile,
   planImport,
   type SimplefinAccount,
+  type SimplefinErrlistEntry,
   SimplefinError,
   serializeCsv,
   serializeQif,
@@ -809,7 +810,21 @@ const SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS = 1095;
  * staging logic exists exactly once regardless of which route triggered it.
  */
 type BankLinkSyncOutcome =
-  | { readonly ok: true; readonly batchId: string; readonly rowCount: number }
+  | {
+      readonly ok: true;
+      readonly batchId: string;
+      readonly rowCount: number;
+      /**
+       * Set only when SimpleFIN's own real `errlist` (simplefin.org/
+       * protocol.html) reported something relevant to this link's account
+       * or connection on this fetch -- most importantly `act.missingdata`
+       * ("Incomplete transaction listing. Try again later."), the real
+       * bridge's own documented signal that it returned less history than
+       * asked for. Surfaced honestly instead of silently showing a shorter
+       * history with no explanation; see `stageBankLinkSync`.
+       */
+      readonly warning?: string;
+    }
   | { readonly ok: false; readonly message: string };
 
 /**
@@ -1418,7 +1433,9 @@ export class Book {
     app.post("/app/import", (c) => this.importBook(c));
     app.get("/app/import/transactions", (c) => this.importTransactionsPage(c));
     app.post("/app/import/transactions", (c) => this.uploadTransactions(c));
-    app.get("/app/import/transactions/:id", (c) => this.importMappingPage(c));
+    app.get("/app/import/transactions/:id", (c) =>
+      this.importMappingPage(c, "", c.req.query("warning") ?? ""),
+    );
     app.post("/app/import/transactions/:id", (c) => this.commitTransactions(c));
     app.post("/app/import/transactions/:id/cancel", (c) =>
       this.cancelTransactionImport(c),
@@ -4550,7 +4567,11 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
     return c.redirect(`/app/import/transactions/${id}`);
   }
 
-  private async importMappingPage(c: BookContext, error = ""): Promise<Response> {
+  private async importMappingPage(
+    c: BookContext,
+    error = "",
+    warning = "",
+  ): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
@@ -4613,6 +4634,7 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
         `<h1>Map transactions</h1>
 <p class="muted">${escapeHtml(batch.source.toUpperCase())} statement for <strong>${escapeHtml(target.name)}</strong> · ${rows.length} transaction${rows.length === 1 ? "" : "s"}${duplicateCount > 0 ? ` · <strong>${duplicateCount} possible duplicate${duplicateCount === 1 ? "" : "s"}</strong>` : ""}</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${warning ? `<p class="notice">${escapeHtml(warning)}</p>` : ""}
 ${
   categories.length > 0
     ? `<div class="card"><h2 style="margin-top:0">Categories</h2>
@@ -7748,7 +7770,7 @@ ${
     }
     let accounts: readonly SimplefinAccount[];
     try {
-      accounts = await fetchSimplefinAccounts(fetchImpl, accessUrl);
+      accounts = (await fetchSimplefinAccounts(fetchImpl, accessUrl)).accounts;
     } catch (error) {
       console.error(
         "simplefin_accounts_list_failed",
@@ -7997,8 +8019,15 @@ ${
       };
     }
     let accounts: readonly SimplefinAccount[];
+    let errlist: readonly SimplefinErrlistEntry[];
     try {
-      accounts = await fetchSimplefinAccounts(fetchImpl, accessUrl, startDateSeconds);
+      const fetched = await fetchSimplefinAccounts(
+        fetchImpl,
+        accessUrl,
+        startDateSeconds,
+      );
+      accounts = fetched.accounts;
+      errlist = fetched.errlist;
     } catch (error) {
       console.error(
         "simplefin_sync_accounts_list_failed",
@@ -8011,13 +8040,34 @@ ${
         message: `Could not reach SimpleFIN to sync right now (${detail}). Try again shortly.`,
       };
     }
+    // The real, honest signal for "SimpleFIN returned less history than
+    // asked for": the protocol's own `errlist` (simplefin.org/protocol.html),
+    // scoped to this account (`accountId` matches) or unscoped (a
+    // connection/general-level entry with no `accountId` at all -- never
+    // one scoped to some *other* account on this same connection, which
+    // isn't this link's problem to report). Built before the `!account`
+    // check below so a bridge that reports `act.failed` for this exact
+    // account id, and therefore also omits it from `accounts` entirely,
+    // still surfaces its real reason instead of the generic "no longer
+    // lists that account" message.
+    const relevantErrors = errlist.filter(
+      (entry) =>
+        entry.accountId === undefined || entry.accountId === link.simplefinAccountId,
+    );
+    const warning =
+      relevantErrors.length > 0
+        ? `SimpleFIN reported while syncing "${link.simplefinAccountName}": ${relevantErrors
+            .map((entry) => entry.msg)
+            .join(" ")}`
+        : undefined;
     const account = accounts.find(
       (candidate) => candidate.id === link.simplefinAccountId,
     );
     if (!account) {
       return {
         ok: false,
-        message: "SimpleFIN no longer lists that account for this connection.",
+        message:
+          warning ?? "SimpleFIN no longer lists that account for this connection.",
       };
     }
     let rows: ImportRow[];
@@ -8072,7 +8122,12 @@ ${
     if (rows.length > 0) {
       updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt);
     }
-    return { ok: true, batchId, rowCount: rows.length };
+    return {
+      ok: true,
+      batchId,
+      rowCount: rows.length,
+      ...(warning ? { warning } : {}),
+    };
   }
 
   /**
@@ -8109,7 +8164,15 @@ ${
       auditMessage(link.simplefinAccountName),
       link.id,
     );
-    return c.redirect(`/app/import/transactions/${outcome.batchId}`);
+    // Carries `warning` (SimpleFIN's own real `errlist` signal that this
+    // sync's history may be incomplete -- see `stageBankLinkSync`) across
+    // the redirect via query string, the only way to hand it to the next
+    // request: a redirect's `Location` is the entire response, nothing
+    // else survives to the mapping screen's own GET.
+    const query = outcome.warning
+      ? `?warning=${encodeURIComponent(outcome.warning)}`
+      : "";
+    return c.redirect(`/app/import/transactions/${outcome.batchId}${query}`);
   }
 
   /**
@@ -8192,7 +8255,7 @@ ${
               outcome.rowCount > 0
                 ? ` -- <a href="/app/import/transactions/${escapeHtml(outcome.batchId)}">review and import</a>`
                 : ""
-            }</li>`
+            }${outcome.warning ? `<br><span class="notice">${escapeHtml(outcome.warning)}</span>` : ""}</li>`
           : `<li>${escapeHtml(name)}: <span class="error">${escapeHtml(outcome.message)}</span></li>`,
       )
       .join("");
