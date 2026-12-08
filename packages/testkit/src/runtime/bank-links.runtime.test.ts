@@ -1524,6 +1524,11 @@ describe("per-account bank-link discoverability (the account's own edit page)", 
     const editHtml = await editPage.text();
     expect(editHtml).toContain("Link bank account");
     expect(editHtml).toContain(`/app/settings/bank-accounts/new?target=${checking}`);
+    // A separate action to the full linked-bank-accounts overview, not
+    // anchored to this one account -- reachable even before this account
+    // has its own link.
+    expect(editHtml).toContain("View all linked bank accounts");
+    expect(editHtml).toContain('href="/app/settings/bank-accounts"');
 
     const newPage = await request(
       stub,
@@ -1556,6 +1561,10 @@ describe("per-account bank-link discoverability (the account's own edit page)", 
     expect(editHtml).toContain("View bank account link");
     expect(editHtml).toContain(`/app/settings/bank-accounts#bank-link-${linkId}`);
     expect(editHtml).not.toContain("Link bank account");
+    // The overview link is a separate action from the per-account one,
+    // present even once this account already has its own link.
+    expect(editHtml).toContain("View all linked bank accounts");
+    expect(editHtml).toContain('href="/app/settings/bank-accounts"');
 
     const linksPage = await request(stub, "/app/settings/bank-accounts", {
       headers: { cookie },
@@ -1721,6 +1730,87 @@ describe("SimpleFIN bank-account linking: Backfill page month-by-month processin
     expect(during).toBeGreaterThan(1);
     expect(finalHtml).toContain("7 transactions");
     expect(finalHtml).not.toContain('class="error"');
+  });
+
+  // Real owner incident right after #168 shipped: a full Jan-Dec 2026
+  // backfill on "Adv Plus Banking" (the same real, flaky bridge from
+  // #162/#167's incidents) came back "Done. 12 of 12 months succeeded"
+  // with January through August each reporting "0 transactions found" and
+  // September through December reporting real counts -- and the owner
+  // confirmed against their own real bank statement that February onward
+  // genuinely has transactions. Investigating ruled out every form of
+  // request-construction bug this file already covers: `splitIntoCalendarMonths`
+  // and `dateToEpochSecondsUtc` produce byte-exact correct UTC month
+  // boundaries (confirmed by hand and by the "exact UTC start-date/end-date"
+  // test above); `backfillStep` never routes through `stageBankLinkSync`'s
+  // engine at all, so there is nothing there to reinterpret a month
+  // boundary; neither `earliestSyncedAt` nor `lastSyncedAt` is ever read
+  // (only written) anywhere in `createBackfillJob`/`backfillStep`/
+  // `fetchBackfillMonthRows`; and `informationalWarning` is attached to a
+  // month's result unconditionally whenever the bridge's own `errlist` says
+  // anything at all, never swallowed on a technically-"successful" month.
+  // Reproducing it for real (below) needed a *new* bridge behaviour this
+  // file's existing fake couldn't yet express: `setHistoryAvailableFrom`
+  // models a bridge whose backing store genuinely has no transaction record
+  // before a fixed instant, applied before -- not after -- the request's
+  // own date filtering, so no `start-date` we send can ever retrieve what
+  // the bridge itself never kept, and (unlike `setDateRangeCapDays`) the
+  // bridge never says so through `errlist` because nothing is being
+  // withheld from its own point of view. That is the real root cause: an
+  // external data-availability floor, not a retrieval bug -- so the real
+  // fix is not "ask harder" (impossible by construction here) but to stop
+  // the final summary implying unqualified success when the result's own
+  // shape -- a run of confirmed-zero months immediately followed by a
+  // month that did find real transactions -- is itself a strong signal
+  // that "0 found" may not mean "genuinely nothing to find".
+  it("real bug repro: a bridge with no history before a fixed instant reports every earlier month as a plain, unexplained 0 -- and the final summary now says so honestly instead of implying there is genuinely nothing there", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-backfill-history-floor"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    // One real transaction on the 15th of every month, Feb through Dec
+    // 2024 -- mirrors the owner's own real pattern (real history from
+    // February onward).
+    const transactions = Array.from({ length: 11 }, (_, index) => ({
+      id: `txn-month-${index + 2}`,
+      posted: Math.floor(Date.UTC(2024, index + 1, 15, 12) / 1000),
+      amount: "-10.00",
+      description: `Real Widget month ${index + 2}`,
+    }));
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      { id: "acct-checking", name: "Business Checking", balance: "0.00", transactions },
+    ]);
+    // The bridge's own backing store has nothing before September 1st,
+    // 2024, no matter what start-date a request sends -- real February
+    // through August transactions are registered above but can never come
+    // back from this fake, exactly like the real incident.
+    fake.setHistoryAvailableFrom(accessUrl, Math.floor(Date.UTC(2024, 8, 1) / 1000));
+
+    const { finalHtml } = await runBackfill(
+      stub,
+      cookie,
+      linkId,
+      "2024-01-01",
+      "2024-12-31",
+    );
+
+    expect(finalHtml).toContain("January 2024: 0 transactions found");
+    expect(finalHtml).toContain("August 2024: 0 transactions found");
+    expect(finalHtml).toContain("September 2024: 1 transaction found");
+    expect(finalHtml).toContain("December 2024: 1 transaction found");
+    // Never a fabricated error -- the bridge gave us no errlist, so this
+    // isn't a failure to surface honestly, it's a structurally suspicious
+    // *shape* (confirmed leading zeros, then real data) worth flagging on
+    // its own.
+    expect(finalHtml).not.toContain('class="error"');
+    // The actual fix: an honest caveat on the final summary instead of a
+    // bare "12 of 12 months succeeded" that implies January-August are
+    // genuinely, confidently empty.
+    expect(finalHtml).toContain("January 2024");
+    expect(finalHtml).toContain("August 2024");
+    expect(finalHtml).toMatch(
+      /may not (?:actually |genuinely )?(?:provide|have|return)|bank's own connection|does not (?:actually )?(?:go|reach) back that far|check your (?:own )?bank/i,
+    );
   });
 
   it("a month that fails is reported as that month's own error and the backfill continues to (and finishes) the remaining months, with every other month's rows still committed", async () => {
