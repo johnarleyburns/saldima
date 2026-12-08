@@ -768,7 +768,98 @@ describe("SimpleFIN bank-account linking: first-sync lookback is 365 days", () =
   });
 });
 
-describe("SimpleFIN bank-account linking: adjustable resync", () => {
+/**
+ * Creates a backfill job via the real `POST .../backfill` route (see
+ * `apps/web/src/book.ts`'s `createBackfillJob`) and returns the raw
+ * response -- callers that expect it to fail (bad range) check its status
+ * and body directly; callers that expect it to succeed use
+ * `backfillJobIdFromLocation`/`runBackfill` below.
+ */
+function createBackfillJob(
+  stub: { fetch(request: Request): Promise<Response> },
+  cookie: string,
+  linkId: string,
+  from: string,
+  to: string,
+): Promise<Response> {
+  return form(stub, `/app/settings/bank-accounts/${linkId}/backfill`, cookie, {
+    from,
+    to,
+  });
+}
+
+function backfillJobIdFromLocation(location: string): string {
+  const jobId = /\/backfill\/([0-9a-f]{32})$/.exec(location)?.[1];
+  if (!jobId) throw new Error(`missing backfill job id in location: ${location}`);
+  return jobId;
+}
+
+/**
+ * Drives an already-created backfill job's `hx-trigger="load"` chain step
+ * by step through the real `POST .../step` route, the same one real month
+ * at a time shape a browser running htmx would -- bounded so a bug that
+ * never finishes fails the test instead of hanging it.
+ */
+async function stepBackfillToCompletion(
+  stub: { fetch(request: Request): Promise<Response> },
+  cookie: string,
+  linkId: string,
+  jobId: string,
+): Promise<string> {
+  let html = "";
+  for (let i = 0; i < 64; i++) {
+    const stepped = await form(
+      stub,
+      `/app/settings/bank-accounts/${linkId}/backfill/${jobId}/step`,
+      cookie,
+      {},
+    );
+    if (stepped.status !== 200) {
+      throw new Error(
+        `backfill step returned ${stepped.status}: ${await stepped.text()}`,
+      );
+    }
+    html = await stepped.text();
+    if (html.includes("<strong>Done.</strong>")) return html;
+  }
+  throw new Error("backfill did not complete within 64 steps");
+}
+
+/** Creates a backfill job and drives it to completion in one call -- the
+ * common case every test below except bounds-validation needs. */
+async function runBackfill(
+  stub: { fetch(request: Request): Promise<Response> },
+  cookie: string,
+  linkId: string,
+  from: string,
+  to: string,
+): Promise<{ jobId: string; finalHtml: string }> {
+  const created = await createBackfillJob(stub, cookie, linkId, from, to);
+  if (created.status !== 302) {
+    throw new Error(
+      `failed to create backfill job: ${created.status} ${await created.text()}`,
+    );
+  }
+  const jobId = backfillJobIdFromLocation(created.headers.get("location") ?? "");
+  const finalHtml = await stepBackfillToCompletion(stub, cookie, linkId, jobId);
+  return { jobId, finalHtml };
+}
+
+/**
+ * The dedicated Backfill page (see `apps/web/src/book.ts`'s
+ * `backfillNewPage`/`createBackfillJob`/`backfillProgressPage`/
+ * `backfillStep`) that replaced PR #167's "Pull back further" day-count
+ * input entirely: a real owner incident with that feature returned only 52
+ * records and a bare ">45 day date range" warning with no further
+ * explanation -- the narrow-and-continue loop apparently never actually
+ * kept going past that tighter-than-expected real-world cap. The owner's
+ * own replacement design: a separate screen, an owner-chosen date range
+ * split into real calendar months, one real request per month, with
+ * progress shown as it goes. These tests cover the new page's own range
+ * validation and that it genuinely reaches further back than a normal
+ * incremental sync, regardless of `lastSyncedAt`.
+ */
+describe("SimpleFIN bank-account linking: Backfill page", () => {
   let originalFetch: typeof fetch;
   let fake: FakeSimplefin;
 
@@ -782,8 +873,8 @@ describe("SimpleFIN bank-account linking: adjustable resync", () => {
     globalThis.fetch = originalFetch;
   });
 
-  it("rejects a resync lookback outside the 1-1095 day bounds, and a non-numeric one, without staging anything", async () => {
-    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-resync-bounds"));
+  it("rejects an invalid or out-of-bounds date range without creating a job", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-backfill-bounds"));
     const { cookie, checking } = await setupTenant(stub);
     const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
       {
@@ -793,20 +884,47 @@ describe("SimpleFIN bank-account linking: adjustable resync", () => {
         transactions: [],
       },
     ]);
-    for (const invalid of ["0", "-5", "1096", "3.5", "abc", ""]) {
-      const resynced = await form(
-        stub,
-        `/app/settings/bank-accounts/${linkId}/resync`,
-        cookie,
-        { lookback_days: invalid },
-      );
-      expect(resynced.status).toBe(200);
-      expect(await resynced.text()).toContain("between 1 and 1095");
-    }
+    const today = new Date().toISOString().slice(0, 10);
+
+    const inverted = await createBackfillJob(stub, cookie, linkId, today, "2020-01-01");
+    expect(inverted.status).toBe(200);
+    expect(await inverted.text()).toContain("must be on or before");
+
+    const future = await createBackfillJob(
+      stub,
+      cookie,
+      linkId,
+      "2020-01-01",
+      "2099-01-01",
+    );
+    expect(future.status).toBe(200);
+    expect(await future.text()).toContain("cannot be in the future");
+
+    const tooWide = await createBackfillJob(
+      stub,
+      cookie,
+      linkId,
+      "2015-01-01",
+      "2020-01-01",
+    );
+    expect(tooWide.status).toBe(200);
+    expect(await tooWide.text()).toContain("at most 1095 days");
+
+    const malformed = await createBackfillJob(
+      stub,
+      cookie,
+      linkId,
+      "not-a-date",
+      today,
+    );
+    expect(malformed.status).toBe(200);
+    expect(await malformed.text()).toContain("valid");
   });
 
-  it("the resync action requests the owner-chosen lookback regardless of lastSyncedAt, reaching history a normal incremental sync cannot", async () => {
-    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-resync-lookback"));
+  it("reaches history a normal incremental sync cannot, over an owner-chosen range, regardless of lastSyncedAt", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-backfill-lookback"),
+    );
     const { cookie, checking } = await setupTenant(stub);
     const recentPosted = Math.floor(Date.now() / 1000) - 2 * 86400;
     const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
@@ -834,7 +952,7 @@ describe("SimpleFIN bank-account linking: adjustable resync", () => {
     // `lastSyncedAt` is now set to roughly now, from the sync above.
 
     // 200 days ago is well outside the next normal sync's 1-day overlap
-    // window, but inside a 300-day owner-chosen resync.
+    // window, but inside a wide owner-chosen backfill range.
     const oldPosted = Math.floor(Date.now() / 1000) - 200 * 86400;
     fake.setAccounts(accessUrl, [
       {
@@ -872,35 +990,29 @@ describe("SimpleFIN bank-account linking: adjustable resync", () => {
     ).text();
     expect(normalHtml).not.toContain("Old Equipment Purchase");
 
-    const resynced = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "300" },
-    );
-    expect(resynced.status).toBe(302);
-    const resyncHtml = await (
-      await request(stub, resynced.headers.get("location") ?? "", {
+    const today = new Date().toISOString().slice(0, 10);
+    const from = new Date(Date.now() - 250 * 86400 * 1000).toISOString().slice(0, 10);
+    const { finalHtml } = await runBackfill(stub, cookie, linkId, from, today);
+    const batchId = /\/app\/import\/transactions\/([0-9a-f]{32})/.exec(finalHtml)?.[1];
+    if (!batchId) throw new Error("missing batch id in final backfill page");
+    const mappingHtml = await (
+      await request(stub, `/app/import/transactions/${batchId}`, {
         headers: { cookie },
       })
     ).text();
-    expect(resyncHtml).toContain("Old Equipment Purchase");
+    expect(mappingHtml).toContain("Old Equipment Purchase");
   });
 
-  // Real incident trace: the owner set the "Resync history" lookback to 365
-  // days on a real, live SimpleFIN-linked account and got back only 50
-  // transactions, all recent -- not spanning anywhere close to a year. One
-  // candidate theory was a wiring bug between the `lookback_days` form
-  // field and the real `start-date` sent over the wire. This test proves
-  // that theory false by asserting the *exact* `start-date` value the real
-  // route sends for `lookback_days=365`, not just that *some* older
-  // transaction eventually comes back (which the test above already
-  // covers, more loosely): `now - 365*86400`, to the second, computed from
-  // the real clock at request time -- never a shorter window silently
-  // substituted somewhere between the form and `fetchSimplefinAccounts`.
-  it("sends the exact start-date computed from a 365-day resync lookback, ruling out a form-to-fetch wiring bug", async () => {
+  // Real incident trace: the owner's live backfill attempt (under PR #167's
+  // design) got back only 52 records and a bare ">45 day date range"
+  // warning, suggesting the narrow-and-continue loop never actually kept
+  // going. This test proves the replacement design sidesteps that class of
+  // bug entirely by asserting the *exact* UTC `start-date`/`end-date` the
+  // real route sends for one chosen calendar month -- deterministic, never
+  // dependent on the real wall clock the way a day-count lookback was.
+  it("sends the exact UTC start-date/end-date for a chosen month, ruling out a form-to-fetch wiring bug", async () => {
     const stub = env.BOOK.get(
-      env.BOOK.idFromName("tenant-bank-links-resync-startdate-trace"),
+      env.BOOK.idFromName("tenant-bank-links-backfill-exact-dates"),
     );
     const { cookie, checking } = await setupTenant(stub);
     const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
@@ -911,24 +1023,14 @@ describe("SimpleFIN bank-account linking: adjustable resync", () => {
         transactions: [],
       },
     ]);
-    const before = Math.floor(Date.now() / 1000);
-    const resynced = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "365" },
-    );
-    const after = Math.floor(Date.now() / 1000);
-    expect(resynced.status).toBe(302);
-
+    await runBackfill(stub, cookie, linkId, "2024-03-01", "2024-03-31");
     const sentUrl = fake.accountFetchUrls.at(-1) ?? "";
     const startDate = Number(/start-date=(\d+)/.exec(sentUrl)?.[1]);
-    expect(Number.isNaN(startDate)).toBe(false);
-    // Bracket by the real wall-clock window the request ran in, since the
-    // route computes `start-date` from `Date.now()` at request time, not a
-    // value this test controls.
-    expect(startDate).toBeGreaterThanOrEqual(before - 365 * 86400);
-    expect(startDate).toBeLessThanOrEqual(after - 365 * 86400);
+    const endDate = Number(/end-date=(\d+)/.exec(sentUrl)?.[1]);
+    expect(startDate).toBe(Math.floor(Date.UTC(2024, 2, 1, 0, 0, 0, 0) / 1000));
+    // Exclusive, per the real protocol -- the day *after* the chosen
+    // month's last day, not the last day itself.
+    expect(endDate).toBe(Math.floor(Date.UTC(2024, 3, 1, 0, 0, 0, 0) / 1000));
   });
 });
 
@@ -958,9 +1060,9 @@ describe("SimpleFIN bank-account linking: honest truncation signalling (errlist)
     globalThis.fetch = originalFetch;
   });
 
-  it("surfaces a real bridge's act.missingdata errlist entry on the resync result page instead of silently showing a shorter history", async () => {
+  it("surfaces a real bridge's act.missingdata errlist entry on a backfill month's own result instead of silently showing a shorter history", async () => {
     const stub = env.BOOK.get(
-      env.BOOK.idFromName("tenant-bank-links-resync-missingdata"),
+      env.BOOK.idFromName("tenant-bank-links-backfill-missingdata"),
     );
     const { cookie, checking } = await setupTenant(stub);
     const recentPosted = Math.floor(Date.now() / 1000) - 5 * 86400;
@@ -979,9 +1081,9 @@ describe("SimpleFIN bank-account linking: honest truncation signalling (errlist)
         ],
       },
     ]);
-    // A real bridge that only returned the last few months' worth despite
-    // the owner's 365-day request, and said so through the protocol's own
-    // channel for exactly that.
+    // A real bridge that only returned a shorter history than the owner's
+    // chosen range, and said so through the protocol's own channel for
+    // exactly that.
     fake.setErrlist(accessUrl, [
       {
         code: "act.missingdata",
@@ -990,22 +1092,14 @@ describe("SimpleFIN bank-account linking: honest truncation signalling (errlist)
       },
     ]);
 
-    const resynced = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "365" },
-    );
-    expect(resynced.status).toBe(302);
-    const resyncHtml = await (
-      await request(stub, resynced.headers.get("location") ?? "", {
-        headers: { cookie },
-      })
-    ).text();
-    expect(resyncHtml).toContain("Incomplete transaction listing");
+    const today = new Date().toISOString().slice(0, 10);
+    const from = new Date(Date.now() - 20 * 86400 * 1000).toISOString().slice(0, 10);
+    const { finalHtml } = await runBackfill(stub, cookie, linkId, from, today);
+    expect(finalHtml).toContain("Incomplete transaction listing");
     // The real data that *did* come back is never hidden just because a
-    // warning also came back -- both are shown.
-    expect(resyncHtml).toContain("Recent Groceries");
+    // warning also came back -- both are shown, on that same month's own
+    // successful result.
+    expect(finalHtml).toContain("1 transaction found");
   });
 
   it("surfaces the same errlist warning on the bulk 'sync all linked bank accounts' summary page", async () => {
@@ -1032,7 +1126,7 @@ describe("SimpleFIN bank-account linking: honest truncation signalling (errlist)
 
   it("does not surface an errlist entry scoped to a different account on the same connection", async () => {
     const stub = env.BOOK.get(
-      env.BOOK.idFromName("tenant-bank-links-resync-other-account-error"),
+      env.BOOK.idFromName("tenant-bank-links-backfill-other-account-error"),
     );
     const { cookie, checking } = await setupTenant(stub);
     const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
@@ -1051,78 +1145,79 @@ describe("SimpleFIN bank-account linking: honest truncation signalling (errlist)
       },
     ]);
 
-    const resynced = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "90" },
-    );
-    expect(resynced.status).toBe(302);
-    const resyncHtml = await (
-      await request(stub, resynced.headers.get("location") ?? "", {
-        headers: { cookie },
-      })
-    ).text();
-    expect(resyncHtml).not.toContain("Incomplete transaction listing");
+    const today = new Date().toISOString().slice(0, 10);
+    const from = new Date(Date.now() - 20 * 86400 * 1000).toISOString().slice(0, 10);
+    const { finalHtml } = await runBackfill(stub, cookie, linkId, from, today);
+    expect(finalHtml).not.toContain("Incomplete transaction listing");
   });
 
-  // Before the chunked backfill feature, a single wide request meant a
-  // flat per-response cap like this one applied to the *whole* requested
-  // range at once, so "cap 50 regardless of start-date" meant "50 total,
-  // ever" -- the shape this test originally asserted. Chunking changes
-  // that: a bridge that caps *each individual response* (not an owner's
-  // whole account history) now gets asked in several narrower requests,
-  // and each one is independently capped again, same as before -- so more
-  // real history can come through overall, but a per-chunk cap can still
-  // silently drop some of *that chunk's own* history with no way to tell,
-  // which is the real, still-true honest-truncation case this test exists
-  // to cover. Reproduced with one real transaction per day across 200
-  // days (well past the chunk width -- see `SIMPLEFIN_BACKFILL_CHUNK_DAYS`,
-  // 90, in `book.ts`) and a per-response cap of 10: each of the resulting
-  // chunks has far more than 10 real transactions in its own window, so
-  // each independently keeps only its own most-recent 10 and drops the
-  // rest, with no errlist explaining it either way.
-  it("real external-limit repro: a bridge that silently caps *each individual response* at 10 regardless of start-date, with no errlist, cannot be told apart from genuinely having no more history within that chunk's own window -- documented honestly rather than guessed at", async () => {
-    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-silent-cap"));
+  // Reproduced with one real transaction per day across 3 full calendar
+  // months (Jan-Mar 2024, fixed rather than wall-clock-relative so the
+  // exact survivors below are deterministic) and a per-response cap of 5:
+  // each month's own single request has far more than 5 real transactions
+  // in its own window, so each independently keeps only its own
+  // most-recent 5 and drops the rest, with no errlist explaining it either
+  // way -- the real, still-true honest-truncation case a flat per-response
+  // cap creates, now scoped to one calendar month instead of one wide,
+  // narrowing chunk.
+  it("real external-limit repro: a bridge that silently caps *each individual response* with no errlist truncates each backfill month independently, never conflated with genuinely having no more history", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-backfill-silent-cap"),
+    );
     const { cookie, checking } = await setupTenant(stub);
-    const now = Math.floor(Date.now() / 1000);
-    // One real transaction per day for 200 days.
-    const transactions = Array.from({ length: 200 }, (_, index) => ({
-      id: `txn-${index}`,
-      posted: now - index * 86400,
-      amount: "-10.00",
-      description: `Spread Transaction ${index}`,
-    }));
+    const transactions: Array<{
+      id: string;
+      posted: number;
+      amount: string;
+      description: string;
+    }> = [];
+    for (const [month, days] of [
+      [1, 31],
+      [2, 29],
+      [3, 31],
+    ] as const) {
+      for (let day = 1; day <= days; day++) {
+        transactions.push({
+          id: `txn-2024-${month}-${day}`,
+          posted: Math.floor(Date.UTC(2024, month - 1, day, 12) / 1000),
+          amount: "-10.00",
+          description: `Spread ${month}/${day}`,
+        });
+      }
+    }
     const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
       { id: "acct-checking", name: "Business Checking", balance: "0.00", transactions },
     ]);
-    fake.setTransactionCap(accessUrl, 10);
+    fake.setTransactionCap(accessUrl, 5);
 
-    const resynced = await form(
+    const { finalHtml } = await runBackfill(
       stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
       cookie,
-      { lookback_days: "200" },
+      linkId,
+      "2024-01-01",
+      "2024-03-31",
     );
-    expect(resynced.status).toBe(302);
-    const resyncHtml = await (
-      await request(stub, resynced.headers.get("location") ?? "", {
+    // 5 survivors per month, 3 months -- 15 total, never fabricating a
+    // count or a warning the bridge never actually sent.
+    expect(finalHtml).toContain("15 transactions");
+    expect(finalHtml).not.toContain('class="notice"');
+
+    const batchId = /\/app\/import\/transactions\/([0-9a-f]{32})/.exec(finalHtml)?.[1];
+    if (!batchId) throw new Error("missing batch id");
+    const mappingHtml = await (
+      await request(stub, `/app/import/transactions/${batchId}`, {
         headers: { cookie },
       })
     ).text();
-    // Chunk 1 ([now-90d, now)) keeps only its own 10 most recent (days
-    // 0-9); chunk 2 ([now-180d, now-90d)) keeps only *its* 10 most recent
-    // (days 90-99); chunk 3 ([now-200d, now-180d)) keeps only its own 10
-    // most recent (days 180-189) -- 30 total, never fabricating a count
-    // or a warning the bridge never actually sent.
-    expect(resyncHtml).toContain("30 transactions");
-    expect(resyncHtml).not.toContain('class="notice"');
-    expect(resyncHtml).toContain("Spread Transaction 5");
-    expect(resyncHtml).toContain("Spread Transaction 95");
-    expect(resyncHtml).toContain("Spread Transaction 185");
-    expect(resyncHtml).not.toContain("Spread Transaction 50");
-    expect(resyncHtml).not.toContain("Spread Transaction 150");
-    expect(resyncHtml).not.toContain("Spread Transaction 195");
+    expect(mappingHtml).toContain("Spread 1/31");
+    expect(mappingHtml).toContain("Spread 1/27");
+    expect(mappingHtml).not.toContain("Spread 1/26");
+    expect(mappingHtml).toContain("Spread 2/29");
+    expect(mappingHtml).toContain("Spread 2/25");
+    expect(mappingHtml).not.toContain("Spread 2/24");
+    expect(mappingHtml).toContain("Spread 3/31");
+    expect(mappingHtml).toContain("Spread 3/27");
+    expect(mappingHtml).not.toContain("Spread 3/26");
   });
 });
 
@@ -1227,8 +1322,8 @@ describe("SimpleFIN bank-account linking: dedup holds across every sync path", (
     expect(count(journalHtml, "Overlap Widget B")).toBe(1);
   });
 
-  it("a resync whose lookback overlaps already-imported history does not double-post those transactions, even at a wide (year-plus) window", async () => {
-    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-resync-dedup"));
+  it("a backfill whose range overlaps already-imported history does not double-post those transactions, even over a wide (year-plus) range", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-backfill-dedup"));
     const { cookie, checking } = await setupTenant(stub);
     const accountsHtml = await (
       await request(stub, "/app/accounts", { headers: { cookie } })
@@ -1245,7 +1340,7 @@ describe("SimpleFIN bank-account linking: dedup holds across every sync path", (
             id: "txn-old",
             posted: oldPosted,
             amount: "-55.55",
-            description: "Resync Overlap Widget",
+            description: "Backfill Overlap Widget",
           },
         ],
       },
@@ -1267,36 +1362,39 @@ describe("SimpleFIN bank-account linking: dedup holds across every sync path", (
     );
     expect(committed.status).toBe(302);
 
-    // A wide resync (the owner's actual use case: pulling in more history
-    // than a normal sync ever requested) re-fetches that exact same,
-    // already-imported transaction -- SimpleFIN has no concept of
+    // A wide backfill (the owner's actual use case: pulling in more
+    // history than a normal sync ever requested) re-fetches that exact
+    // same, already-imported transaction -- SimpleFIN has no concept of
     // "already seen", it only ever reports what's inside the requested
     // window.
-    const resynced = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "365" },
-    );
-    expect(resynced.status).toBe(302);
-    const resyncLocation = resynced.headers.get("location") ?? "";
-    const resyncHtml = await (
-      await request(stub, resyncLocation, { headers: { cookie } })
+    const today = new Date().toISOString().slice(0, 10);
+    const from = new Date(Date.now() - 400 * 86400 * 1000).toISOString().slice(0, 10);
+    const { finalHtml } = await runBackfill(stub, cookie, linkId, from, today);
+    const batchId = /\/app\/import\/transactions\/([0-9a-f]{32})/.exec(finalHtml)?.[1];
+    if (!batchId) throw new Error("missing batch id");
+    const mappingHtml = await (
+      await request(stub, `/app/import/transactions/${batchId}`, {
+        headers: { cookie },
+      })
     ).text();
-    expect(resyncHtml).toContain("1 possible duplicate");
-    const committedResync = await form(stub, resyncLocation, cookie, {
-      default_account: sales,
-      category_0: sales,
-    });
+    expect(mappingHtml).toContain("1 possible duplicate");
+    const committedBackfill = await form(
+      stub,
+      `/app/import/transactions/${batchId}`,
+      cookie,
+      { default_account: sales, category_0: sales },
+    );
     // The only staged row is a possible duplicate and the checkbox was not
     // ticked, so nothing new is selected to commit.
-    expect(committedResync.status).toBe(200);
-    expect(await committedResync.text()).toContain("Every row looks like a duplicate");
+    expect(committedBackfill.status).toBe(200);
+    expect(await committedBackfill.text()).toContain(
+      "Every row looks like a duplicate",
+    );
 
     const journalHtml = await (
       await request(stub, "/app/journal", { headers: { cookie } })
     ).text();
-    expect(count(journalHtml, "Resync Overlap Widget")).toBe(1);
+    expect(count(journalHtml, "Backfill Overlap Widget")).toBe(1);
   });
 });
 
@@ -1485,21 +1583,24 @@ describe("per-account bank-link discoverability (the account's own edit page)", 
 
 /**
  * The feature this whole file's real incident led to: the owner resynced a
- * real, live SimpleFIN-linked account with a wide lookback and got back
+ * real, live SimpleFIN-linked account under PR #167's design and got back
  * "SimpleFIN reported while syncing 'Adv Plus Banking...': Requested date
  * range exceeds limit of 90 days and was capped." -- confirming at least
  * one real bank's bridge hard-caps any single request to 90 days, with no
- * pagination in the protocol to work around it in one call. The owner's
- * own words on what to build next: "a way to query say one month at a
- * time and track what months we've imported." These tests cover that:
- * automatic chunking inside one click (never making the owner click
- * repeatedly for a single logical sync), a real per-request date-range cap
- * enforced by the fake (`setDateRangeCapDays`, closing the exact "mocks
- * drifted from reality" gap that let the uncapped-looking single-request
- * design ship in the first place), the earliest-synced-date progress
- * marker, and resumable state after a chunk fails partway through.
+ * pagination in the protocol to work around it in one call. A second real
+ * incident against that same feature (52 records, a bare ">45 day date
+ * range" warning, no further explanation) is what prompted this page's own
+ * replacement design: the owner's own words, "a way to query say one month
+ * at a time and track what months we've imported" -- taken literally
+ * rather than through a day-count heuristic. These tests cover: real
+ * sequential per-month requests (never one server-side loop), the
+ * `earliestSyncedAt` progress marker advancing honestly, the within-month
+ * narrowing fallback (`fetchBackfillMonthRows`) for the rare case a bridge
+ * caps even one month's own request, and a month that fails partway
+ * through being reported honestly while the job still continues and
+ * finishes the rest.
  */
-describe("SimpleFIN bank-account linking: chunked backfill", () => {
+describe("SimpleFIN bank-account linking: Backfill page month-by-month processing", () => {
   let originalFetch: typeof fetch;
   let fake: FakeSimplefin;
 
@@ -1513,149 +1614,40 @@ describe("SimpleFIN bank-account linking: chunked backfill", () => {
     globalThis.fetch = originalFetch;
   });
 
-  it("a backfill wider than the bridge's own per-request cap issues multiple real chunked requests, still reaches the full target by narrowing on the fly, and advances the earliest-synced-date progress marker honestly", async () => {
+  it("earliest-synced-date only ever moves backward: a plain 'Sync now' after a backfill never resets it to something more recent", async () => {
     const stub = env.BOOK.get(
-      env.BOOK.idFromName("tenant-bank-links-chunked-backfill-narrows"),
+      env.BOOK.idFromName("tenant-bank-links-backfill-monotonic"),
     );
     const { cookie, checking } = await setupTenant(stub);
-    const now = Math.floor(Date.now() / 1000);
-    // One real transaction every 10 days across ~200 days -- well past a
-    // single request's safe width either way.
-    const transactions = Array.from({ length: 20 }, (_, index) => ({
-      id: `txn-${index}`,
-      posted: now - index * 10 * 86400,
-      amount: "-12.00",
-      description: `Chunked Widget ${index}`,
-    }));
     const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
-      { id: "acct-checking", name: "Business Checking", balance: "0.00", transactions },
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [],
+      },
     ]);
-    // A different institution's bridge, capping *tighter* than this app's
-    // own 90-day default chunk width -- the real-world case this app
-    // cannot assume away just because one real bridge happened to cap at
-    // exactly 90.
-    fake.setDateRangeCapDays(accessUrl, 60);
 
     const linksBefore = await (
       await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
     ).text();
     expect(linksBefore).toContain("Not yet pulled");
 
-    const resynced = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "200" },
-    );
-    expect(resynced.status).toBe(302);
-    // The real, observable proof this is chunked at all: more than one
-    // real HTTP request reached the fake bridge for this one click.
+    const today = new Date().toISOString().slice(0, 10);
+    const from = new Date(Date.now() - 365 * 86400 * 1000).toISOString().slice(0, 10);
+    await runBackfill(stub, cookie, linkId, from, today);
+    // The real, observable proof this is month-by-month at all: more than
+    // one real HTTP request reached the fake bridge for this one job.
     expect(fake.accountFetchUrls.length).toBeGreaterThan(1);
 
-    const mappingHtml = await (
-      await request(stub, resynced.headers.get("location") ?? "", {
-        headers: { cookie },
-      })
-    ).text();
-    // Despite the bridge capping every individual request tighter than
-    // this app's own default chunk width, the full requested history
-    // still comes through -- the whole point of narrowing on the fly
-    // instead of giving up or failing the whole backfill.
-    expect(mappingHtml).toContain("20 transactions");
-    expect(mappingHtml).toContain("Chunked Widget 19");
-    expect(mappingHtml).not.toContain('class="error"');
-
-    const linksAfter = await (
-      await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
-    ).text();
-    expect(linksAfter).not.toContain("Not yet pulled");
-  });
-
-  it("a resync resumes from the existing earliest-synced-date instead of re-fetching already-covered history", async () => {
-    const stub = env.BOOK.get(
-      env.BOOK.idFromName("tenant-bank-links-chunked-backfill-resume"),
-    );
-    const { cookie, checking } = await setupTenant(stub);
-    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
-      {
-        id: "acct-checking",
-        name: "Business Checking",
-        balance: "0.00",
-        transactions: [],
-      },
-    ]);
-    // `claimAndLink` itself already made one accounts-fetch call (with no
-    // `start-date` at all, to list accounts for the picker) -- excluded
-    // from both counts below so only *this test's own* resync calls are
-    // measured.
-    const fetchCountBeforeFirstResync = fake.accountFetchUrls.length;
-
-    const first = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "180" },
-    );
-    expect(first.status).toBe(302);
-    const firstFetchCount = fake.accountFetchUrls.length;
-    const firstCallUrls = fake.accountFetchUrls.slice(fetchCountBeforeFirstResync);
-    expect(firstCallUrls.length).toBeGreaterThan(1);
-    const earliestFromFirstCall = Math.min(
-      ...firstCallUrls.map((url) =>
-        Number(/start-date=(\d+)/.exec(url)?.[1] ?? Number.NaN),
-      ),
-    );
-
-    // A second, wider backfill: only the *remaining* gap -- everything
-    // older than the first call already reached -- should ever be
-    // requested again.
-    const second = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "365" },
-    );
-    expect(second.status).toBe(302);
-    const secondCallUrls = fake.accountFetchUrls.slice(firstFetchCount);
-    expect(secondCallUrls.length).toBeGreaterThan(0);
-    for (const url of secondCallUrls) {
-      const endDate = Number(/end-date=(\d+)/.exec(url)?.[1] ?? Number.NaN);
-      // Every request in the resumed call stays at or before the exact
-      // point the first call already reached -- never re-querying the
-      // stretch it already covered.
-      expect(endDate).toBeLessThanOrEqual(earliestFromFirstCall);
-    }
-  });
-
-  it("earliest-synced-date only ever moves backward: a plain 'Sync now' after a wide backfill never resets it to something more recent", async () => {
-    const stub = env.BOOK.get(
-      env.BOOK.idFromName("tenant-bank-links-chunked-backfill-monotonic"),
-    );
-    const { cookie, checking } = await setupTenant(stub);
-    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
-      {
-        id: "acct-checking",
-        name: "Business Checking",
-        balance: "0.00",
-        transactions: [],
-      },
-    ]);
-
-    const backfilled = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "365" },
-    );
-    expect(backfilled.status).toBe(302);
     const linksAfterBackfill = await (
       await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
     ).text();
-    const earliestTextMatch = /History available back to: ([0-9T:.Z-]+)/.exec(
+    const earliestAfterBackfill = /History available back to: ([0-9T:.Z-]+)/.exec(
       linksAfterBackfill,
-    );
-    const earliestAfterBackfill = earliestTextMatch?.[1];
+    )?.[1];
     expect(earliestAfterBackfill).toBeDefined();
+    expect(linksAfterBackfill).not.toContain("Not yet pulled");
 
     // A real, recent transaction so the plain sync below finds something
     // and genuinely has a reason to touch its own watermarks.
@@ -1693,126 +1685,123 @@ describe("SimpleFIN bank-account linking: chunked backfill", () => {
     expect(earliestAfterPlainSync).toBe(earliestAfterBackfill);
   });
 
-  it("a chunk that fails partway through a backfill leaves every already-fetched chunk committed and the progress marker reflecting exactly how far back it really got, and a retry resumes from there instead of restarting or skipping a gap", async () => {
+  it("a bridge that caps even a single month's own request narrows automatically within that month instead of losing history", async () => {
     const stub = env.BOOK.get(
-      env.BOOK.idFromName("tenant-bank-links-chunked-backfill-interrupted"),
+      env.BOOK.idFromName("tenant-bank-links-backfill-month-cap"),
     );
     const { cookie, checking } = await setupTenant(stub);
-    const now = Math.floor(Date.now() / 1000);
+    // One real transaction every 5 days across March 2024 (31 days).
+    const transactions = Array.from({ length: 7 }, (_, index) => ({
+      id: `txn-${index}`,
+      posted: Math.floor(Date.UTC(2024, 2, 1 + index * 5, 12) / 1000),
+      amount: "-12.00",
+      description: `March Widget ${index}`,
+    }));
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
+      { id: "acct-checking", name: "Business Checking", balance: "0.00", transactions },
+    ]);
+    // An unusually strict bridge: even this one month's own ~31-day
+    // request gets capped tighter than that -- the real-world case
+    // `BACKFILL_MONTH_MAX_SUBCHUNKS` exists to handle, one level down from
+    // the calendar-month split itself.
+    fake.setDateRangeCapDays(accessUrl, 10);
+
+    const before = fake.accountFetchUrls.length;
+    const { finalHtml } = await runBackfill(
+      stub,
+      cookie,
+      linkId,
+      "2024-03-01",
+      "2024-03-31",
+    );
+    const during = fake.accountFetchUrls.length - before;
+    // More than one real HTTP request reached the fake bridge for this
+    // one calendar month -- the real, observable proof the within-month
+    // narrowing fired, not just the across-month splitting.
+    expect(during).toBeGreaterThan(1);
+    expect(finalHtml).toContain("7 transactions");
+    expect(finalHtml).not.toContain('class="error"');
+  });
+
+  it("a month that fails is reported as that month's own error and the backfill continues to (and finishes) the remaining months, with every other month's rows still committed", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-backfill-month-error"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
     const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
       {
         id: "acct-checking",
         name: "Business Checking",
         balance: "0.00",
         transactions: [
-          // Lands in chunk 1 ([now-90d, now)).
           {
-            id: "txn-recent",
-            posted: now - 5 * 86400,
+            id: "txn-jan",
+            posted: Math.floor(Date.UTC(2024, 0, 15, 12) / 1000),
             amount: "-11.00",
-            description: "Interrupted Widget Recent",
+            description: "January Widget",
           },
-          // Lands in chunk 2 ([now-180d, now-90d)).
           {
-            id: "txn-mid",
-            posted: now - 140 * 86400,
+            id: "txn-feb",
+            posted: Math.floor(Date.UTC(2024, 1, 15, 12) / 1000),
             amount: "-22.00",
-            description: "Interrupted Widget Mid",
+            description: "February Widget",
           },
-          // Lands in chunk 3 ([now-270d, now-180d)) -- the chunk whose
-          // request is made to fail below.
           {
-            id: "txn-old",
-            posted: now - 220 * 86400,
+            id: "txn-mar",
+            posted: Math.floor(Date.UTC(2024, 2, 15, 12) / 1000),
             amount: "-33.00",
-            description: "Interrupted Widget Old",
-          },
-          // Lands in chunk 4 ([now-280d, now-270d)) -- reached only once
-          // the backfill is resumed and allowed to finish.
-          {
-            id: "txn-oldest",
-            posted: now - 275 * 86400,
-            amount: "-44.00",
-            description: "Interrupted Widget Oldest",
+            description: "March Widget",
           },
         ],
       },
     ]);
 
-    // Fail only the 3rd real SimpleFIN accounts-fetch call counting from
-    // right now -- i.e. the chunk covering "Interrupted Widget Old" --
-    // after letting the first 2 chunks (covering "Recent" and "Mid")
-    // succeed for real, through the real fake. Resets the call counter
-    // right before this one action so earlier setup calls (claim + the
-    // initial account listing) never count toward it.
-    let callsDuringThisAction = 0;
+    const created = await createBackfillJob(
+      stub,
+      cookie,
+      linkId,
+      "2024-01-01",
+      "2024-03-31",
+    );
+    expect(created.status).toBe(302);
+    const jobId = backfillJobIdFromLocation(created.headers.get("location") ?? "");
+
+    // Fail only February's own request (the 2nd of 3 real month-steps),
+    // letting January succeed first and March succeed afterward for real,
+    // through the real fake. The counter only starts once the job itself
+    // begins stepping, so `claimAndLink`'s own setup call never counts.
+    let monthRequests = 0;
     const realFakeFetch = fake.fetch;
     globalThis.fetch = (async (
       input: Parameters<typeof fetch>[0],
       init?: RequestInit,
     ) => {
-      callsDuringThisAction += 1;
-      if (callsDuringThisAction === 3) {
-        throw new Error("simulated network blip mid-backfill");
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/accounts?")) {
+        monthRequests += 1;
+        if (monthRequests === 2) {
+          throw new Error("simulated network blip on February");
+        }
       }
       return realFakeFetch(input, init);
     }) as typeof fetch;
 
-    const interrupted = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "280" },
-    );
-    // Progress already made is never thrown away as a failure: the two
-    // chunks that succeeded before the simulated blip still staged a real
-    // batch.
-    expect(interrupted.status).toBe(302);
-    const interruptedLocation = interrupted.headers.get("location") ?? "";
-    const interruptedHtml = await (
-      await request(stub, interruptedLocation, { headers: { cookie } })
-    ).text();
-    expect(interruptedHtml).toContain("Interrupted Widget Recent");
-    expect(interruptedHtml).toContain("Interrupted Widget Mid");
-    // Not yet reached: the chunk that failed, and everything older.
-    expect(interruptedHtml).not.toContain("Interrupted Widget Old");
-    expect(interruptedHtml).not.toContain("Interrupted Widget Oldest");
-
-    const linksAfterInterruption = await (
-      await request(stub, "/app/settings/bank-accounts", { headers: { cookie } })
-    ).text();
-    // The progress marker reflects exactly how far the interrupted call
-    // really got (through chunk 2's own start, ~140-180 days back) --
-    // never the full 280-day target it never reached, and never left
-    // unset either.
-    expect(linksAfterInterruption).not.toContain("Not yet pulled");
-
-    // Restore the real fake for the retry -- no more simulated failures.
+    const finalHtml = await stepBackfillToCompletion(stub, cookie, linkId, jobId);
     globalThis.fetch = fake.fetch;
-    const resumed = await form(
-      stub,
-      `/app/settings/bank-accounts/${linkId}/resync`,
-      cookie,
-      { lookback_days: "280" },
-    );
-    expect(resumed.status).toBe(302);
-    const resumedHtml = await (
-      await request(stub, resumed.headers.get("location") ?? "", {
+
+    expect(finalHtml).toContain("2 of 3 months succeeded, 1 failed");
+    expect(finalHtml).toContain("February 2024");
+    expect(finalHtml).toContain('class="error"');
+
+    const batchId = /\/app\/import\/transactions\/([0-9a-f]{32})/.exec(finalHtml)?.[1];
+    if (!batchId) throw new Error("missing batch id");
+    const mappingHtml = await (
+      await request(stub, `/app/import/transactions/${batchId}`, {
         headers: { cookie },
       })
     ).text();
-    // The retry reaches the rest -- neither restarting from scratch (which
-    // would be safe but wasteful) nor silently skipping the gap the first
-    // call never reached.
-    expect(resumedHtml).toContain("Interrupted Widget Old");
-    expect(resumedHtml).toContain("Interrupted Widget Oldest");
-
-    // And the two already-committed transactions from the interrupted
-    // call are never lost or duplicated by the retry's own separate batch
-    // once everything is actually imported.
-    const target = await (
-      await request(stub, "/app/accounts", { headers: { cookie } })
-    ).text();
-    expect(target).toContain("Business Checking");
+    expect(mappingHtml).toContain("January Widget");
+    expect(mappingHtml).toContain("March Widget");
+    expect(mappingHtml).not.toContain("February Widget");
   });
 });

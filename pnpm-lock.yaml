@@ -62,6 +62,9 @@ importers:
       '@saldima/importers':
         specifier: workspace:*
         version: link:../../packages/importers
+      htmx.org:
+        specifier: ^2.0.11
+        version: 2.0.11
       qrcode-generator:
         specifier: 2.0.4
         version: 2.0.4
@@ -960,6 +963,9 @@ packages:
 
   html-escaper@2.0.2:
     resolution: {integrity: sha512-H2iMtd0I4Mt5eYiapRdIDjp+XzelXQ0tFE4JS7YFwFevXXMmOp9myNrUvCg0D6ws8iqkRPBfKHgbwig1SmlLfg==}
+
+  htmx.org@2.0.11:
+    resolution: {integrity: sha512-Thx/WtpeOQqSrqBCw/A1cwGJGg4UrVa3+sW0GmrM3p4gJgO89ecH4qtbnyzDDWFvBTqjnIMCgELTNt636dtamA==}
 
   humanize-ms@1.2.1:
     resolution: {integrity: sha512-Fl70vYtsAFb/C06PTS9dZBo7ihau+Tu/DNCk/OyHhea07S+aeMWpFFkUaXRa8fI+ScZbEI8dfSxwY7gxZ9SAVQ==}
@@ -2055,6 +2061,8 @@ snapshots:
   hono@4.13.19: {}
 
   html-escaper@2.0.2: {}
+
+  htmx.org@2.0.11: {}
 
   humanize-ms@1.2.1:
     dependencies:

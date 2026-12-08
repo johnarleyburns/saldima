@@ -3,6 +3,7 @@
 export * from "./amount.ts";
 export * from "./csv.ts";
 export * from "./date.ts";
+export * from "./date-range.ts";
 export * from "./detect.ts";
 export * from "./duplicates.ts";
 export * from "./encode.ts";

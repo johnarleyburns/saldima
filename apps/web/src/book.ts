@@ -9,6 +9,7 @@ import {
   type BookSnapshot,
   type BookTemplate,
   type DueScheduledInstance,
+  daysBetween,
   equalsMoney,
   flattenTemplate,
   formatMoney,
@@ -49,6 +50,7 @@ import {
   type ImportResult,
   type ImportRow,
   isLikelyDuplicate,
+  type MonthSegment,
   mapSimplefinTransactionsToImportRows,
   parseImportFile,
   planImport,
@@ -57,6 +59,7 @@ import {
   SimplefinError,
   serializeCsv,
   serializeQif,
+  splitIntoCalendarMonths,
 } from "@saldima/importers";
 import { type Context, Hono } from "hono";
 import {
@@ -108,6 +111,14 @@ import {
   deleteSetupToken,
   touchSessionLastActive,
 } from "./data-access/auth-store.ts";
+import {
+  type BackfillJob,
+  type BackfillJobRow,
+  backfillJobFromRow,
+  deleteStaleBackfillJobs,
+  insertBackfillJob,
+  recordBackfillMonthResult,
+} from "./data-access/backfill-jobs.ts";
 import {
   type BankLink,
   deleteBankLink,
@@ -793,29 +804,16 @@ const SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS = 365 * 24 * 60 * 60;
 const SIMPLEFIN_SYNC_OVERLAP_SECONDS = 24 * 60 * 60;
 
 /**
- * Bounds on the owner-chosen lookback for the "resync history" action below
- * (adjustable per the real owner request: pulling the default first-sync
- * lookback further back after a link already exists, without unlinking and
- * relinking). 1 day is the floor because 0 or negative would be nonsensical;
- * 1095 days (3 years) is a sane ceiling so the action can't be pointed at an
- * absurd span -- same honest caveat as above applies: this is the upper
- * bound we request, not a guarantee of what a real bridge returns.
- */
-const SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS = 1;
-const SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS = 1095;
-
-/**
  * Real external constraint confirmed by a real owner incident right after
- * PR #156 shipped the adjustable resync lookback above: a real, live
+ * PR #156 shipped the adjustable "Resync history" lookback: a real, live
  * SimpleFIN-linked account's own bank bridge rejected (by silently
  * narrowing, with an honest `errlist` entry -- see PR #163) a single
  * request wider than 90 days: "Requested date range exceeds limit of 90
  * days and was capped." There is no protocol-level pagination to request
  * around this with (simplefin.org/protocol.html defines no date-range
- * limit and no pagination at all), so any lookback wider than this must be
- * split into multiple sequential requests, each within a safe width,
- * rather than trusting one bridge to honour an arbitrarily wide single
- * request.
+ * limit and no pagination at all), so a wide lookback must be split into
+ * multiple sequential requests, each within a safe width, rather than
+ * trusting one bridge to honour an arbitrarily wide single request.
  *
  * 90 is not a safety-margin guess: it is the *exact* cap this real bridge
  * reported, so a chunk at exactly this width should never even trigger
@@ -824,6 +822,24 @@ const SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS = 1095;
  * chunk's own response for a fresh capped-range signal (see
  * `guessDateRangeCapDays`) and narrows every chunk *after* that one
  * accordingly, rather than assuming 90 is safe forever.
+ *
+ * This chunking engine still backs the plain "Sync now" and bulk "Sync all
+ * linked bank accounts" actions (a brand-new link's first sync defaults to
+ * a 365-day lookback -- see `SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS` -- wide
+ * enough to hit this exact cap on its very first click), but it is no
+ * longer used for owner-directed history backfills: PR #167's "Pull back
+ * further" day-count input and its own narrow-and-continue loop have been
+ * replaced entirely by the dedicated Backfill page below
+ * (`backfillNewPage`/`backfillStep`), after a real owner incident where a
+ * backfill attempt against this exact engine returned only 52 records and a
+ * bare ">45 day date range" warning with no further explanation -- the
+ * narrow-and-continue loop evidently never actually kept going past that
+ * tighter-than-expected real-world cap. The Backfill page sidesteps needing
+ * to guess or detect a bridge's exact cap at all: a calendar month (28-31
+ * days) already sits safely under every real cap seen so far (90, then 45),
+ * so it walks forward one real month at a time instead of one wide,
+ * narrowing chunk at a time. See `splitIntoCalendarMonths` and
+ * `fetchBackfillMonthRows`.
  */
 const SIMPLEFIN_BACKFILL_CHUNK_DAYS = 90;
 
@@ -833,34 +849,59 @@ const SIMPLEFIN_BACKFILL_CHUNK_DAYS = 90;
  * Below this, narrowing further mostly just multiplies the number of
  * requests for little benefit -- a bridge still capping this tight is a
  * hard limit worth living with (and, via `warning`, reporting honestly),
- * not chasing down to zero.
+ * not chasing down to zero. Also the floor `fetchBackfillMonthRows` uses
+ * when even one calendar month's own request needs to narrow further.
  */
 const SIMPLEFIN_BACKFILL_MIN_CHUNK_DAYS = 7;
 
 /**
- * How many sequential chunk requests one single sync/resync/backfill click
- * will issue before stopping and reporting partial progress, so a very wide
- * owner-chosen lookback (up to the 1095-day ceiling above) against a bridge
- * that keeps capping down toward the floor above can never turn one click
- * into 100+ sequential subrequests in a single Worker invocation. Whatever
- * was already fetched and staged stays staged (see `earliestSyncedAt` on
- * `BankLink`), and clicking the same action again resumes exactly where
- * this call left off rather than starting over.
+ * How many sequential chunk requests one single sync/sync-all click will
+ * issue before stopping and reporting partial progress, so a wide
+ * first-sync lookback against a bridge that keeps capping down toward the
+ * floor above can never turn one click into 100+ sequential subrequests in
+ * a single Worker invocation. Whatever was already fetched and staged stays
+ * staged (see `earliestSyncedAt` on `BankLink`), and the owner's own
+ * Backfill page (not a second click of the same button -- that input no
+ * longer exists) can always continue reaching further back afterward.
  */
 const SIMPLEFIN_BACKFILL_MAX_CHUNKS_PER_CALL = 20;
 
-/** Shown on a sync/resync result page when a backfill stops before fully
- * reaching the requested target, whatever the reason -- a chunk's own
- * network error, SimpleFIN no longer listing the account partway through,
- * or simply running out of this call's own chunk budget above. */
+/** Shown on a sync result page when a wide first sync stops before fully
+ * reaching its target, whatever the reason -- a chunk's own network error,
+ * SimpleFIN no longer listing the account partway through, or simply
+ * running out of this call's own chunk budget above. Points at the
+ * dedicated Backfill page, the only remaining way to keep pulling further
+ * back once this has happened. */
 const SIMPLEFIN_BACKFILL_CONTINUE_HINT =
-  'Click "Pull back further" again to continue earlier.';
+  'Use "Backfill" on the linked bank accounts page to pull further back.';
+
+/**
+ * Bounds on the owner-chosen date range for the Backfill page below. 1095
+ * days (3 years) end to end is a sane ceiling so the range can't be pointed
+ * at an absurd span in one job; same honest caveat as everywhere else in
+ * this file applies -- this is the upper bound we request, never a
+ * guarantee of what a real bridge actually returns.
+ */
+const BACKFILL_MIN_RANGE_DAYS = 1;
+const BACKFILL_MAX_RANGE_DAYS = 1095;
+
+/**
+ * Bound on how many sub-requests `fetchBackfillMonthRows` will issue for a
+ * single calendar month, should an unusually strict bridge cap even one
+ * month's own request (at most 31 days) tighter than
+ * `SIMPLEFIN_BACKFILL_MIN_CHUNK_DAYS`. Reuses the same cap-detection and
+ * narrowing technique `stageBankLinkSync`'s wider loop uses (see
+ * `guessDateRangeCapDays`), just bounded much tighter -- a single month
+ * should essentially never need more than one or two sub-requests in
+ * practice, so this is a safety ceiling, not an expected case.
+ */
+const BACKFILL_MONTH_MAX_SUBCHUNKS = 5;
 
 /**
  * Result of `Book.stageBankLinkSync`: fetched SimpleFIN, mapped its rows and
  * staged them into `gcw_import_batches`, or didn't. Deliberately carries no
- * `Response` -- it's shared by the single-link sync/resync routes (which
- * redirect straight to the new batch's mapping screen) and the "sync all
+ * `Response` -- it's shared by the single-link "Sync now" route (which
+ * redirects straight to the new batch's mapping screen) and the "sync all
  * linked bank accounts" bulk action (which stages every link in a loop and
  * then renders one summary page), so the actual SimpleFIN-talking and
  * staging logic exists exactly once regardless of which route triggered it.
@@ -1001,8 +1042,25 @@ function oauthConsentBody(
  * cards and keep `narrow: true` unchanged; `appPage()` is the one caller
  * that passes `narrow: false` for the full-width app shell.
  */
-function page(title: string, body: string, options: { narrow?: boolean } = {}): string {
+function page(
+  title: string,
+  body: string,
+  options: { narrow?: boolean; htmx?: boolean } = {},
+): string {
   const narrow = options.narrow ?? true;
+  // `htmx` (default false): loads the self-hosted htmx bundle (see
+  // `pnpm build:client`/`scripts/build-client.mjs`, served by Workers
+  // Assets, never a CDN -- this app loads no third-party scripts at all)
+  // only on the one page that currently needs it, the Backfill progress
+  // page (`backfillProgressPage`/`backfillStep`). This is the stack's own
+  // declared tool for exactly this shape of work (CLAUDE.md: "Hono + JSX +
+  // htmx") -- a response fragment chains the next month's request via
+  // `hx-trigger="load"` and updates the progress bar/status text with an
+  // out-of-band swap, so a multi-month backfill drives itself one real
+  // htmx request per month without a second hand-rolled client-JS bundle
+  // (the only other one is the zero-knowledge vault's, for an unrelated,
+  // genuinely JS-requiring reason -- see TECHNICAL-DESIGN.md §8).
+  const htmxScript = options.htmx ? '<script src="/htmx.min.js" defer></script>' : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -1011,6 +1069,7 @@ function page(title: string, body: string, options: { narrow?: boolean } = {}): 
 <meta name="color-scheme" content="light dark">
 <title>${escapeHtml(title)} — Saldima</title>
 <style>${designCss}</style>
+${htmxScript}
 </head>
 <body><main${narrow ? ' class="narrow"' : ""}>${body}</main></body>
 </html>`;
@@ -1040,6 +1099,20 @@ function isoInstantFromEpochSeconds(seconds: number): string {
   const secs = secondsOfDay % 60;
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${addDays("1970-01-01", days)}T${pad(hours)}:${pad(minutes)}:${pad(secs)}.000Z`;
+}
+
+/**
+ * The inverse conversion the Backfill page needs: a plain `YYYY-MM-DD`
+ * calendar date (a `MonthSegment`'s own `startDate`/`endDate`, see
+ * `splitIntoCalendarMonths` in `@saldima/importers`) to the epoch-seconds
+ * boundary SimpleFIN's `start-date`/`end-date` expect, treating the date as
+ * midnight UTC. Pure -- never `new Date` directly (gated to
+ * `time/system-clock.ts`) -- by routing through `epochMsOf` on an explicit
+ * UTC instant string instead, same convention as `isoInstantFromEpochSeconds`
+ * above.
+ */
+function dateToEpochSecondsUtc(date: string): number {
+  return Math.floor(epochMsOf(`${date}T00:00:00.000Z`) / 1000);
 }
 
 /**
@@ -1264,6 +1337,32 @@ export class Book {
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS bank_links_connection_idx ON gcw_bank_links(connection_id)",
     );
+    // The dedicated Backfill page's own job state (see `backfillNewPage`/
+    // `createBackfillJob`/`backfillStep`): an owner-chosen date range split
+    // into calendar-month segments, processed one month per request (one
+    // htmx-driven step) rather than one wide server-side loop, with
+    // `results` (JSON, `BackfillMonthResult[]`) tracking each month's own
+    // success/error so an interrupted or failing job never loses what it
+    // already found. Replaces PR #167's "Pull back further" day-count
+    // input entirely -- see `SIMPLEFIN_BACKFILL_CHUNK_DAYS`'s doc comment
+    // for why.
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_backfill_jobs (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL,
+        link_id TEXT NOT NULL,
+        from_date TEXT NOT NULL,
+        to_date TEXT NOT NULL,
+        total_months INTEGER NOT NULL,
+        current_index INTEGER NOT NULL DEFAULT 0,
+        batch_id TEXT,
+        results TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS backfill_jobs_book_idx ON gcw_backfill_jobs(book_id)",
+    );
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_oauth_clients (
         client_id TEXT PRIMARY KEY,
@@ -1448,8 +1547,15 @@ export class Book {
     app.post("/app/settings/bank-accounts/:id/sync", (c) =>
       this.syncBankAccountLink(c),
     );
-    app.post("/app/settings/bank-accounts/:id/resync", (c) =>
-      this.resyncBankAccountLink(c),
+    app.get("/app/settings/bank-accounts/:id/backfill", (c) => this.backfillNewPage(c));
+    app.post("/app/settings/bank-accounts/:id/backfill", (c) =>
+      this.createBackfillJob(c),
+    );
+    app.get("/app/settings/bank-accounts/:id/backfill/:jobId", (c) =>
+      this.backfillProgressPage(c),
+    );
+    app.post("/app/settings/bank-accounts/:id/backfill/:jobId/step", (c) =>
+      this.backfillStep(c),
     );
     app.post("/app/settings/bank-accounts/:id/delete", (c) =>
       this.deleteBankAccountLink(c),
@@ -7213,7 +7319,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
    * Books' and Xero's own feature taxonomies (sales-side items grouped
    * together, purchases/expenses grouped together, reporting separate).
    */
-  private appPage(c: BookContext, title: string, body: string): string {
+  private appPage(
+    c: BookContext,
+    title: string,
+    body: string,
+    options: { htmx?: boolean } = {},
+  ): string {
     const mcpUrl = `${new URL(c.req.url).origin}/mcp`;
     return page(
       title,
@@ -7287,7 +7398,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </div>
 ${body}
 <footer class="appfoot"><a href="https://github.com/johnarleyburns/saldima">Source code</a> · AGPL-3.0-only</footer>`,
-      { narrow: false },
+      { narrow: false, htmx: options.htmx ?? false },
     );
   }
 
@@ -7687,14 +7798,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
 <p class="muted">Last synced: ${link.lastSyncedAt ? escapeHtml(link.lastSyncedAt) : "Never"}</p>
 <p class="muted">History available back to: ${link.earliestSyncedAt ? escapeHtml(link.earliestSyncedAt) : "Not yet pulled"}</p>
 <form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/sync"><button type="submit">Sync now</button></form>
-<details><summary>Pull back further&hellip;</summary>
-<form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/resync">
-<label for="resync-days-${escapeHtml(link.id)}">Pull history back to approximately this many days ago</label>
-<input id="resync-days-${escapeHtml(link.id)}" name="lookback_days" type="number" min="${SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS}" max="${SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS}" value="365" required>
-<p class="muted">SimpleFIN and your bank's own bridge limit how much history fits in a single request -- confirmed as tight as ${SIMPLEFIN_BACKFILL_CHUNK_DAYS} days for at least one real bank. Saldima now fetches this automatically in several requests and saves progress as it goes (see "History available back to" above), so reaching further back can take more than one click of this button; clicking it again always continues from where the last one left off. Transactions already imported are skipped automatically, so this is always safe to run again. SimpleFIN and your bank's own bridge still don't guarantee returning everything you ask for; some only retain a shorter real history no matter what we request.</p>
-<button type="submit">Fetch earlier history</button>
-</form>
-</details>
+<p><a class="button secondary" href="/app/settings/bank-accounts/${escapeHtml(link.id)}/backfill">Backfill&hellip;</a></p>
 <form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/delete"><button type="submit" class="danger">Unlink</button></form>
 </li>`;
       }),
@@ -7711,8 +7815,8 @@ ${
   rows.length === 0
     ? `<p class="muted">No bank accounts linked yet.</p>`
     : // Each row here is a rich, multi-element card (name, "Last synced" text,
-      // a Sync form, a Resync disclosure with its own form, an Unlink form) --
-      // not the simple two-span name/amount row `.journal li`'s
+      // a Sync form, a Backfill link, an Unlink form) -- not the simple
+      // two-span name/amount row `.journal li`'s
       // `display: flex; justify-content: space-between` is meant for (see
       // real journal/split rows elsewhere in this file). The same plain,
       // unstyled list every other rich `<li class="card">` list in this file
@@ -7988,12 +8092,13 @@ ${
    * normal incremental `start-date` (full first-sync lookback when
    * `lastSyncedAt` is still null, otherwise a 1-day overlap on top of it),
    * then hands off to `runBankLinkSync`, the one place that actually talks
-   * to SimpleFIN and stages the result -- shared with `resyncBankAccountLink`
-   * below so both paths stage through the exact same
-   * `gcw_import_batches` pipeline and so get the exact same duplicate
-   * detection at the mapping/commit screen (`isLikelyDuplicate`, amount +
-   * date based against this book's real posted history). Neither path
-   * invents a second dedup mechanism.
+   * to SimpleFIN and stages the result -- shared with `syncAllBankLinks`
+   * below so both paths stage through the exact same `gcw_import_batches`
+   * pipeline and so get the exact same duplicate detection at the
+   * mapping/commit screen (`isLikelyDuplicate`, amount + date based against
+   * this book's real posted history). Owner-directed history backfills
+   * (reaching further back than this) are a separate page entirely -- see
+   * `backfillNewPage` -- not a wider version of this same route.
    */
   private async syncBankAccountLink(c: BookContext): Promise<Response> {
     return this.resolveAndRunBankLinkSync(
@@ -8004,61 +8109,15 @@ ${
     );
   }
 
-  /**
-   * The owner-chosen "Resync history" action on an *existing* link: pulls a
-   * `lookback_days`-wide window (1-1095 days, validated below) ending now,
-   * regardless of `lastSyncedAt` -- unlike `syncBankAccountLink` above, this
-   * never uses the 1-day incremental overlap, so it can backfill real
-   * history an earlier, narrower sync already passed over, without the
-   * owner having to unlink and relink (which would also lose the existing
-   * `lastSyncedAt` watermark and re-trigger the full first-sync lookback
-   * for no reason). Reuses `runBankLinkSync`, so a transaction already
-   * imported by a normal sync is skipped by the exact same dedup
-   * (`isLikelyDuplicate`) a normal sync's mapping/commit screen uses -- see
-   * the comment on `syncBankAccountLink`.
-   */
-  private async resyncBankAccountLink(c: BookContext): Promise<Response> {
-    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
-    const session = await this.currentSession(c);
-    if (!session) return c.redirect("/app/login");
-    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
-    const body = (await c.req.parseBody()) as Record<string, unknown>;
-    const rawDays = formValue(body, "lookback_days");
-    const lookbackDays = Number(rawDays);
-    if (
-      !rawDays ||
-      !Number.isInteger(lookbackDays) ||
-      lookbackDays < SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS ||
-      lookbackDays > SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS
-    ) {
-      return this.bankAccountsPage(
-        c,
-        "",
-        `Choose a number of days to resync between ${SIMPLEFIN_RESYNC_MIN_LOOKBACK_DAYS} and ${SIMPLEFIN_RESYNC_MAX_LOOKBACK_DAYS}.`,
-      );
-    }
-    return this.resolveAndRunBankLinkSync(
-      c,
-      () => {
-        const nowSeconds = Math.floor(epochMs() / 1000);
-        return Math.max(0, nowSeconds - lookbackDays * 24 * 60 * 60);
-      },
-      "resync_bank_link",
-      (name) => `Resynced bank account "${name}" (${lookbackDays} days of history)`,
-      session,
-    );
-  }
-
-  /** Shared link/target lookup for both `sync` and `resync`, then `runBankLinkSync`. */
+  /** Shared link/target lookup for `sync`, then `runBankLinkSync`. */
   private async resolveAndRunBankLinkSync(
     c: BookContext,
     startDateSecondsFor: (link: BankLink) => number,
     auditAction: AuditAction,
     auditMessage: (accountName: string) => string,
-    knownSession?: SessionRow,
   ): Promise<Response> {
     if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
-    const session = knownSession ?? (await this.currentSession(c));
+    const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
@@ -8094,14 +8153,17 @@ ${
    * `importMappingPage`/`commitTransactions`, amount + date based against
    * this book's actual posted splits in the target account -- not a
    * SimpleFIN-specific or sync-specific mechanism, and not reimplemented
-   * here). Every caller -- `syncBankAccountLink` (normal incremental sync),
-   * `resyncBankAccountLink` (owner-chosen wider lookback) and
-   * `syncAllBankLinks` (bulk "sync all linked bank accounts") below --
+   * here). Every caller -- `syncBankAccountLink` (normal incremental sync)
+   * and `syncAllBankLinks` (bulk "sync all linked bank accounts") below --
    * reaches SimpleFIN only through this one method, so there is exactly one
    * `start-date`-to-staged-batch code path and therefore exactly one dedup
    * mechanism for all of them to inherit: none of them can double-import a
    * transaction any differently than any other, since none of them import
    * anything at all -- they only ever stage, same as a QIF/CSV/OFX upload.
+   * The dedicated Backfill page (`backfillNewPage`/`backfillStep`) is a
+   * separate, calendar-month-at-a-time path that stages through the same
+   * `gcw_import_batches` table but does not call this method -- see its own
+   * doc comment for why.
    */
   /**
    * Fetches, maps and stages one SimpleFIN sync's transactions -- a chunked
@@ -8388,11 +8450,10 @@ ${
     // (or unchanged) when `rows` is empty means the next sync still uses
     // the full lookback computed from the real current time instead of a
     // stale one, until a sync actually returns real transactions. The same
-    // reasoning applies to a resync, a bulk sync-all, or a chunked
-    // backfill: each only advances the watermark on a real find, and when
-    // it does, a later plain "Sync now" correctly continues from this
-    // sync's own `createdAt` with the normal 1-day overlap rather than
-    // re-requesting the wider window again.
+    // reasoning applies to a bulk sync-all: each only advances the
+    // watermark on a real find, and when it does, a later plain "Sync now"
+    // correctly continues from this sync's own `createdAt` with the normal
+    // 1-day overlap rather than re-requesting the wider window again.
     if (accumulatedRows.length > 0) {
       updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt || nowIso());
     }
@@ -8407,10 +8468,10 @@ ${
   }
 
   /**
-   * Thin wrapper around `stageBankLinkSync` for the two single-link routes
-   * (`syncBankAccountLink`, `resyncBankAccountLink`): on success, audits and
-   * redirects straight to the new batch's mapping screen; on failure, shows
-   * the error on the linked-accounts list, exactly as before the refactor.
+   * Thin wrapper around `stageBankLinkSync` for the single-link "Sync now"
+   * route (`syncBankAccountLink`): on success, audits and redirects straight
+   * to the new batch's mapping screen; on failure, shows the error on the
+   * linked-accounts list, exactly as before the refactor.
    */
   private async runBankLinkSync(
     c: BookContext,
@@ -8454,8 +8515,8 @@ ${
   /**
    * Normal incremental `start-date` for a link, shared by the plain
    * "Sync now" route and the bulk "Sync all linked bank accounts" action on
-   * the Accounts page -- both use the everyday incremental window, never
-   * the owner-chosen wide resync window.
+   * the Accounts page -- both use the everyday incremental window, never an
+   * owner-chosen wider one (that's the dedicated Backfill page's job).
    */
   private incrementalStartDateSeconds(link: BankLink): number {
     const nowSeconds = Math.floor(epochMs() / 1000);
@@ -8469,8 +8530,8 @@ ${
   }
 
   /**
-   * The Accounts-page bulk action: a normal incremental sync (never the
-   * long-lookback resync window) for every linked bank account in one
+   * The Accounts-page bulk action: a normal incremental sync (never a
+   * wider, owner-chosen window) for every linked bank account in one
    * click, since staging (not importing) is always safe to repeat. Each
    * link stages its own batch through the exact same `stageBankLinkSync`
    * as a single "Sync now" click, so gets the exact same duplicate
@@ -8571,6 +8632,567 @@ ${
       );
     }
     return c.redirect("/app/settings/bank-accounts");
+  }
+
+  // MARK: - Bank-account backfill (dedicated page, replaces PR #167's
+  // "Pull back further" day-count input -- see `SIMPLEFIN_BACKFILL_CHUNK_DAYS`)
+
+  private backfillJob(id: string, bookId: string): BackfillJob | null {
+    const row = this.rows<BackfillJobRow>(
+      `SELECT id, book_id, link_id, from_date, to_date, total_months, current_index, batch_id, results, created_at
+       FROM gcw_backfill_jobs WHERE id = ? AND book_id = ? LIMIT 1`,
+      id,
+      bookId,
+    )[0];
+    return row ? backfillJobFromRow(row) : null;
+  }
+
+  /**
+   * The owner-chosen date-range picker: the real new, dedicated screen the
+   * owner asked for ("a separate screen, next to the Sync button have a
+   * Backfill button") -- not a disclosure tucked under the linked-accounts
+   * list the way PR #167's "Pull back further" was.
+   */
+  private async backfillNewPage(c: BookContext, error = ""): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const link = this.bankLinksForBook(bookId).find((row) => row.id === id);
+    if (!link) return c.text("Bank link not found", 404);
+    const today = nowIso().slice(0, 10);
+    const defaultFrom = addDays(today, -365);
+    return c.html(
+      this.appPage(
+        c,
+        "Backfill",
+        `<h1>Backfill &ldquo;${escapeHtml(link.simplefinAccountName)}&rdquo;</h1>
+<p class="muted">Choose a date range to pull in. It's fetched one calendar month at a time, each its own request to SimpleFIN -- safely under every real per-request limit seen so far (as tight as 45 days for at least one real bank bridge), rather than guessing a safe width and hoping. ${
+          link.earliestSyncedAt
+            ? `History is already confirmed back to ${escapeHtml(link.earliestSyncedAt.slice(0, 10))}.`
+            : "No history has been pulled back yet."
+        }</p>
+<p class="notice">This can take a while for a wide range -- keep this tab open until it finishes. Progress is shown month by month as it runs, and transactions already imported are always skipped automatically, so it's safe to run again over any range.</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/backfill">
+<label for="backfill-from">From</label>
+<input id="backfill-from" name="from" type="date" required value="${escapeHtml(defaultFrom)}" max="${escapeHtml(today)}">
+<label for="backfill-to">To</label>
+<input id="backfill-to" name="to" type="date" required value="${escapeHtml(today)}" max="${escapeHtml(today)}">
+<button type="submit">Start backfill</button>
+</form>
+<p><a href="/app/settings/bank-accounts">Back to linked bank accounts</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  /**
+   * Validates the owner's chosen range, splits it into calendar months
+   * (`splitIntoCalendarMonths`, tested in isolation in
+   * `@saldima/importers`'s `date-range.test.ts`), and creates the job with
+   * every month `"pending"` -- nothing is fetched yet; the progress page's
+   * own `hx-trigger="load"` chain (`backfillProgressPage`/`backfillStep`)
+   * drives the real SimpleFIN requests one month, and one real HTTP
+   * request/response round trip, at a time. Doing the whole range in this
+   * one request instead would reintroduce the exact problem a dedicated
+   * page exists to avoid: a single server-side loop fetching many months in
+   * one Worker invocation, against both this platform's real per-request
+   * execution-time limit and the narrow-and-continue heuristic's own
+   * observed unreliability (see `SIMPLEFIN_BACKFILL_CHUNK_DAYS`'s doc
+   * comment).
+   */
+  private async createBackfillJob(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const link = this.bankLinksForBook(bookId).find((row) => row.id === id);
+    if (!link) return c.text("Bank link not found", 404);
+    const body = (await c.req.parseBody()) as Record<string, unknown>;
+    const from = formValue(body, "from");
+    const to = formValue(body, "to");
+    const today = nowIso().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      return this.backfillNewPage(c, "Choose a valid 'From' and 'To' date.");
+    }
+    if (from > to) {
+      return this.backfillNewPage(c, "'From' must be on or before 'To'.");
+    }
+    if (to > today) {
+      return this.backfillNewPage(c, "'To' cannot be in the future.");
+    }
+    const rangeDays = daysBetween(from, to) + 1;
+    if (rangeDays < BACKFILL_MIN_RANGE_DAYS || rangeDays > BACKFILL_MAX_RANGE_DAYS) {
+      return this.backfillNewPage(
+        c,
+        `Choose a range of at most ${BACKFILL_MAX_RANGE_DAYS} days.`,
+      );
+    }
+    let segments: MonthSegment[];
+    try {
+      segments = splitIntoCalendarMonths(from, to);
+    } catch {
+      return this.backfillNewPage(c, "Choose a valid date range.");
+    }
+    const jobId = newGuid();
+    deleteStaleBackfillJobs(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
+    insertBackfillJob(this.sql, {
+      id: jobId,
+      bookId,
+      linkId: link.id,
+      fromDate: from,
+      toDate: to,
+      results: segments.map((segment) => ({
+        label: segment.label,
+        startDate: segment.startDate,
+        endDate: segment.endDate,
+        status: "pending" as const,
+      })),
+      createdAt: nowIso(),
+    });
+    return c.redirect(
+      `/app/settings/bank-accounts/${encodeURIComponent(link.id)}/backfill/${encodeURIComponent(jobId)}`,
+    );
+  }
+
+  /**
+   * The progress page: a real `<progress>` element, "Month m of n" text, and
+   * a running log of every month processed so far, kept live by htmx
+   * (`options.htmx`, see `page()`'s own doc comment) rather than a
+   * hand-rolled client-JS bundle -- the first real GET here renders
+   * `backfillProgressFragment`'s "in progress" shape, whose own
+   * `hx-trigger="load"` fires the first `POST .../step` the instant it's in
+   * the DOM, and each step's response replaces that same fragment with the
+   * next one, chaining automatically until the job is done. Reloading this
+   * page mid-run (or after it finishes) is always safe and shows the real
+   * current state, never a stale one, since it's read fresh from
+   * `gcw_backfill_jobs` every time.
+   */
+  private async backfillProgressPage(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const jobId = c.req.param("jobId") ?? "";
+    const link = this.bankLinksForBook(bookId).find((row) => row.id === id);
+    if (!link) return c.text("Bank link not found", 404);
+    const job = this.backfillJob(jobId, bookId);
+    if (!job || job.linkId !== link.id) return c.text("Backfill job not found", 404);
+    return c.html(
+      this.appPage(
+        c,
+        "Backfill progress",
+        `<h1>Backfilling &ldquo;${escapeHtml(link.simplefinAccountName)}&rdquo;</h1>
+<p class="muted">${escapeHtml(job.fromDate)} to ${escapeHtml(job.toDate)}</p>
+${this.backfillProgressFragment(link, job)}`,
+        { htmx: true },
+      ),
+      200,
+    );
+  }
+
+  /**
+   * Renders the progress page's one live region, two different shapes
+   * depending on whether the job still has months left:
+   *
+   * - In progress: a `<progress>` bar, "Month m of n", status text naming
+   *   the month about to run (the owner's own example: "processing <date
+   *   range> of <total range>"), the log of every month already finished,
+   *   and the `hx-trigger="load"` wiring that fires the next step the
+   *   instant this fragment lands in the DOM -- `hx-swap="outerHTML"`
+   *   replaces this whole `<div>` (including its own `hx-post` target) with
+   *   whatever the step response renders next, so the chain continues
+   *   on its own without the owner clicking anything.
+   * - Done: no more `hx-trigger`, a final per-month success/fail summary
+   *   (requirement: never silently drop or hide a failure), and -- only
+   *   once real rows actually exist -- a link straight to the *existing*
+   *   `importMappingPage` for the one staged batch every month merged into,
+   *   the exact same review/dedup/commit screen a normal sync or a file
+   *   import already uses. No second import pipeline.
+   */
+  private backfillProgressFragment(link: BankLink, job: BackfillJob): string {
+    const doneSoFar = job.results.slice(0, job.currentIndex);
+    const logRows = doneSoFar
+      .map((result) =>
+        result.status === "success"
+          ? `<li>${escapeHtml(result.label)}: ${result.rowCount ?? 0} transaction${result.rowCount === 1 ? "" : "s"} found${
+              // A bridge's own real `errlist` signal (e.g. `act.missingdata`,
+              // "Incomplete transaction listing") that this one month's
+              // history may be incomplete -- carried on a *successful*
+              // month's own result, never hidden just because rows also
+              // came back. See `fetchBackfillMonthRows`.
+              result.message
+                ? `<br><span class="notice">${escapeHtml(result.message)}</span>`
+                : ""
+            }</li>`
+          : `<li><span class="error">${escapeHtml(result.label)}: ${escapeHtml(result.message ?? "Something went wrong.")}</span></li>`,
+      )
+      .join("");
+
+    if (job.currentIndex >= job.totalMonths) {
+      const successCount = doneSoFar.filter((r) => r.status === "success").length;
+      const errorCount = doneSoFar.filter((r) => r.status === "error").length;
+      const totalRows = doneSoFar.reduce((sum, r) => sum + (r.rowCount ?? 0), 0);
+      return `<div id="backfill-progress">
+<progress value="${job.totalMonths}" max="${job.totalMonths}" style="width:100%"></progress>
+<p><strong>Done.</strong> ${successCount} of ${job.totalMonths} month${job.totalMonths === 1 ? "" : "s"} succeeded${errorCount > 0 ? `, ${errorCount} failed` : ""}.</p>
+<ul class="journal">${logRows}</ul>
+${
+  job.batchId && totalRows > 0
+    ? `<p><a class="button" href="/app/import/transactions/${escapeHtml(job.batchId)}">Review and import ${totalRows} transaction${totalRows === 1 ? "" : "s"}</a></p>`
+    : `<p class="muted">No transactions found in this range.</p>`
+}
+</div>`;
+    }
+
+    const current = job.results[job.currentIndex];
+    const statusText = current
+      ? `Processing ${escapeHtml(current.label)} (month ${job.currentIndex + 1} of ${job.totalMonths}) of ${escapeHtml(job.fromDate)} to ${escapeHtml(job.toDate)}&hellip;`
+      : "";
+    return `<div id="backfill-progress" hx-post="/app/settings/bank-accounts/${escapeHtml(link.id)}/backfill/${escapeHtml(job.id)}/step" hx-trigger="load" hx-swap="outerHTML">
+<progress value="${job.currentIndex}" max="${job.totalMonths}" style="width:100%"></progress>
+<p>Month ${job.currentIndex + 1} of ${job.totalMonths}</p>
+<p class="muted">${statusText}</p>
+${logRows ? `<ul class="journal">${logRows}</ul>` : ""}
+</div>`;
+  }
+
+  /**
+   * Fetches one calendar month's own transactions, narrowing within just
+   * that one month if an unusually strict bridge caps even a single
+   * month's own request tighter than its real width -- see
+   * `BACKFILL_MONTH_MAX_SUBCHUNKS`'s doc comment. Reuses the exact same
+   * primitives (and the same cap-detection technique) `stageBankLinkSync`'s
+   * own wider loop uses -- `fetchSimplefinAccounts`, `guessDateRangeCapDays`,
+   * `mapSimplefinTransactionsToImportRows` -- rather than a shared
+   * controller abstraction between the two: their error-handling and
+   * persistence shapes differ enough (this one reports failure per month
+   * and never partially commits a month; the wider loop persists progress
+   * after every chunk within one call) that forcing one abstraction over
+   * both would cost more clarity than the small duplication saves.
+   */
+  private async fetchBackfillMonthRows(
+    fetchImpl: typeof fetch,
+    accessUrl: string,
+    link: BankLink,
+    monthStartSeconds: number,
+    monthEndSeconds: number,
+  ): Promise<
+    { ok: true; rows: ImportRow[]; warning?: string } | { ok: false; message: string }
+  > {
+    const seenReferences = new Set<string>();
+    const rows: ImportRow[] = [];
+    let informationalWarning: string | undefined;
+    let chunkDays = Math.max(
+      1,
+      Math.ceil((monthEndSeconds - monthStartSeconds) / 86400),
+    );
+    let cursor = monthEndSeconds;
+    let subchunks = 0;
+
+    while (cursor > monthStartSeconds) {
+      if (subchunks >= BACKFILL_MONTH_MAX_SUBCHUNKS) {
+        informationalWarning = [
+          informationalWarning,
+          `Reached this month's own limit of ${BACKFILL_MONTH_MAX_SUBCHUNKS} requests while narrowing; some of this month's history may be missing.`,
+        ]
+          .filter(Boolean)
+          .join(" ");
+        break;
+      }
+      subchunks += 1;
+      const windowEnd = cursor;
+      const windowStart = Math.max(monthStartSeconds, windowEnd - chunkDays * 86400);
+
+      let fetched: SimplefinAccountsResult;
+      try {
+        fetched = await fetchSimplefinAccounts(
+          fetchImpl,
+          accessUrl,
+          windowStart,
+          windowEnd,
+        );
+      } catch (error) {
+        const detail =
+          error instanceof SimplefinError ? error.message : "an unexpected error";
+        return {
+          ok: false,
+          message: `Could not reach SimpleFIN for this month (${detail}).`,
+        };
+      }
+
+      const relevantErrors = fetched.errlist.filter(
+        (entry) =>
+          entry.accountId === undefined || entry.accountId === link.simplefinAccountId,
+      );
+      if (relevantErrors.length > 0) {
+        informationalWarning = relevantErrors.map((entry) => entry.msg).join(" ");
+      }
+
+      const account = fetched.accounts.find(
+        (candidate) => candidate.id === link.simplefinAccountId,
+      );
+      if (!account) {
+        return {
+          ok: false,
+          message:
+            informationalWarning ??
+            "SimpleFIN no longer lists that account for this connection.",
+        };
+      }
+
+      let mapped: ImportRow[];
+      try {
+        mapped = mapSimplefinTransactionsToImportRows(account);
+      } catch (error) {
+        const detail =
+          error instanceof SimplefinError ? error.message : "an unexpected error";
+        return {
+          ok: false,
+          message: `SimpleFIN returned transactions that could not be read (${detail}).`,
+        };
+      }
+      for (const row of mapped) {
+        if (row.reference && seenReferences.has(row.reference)) continue;
+        if (row.reference) seenReferences.add(row.reference);
+        rows.push(row);
+      }
+
+      const cappedDays = relevantErrors
+        .map((entry) => guessDateRangeCapDays(entry.msg))
+        .find((days): days is number => days !== null && days < chunkDays);
+      const effectiveStart =
+        cappedDays !== undefined
+          ? Math.max(monthStartSeconds, windowEnd - cappedDays * 86400)
+          : windowStart;
+      if (cappedDays !== undefined) {
+        chunkDays = Math.max(SIMPLEFIN_BACKFILL_MIN_CHUNK_DAYS, cappedDays);
+      }
+      cursor = effectiveStart;
+    }
+
+    return {
+      ok: true,
+      rows,
+      ...(informationalWarning ? { warning: informationalWarning } : {}),
+    };
+  }
+
+  /**
+   * Merges one month's newly-fetched rows into the job's one accumulating
+   * `gcw_import_batches` row -- the exact same staging table PR #156 built,
+   * never a second pipeline -- deduping by SimpleFIN transaction id against
+   * every row already merged in from an earlier month this same job
+   * processed (belt-and-suspenders on top of the calendar-month windows,
+   * which should not overlap, same reasoning as `stageBankLinkSync`'s own
+   * cross-chunk dedup). The batch is created lazily on whichever month
+   * first finds a real row, same "stage lazily" convention
+   * `stageBankLinkSync` already uses -- a job that finds nothing across
+   * every month never creates an empty batch at all.
+   */
+  private mergeBackfillMonthRows(
+    bookId: string,
+    target: AccountRow,
+    job: BackfillJob,
+    newRows: readonly ImportRow[],
+  ): string {
+    let existingRows: ImportRow[] = [];
+    if (job.batchId) {
+      const existingBatch = this.stagedImport(job.batchId, bookId);
+      if (existingBatch) {
+        try {
+          existingRows = decodeImportRows(existingBatch.payload);
+        } catch {
+          existingRows = [];
+        }
+      }
+    }
+    const seen = new Set(
+      existingRows.map((row) => row.reference).filter((reference) => reference),
+    );
+    const merged = existingRows.slice();
+    for (const row of newRows) {
+      if (row.reference && seen.has(row.reference)) continue;
+      if (row.reference) seen.add(row.reference);
+      merged.push(row);
+    }
+    if (job.batchId) {
+      updateImportBatchPayload(this.sql, job.batchId, bookId, encodeImportRows(merged));
+      return job.batchId;
+    }
+    const newBatchId = newGuid();
+    deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
+    insertImportBatch(this.sql, {
+      id: newBatchId,
+      bookId,
+      targetAccountGuid: target.guid,
+      source: "simplefin",
+      payload: encodeImportRows(merged),
+      createdAt: nowIso(),
+    });
+    return newBatchId;
+  }
+
+  /**
+   * Processes exactly one month -- the real request this whole page's
+   * `hx-trigger="load"` chain is built to drive, one real HTTP round trip
+   * at a time, never a server-side loop over many months in one Worker
+   * invocation (see `createBackfillJob`'s own doc comment for why that
+   * matters on this platform specifically). Always records *some* result
+   * for the month it processes (never silently drops or skips one) and
+   * always continues to the next month on a per-month failure rather than
+   * aborting the whole job -- the owner sees exactly which months failed
+   * and why on the final summary (`backfillProgressFragment`), a visible
+   * outcome rather than a swallowed one.
+   */
+  private async backfillStep(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const jobId = c.req.param("jobId") ?? "";
+    const link = this.bankLinksForBook(bookId).find((row) => row.id === id);
+    if (!link) return c.text("Bank link not found", 404);
+    let job = this.backfillJob(jobId, bookId);
+    if (!job || job.linkId !== link.id) return c.text("Backfill job not found", 404);
+
+    // Already finished -- a duplicate or retried htmx request (e.g. a
+    // flaky connection resending the last step). Idempotent: just render
+    // the current, already-final state again rather than erroring.
+    if (job.currentIndex >= job.totalMonths) {
+      return c.html(this.backfillProgressFragment(link, job), 200);
+    }
+    const segment = job.results[job.currentIndex];
+    if (!segment) return c.text("Backfill job is corrupt", 500);
+    const monthIndex = job.currentIndex;
+
+    const target = await this.accountByGuid(link.targetAccountGuid, bookId);
+    if (!target) {
+      recordBackfillMonthResult(
+        this.sql,
+        job,
+        monthIndex,
+        {
+          ...segment,
+          status: "error",
+          message: "That linked account no longer exists. Unlink and link a new one.",
+        },
+        job.batchId,
+      );
+      job = this.backfillJob(jobId, bookId) ?? job;
+      return c.html(this.backfillProgressFragment(link, job), 200);
+    }
+
+    const connection = this.simplefinConnectionById(link.connectionId);
+    let accessUrl: string | null = null;
+    if (!connection) {
+      recordBackfillMonthResult(
+        this.sql,
+        job,
+        monthIndex,
+        {
+          ...segment,
+          status: "error",
+          message: "That connection no longer exists. Unlink and relink.",
+        },
+        job.batchId,
+      );
+    } else {
+      try {
+        accessUrl = await decryptSimplefinAccessUrl(
+          this.env.MASTER_KEY ?? "",
+          this.state.id.toString(),
+          connection.encryptedAccessUrl,
+        );
+      } catch {
+        recordBackfillMonthResult(
+          this.sql,
+          job,
+          monthIndex,
+          {
+            ...segment,
+            status: "error",
+            message:
+              "That connection's credential could not be read. Unlink and relink.",
+          },
+          job.batchId,
+        );
+      }
+    }
+
+    if (accessUrl) {
+      const fetchImpl = c.env.FETCH ?? fetch;
+      const monthStartSeconds = dateToEpochSecondsUtc(segment.startDate);
+      const monthEndSeconds = dateToEpochSecondsUtc(addDays(segment.endDate, 1));
+      const outcome = await this.fetchBackfillMonthRows(
+        fetchImpl,
+        accessUrl,
+        link,
+        monthStartSeconds,
+        monthEndSeconds,
+      );
+      if (!outcome.ok) {
+        recordBackfillMonthResult(
+          this.sql,
+          job,
+          monthIndex,
+          { ...segment, status: "error", message: outcome.message },
+          job.batchId,
+        );
+      } else {
+        const batchId =
+          outcome.rows.length > 0
+            ? this.mergeBackfillMonthRows(bookId, target, job, outcome.rows)
+            : job.batchId;
+        recordBackfillMonthResult(
+          this.sql,
+          job,
+          monthIndex,
+          {
+            ...segment,
+            status: "success",
+            rowCount: outcome.rows.length,
+            ...(outcome.warning ? { message: outcome.warning } : {}),
+          },
+          batchId,
+        );
+        // Only advance on real, confirmed progress -- same "only ever move
+        // backward, never regress" discipline PR #153/#167 established for
+        // `lastSyncedAt`/`earliestSyncedAt`. A failed month (handled above)
+        // never confirmed coverage, so it never moves this watermark.
+        const existingEarliestSeconds = link.earliestSyncedAt
+          ? Math.floor(epochMsOf(link.earliestSyncedAt) / 1000)
+          : null;
+        if (
+          existingEarliestSeconds === null ||
+          monthStartSeconds < existingEarliestSeconds
+        ) {
+          updateBankLinkEarliestSyncedAt(this.sql, link.id, bookId, segment.startDate);
+        }
+      }
+    }
+
+    job = this.backfillJob(jobId, bookId) ?? job;
+    if (job.currentIndex >= job.totalMonths) {
+      const totalRows = job.results.reduce((sum, r) => sum + (r.rowCount ?? 0), 0);
+      const successCount = job.results.filter((r) => r.status === "success").length;
+      const errorCount = job.results.filter((r) => r.status === "error").length;
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "backfill_bank_link",
+        `Backfilled bank account "${link.simplefinAccountName}" (${job.fromDate} to ${job.toDate}): ${successCount} of ${job.totalMonths} month${job.totalMonths === 1 ? "" : "s"} succeeded${errorCount > 0 ? `, ${errorCount} failed` : ""}, ${totalRows} transaction${totalRows === 1 ? "" : "s"} found`,
+        link.id,
+      );
+    }
+    return c.html(this.backfillProgressFragment(link, job), 200);
   }
 
   // MARK: - Clients (GncCustomer)

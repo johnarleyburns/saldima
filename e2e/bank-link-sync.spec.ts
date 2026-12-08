@@ -157,21 +157,31 @@ test("bank-link sync: real click path -- link a bank account, sync, see real tra
   }
 });
 
+interface FakeBridgeTransaction {
+  readonly id: string;
+  readonly posted: number;
+  readonly amount: string;
+  readonly description: string;
+}
+
 /**
- * A fake bridge with one recent transaction (well inside the normal
- * 365-day first-sync lookback) and one old transaction 500 real days back
- * (outside it), both filtered by the real `start-date` query param exactly
- * like the fake above -- lets a test tell apart "the normal sync found
- * this" from "only the wider resync found this".
+ * A fake bridge whose own transaction list can be mutated mid-test
+ * (`setTransactions`, mirroring `FakeSimplefin.setAccounts` from the
+ * unit-level fake) -- lets a test reproduce the same real-world shape a
+ * normal sync's own 1-day overlap window cannot reach: a transaction that
+ * only becomes visible to the bridge *after* an already-synced link's
+ * `lastSyncedAt` watermark has advanced past it, so a plain second "Sync
+ * now" genuinely cannot find it no matter how it's requested, while the
+ * dedicated Backfill page's own wider, owner-chosen range still can.
  */
 function startFakeSimplefinServerWithOldHistory(): Promise<{
   server: Server;
   port: number;
   requestedUrls: string[];
+  setTransactions: (transactions: readonly FakeBridgeTransaction[]) => void;
 }> {
   const requestedUrls: string[] = [];
-  const recentTimestamp = Math.floor(Date.now() / 1000) - 10 * 86400;
-  const oldTimestamp = Math.floor(Date.now() / 1000) - 500 * 86400;
+  let transactions: readonly FakeBridgeTransaction[] = [];
   return new Promise((resolve) => {
     const server = createServer((req: IncomingMessage, res) => {
       const url = req.url ?? "";
@@ -186,29 +196,18 @@ function startFakeSimplefinServerWithOldHistory(): Promise<{
       if (req.method === "GET" && url.startsWith("/simplefin/accounts")) {
         const query = new URL(url, "http://localhost").searchParams;
         const startDate = Number(query.get("start-date") ?? "0");
-        const transactions = [
-          {
-            id: "e2e-resync-recent",
-            posted: recentTimestamp,
-            amount: "-19.99",
-            description: "E2E Coffee Roasters",
-          },
-          {
-            id: "e2e-resync-old",
-            posted: oldTimestamp,
-            amount: "-42.42",
-            description: "E2E Old Supplies",
-          },
-        ].filter((transaction) => transaction.posted >= startDate);
+        const filtered = transactions.filter(
+          (transaction) => transaction.posted >= startDate,
+        );
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
             accounts: [
               {
-                id: "e2e-resync-checking",
-                name: "E2E Resync Checking",
+                id: "e2e-backfill-checking",
+                name: "E2E Backfill Checking",
                 balance: "500.00",
-                transactions,
+                transactions: filtered,
               },
             ],
           }),
@@ -221,27 +220,50 @@ function startFakeSimplefinServerWithOldHistory(): Promise<{
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : 0;
-      resolve({ server, port, requestedUrls });
+      resolve({
+        server,
+        port,
+        requestedUrls,
+        setTransactions: (next) => {
+          transactions = next;
+        },
+      });
     });
   });
 }
 
-test("bank-link resync: real click path -- a normal sync misses 500-day-old history, the adjustable resync pulls it in without duplicating what was already imported", async ({
+test("bank-link backfill: real click path -- a normal sync misses older history, the dedicated Backfill page pulls it in month by month without duplicating what was already imported", async ({
   page,
 }, testInfo) => {
-  const { server, port, requestedUrls } =
+  // Several real sequential month-by-month round trips (the htmx chain
+  // itself, against a real local `wrangler dev` process) take longer than
+  // this file's default 60s budget leaves for everything else in this
+  // test.
+  test.setTimeout(90_000);
+  const { server, port, requestedUrls, setTransactions } =
     await startFakeSimplefinServerWithOldHistory();
   try {
-    const book = "priya-resync";
-    const email = `priya-resync-${testInfo.project.name}@example.test`;
+    const recentTimestamp = Math.floor(Date.now() / 1000) - 10 * 86400;
+    const oldTimestamp = Math.floor(Date.now() / 1000) - 95 * 86400;
+    setTransactions([
+      {
+        id: "e2e-backfill-recent",
+        posted: recentTimestamp,
+        amount: "-19.99",
+        description: "E2E Coffee Roasters",
+      },
+    ]);
+
+    const book = "priya-backfill";
+    const email = `priya-backfill-${testInfo.project.name}@example.test`;
     await setUpOwnerAndSignIn(page, testInfo, book, email);
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("E2E Resync Checking");
+    await page.getByLabel("Name").fill("E2E Backfill Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
-    await expect(page.getByText("E2E Resync Checking")).toBeVisible();
+    await expect(page.getByText("E2E Backfill Checking")).toBeVisible();
 
     await clickNavLink(page, "Settings");
     await page.getByRole("link", { name: "Linked bank accounts" }).click();
@@ -258,11 +280,11 @@ test("bank-link resync: real click path -- a normal sync misses 500-day-old hist
     ).toBeVisible();
     await page
       .getByLabel("Saldima account")
-      .selectOption({ label: "E2E Resync Checking" });
+      .selectOption({ label: "E2E Backfill Checking" });
     await page.getByRole("button", { name: "Link this account" }).click();
 
-    // A normal "Sync now" uses the default lookback (365 days): it finds
-    // the recent transaction but not the one 500 real days back.
+    // First "Sync now": only the recent transaction exists on the bridge
+    // yet, so this is also what sets `lastSyncedAt`.
     await expect(
       page.getByRole("heading", { name: "Linked bank accounts" }),
     ).toBeVisible();
@@ -274,24 +296,67 @@ test("bank-link resync: real click path -- a normal sync misses 500-day-old hist
     await expect(page.getByRole("heading", { name: "Journal" })).toBeVisible();
     await expect(page.getByText("E2E Coffee Roasters")).toHaveCount(1);
 
-    // The owner-adjustable resync action: a custom lookback wide enough to
-    // reach the 500-day-old transaction, regardless of this link's own
-    // `lastSyncedAt` watermark from the sync above.
+    // The real bank bridge now also reports an older, 95-real-day-old
+    // transaction. A second plain "Sync now" uses only a 1-day overlap on
+    // top of the `lastSyncedAt` the first sync just set -- nowhere close
+    // to 95 days -- so it genuinely cannot reach it, the same real
+    // everyday limitation the dedicated Backfill page exists to get past.
+    setTransactions([
+      {
+        id: "e2e-backfill-recent",
+        posted: recentTimestamp,
+        amount: "-19.99",
+        description: "E2E Coffee Roasters",
+      },
+      {
+        id: "e2e-backfill-old",
+        posted: oldTimestamp,
+        amount: "-42.42",
+        description: "E2E Old Supplies",
+      },
+    ]);
     await clickNavLink(page, "Settings");
     await page.getByRole("link", { name: "Linked bank accounts" }).click();
-    await page.locator("summary", { hasText: "Pull back further" }).click();
-    await page
-      .getByLabel("Pull history back to approximately this many days ago")
-      .fill("600");
-    await page.getByRole("button", { name: "Fetch earlier history" }).click();
+    await page.getByRole("button", { name: "Sync now" }).click();
+    await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
+    await expect(page.getByText("E2E Old Supplies")).toHaveCount(0);
+
+    // The dedicated Backfill page: an owner-chosen date range wide enough
+    // to reach the older transaction, regardless of this link's own
+    // `lastSyncedAt` watermark from the sync above. Replaces PR #167's
+    // "Pull back further" day-count disclosure entirely -- see
+    // `apps/web/src/book.ts`'s `SIMPLEFIN_BACKFILL_CHUNK_DAYS` doc comment.
+    await clickNavLink(page, "Settings");
+    await page.getByRole("link", { name: "Linked bank accounts" }).click();
+    await page.getByRole("link", { name: "Backfill…" }).click();
+    await expect(page.getByRole("heading", { name: /Backfill/ })).toBeVisible();
+    const today = new Date().toISOString().slice(0, 10);
+    const from = new Date(Date.now() - 100 * 86400 * 1000).toISOString().slice(0, 10);
+    await page.getByLabel("From").fill(from);
+    await page.getByLabel("To").fill(today);
+    await page.getByRole("button", { name: "Start backfill" }).click();
+
+    // The server-rendered progress page's very first state, before htmx's
+    // own `hx-trigger="load"` has fired even once: "Month 1 of n" and the
+    // real `<progress>` bar, proving the owner's requested text/bar
+    // feedback is really there -- not just a final "Done." screen that
+    // happened to assemble itself in one server-side loop.
+    await expect(page.getByText(/Month 1 of \d+/)).toBeVisible();
+    await expect(page.locator("progress")).toBeVisible();
+
+    // The real htmx chain: each month is its own real request/response
+    // round trip against this real local `wrangler dev` process, driving
+    // itself with no further clicks until it reports done.
+    await expect(page.getByText("Done.")).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("link", { name: /Review and import/ }).click();
 
     await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
-    // Both transactions come back from the wider window, but the one
+    // Both transactions come back from the wider range, but the one
     // already imported is flagged, not silently re-imported.
     await expect(page.getByText("E2E Old Supplies")).toBeVisible();
     await expect(page.getByText("E2E Coffee Roasters")).toBeVisible();
     await expect(page.getByText("1 possible duplicate")).toBeVisible();
-    await page.getByRole("button", { name: "Import 2 transactions" }).click();
+    await page.getByRole("button", { name: /Import \d+ transaction/ }).click();
 
     await expect(page.getByRole("heading", { name: "Journal" })).toBeVisible();
     await expect(page.getByText("E2E Old Supplies")).toBeVisible();
@@ -299,18 +364,25 @@ test("bank-link resync: real click path -- a normal sync misses 500-day-old hist
     // transaction appears exactly once in the real ledger, never twice.
     await expect(page.getByText("E2E Coffee Roasters")).toHaveCount(1);
 
-    // Confirms the real fix: the resync actually requested a wider window
-    // than the normal sync's default, not just a UI label change.
-    const requestedStartDates = requestedUrls
+    // Confirms the real fix: the backfill actually requested a window wide
+    // enough to reach the older transaction, not just a UI label change.
+    const accountFetches = requestedUrls.filter((requested) =>
+      requested.startsWith("/simplefin/accounts"),
+    );
+    const requestedStartDates = accountFetches
       .map((requested) =>
         new URL(requested, "http://localhost").searchParams.get("start-date"),
       )
       .filter((value): value is string => value !== null)
       .map(Number);
     const widestRequested = Math.min(...requestedStartDates);
-    const sixHundredDaysAgo = Math.floor(Date.now() / 1000) - 600 * 86400;
+    const hundredDaysAgo = Math.floor(Date.now() / 1000) - 100 * 86400;
     // Allow generous slack for real wall-clock time elapsed during the test.
-    expect(widestRequested).toBeLessThanOrEqual(sixHundredDaysAgo + 3600);
+    expect(widestRequested).toBeLessThanOrEqual(hundredDaysAgo + 86400);
+    // Direct, non-racy proof it really is month by month: a 100-day range
+    // (the first plain sync's own listing call aside) issues several real
+    // sequential HTTP requests, never one request for the whole range.
+    expect(accountFetches.length).toBeGreaterThanOrEqual(4);
   } finally {
     server.close();
   }
