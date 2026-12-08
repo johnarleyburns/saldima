@@ -818,6 +818,64 @@ describe("Book session 1-hour inactivity timeout", () => {
 });
 
 /**
+ * `currentSession`'s 1-hour inactivity timeout is a server-side check: it
+ * only runs when a real request reaches the Book DO. It cannot do anything
+ * about a request that never happens -- and a browser's back/forward cache
+ * (bfcache) is explicitly allowed to restore a previously-rendered page,
+ * including one that shows signed-in content, without making any network
+ * request at all, *unless* the response that produced it carried
+ * `Cache-Control: no-store` (the standard mitigation; see Chrome/Firefox/
+ * Safari bfcache docs and OWASP's session-management cheat sheet). Without
+ * that header, a second report of "I'm still not being logged out after an
+ * hour" right after #154's real session-logic fix shipped is consistent
+ * with the owner hitting Back/Forward (or a disk-cache replay) on a page
+ * rendered before the hour elapsed, never re-entering `currentSession` at
+ * all -- the owner would see stale signed-in content with no server-side
+ * check ever having a chance to reject it. This is a real, independent gap
+ * regardless of whether it is the owner's exact mechanism: every
+ * authenticated response must say so explicitly.
+ */
+describe("Book authenticated responses are never browser/back-forward cacheable", () => {
+  it("a signed-in nav page response sets Cache-Control: no-store", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-no-store-authenticated"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "no-store-auth@example.test");
+
+    for (const route of NAV_ROUTES) {
+      const res = await request(stub, route, { headers: { cookie } });
+      expect(res.status, route).toBe(200);
+      expect(
+        res.headers.get("cache-control"),
+        `${route} must disable browser/back-forward caching of signed-in content`,
+      ).toContain("no-store");
+    }
+  });
+
+  it("the login page itself also sets Cache-Control: no-store (so a logged-out replay never shows a stale signed-in page underneath)", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-no-store-login"));
+    const res = await request(stub, "/app/login");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("a redirect to /app/login (e.g. an idle-timed-out session) also sets Cache-Control: no-store", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-no-store-redirect"));
+    const { cookie } = await setUpOwnerAndSignIn(
+      stub,
+      "no-store-redirect@example.test",
+    );
+
+    await setSessionLastActiveAt(
+      stub,
+      new Date(Date.now() - 61 * 60 * 1000).toISOString(),
+    );
+
+    const res = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  });
+});
+
+/**
  * The real reproduction the bug report asked for: a session that's expired
  * (by either the idle-cache-eviction alarm or genuine session expiry) must
  * redirect to `/app/login`, never surface "Internal Server Error". Every
@@ -869,6 +927,10 @@ describe("Book root-cause investigation: session-expiry and idle-cache-eviction 
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toContain("/app/login");
+    // Even a response produced by the error-handling backstop (not a normal
+    // route return) must still be marked non-cacheable -- it's the blanket
+    // `app.use("*", ...)` middleware doing this, not each route.
+    expect(res.headers.get("cache-control")).toContain("no-store");
   });
 
   it("an unhandled error on a request with a genuinely valid session still 500s, not swallowed", async () => {
