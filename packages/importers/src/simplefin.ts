@@ -28,6 +28,37 @@ export interface SimplefinAccount {
 }
 
 /**
+ * One entry of the real SimpleFIN protocol's `errlist` (simplefin.org/
+ * protocol.html, v2.0.0): a structured, bridge-reported error or warning on
+ * the Account Set response, scoped to a connection (`connId`) or account
+ * (`accountId`) when the bridge says so, or to nothing (general) otherwise.
+ * `code` is a dotted prefix (`gen.`, `con.`, `act.`); two subcodes matter
+ * most here because they are the bridge's own documented signal for
+ * exactly the "returned less history than asked for" situation this type
+ * exists to let callers detect instead of silently showing a shorter
+ * history with no explanation: `act.missingdata` ("Incomplete transaction
+ * listing. Try again later.") and `act.failed` ("Failed to get account
+ * information. Try again later."), both account-scoped.
+ */
+export interface SimplefinErrlistEntry {
+  readonly code: string;
+  readonly msg: string;
+  readonly accountId?: string;
+  readonly connId?: string;
+}
+
+export interface SimplefinAccountsResult {
+  readonly accounts: readonly SimplefinAccount[];
+  /**
+   * Parsed from the response's `errlist` (or, if absent, the deprecated
+   * `errors` array of plain strings -- see the v2.0.0 changelog at
+   * simplefin.org/protocol.html). Always `[]` when the bridge sent neither,
+   * never `undefined`, so a caller can check `.length` unconditionally.
+   */
+  readonly errlist: readonly SimplefinErrlistEntry[];
+}
+
+/**
  * SimpleFIN's one-time Setup Token is a base64 string that decodes to the
  * claim URL. Thrown for anything that isn't base64 or doesn't decode to an
  * `http(s)://` URL.
@@ -127,12 +158,24 @@ function splitAccessUrl(accessUrl: string): {
  * for an account with real history, rather than "all of it" -- exactly the
  * "sync said 0 transactions" bug this parameter exists to fix. Every
  * caller that wants transactions back must pass one explicitly.
+ *
+ * Returns both `accounts` and `errlist`: the real protocol's Account Set
+ * response always carries an `errlist` field (structured per-connection or
+ * per-account diagnostics; the deprecated `errors` is a plain-string
+ * fallback -- see `parseSimplefinErrlist`), and a real bridge can report an
+ * account's own `transactions` as a plain "subset ... ordered by posted"
+ * (the spec's own wording, which never promises completeness) while saying
+ * so through `errlist` (`act.missingdata`: "Incomplete transaction listing.
+ * Try again later."). A caller that fetches only `.accounts` and discards
+ * `.errlist` cannot tell "the bridge has no more history" apart from "the
+ * bridge is withholding history it has and said so" -- every caller that
+ * shows sync results to the owner must read `.errlist`, not just `.accounts`.
  */
 export async function fetchSimplefinAccounts(
   fetchImpl: typeof fetch,
   accessUrl: string,
   startDateSeconds?: number,
-): Promise<readonly SimplefinAccount[]> {
+): Promise<SimplefinAccountsResult> {
   const { url, authorizationHeader } = splitAccessUrl(accessUrl);
   const base = url.endsWith("/") ? url.slice(0, -1) : url;
   const query =
@@ -154,7 +197,11 @@ export async function fetchSimplefinAccounts(
       `SimpleFIN returned ${response.status} fetching accounts.`,
     );
   }
-  const payload = (await response.json()) as { accounts?: unknown };
+  const payload = (await response.json()) as {
+    accounts?: unknown;
+    errlist?: unknown;
+    errors?: unknown;
+  };
   if (!Array.isArray(payload.accounts)) {
     throw new SimplefinError("SimpleFIN returned an unexpected accounts response.");
   }
@@ -170,7 +217,52 @@ export async function fetchSimplefinAccounts(
       );
     }
   }
-  return payload.accounts as SimplefinAccount[];
+  return {
+    accounts: payload.accounts as SimplefinAccount[],
+    errlist: parseSimplefinErrlist(payload),
+  };
+}
+
+/**
+ * Lenient by design, unlike the account/transaction parsing above: `errlist`
+ * is an advisory signal, not data the rest of the sync depends on, so a
+ * malformed or unexpected entry is skipped rather than failing the whole
+ * fetch -- a bridge sending a slightly-off diagnostic field must never be
+ * able to break a sync that would otherwise have worked. Prefers the
+ * current `errlist` (structured) and only falls back to the deprecated
+ * `errors` (plain strings) when `errlist` itself is absent, per the real
+ * protocol's v2.0.0 changelog (simplefin.org/protocol.html).
+ */
+function parseSimplefinErrlist(payload: {
+  errlist?: unknown;
+  errors?: unknown;
+}): SimplefinErrlistEntry[] {
+  const entries: SimplefinErrlistEntry[] = [];
+  if (Array.isArray(payload.errlist)) {
+    for (const raw of payload.errlist) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const code = (raw as { code?: unknown }).code;
+      const msg = (raw as { msg?: unknown }).msg;
+      if (typeof code !== "string" || typeof msg !== "string") continue;
+      const accountId = (raw as { account_id?: unknown }).account_id;
+      const connId = (raw as { conn_id?: unknown }).conn_id;
+      entries.push({
+        code,
+        msg,
+        ...(typeof accountId === "string" ? { accountId } : {}),
+        ...(typeof connId === "string" ? { connId } : {}),
+      });
+    }
+    return entries;
+  }
+  if (Array.isArray(payload.errors)) {
+    for (const raw of payload.errors) {
+      if (typeof raw === "string" && raw.length > 0) {
+        entries.push({ code: "gen.", msg: raw });
+      }
+    }
+  }
+  return entries;
 }
 
 /**

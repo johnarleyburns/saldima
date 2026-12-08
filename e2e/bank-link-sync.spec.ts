@@ -313,3 +313,127 @@ test("bank-link resync: real click path -- a normal sync misses 500-day-old hist
     server.close();
   }
 });
+
+/**
+ * Real incident, covered end to end rather than only against the testkit
+ * fake: the owner resynced a real, live SimpleFIN-linked account with a
+ * 365-day lookback and got back only 50 recent transactions with no
+ * explanation why. The one real, fixable gap found investigating it was
+ * that `fetchSimplefinAccounts` fetched and discarded the real protocol's
+ * own `errlist` field (simplefin.org/protocol.html v2.0.0) -- a bridge's
+ * documented channel for saying "that's not all of it"
+ * (`act.missingdata`: "Incomplete transaction listing. Try again later.").
+ * This server returns real `errlist` JSON over a real HTTP connection that
+ * real `wrangler dev` workerd fetches, the same way `startFakeSimplefinServer`
+ * above proves the `start-date` fix end to end rather than only against
+ * `FakeSimplefin` -- the exact kind of validation gap PR #156's own agent
+ * was found to have left open (testkit-only, never against anything
+ * resembling real bridge wire behaviour).
+ */
+function startFakeSimplefinServerWithMissingData(): Promise<{
+  server: Server;
+  port: number;
+}> {
+  return new Promise((resolve) => {
+    const server = createServer((req: IncomingMessage, res) => {
+      const url = req.url ?? "";
+      if (req.method === "POST" && url === "/claim") {
+        const address = server.address();
+        const port = typeof address === "object" && address ? address.port : 0;
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`http://e2euser:e2epass@127.0.0.1:${port}/simplefin`);
+        return;
+      }
+      if (req.method === "GET" && url.startsWith("/simplefin/accounts")) {
+        const recentTimestamp = Math.floor(Date.now() / 1000) - 5 * 86400;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            accounts: [
+              {
+                id: "e2e-missingdata-checking",
+                name: "E2E Missing-Data Checking",
+                balance: "500.00",
+                transactions: [
+                  {
+                    id: "e2e-missingdata-txn",
+                    posted: recentTimestamp,
+                    amount: "-19.99",
+                    description: "E2E Coffee Roasters",
+                  },
+                ],
+              },
+            ],
+            // The real protocol's own structured diagnostics field, wire
+            // field names (`account_id`) and all -- not this app's shape.
+            errlist: [
+              {
+                code: "act.missingdata",
+                msg: "Incomplete transaction listing. Try again later.",
+                account_id: "e2e-missingdata-checking",
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      resolve({ server, port });
+    });
+  });
+}
+
+test("bank-link sync: real click path -- a real bridge's act.missingdata errlist entry reaches the mapping screen as an honest warning, never silently discarded", async ({
+  page,
+}, testInfo) => {
+  const { server, port } = await startFakeSimplefinServerWithMissingData();
+  try {
+    const book = "priya-missingdata";
+    const email = `priya-missingdata-${testInfo.project.name}@example.test`;
+    await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+    await clickNavLink(page, "Accounts");
+    await page.getByRole("link", { name: "Add account" }).click();
+    await page.getByLabel("Name").fill("E2E Missing-Data Checking");
+    await page.getByLabel("Type").selectOption("BANK");
+    await page.getByRole("button", { name: "Add account" }).click();
+    await expect(page.getByText("E2E Missing-Data Checking")).toBeVisible();
+
+    await clickNavLink(page, "Settings");
+    await page.getByRole("link", { name: "Linked bank accounts" }).click();
+    await page.getByRole("link", { name: "Link a bank account" }).click();
+    await expect(page.locator("#setup-token")).toBeVisible();
+
+    const claimUrl = `http://127.0.0.1:${port}/claim`;
+    const setupToken = Buffer.from(claimUrl).toString("base64");
+    await page.locator("#setup-token").fill(setupToken);
+    await page.getByRole("button", { name: "Claim setup token" }).click();
+
+    await expect(
+      page.getByRole("heading", { name: "Choose an account" }),
+    ).toBeVisible();
+    await page
+      .getByLabel("Saldima account")
+      .selectOption({ label: "E2E Missing-Data Checking" });
+    await page.getByRole("button", { name: "Link this account" }).click();
+
+    await expect(
+      page.getByRole("heading", { name: "Linked bank accounts" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Sync now" }).click();
+
+    await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
+    // The real transaction that did come back is never hidden...
+    await expect(page.getByText("E2E Coffee Roasters")).toBeVisible();
+    // ...but the bridge's own real warning now reaches the owner instead of
+    // vanishing, which is the real fix this spec exists to prove end to end.
+    await expect(page.getByText("Incomplete transaction listing")).toBeVisible();
+  } finally {
+    server.close();
+  }
+});
