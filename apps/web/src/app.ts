@@ -271,7 +271,7 @@ ${mobileShotFigures()}
 
 <section class="marketing">
 <h2>Built on Cloudflare, by a team that's done this before</h2>
-<p class="section-lede">Saldima runs entirely on Cloudflare — Workers, Durable Objects and R2 — often called the backbone of the internet. It's built and run by the team at <a href="https://parso.guru">parso.guru</a>, who bring over 30 years of financial-software experience to it.</p>
+<p class="section-lede">Saldima runs entirely on Cloudflare — Workers, Durable Objects and R2 — often called the backbone of the internet. Saldima is created and run by the team at <a href="https://parso.guru">parso.guru</a>, who bring over 30 years of financial-software experience to it.</p>
 </section>
 
 <section class="marketing">
@@ -292,7 +292,7 @@ ${mobileShotFigures()}
 <span>AGPL-3.0-only. Compatible with GnuCash; not affiliated with the GnuCash project.</span>
 <a href="https://github.com/johnarleyburns/saldima">Source code</a>
 <a href="https://www.gnucash.org">GnuCash</a>
-<a href="https://parso.guru">parso.guru</a>
+<span>Created by <a href="https://parso.guru">parso.guru</a></span>
 <a href="/signin">Sign in</a>
 <a href="/signup">Start a book</a>
 </footer>
