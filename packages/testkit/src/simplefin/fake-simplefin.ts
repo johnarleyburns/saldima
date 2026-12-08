@@ -78,6 +78,7 @@ export class FakeSimplefin {
   private readonly accountsByAccessUrl = new Map<string, SimplefinAccount[]>();
   private readonly errlistByAccessUrl = new Map<string, SimplefinErrlistEntry[]>();
   private readonly transactionCapByAccessUrl = new Map<string, number>();
+  private readonly dateRangeCapDaysByAccessUrl = new Map<string, number>();
   private readonly claimedUrls = new Set<string>();
   private counter = 0;
 
@@ -156,6 +157,39 @@ export class FakeSimplefin {
     }
   }
 
+  /**
+   * Models the real, confirmed external constraint behind a real owner's
+   * incident report (PR #163's follow-up): at least one real bank's
+   * SimpleFIN bridge rejects -- by silently narrowing, not erroring -- any
+   * single request whose `start-date`..`end-date` window is wider than
+   * `capDays`, reporting it through `errlist` with the exact wording that
+   * bridge used: "Requested date range exceeds limit of {capDays} days and
+   * was capped." Unlike `setTransactionCap` (a flat count regardless of the
+   * window requested), this is about the *width of a single request*, so a
+   * caller that chunks its request into narrower windows (see
+   * `apps/web/src/book.ts`'s chunked backfill) can get past it instead of
+   * losing history -- the whole reason that feature exists.
+   *
+   * Only takes effect when the request carries an explicit `end-date`: this
+   * fake has no clock of its own, so with no `end-date` to measure the
+   * window's width against, there is nothing to compare `capDays` to. A
+   * real bridge may well also cap a `start-date`-only request against its
+   * own idea of "now" (this is exactly what the real incident looked like),
+   * but this fake models the width-bounded case precisely instead of
+   * reaching for a wall clock -- production always sends an explicit
+   * `end-date` for every chunked request for this exact reason (see
+   * `fetchSimplefinAccounts`'s own doc comment).
+   *
+   * Call with no `capDays` (or `undefined`) to remove a previously-set cap.
+   */
+  setDateRangeCapDays(accessUrl: string, capDays: number | undefined): void {
+    if (capDays === undefined) {
+      this.dateRangeCapDaysByAccessUrl.delete(accessUrl);
+    } else {
+      this.dateRangeCapDaysByAccessUrl.set(accessUrl, capDays);
+    }
+  }
+
   readonly fetch = async (
     input: string | URL | Request,
     init?: RequestInit,
@@ -201,6 +235,7 @@ export class FakeSimplefin {
       this.accountFetches.push(entry.accessUrl);
       this.accountFetchUrls.push(url);
       const startDateParam = params.get("start-date");
+      const endDateParam = params.get("end-date");
       // Real fidelity, confirmed against real SimpleFIN client
       // implementations: the protocol spec marks `start-date` optional and
       // never documents a default, but real bridges do not return "all
@@ -209,7 +244,7 @@ export class FakeSimplefin {
       // real bug ("sync said 0 transactions") this fake exists to let a
       // test reproduce; production must always send `start-date` (see
       // `fetchSimplefinAccounts` in `@saldima/importers`'s `simplefin.ts`).
-      const accounts =
+      const startFiltered =
         startDateParam === null
           ? entry.accounts.map((account) => ({ ...account, transactions: [] }))
           : entry.accounts.map((account) => ({
@@ -231,6 +266,24 @@ export class FakeSimplefin {
                   )
                 : account.transactions,
             }));
+      // `end-date` is exclusive per the real protocol spec ("restricted to
+      // those before (but not on) this Unix epoch timestamp"). Added for
+      // the chunked backfill feature -- see `fetchSimplefinAccounts`'s own
+      // doc comment for why production now always pairs it with
+      // `start-date`.
+      const accounts =
+        endDateParam === null
+          ? startFiltered
+          : startFiltered.map((account) => ({
+              ...account,
+              transactions: account.transactions
+                ? account.transactions.filter(
+                    (transaction) =>
+                      transaction.posted === 0 ||
+                      transaction.posted < Number(endDateParam),
+                  )
+                : account.transactions,
+            }));
       const cap = this.transactionCapByAccessUrl.get(entry.accessUrl);
       const cappedAccounts =
         cap === undefined
@@ -239,10 +292,44 @@ export class FakeSimplefin {
               ...account,
               transactions: applyTransactionCap(account.transactions, cap),
             }));
-      const errlist = (this.errlistByAccessUrl.get(entry.accessUrl) ?? []).map(
-        toWireErrlistEntry,
-      );
-      return Response.json({ accounts: cappedAccounts, errlist });
+      // Date-range cap: see `setDateRangeCapDays`. Only ever triggers with
+      // an explicit `end-date` present, since that's the fake's only
+      // reference point for "now" -- it has no clock of its own.
+      const rangeCapDays = this.dateRangeCapDaysByAccessUrl.get(entry.accessUrl);
+      let finalAccounts = cappedAccounts;
+      const rangeCapErrlist: WireErrlistEntry[] = [];
+      if (
+        rangeCapDays !== undefined &&
+        startDateParam !== null &&
+        endDateParam !== null
+      ) {
+        const requestedSeconds = Number(endDateParam) - Number(startDateParam);
+        const capSeconds = rangeCapDays * 24 * 60 * 60;
+        if (requestedSeconds > capSeconds) {
+          const effectiveStart = Number(endDateParam) - capSeconds;
+          finalAccounts = cappedAccounts.map((account) => ({
+            ...account,
+            transactions: account.transactions
+              ? account.transactions.filter(
+                  (transaction) =>
+                    transaction.posted === 0 || transaction.posted >= effectiveStart,
+                )
+              : account.transactions,
+          }));
+          for (const account of finalAccounts) {
+            rangeCapErrlist.push({
+              code: "act.missingdata",
+              msg: `Requested date range exceeds limit of ${rangeCapDays} days and was capped.`,
+              account_id: account.id,
+            });
+          }
+        }
+      }
+      const errlist = [
+        ...(this.errlistByAccessUrl.get(entry.accessUrl) ?? []).map(toWireErrlistEntry),
+        ...rangeCapErrlist,
+      ];
+      return Response.json({ accounts: finalAccounts, errlist });
     }
     return new Response("not found", { status: 404 });
   };

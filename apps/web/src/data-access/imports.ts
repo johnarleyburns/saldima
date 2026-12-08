@@ -28,6 +28,29 @@ export function insertImportBatch(sql: ExecLike, batch: StagedImport): void {
   );
 }
 
+/**
+ * Replaces a staged batch's payload in place, so a chunked SimpleFIN
+ * backfill (see `apps/web/src/book.ts`'s `stageBankLinkSync`) can commit
+ * each chunk's accumulated rows durably as it goes, rather than holding
+ * everything in memory until the very last chunk -- if a later chunk
+ * fails, navigates away, or times out, whatever was merged in by the last
+ * successful call to this function stays staged and reviewable, instead of
+ * being lost along with the in-memory accumulator.
+ */
+export function updateImportBatchPayload(
+  sql: ExecLike,
+  id: string,
+  bookId: string,
+  payload: string,
+): void {
+  sql.exec(
+    "UPDATE gcw_import_batches SET payload = ? WHERE id = ? AND book_id = ?",
+    payload,
+    id,
+    bookId,
+  );
+}
+
 export function deleteImportBatch(sql: ExecLike, id: string, bookId: string): void {
   sql.exec("DELETE FROM gcw_import_batches WHERE id = ? AND book_id = ?", id, bookId);
 }

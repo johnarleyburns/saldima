@@ -88,6 +88,166 @@ describe("FakeSimplefin", () => {
     ]);
   });
 
+  it("filters transactions by `end-date` (exclusive), always keeping pending (posted === 0) ones", async () => {
+    const fake = new FakeSimplefin();
+    const account = {
+      id: "acct-1",
+      name: "Checking",
+      balance: "100.00",
+      transactions: [
+        { id: "txn-before", posted: 1_000, amount: "-1.00", description: "Before" },
+        {
+          id: "txn-on",
+          posted: 2_000,
+          amount: "-2.00",
+          description: "On the boundary",
+        },
+        { id: "txn-after", posted: 3_000, amount: "-3.00", description: "After" },
+        { id: "txn-pending", posted: 0, amount: "-4.00", description: "Pending" },
+      ],
+    };
+    const { accessUrl } = fake.addConnection([account]);
+    const result = await fetchSimplefinAccounts(fake.fetch, accessUrl, 0, 2_000);
+    expect(result.accounts[0]?.transactions.map((t) => t.id)).toEqual([
+      "txn-before",
+      "txn-pending",
+    ]);
+  });
+
+  // Closes the exact "mocks drifted from reality" gap PR #163 left open:
+  // that PR modeled a bridge silently capping total *transaction count*
+  // (`setTransactionCap`) and a bridge reporting `act.missingdata`, but the
+  // owner's very next real report was a different, confirmed-real
+  // constraint entirely -- a hard cap on a single request's *date range
+  // width* ("Requested date range exceeds limit of 90 days and was
+  // capped."). This lets a test reproduce that exact shape: a request
+  // wider than the configured cap gets its returned window narrowed to the
+  // most recent `capDays` of what was asked, with an `errlist` entry
+  // reporting it using the exact real wording.
+  describe("setDateRangeCapDays", () => {
+    it("narrows a too-wide request to the most recent capDays and reports it via errlist, using the exact real-world wording", async () => {
+      const fake = new FakeSimplefin();
+      const now = 10_000_000;
+      const account = {
+        id: "acct-1",
+        name: "Checking",
+        balance: "100.00",
+        transactions: [
+          {
+            id: "txn-recent",
+            posted: now - 10 * 86400,
+            amount: "-1.00",
+            description: "Recent",
+          },
+          {
+            id: "txn-old",
+            posted: now - 200 * 86400,
+            amount: "-2.00",
+            description: "Old",
+          },
+          { id: "txn-pending", posted: 0, amount: "-3.00", description: "Pending" },
+        ],
+      };
+      const { accessUrl } = fake.addConnection([account]);
+      fake.setDateRangeCapDays(accessUrl, 90);
+
+      const result = await fetchSimplefinAccounts(
+        fake.fetch,
+        accessUrl,
+        now - 365 * 86400,
+        now,
+      );
+      expect(result.accounts[0]?.transactions.map((t) => t.id)).toEqual([
+        "txn-recent",
+        "txn-pending",
+      ]);
+      expect(result.errlist).toEqual([
+        {
+          code: "act.missingdata",
+          msg: "Requested date range exceeds limit of 90 days and was capped.",
+          accountId: "acct-1",
+        },
+      ]);
+    });
+
+    it("does not narrow or report anything when the requested width is already within the cap", async () => {
+      const fake = new FakeSimplefin();
+      const now = 10_000_000;
+      const account = {
+        id: "acct-1",
+        name: "Checking",
+        balance: "100.00",
+        transactions: [
+          {
+            id: "txn-1",
+            posted: now - 10 * 86400,
+            amount: "-1.00",
+            description: "Recent",
+          },
+        ],
+      };
+      const { accessUrl } = fake.addConnection([account]);
+      fake.setDateRangeCapDays(accessUrl, 90);
+
+      const result = await fetchSimplefinAccounts(
+        fake.fetch,
+        accessUrl,
+        now - 80 * 86400,
+        now,
+      );
+      expect(result.accounts[0]?.transactions.map((t) => t.id)).toEqual(["txn-1"]);
+      expect(result.errlist).toEqual([]);
+    });
+
+    it("never applies when the request carries no end-date -- the fake has no clock of its own to measure width against", async () => {
+      const fake = new FakeSimplefin();
+      const account = {
+        id: "acct-1",
+        name: "Checking",
+        balance: "100.00",
+        transactions: [
+          { id: "txn-1", posted: 5_000, amount: "-1.00", description: "x" },
+        ],
+      };
+      const { accessUrl } = fake.addConnection([account]);
+      fake.setDateRangeCapDays(accessUrl, 90);
+
+      const result = await fetchSimplefinAccounts(fake.fetch, accessUrl, 0);
+      expect(result.accounts[0]?.transactions.map((t) => t.id)).toEqual(["txn-1"]);
+      expect(result.errlist).toEqual([]);
+    });
+
+    it("can be cleared by passing undefined", async () => {
+      const fake = new FakeSimplefin();
+      const now = 10_000_000;
+      const account = {
+        id: "acct-1",
+        name: "Checking",
+        balance: "100.00",
+        transactions: [
+          {
+            id: "txn-old",
+            posted: now - 200 * 86400,
+            amount: "-2.00",
+            description: "Old",
+          },
+        ],
+      };
+      const { accessUrl } = fake.addConnection([account]);
+      fake.setDateRangeCapDays(accessUrl, 90);
+      fake.setDateRangeCapDays(accessUrl, undefined);
+
+      const result = await fetchSimplefinAccounts(
+        fake.fetch,
+        accessUrl,
+        now - 365 * 86400,
+        now,
+      );
+      expect(result.accounts[0]?.transactions.map((t) => t.id)).toEqual(["txn-old"]);
+      expect(result.errlist).toEqual([]);
+    });
+  });
+
   it("setErrlist makes every subsequent response for that Access URL carry the given errlist entries, including account/connection scoping", async () => {
     const fake = new FakeSimplefin();
     const { accessUrl } = fake.addConnection([ACCOUNT]);

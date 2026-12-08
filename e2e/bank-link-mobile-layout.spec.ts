@@ -152,14 +152,18 @@ test("mobile: the linked bank accounts page keeps the Sync, Resync and Unlink bu
     await assertWithinViewport(page, page.getByRole("button", { name: "Unlink" }));
     await assertNoHorizontalOverflow(page);
 
-    // Opening the "Resync history..." disclosure must not push its own
+    // Opening the "Pull back further..." disclosure (renamed from "Resync
+    // history..." by the chunked-backfill feature) must not push its own
     // button or input off screen either.
-    await page.locator("summary", { hasText: "Resync history" }).click();
+    await page.locator("summary", { hasText: "Pull back further" }).click();
     await assertWithinViewport(
       page,
-      page.getByLabel("Days of history to pull, starting from today"),
+      page.getByLabel("Pull history back to approximately this many days ago"),
     );
-    await assertWithinViewport(page, page.getByRole("button", { name: "Resync" }));
+    await assertWithinViewport(
+      page,
+      page.getByRole("button", { name: "Fetch earlier history" }),
+    );
     await assertNoHorizontalOverflow(page);
   } finally {
     server.close();

@@ -6,6 +6,7 @@ import {
   claimSetupToken,
   decodeSetupToken,
   fetchSimplefinAccounts,
+  guessDateRangeCapDays,
   mapSimplefinTransactionsToImportRows,
   type SimplefinAccount,
   SimplefinError,
@@ -173,6 +174,35 @@ describe("fetching SimpleFIN accounts", () => {
     );
   });
 
+  // Added for the chunked backfill feature (a real owner's bank bridge
+  // reported "Requested date range exceeds limit of 90 days and was
+  // capped." for a single wide start-date-only request): pairing every
+  // request with an explicit `end-date` lets a caller bound a single
+  // request's *width* regardless of how far in the past it sits.
+  it("sends the real SimpleFIN `end-date` query parameter when given, alongside start-date, as whole Unix seconds", async () => {
+    let calledUrl = "";
+    const fetchImpl = fakeFetch((url) => {
+      calledUrl = url;
+      return Response.json({ accounts: [] });
+    });
+    await fetchSimplefinAccounts(fetchImpl, ACCESS_URL, 1_700_000_000, 1_700_100_000.9);
+    expect(calledUrl).toBe(
+      "https://bridge.simplefin.org/simplefin/accounts?version=2&start-date=1700000000&end-date=1700100000",
+    );
+  });
+
+  it("sends no end-date when only a start-date is given", async () => {
+    let calledUrl = "";
+    const fetchImpl = fakeFetch((url) => {
+      calledUrl = url;
+      return Response.json({ accounts: [] });
+    });
+    await fetchSimplefinAccounts(fetchImpl, ACCESS_URL, 1_700_000_000);
+    expect(calledUrl).toBe(
+      "https://bridge.simplefin.org/simplefin/accounts?version=2&start-date=1700000000",
+    );
+  });
+
   // The real incident this guards against: the owner resynced 365 days of
   // history on a real, live SimpleFIN-linked account and got back only 50
   // transactions, all recent. Our own `start-date` wiring and parsing were
@@ -240,6 +270,38 @@ describe("fetching SimpleFIN accounts", () => {
     const fetchImpl = fakeFetch(() => Response.json({ accounts: [] }));
     const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
     expect(result.errlist).toEqual([]);
+  });
+});
+
+// The real incident, step 3: once `errlist` itself reached the UI (PR
+// #163), the owner's own next request was "a way to query say one month
+// at a time and track what months we've imported" -- a chunked backfill.
+// Deciding how wide to make the *next* chunk after a bridge reports a cap
+// benefits from reading the cap it actually reported, when the wording
+// allows it; `guessDateRangeCapDays` is that best-effort reading.
+describe("guessDateRangeCapDays", () => {
+  it("reads the exact real-world wording a live bank bridge reported", () => {
+    expect(
+      guessDateRangeCapDays(
+        "Requested date range exceeds limit of 90 days and was capped.",
+      ),
+    ).toBe(90);
+  });
+
+  it("reads a differently-worded cap from a different bridge", () => {
+    expect(guessDateRangeCapDays("Date range too wide; limited to 45 days.")).toBe(45);
+    expect(guessDateRangeCapDays("1 day maximum per request")).toBe(1);
+  });
+
+  it("returns null for a message with no day count, rather than guessing", () => {
+    expect(
+      guessDateRangeCapDays("Incomplete transaction listing. Try again later."),
+    ).toBe(null);
+    expect(guessDateRangeCapDays("")).toBe(null);
+  });
+
+  it("returns null for a non-positive or non-integer-looking number", () => {
+    expect(guessDateRangeCapDays("capped at 0 days")).toBe(null);
   });
 });
 
