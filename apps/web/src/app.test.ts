@@ -135,6 +135,15 @@ describe("the logged-out marketing page", () => {
     expect(html).toContain("/signin");
   });
 
+  it("names parso.guru as Saldima's creator, not just the team that runs it", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    expect(html).toMatch(
+      /Saldima is created and run by.*<a href="https:\/\/parso\.guru">parso\.guru<\/a>/,
+    );
+    expect(html).toMatch(/Created by <a href="https:\/\/parso\.guru">parso\.guru<\/a>/);
+  });
+
   it("serves every product screenshot self-hosted under /screenshots/, never hotlinked", async () => {
     const app = createApp();
     const html = await (await app.request("http://localhost/", {}, env())).text();

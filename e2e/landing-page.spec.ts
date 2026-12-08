@@ -32,6 +32,9 @@ test.describe("the logged-out marketing page", () => {
     await expect(
       page.getByRole("link", { name: "parso.guru" }).first(),
     ).toHaveAttribute("href", "https://parso.guru");
+    await expect(
+      page.locator(".section-lede", { hasText: "Saldima is created and run by" }),
+    ).toBeVisible();
   });
 
   test("Start and Sign in are prominent and both work", async ({ page }) => {
