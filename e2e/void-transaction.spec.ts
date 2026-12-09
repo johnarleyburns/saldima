@@ -67,8 +67,15 @@ async function setUpOwnerAndSignIn(
 test("void: voiding a transaction zeroes its balance effect without deleting it, and unvoid restores it", async ({
   page,
 }, testInfo) => {
-  const book = "wren";
-  const email = `wren-${testInfo.project.name}@example.test`;
+  // Must be unique across the whole e2e suite, not just this file: the
+  // tenant hostname is `${book}-${project}`, and `e2e/nav-layout.spec.ts`
+  // already used "wren" -- a real cross-file book-name collision (both
+  // specs racing to be the first owner of the same tenant) that only shows
+  // up when the two files run concurrently in a full, multi-worker suite
+  // run, not in isolation. See the full `setUpOwnerAndSignIn` timeout
+  // investigation for void-transaction.spec.ts (owner feedback, 2026-12-08).
+  const book = "vonda";
+  const email = `vonda-${testInfo.project.name}@example.test`;
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
