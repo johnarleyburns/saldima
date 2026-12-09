@@ -1020,8 +1020,10 @@ function oauthConsentBody(
 <p class="muted">Requested access: ${escapeHtml(scope)}. Approving redirects to <code>${escapeHtml(redirectHost)}</code>.</p>
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="handle" value="${escapeHtml(handle)}">
+<div class="actions">
 <button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button>
+</div>
 </form>`;
 }
 
@@ -4490,8 +4492,10 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
 <input id="statement-balance" name="statement_balance" inputmode="decimal" placeholder="1234.56">
 <p class="muted">Cleared total so far: <strong>${formatMoney(clearedTotal, 100n)}</strong></p>
 <ul class="journal">${itemRows || `<li><span class="muted">Nothing left to reconcile.</span></li>`}</ul>
+<div class="actions">
 <button type="submit" name="action" value="update">Update</button>
 <button type="submit" name="action" value="finish">Finish reconciling</button>
+</div>
 </form>
 <p><a href="/app/accounts/${escapeHtml(guid)}/edit">Back to account</a></p>`,
       ),
@@ -4593,12 +4597,11 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
 <div class="stat green"><div class="label">Net assets</div><div class="value">${formatMoney(totals.netAssets, 100n)}</div></div>
 <div class="stat blue"><div class="label">Profits</div><div class="value">${formatMoney(totals.profit, 100n)}</div></div>
 </div>
-<p>
+<div class="actions">
 <a class="button secondary" href="/app/books">Back</a>
 <a class="button secondary" href="/app/accounts/new">Add account</a>
 <a class="button secondary" href="/app/import">Import</a>
 <a class="button secondary" href="/app/export/xml">Export</a>
-</p>
 ${
   bankLinkCount > 0
     ? `<form method="post" action="/app/accounts/bank-links/sync">
@@ -4606,6 +4609,7 @@ ${
 </form>`
     : ""
 }
+</div>
 ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
       ),
       200,
@@ -5683,8 +5687,10 @@ ${actionOptions}
 </select>
 <label for="audit-text">Description contains</label>
 <input id="audit-text" name="text" type="text" value="${escapeHtml(text)}" placeholder="free text">
+<div class="actions">
 <button type="submit">Search</button>
 ${actor || action || text ? `<a class="button secondary" href="/app/audit">Clear</a>` : ""}
+</div>
 </form>
 <table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Description</th></tr></thead><tbody>${resultRows || `<tr><td colspan="4"><span class="muted">No matching entries.</span></td></tr>`}</tbody></table>
 ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching entries.</p>` : ""}`,
@@ -9497,10 +9503,10 @@ ${this.customerFormFields(customer)}
         c,
         "Invoices",
         `<h1>Invoices</h1>
-<p>
+<div class="actions">
 <a class="button secondary" href="/app/invoices/new">New invoice</a>
 <a class="button secondary" href="/app/customers">Clients</a>
-</p>
+</div>
 <ul style="list-style:none;padding:0">${rows || `<p class="muted">No invoices yet.</p>`}</ul>`,
       ),
       200,
@@ -10104,10 +10110,10 @@ ${this.vendorFormFields(vendor)}
         c,
         "Bills",
         `<h1>Bills</h1>
-<p>
+<div class="actions">
 <a class="button secondary" href="/app/bills/new">New bill</a>
 <a class="button secondary" href="/app/vendors">Vendors</a>
-</p>
+</div>
 <ul style="list-style:none;padding:0">${rows || `<p class="muted">No bills yet.</p>`}</ul>`,
       ),
       200,
