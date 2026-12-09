@@ -271,6 +271,67 @@ describe("fetching SimpleFIN accounts", () => {
     const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
     expect(result.errlist).toEqual([]);
   });
+
+  // Dug into for the "Adv Plus Banking" zero-leading-months investigation:
+  // the real protocol (simplefin.org/protocol.html v2.0.0) also returns a
+  // top-level `connections` array (Connection objects: `conn_id`, `name`,
+  // `org_id`, `org_url`, `sfin_url` -- it deprecated the older Organization
+  // object), which `fetchSimplefinAccounts` previously read nowhere at all
+  // and silently dropped on the floor. The spec documents no "connection
+  // established" timestamp on it, so this can't itself prove when a bridge
+  // connection started, but it's still real signal this app was throwing
+  // away entirely with zero visibility -- parsed the same lenient way as
+  // `errlist` (a malformed entry is skipped, never fails the whole fetch),
+  // since it's diagnostic, not load-bearing.
+  it("parses the real `connections` array (Connection objects), never undefined even when absent", async () => {
+    const fetchImpl = fakeFetch(() =>
+      Response.json({
+        accounts: [
+          { id: "acct-1", name: "Checking", balance: "100.00", transactions: [] },
+        ],
+        connections: [
+          {
+            conn_id: "conn-1",
+            name: "Example Bank",
+            org_id: "org-1",
+            org_url: "https://bank.example.com",
+            sfin_url: "https://bridge.simplefin.org/simplefin",
+          },
+        ],
+      }),
+    );
+    const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
+    expect(result.connections).toEqual([
+      {
+        connId: "conn-1",
+        name: "Example Bank",
+        orgId: "org-1",
+        orgUrl: "https://bank.example.com",
+        sfinUrl: "https://bridge.simplefin.org/simplefin",
+      },
+    ]);
+  });
+
+  it("returns an empty connections list, never undefined, when the response has none", async () => {
+    const fetchImpl = fakeFetch(() => Response.json({ accounts: [] }));
+    const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
+    expect(result.connections).toEqual([]);
+  });
+
+  it("ignores a malformed connections entry instead of failing the whole fetch", async () => {
+    const fetchImpl = fakeFetch(() =>
+      Response.json({
+        accounts: [],
+        connections: [
+          { conn_id: "conn-1" }, // missing name -- dropped
+          "not even an object",
+          { conn_id: "conn-2", name: "Example Bank" },
+        ],
+      }),
+    );
+    const result = await fetchSimplefinAccounts(fetchImpl, ACCESS_URL);
+    expect(result.connections).toEqual([{ connId: "conn-2", name: "Example Bank" }]);
+  });
 });
 
 // The real incident, step 3: once `errlist` itself reached the UI (PR

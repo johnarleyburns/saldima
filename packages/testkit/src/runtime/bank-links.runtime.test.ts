@@ -166,6 +166,12 @@ describe("SimpleFIN bank-account linking: claim and link flow", () => {
     expect(listHtml).toContain("Everyday Checking");
     expect(listHtml).toContain("Business Checking");
     expect(listHtml).toContain("Never");
+    // Real, independent, in-app evidence of when *this* connection was
+    // actually established -- surfaced directly rather than relying on the
+    // owner's memory, after a real incident where that question (owner vs.
+    // bridge recency) mattered a great deal. `link.createdAt` was already
+    // stored but never shown anywhere until now.
+    expect(listHtml).toContain("Linked on:");
 
     const linkId = /\/app\/settings\/bank-accounts\/([0-9a-f]{32})\/delete/.exec(
       listHtml,
@@ -1811,6 +1817,99 @@ describe("SimpleFIN bank-account linking: Backfill page month-by-month processin
     expect(finalHtml).toMatch(
       /may not (?:actually |genuinely )?(?:provide|have|return)|bank's own connection|does not (?:actually )?(?:go|reach) back that far|check your (?:own )?bank/i,
     );
+  });
+
+  // The owner's own sharp follow-up to the incident above: "it's behaving
+  // exactly as if you are just asking for the last 90 days of transactions
+  // and that's all you are getting" -- i.e. maybe `fetchBackfillMonthRows`
+  // doesn't really send each month's own boundaries at all, and is instead
+  // silently clamped (by this code, not the bridge) to a window measured
+  // from the real current moment. The single-month "exact UTC start-date/
+  // end-date" test above already proves one isolated month is correct, but
+  // always against a date fixed years in the past -- it can't catch a bug
+  // that behaves differently depending on how far *today's real wall clock*
+  // is from the requested month. This test runs the full job, this instant,
+  // under the real `Date.now()` (never a manual/fake clock), from January
+  // of the current year through today, and inspects every single one of
+  // the real outgoing `start-date`/`end-date` values the route actually
+  // sent, not just the last one -- hard, reproducible evidence rather than
+  // re-asserting the shape is "probably fine". If this code were clamping
+  // to a trailing ~90-day window regardless of the month asked for, the
+  // early months' captured `start-date` values would land near "now minus
+  // 90 days" instead of their own real January/February/March boundaries;
+  // they don't.
+  it("real-time repro: every month of a Jan-through-today backfill run right now sends that month's own real UTC boundaries, never a window clamped near the current moment", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-backfill-realtime-dates"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [],
+      },
+    ]);
+
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const today = now.toISOString().slice(0, 10);
+    const before = fake.accountFetchUrls.length;
+    await runBackfill(stub, cookie, linkId, `${year}-01-01`, today);
+    const sentUrls = fake.accountFetchUrls.slice(before);
+
+    const currentMonth = now.getUTCMonth() + 1; // 1-12
+    expect(sentUrls).toHaveLength(currentMonth);
+    sentUrls.forEach((url, index) => {
+      const month = index + 1;
+      const startDate = Number(/start-date=(\d+)/.exec(url)?.[1]);
+      const endDate = Number(/end-date=(\d+)/.exec(url)?.[1]);
+      expect(startDate).toBe(Math.floor(Date.UTC(year, month - 1, 1) / 1000));
+      // Exclusive end: the day after this calendar month's last real day
+      // (or, for the current/partial month, the day after "today").
+      const expectedEnd =
+        month === currentMonth
+          ? Math.floor(Date.UTC(year, month - 1, now.getUTCDate() + 1) / 1000)
+          : Math.floor(Date.UTC(year, month, 1) / 1000);
+      expect(endDate).toBe(expectedEnd);
+    });
+  });
+
+  // Point 2 of the same investigation: if there's no harder protocol-level
+  // proof available for "why is this month empty", the real fallback is to
+  // stop leaving a future investigation with nothing at all to look at --
+  // `fetchBackfillMonthRows` now logs a real diagnostic line via
+  // `console.error` (the exact payload shape is unit-tested directly in
+  // `book-backfill-diagnostics.test.ts`, in Node, since a Durable Object's
+  // own `console` is a separate binding from this runtime test file's and
+  // can't be reliably spied on across that boundary). This test stays at
+  // the level this runtime suite *can* actually prove: a month with zero
+  // transactions and no `errlist` still completes cleanly through the real
+  // route, never throwing or surfacing a 500, now that it also tries to log
+  // a diagnostic on that path.
+  it("a zero-transaction, no-errlist backfill month still completes cleanly through the real route (the new diagnostic log never breaks the request)", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-bank-links-backfill-zero-diagnostics"),
+    );
+    const { cookie, checking } = await setupTenant(stub);
+    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+      {
+        id: "acct-checking",
+        name: "Business Checking",
+        balance: "0.00",
+        transactions: [],
+      },
+    ]);
+    const { finalHtml } = await runBackfill(
+      stub,
+      cookie,
+      linkId,
+      "2024-03-01",
+      "2024-03-31",
+    );
+    expect(finalHtml).toContain("March 2024: 0 transactions found");
+    expect(finalHtml).not.toContain('class="error"');
   });
 
   it("a month that fails is reported as that month's own error and the backfill continues to (and finishes) the remaining months, with every other month's rows still committed", async () => {
