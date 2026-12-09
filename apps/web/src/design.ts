@@ -185,8 +185,40 @@ button, .button {
   border: 0; border-radius: 12px;
   box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 30%, transparent);
 }
-button.secondary, .button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); box-shadow: none; }
+button.secondary, .button.secondary {
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+  box-shadow: none;
+}
+button.secondary:hover, .button.secondary:hover {
+  background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent);
+}
 button.danger, .danger { background: #b91c1c; box-shadow: none; }
+/*
+ * An inline action row for several related buttons that belong side by
+ * side (Accounts' Back/Add account/Import/Export/Sync-all, Invoices' New
+ * invoice/Clients, Bills' New bill/Vendors, Reconcile's Update/Finish,
+ * Audit's Search/Clear, the MCP consent screen's Approve/Deny). button,
+ * .button above default to width: 100% because most buttons on this
+ * site are a single submit under a form (login, signup, "Rename
+ * company"), where full width is correct -- a toolbar group opts out of
+ * that default instead of every page fighting it with inline styles.
+ * Mobile keeps each action a full-width, easy-to-tap row (unchanged from
+ * today); the desktop breakpoint below switches to one inline row once
+ * there is real room for it, matching how a real toolbar reads.
+ */
+.actions { display: flex; flex-direction: column; gap: .6rem; margin: 1.2rem 0; }
+.actions > form { display: contents; }
+.actions > a, .actions > button, .actions > .button, .actions > form > button {
+  margin: 0;
+}
+@media (min-width: 48rem) {
+  .actions { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .actions > a, .actions > button, .actions > .button, .actions > form > button {
+    width: auto;
+  }
+}
 .error { padding: .8rem 1rem; border-radius: 12px; background: #7f1d1d; color: white; }
 .notice { padding: .8rem 1rem; border-radius: 12px; background: #78350f; color: white; }
 code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(--accent-soft); border-radius: 10px; }
