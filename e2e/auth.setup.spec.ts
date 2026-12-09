@@ -130,7 +130,11 @@ test("alice: wrong setup token is refused, then owner setup, TOTP, sign-out and 
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText("Petty Cash")).toBeVisible();
 
+  // Clicking an account opens its register (real GnuCash desktop
+  // behaviour), not its edit page -- editing is still one explicit click
+  // away via the register's own "Edit account" button.
   await page.getByRole("link", { name: "Petty Cash", exact: true }).click();
+  await page.getByRole("link", { name: "Edit account" }).click();
   await page.getByLabel("Name").fill("Petty Cash Box");
   await page.getByLabel("Hidden").check();
   await page.getByRole("button", { name: "Save account" }).click();
@@ -138,6 +142,7 @@ test("alice: wrong setup token is refused, then owner setup, TOTP, sign-out and 
   await expect(page.getByText("hidden")).toBeVisible();
 
   await page.getByRole("link", { name: "Petty Cash Box", exact: true }).click();
+  await page.getByRole("link", { name: "Edit account" }).click();
   await page.getByRole("button", { name: "Delete account" }).click();
   await expect(page.getByText("Petty Cash Box")).toHaveCount(0);
 
@@ -193,10 +198,10 @@ test("multi: companies can be created and switched without mixing charts", async
 
   await clickNavLink(page, "Books");
   await expect(page.getByText("My book")).toBeVisible();
-  await page.getByLabel("Company name").fill("Second Co");
+  await page.getByLabel("Book name").fill("Second Co");
   await page.getByLabel("Chart of accounts").selectOption("small-business");
   await page.getByLabel("Currency").selectOption("EUR");
-  await page.getByRole("button", { name: "Create company" }).click();
+  await page.getByRole("button", { name: "Create book" }).click();
 
   await expect(
     page.getByRole("link", { name: "Business Checking", exact: true }),

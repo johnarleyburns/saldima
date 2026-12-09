@@ -1504,6 +1504,20 @@ describe("Accounts page: bulk 'Sync all linked bank accounts'", () => {
     expect(bulkSynced.status).toBe(200);
     expect(await bulkSynced.text()).toContain("No bank accounts linked yet");
   });
+
+  // "View all linked bank accounts" used to live on each BANK account's own
+  // edit page (PR #171); the owner asked for it moved here instead, next to
+  // the existing "Sync all linked bank accounts" bulk action, since it isn't
+  // really a per-account concern.
+  it("shows 'View all linked bank accounts', linking to the overview page, regardless of whether anything is linked yet", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-bank-links-view-all-link"));
+    const { cookie } = await setupTenant(stub);
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    expect(accountsHtml).toContain("View all linked bank accounts");
+    expect(accountsHtml).toContain('href="/app/settings/bank-accounts"');
+  });
 });
 
 describe("per-account bank-link discoverability (the account's own edit page)", () => {
@@ -1530,11 +1544,10 @@ describe("per-account bank-link discoverability (the account's own edit page)", 
     const editHtml = await editPage.text();
     expect(editHtml).toContain("Link bank account");
     expect(editHtml).toContain(`/app/settings/bank-accounts/new?target=${checking}`);
-    // A separate action to the full linked-bank-accounts overview, not
-    // anchored to this one account -- reachable even before this account
-    // has its own link.
-    expect(editHtml).toContain("View all linked bank accounts");
-    expect(editHtml).toContain('href="/app/settings/bank-accounts"');
+    // "View all linked bank accounts" moved to the top-level Accounts page
+    // (not per-account) -- see "Accounts page: 'View all linked bank
+    // accounts'" below. It no longer appears here.
+    expect(editHtml).not.toContain("View all linked bank accounts");
 
     const newPage = await request(
       stub,
@@ -1567,10 +1580,9 @@ describe("per-account bank-link discoverability (the account's own edit page)", 
     expect(editHtml).toContain("View bank account link");
     expect(editHtml).toContain(`/app/settings/bank-accounts#bank-link-${linkId}`);
     expect(editHtml).not.toContain("Link bank account");
-    // The overview link is a separate action from the per-account one,
-    // present even once this account already has its own link.
-    expect(editHtml).toContain("View all linked bank accounts");
-    expect(editHtml).toContain('href="/app/settings/bank-accounts"');
+    // "View all linked bank accounts" moved to the top-level Accounts page
+    // (not per-account); it no longer appears here either.
+    expect(editHtml).not.toContain("View all linked bank accounts");
 
     const linksPage = await request(stub, "/app/settings/bank-accounts", {
       headers: { cookie },

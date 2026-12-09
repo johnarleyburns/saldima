@@ -256,6 +256,12 @@ describe("report drill-down links", () => {
     expect(registerHtml).toContain("Sales");
     expect(registerHtml).toContain("2026-01-01 to 2026-01-31");
     expect(registerHtml).toContain('<a href="/app/journal">Clear filter</a>');
+    // A real, known account resolves from the filter -- the register also
+    // offers an explicit way to its edit page, since clicking the account
+    // on the Accounts tree lands here instead of on the edit page directly.
+    expect(registerHtml).toContain(
+      `<a class="button secondary" href="/app/accounts/${sales}/edit">Edit account</a>`,
+    );
   });
 
   it("balance sheet: a leaf account's link carries only the as-of date as an upper bound, no lower bound", async () => {
@@ -304,5 +310,38 @@ describe("report drill-down links", () => {
     // bound -- the February posting is excluded because it's after
     // 2026-01-31, not because of any lower bound.
     expect(registerHtml).not.toContain("February sale");
+    expect(registerHtml).toContain(
+      `<a class="button secondary" href="/app/accounts/${checking}/edit">Edit account</a>`,
+    );
+  });
+
+  it("the register's 'Edit account' button only appears for a real, known account filter -- never for an unfiltered or date-only view", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName(`${DRILLDOWN_TENANT}-edit-button`));
+    const { cookie } = await setupTenant(stub);
+    // Checked as the real rendered link text (">Edit account<"), not the
+    // bare phrase "Edit account" -- design.ts's own CSS comments mention
+    // "New/Edit account" forms, which would otherwise be a false match
+    // since the page embeds the whole stylesheet inline.
+    const editAccountLink = ">Edit account<";
+
+    const unfiltered = await (
+      await request(stub, "/app/journal", { headers: { cookie } })
+    ).text();
+    expect(unfiltered).not.toContain(editAccountLink);
+
+    const dateOnly = await (
+      await request(stub, "/app/journal?from=2026-01-01&to=2026-01-31", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(dateOnly).not.toContain(editAccountLink);
+
+    const unknownAccount = await (
+      await request(stub, "/app/journal?account=00000000000000000000000000000000", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(unknownAccount).toContain("(unknown account)");
+    expect(unknownAccount).not.toContain(editAccountLink);
   });
 });

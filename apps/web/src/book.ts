@@ -3880,7 +3880,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
    * The one "create a book" implementation, shared by the web `/app/books`
    * POST handler (`createBook`) and the MCP `create_book` tool: insert the
    * `gcw_books` row, then seed its chart of accounts exactly the way the
-   * web form's "New company" already does. Callers validate input first
+   * web form's "New Book" already does. Callers validate input first
    * (`validateBookInput`) -- this assumes `template` is already a real
    * `TemplateId` and `currency` an already-normalised ISO 4217 code.
    */
@@ -4111,7 +4111,12 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
           .join(" · ");
         const balance = balances.get(node.guid);
         const amount = balance ? formatMoney(balance, 100n) : "0.00";
-        const row = `<a href="/app/accounts/${escapeHtml(node.guid)}/edit"><strong>${escapeHtml(node.name)}</strong></a>
+        // Real GnuCash desktop behaviour: clicking an account name opens its
+        // register (here, the General Journal filtered to just this
+        // account, the same `?account=<guid>` drill-down PR #164 added for
+        // report pages), not an edit form. Editing is still one click away,
+        // just via journalPage's own "Edit account" button once filtered.
+        const row = `<a href="/app/journal?account=${escapeHtml(node.guid)}"><strong>${escapeHtml(node.name)}</strong></a>
 <span class="chip type-${escapeHtml(node.account_type.toLowerCase())}">${escapeHtml(accountTypeLabel(node.account_type))}</span>${flags ? `<span class="muted">${flags}</span>` : ""}<span class="amount">${amount}</span>`;
         const open = `<li data-account-guid="${escapeHtml(node.guid)}" data-account-name="${escapeHtml(node.name)}">
 ${row}
@@ -4360,13 +4365,11 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
       : existingBankLink
         ? `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Bank link</h2>
 <p class="muted">This account is linked to SimpleFIN bank account <strong>${escapeHtml(existingBankLink.simplefinAccountName)}</strong>.</p>
-<p><a class="button secondary" href="/app/settings/bank-accounts#bank-link-${escapeHtml(existingBankLink.id)}">View bank account link</a>
-<a class="button secondary" href="/app/settings/bank-accounts">View all linked bank accounts</a></p>
+<div class="actions"><a class="button secondary" href="/app/settings/bank-accounts#bank-link-${escapeHtml(existingBankLink.id)}">View bank account link</a></div>
 </div>`
         : `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Bank link</h2>
 <p class="muted">Connect this account directly to your real bank through SimpleFIN Bridge, so you can pull in its real transaction history instead of uploading statements by hand: get a one-time Setup Token from your SimpleFIN Bridge account at simplefin.org, then paste it in to link it here.</p>
-<p><a class="button secondary" href="/app/settings/bank-accounts/new?target=${escapeHtml(guid)}">Link bank account</a>
-<a class="button secondary" href="/app/settings/bank-accounts">View all linked bank accounts</a></p>
+<div class="actions"><a class="button secondary" href="/app/settings/bank-accounts/new?target=${escapeHtml(guid)}">Link bank account</a></div>
 </div>`;
     return c.html(
       this.appPage(
@@ -4375,7 +4378,7 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
         `<h1>Edit account</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${bankLinkSection}
-<form method="post" action="/app/accounts/${escapeHtml(guid)}">
+<form method="post" action="/app/accounts/${escapeHtml(guid)}" class="form-card">
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(account.name)}">
 <label for="type">Type</label>
@@ -4390,10 +4393,10 @@ ${bankLinkSection}
 <label><input type="checkbox" name="placeholder"${account.placeholder ? " checked" : ""}> Placeholder</label>
 <button type="submit">Save account</button>
 </form>
-<form method="post" action="/app/accounts/${escapeHtml(guid)}/delete">
+<form method="post" action="/app/accounts/${escapeHtml(guid)}/delete" class="form-card">
 <button type="submit" class="danger">Delete account</button>
 </form>
-<p><a class="button secondary" href="/app/accounts/${escapeHtml(guid)}/reconcile">Reconcile</a></p>
+<div class="actions"><a class="button secondary" href="/app/accounts/${escapeHtml(guid)}/reconcile">Reconcile</a></div>
 <p>
 <a href="/app/accounts/${escapeHtml(guid)}/export/qif">Export QIF</a>
 &middot;
@@ -4668,6 +4671,7 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
 <a class="button secondary" href="/app/accounts/new">Add account</a>
 <a class="button secondary" href="/app/import">Import</a>
 <a class="button secondary" href="/app/export/xml">Export</a>
+<a class="button secondary" href="/app/settings/bank-accounts">View all linked bank accounts</a>
 ${
   bankLinkCount > 0
     ? `<form method="post" action="/app/accounts/bank-links/sync">
@@ -4693,7 +4697,7 @@ ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
         `<h1>Import a GnuCash book</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">Accepts a .gnucash book in SQLite or gzip XML. Importing replaces the accounts and transactions in <strong>${escapeHtml(this.activeBook(c).name)}</strong> only.</p>
-<form method="post" action="/app/import" enctype="multipart/form-data">
+<form method="post" action="/app/import" enctype="multipart/form-data" class="form-card">
 <label for="file">Book file</label>
 <input id="file" name="file" type="file" required accept=".gnucash,.sqlite,application/gzip,application/xml">
 <button type="submit">Import</button>
@@ -4762,7 +4766,7 @@ ${
   targets.length === 0
     ? `<p class="error">Add a bank, cash, card or other asset/liability account first.</p>
 <p><a href="/app/accounts/new">Add account</a></p>`
-    : `<form method="post" action="/app/import/transactions" enctype="multipart/form-data">
+    : `<form method="post" action="/app/import/transactions" enctype="multipart/form-data" class="form-card">
 <label for="target">Statement account</label>
 <select id="target" name="target" required>
 ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)} (${escapeHtml(accountTypeLabel(account.account_type))})</option>`).join("")}
@@ -4915,7 +4919,7 @@ ${
 <table><thead><tr><th>Statement category</th><th>Account</th></tr></thead><tbody>${categoryRows}</tbody></table></div>`
     : `<p class="muted">This file has no categories; every row uses the account below.</p>`
 }
-<form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}">
+<form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}" class="form-card">
 <h2>Default account</h2>
 <p class="muted">Used for rows without a mapped category.</p>
 <label for="default-account">Default account</label>
@@ -4927,7 +4931,7 @@ ${
 }
 <button type="submit">Import ${rows.length} transaction${rows.length === 1 ? "" : "s"}</button>
 </form>
-<form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}/cancel"><button type="submit" class="secondary">Cancel</button></form>
+<form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}/cancel" class="form-card"><button type="submit" class="secondary">Cancel</button></form>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Preview</h2>
 <ul class="journal">${preview}</ul>${rows.length > 200 ? `<p class="muted">Showing the first 200 rows.</p>` : ""}</div>`,
       ),
@@ -5281,7 +5285,7 @@ ${equityRows || `<tr><td class="indent-1">No equity accounts yet.</td><td class=
         "Balance Sheet",
         `<h1>Balance Sheet</h1>
 <p class="muted">Assets, liabilities and equity as of a single date -- never a range, the same as desktop GnuCash's own Balance Sheet.</p>
-<form method="get" action="/app/reports/balance-sheet" class="card">
+<form method="get" action="/app/reports/balance-sheet" class="card form-card">
 <label for="as_of">As of</label>
 <input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
 <button type="submit">Apply</button>
@@ -5356,7 +5360,7 @@ ${expenseRows || `<tr><td class="indent-1">No expenses in this period.</td><td c
         "Income Statement",
         `<h1>Income Statement</h1>
 <p class="muted">Revenue and expense activity over a period -- never a single-date snapshot, the same as desktop GnuCash's Income Statement (also called Profit &amp; Loss -- GnuCash lists both names for the identical report). Defaults to year-to-date.</p>
-<form method="get" action="/app/reports/income-statement" class="card">
+<form method="get" action="/app/reports/income-statement" class="card form-card">
 <label for="from">From</label>
 <input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
 <label for="to">To</label>
@@ -5415,7 +5419,7 @@ ${rowsHtml || `<tr><td>No postings yet.</td><td class="amount"></td><td class="a
         "Trial Balance",
         `<h1>Trial Balance</h1>
 <p class="muted">Every account's cumulative balance since the book's inception, as of a single date.</p>
-<form method="get" action="/app/reports/trial-balance" class="card">
+<form method="get" action="/app/reports/trial-balance" class="card form-card">
 <label for="as_of">As of</label>
 <input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
 <button type="submit">Apply</button>
@@ -5479,7 +5483,7 @@ ${rowsHtml || `<tr><td class="indent-1">No cash activity in this period.</td><td
         "Cash Flow Statement",
         `<h1>Cash Flow Statement</h1>
 <p class="muted">Cash in and out of bank/cash accounts over a period. Defaults to year-to-date.</p>
-<form method="get" action="/app/reports/cash-flow" class="card">
+<form method="get" action="/app/reports/cash-flow" class="card form-card">
 <label for="from">From</label>
 <input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
 <label for="to">To</label>
@@ -5550,7 +5554,7 @@ ${rowsHtml || `<tr><td>No accounts yet.</td><td class="amount"></td><td class="a
         "Account Summary",
         `<h1>Account Summary</h1>
 <p class="muted">The whole account tree as of a single date: each account's own balance, and the rolled-up total of itself plus every child.</p>
-<form method="get" action="/app/reports/account-summary" class="card">
+<form method="get" action="/app/reports/account-summary" class="card form-card">
 <label for="as_of">As of</label>
 <input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
 <button type="submit">Apply</button>
@@ -5636,7 +5640,7 @@ ${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
         "Transaction Report",
         `<h1>Transaction Report</h1>
 <p class="muted">Every posting in a period. Pick one account for a register with a running balance, or leave it as "All accounts" for a general-ledger listing. Defaults to year-to-date.</p>
-<form method="get" action="/app/reports/transaction" class="card">
+<form method="get" action="/app/reports/transaction" class="card form-card">
 <label for="account">Account</label>
 <select id="account" name="account"><option value="">All accounts</option>${accountOptions}</select>
 <label for="from">From</label>
@@ -5743,7 +5747,7 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
         "Audit",
         `<h1>Audit</h1>
 <p class="muted">Every mutating action any user or MCP client has performed on this book, newest first. Write-only: nothing here can ever be edited or deleted.</p>
-<form method="get" action="/app/audit">
+<form method="get" action="/app/audit" class="card form-card">
 <label for="audit-actor">Actor</label>
 <input id="audit-actor" name="actor" type="text" value="${escapeHtml(actor)}" placeholder="email or MCP client name">
 <label for="audit-action">Action</label>
@@ -5899,14 +5903,16 @@ ${due.review
     ) => `<p class="muted">${escapeHtml(instance.name)} -- ${escapeHtml(instance.date)}${instance.action === "reminder" ? " (upcoming)" : ""}${instance.action === "autoPostNotify" ? " (posted automatically)" : ""}</p>
 ${
   instance.action === "needsApproval"
-    ? `<form method="post" action="/app/scheduled/${escapeHtml(instance.scheduledTransactionGuid)}/approve" style="display:inline">
+    ? `<div class="actions">
+<form method="post" action="/app/scheduled/${escapeHtml(instance.scheduledTransactionGuid)}/approve">
 <input type="hidden" name="date" value="${escapeHtml(instance.date)}">
 <button type="submit" class="secondary">Approve</button>
 </form>
-<form method="post" action="/app/scheduled/${escapeHtml(instance.scheduledTransactionGuid)}/skip" style="display:inline">
+<form method="post" action="/app/scheduled/${escapeHtml(instance.scheduledTransactionGuid)}/skip">
 <input type="hidden" name="date" value="${escapeHtml(instance.date)}">
 <button type="submit" class="secondary">Skip</button>
-</form>`
+</form>
+</div>`
     : ""
 }`,
   )
@@ -5922,13 +5928,24 @@ ${
     const accountFilterName = accountFilter
       ? (accounts.get(accountFilter) ?? "(unknown account)")
       : "";
+    // The Accounts tree now links straight here instead of to the edit
+    // page (real GnuCash desktop behaviour: clicking an account opens its
+    // register). Editing stays reachable -- just one explicit click away,
+    // only while this register is filtered down to that one real account
+    // (never for an unknown/stale guid, and never once a date range is
+    // layered on top without an account, which has nothing to edit).
+    const editAccountButton =
+      accountFilter && accounts.has(accountFilter)
+        ? `<div class="actions"><a class="button secondary" href="/app/accounts/${escapeHtml(accountFilter)}/edit">Edit account</a></div>`
+        : "";
     const filterBanner =
       accountFilter || fromFilter || toFilter
         ? `<p class="muted">Showing ${accountFilter ? `only <strong>${escapeHtml(accountFilterName)}</strong>` : "all accounts"}${
             fromFilter || toFilter
               ? `, ${escapeHtml(fromFilter || "the start")} to ${escapeHtml(toFilter || "now")}`
               : ""
-          }. <a href="/app/journal${query ? `?q=${encodeURIComponent(query)}` : ""}">Clear filter</a></p>`
+          }. <a href="/app/journal${query ? `?q=${encodeURIComponent(query)}` : ""}">Clear filter</a></p>
+${editAccountButton}`
         : "";
     return c.html(
       this.appPage(
@@ -5939,11 +5956,13 @@ ${
 <p><a href="/app/journal/new" class="cta">New transaction</a> · <a href="/app/scheduled">Scheduled transactions</a></p>
 ${reviewBanner}
 ${filterBanner}
-<form method="get" action="/app/journal" class="card" style="margin-bottom:1rem">
+<form method="get" action="/app/journal" class="card form-card" style="margin-bottom:1rem">
 <label for="journal-search">Find transactions</label>
 <input id="journal-search" name="q" type="text" placeholder="Description, memo or account" value="${escapeHtml(query)}">
+<div class="actions">
 <button type="submit" class="secondary">Search</button>
-${query ? `<a href="/app/journal">Clear</a>` : ""}
+${query ? `<a class="button secondary" href="/app/journal">Clear</a>` : ""}
+</div>
 </form>
 ${query ? `<p class="muted">${txs.length} match${txs.length === 1 ? "" : "es"} for "${escapeHtml(query)}".</p>` : ""}
 ${items || `<p class="muted">${query ? "No matching transactions." : "No transactions yet."}</p>`}${txs.length > 200 ? `<p class="muted">Showing the most recent 200 of ${txs.length} transactions.</p>` : ""}`,
@@ -5988,7 +6007,7 @@ ${options}
         `<h1>New transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">Each split takes a signed amount; the splits used must sum to zero. Leave an optional split blank to skip it.</p>
-<form method="post" action="/app/journal">
+<form method="post" action="/app/journal" class="form-card">
 <label for="date">Date</label>
 <input id="date" name="date" type="date" required value="${nowIso().slice(0, 10)}">
 <label for="description">Description</label>
@@ -6175,7 +6194,7 @@ ${options}
         `<h1>New scheduled transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">Each split takes a signed amount; the splits used must sum to zero.</p>
-<form method="post" action="/app/scheduled">
+<form method="post" action="/app/scheduled" class="form-card">
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200">
 <label for="description">Description (used on every posted transaction)</label>
@@ -6378,7 +6397,7 @@ ${rows}
         `<h1>Edit scheduled transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">${escapeHtml(this.describeRecurrence(sx))}, starting ${escapeHtml(sx.start)}. The recurrence and splits can't be changed here -- delete this schedule and create a new one instead.</p>
-<form method="post" action="/app/scheduled/${escapeHtml(sx.guid)}/edit">
+<form method="post" action="/app/scheduled/${escapeHtml(sx.guid)}/edit" class="form-card">
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(sx.name)}">
 <label><input type="checkbox" name="enabled" value="y"${sx.enabled ? " checked" : ""}> Enabled</label>
@@ -6390,7 +6409,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <input id="advance_remind_days" name="advance_remind_days" type="number" min="0" value="${sx.advanceRemindDays}">
 <button type="submit">Save</button>
 </form>
-<form method="post" action="/app/scheduled/${escapeHtml(sx.guid)}/delete">
+<form method="post" action="/app/scheduled/${escapeHtml(sx.guid)}/delete" class="form-card">
 <button type="submit" class="danger">Delete scheduled transaction</button>
 </form>
 <p><a href="/app/scheduled">Back</a></p>`,
@@ -6570,7 +6589,7 @@ ${rows || `<p class="muted">No budgets yet.</p>`}`,
         "New budget",
         `<h1>New budget</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/budgets">
+<form method="post" action="/app/budgets" class="form-card">
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200">
 <label for="description">Description (optional)</label>
@@ -6682,7 +6701,7 @@ ${periodOptions}
         `<h1>Edit budget</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">${escapeHtml(this.describeRecurrence(budget))}, starting ${escapeHtml(budget.recurrence.start)}. The recurrence can't be changed here -- delete this budget and create a new one instead.</p>
-<form method="post" action="/app/budgets/${escapeHtml(budget.guid)}/edit">
+<form method="post" action="/app/budgets/${escapeHtml(budget.guid)}/edit" class="form-card">
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(budget.name)}">
 <label for="description">Description (optional)</label>
@@ -6691,7 +6710,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <input id="period_count" name="period_count" type="number" min="1" value="${budget.periodCount}">
 <button type="submit">Save</button>
 </form>
-<form method="post" action="/app/budgets/${escapeHtml(budget.guid)}/delete">
+<form method="post" action="/app/budgets/${escapeHtml(budget.guid)}/delete" class="form-card">
 <button type="submit" class="danger">Delete budget</button>
 </form>
 <p><a href="/app/budgets/${escapeHtml(budget.guid)}">Open grid</a> &middot; <a href="/app/budgets">Back</a></p>`,
@@ -6940,7 +6959,7 @@ ${
         "New price",
         `<h1>New price</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/prices">
+<form method="post" action="/app/prices" class="form-card">
 ${this.priceFormFields(undefined, defaultCurrency)}
 <button type="submit">Create price</button>
 </form>
@@ -7023,7 +7042,7 @@ ${this.priceFormFields(undefined, defaultCurrency)}
         `<h1>Edit price</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">${escapeHtml(price.commodity.id)} in ${escapeHtml(price.currency.id)} -- the commodity and currency can't be changed here; delete this price and create a new one instead.</p>
-<form method="post" action="/app/prices/${escapeHtml(price.guid)}/edit">
+<form method="post" action="/app/prices/${escapeHtml(price.guid)}/edit" class="form-card">
 <label for="date">Date</label>
 <input id="date" name="date" type="date" required value="${escapeHtml(price.time.slice(0, 10))}">
 <label for="type">Type (optional)</label>
@@ -7032,7 +7051,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <input id="value" name="value" inputmode="decimal" required value="${escapeHtml(formatMoney(price.value, 100n))}">
 <button type="submit">Save</button>
 </form>
-<form method="post" action="/app/prices/${escapeHtml(price.guid)}/delete">
+<form method="post" action="/app/prices/${escapeHtml(price.guid)}/delete" class="form-card">
 <button type="submit" class="danger">Delete price</button>
 </form>
 <p><a href="/app/prices">Back</a></p>`,
@@ -7321,7 +7340,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         "Add account",
         `<h1>Add account</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="${escapeHtml(action)}">
+<form method="post" action="${escapeHtml(action)}" class="form-card">
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200">
 <label for="type">Type</label>
@@ -7489,8 +7508,10 @@ ${body}
         return `<li class="card" style="margin-bottom:1rem" data-book-id="${escapeHtml(book.id)}">
 <strong>${escapeHtml(book.name)}</strong>${active ? ` <span class="chip">Active</span>` : ""}
 <p class="muted">${escapeHtml(templateLabel(book.template_id))} · ${escapeHtml(book.currency)} · created ${escapeHtml(book.created_at.slice(0, 10))}</p>
+<div class="actions">
 <form method="post" action="/app/books/${escapeHtml(book.id)}/select"><button type="submit" class="secondary">Select</button></form>
 <form method="post" action="/app/books/${escapeHtml(book.id)}/delete"><button type="submit" class="danger">Delete</button></form>
+</div>
 </li>`;
       })
       .join("");
@@ -7502,10 +7523,10 @@ ${body}
 <p class="muted">Each book is one company, like a GnuCash file. Importing or exporting touches only the active company.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <ul style="list-style:none;padding:0">${rows}</ul>
-<div class="card">
-<h2 style="margin-top:0">New company</h2>
+<div class="card form-card">
+<h2 style="margin-top:0">New Book</h2>
 <form method="post" action="/app/books">
-<label for="book-name">Company name</label>
+<label for="book-name">Book name</label>
 <input id="book-name" name="name" type="text" required maxlength="200">
 <label for="book-template">Chart of accounts</label>
 <select id="book-template" name="template">
@@ -7515,7 +7536,7 @@ ${TEMPLATE_IDS.map((id) => `<option value="${id}">${escapeHtml(templateById(id).
 <select id="book-currency" name="currency">
 ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join("")}
 </select>
-<button type="submit">Create company</button>
+<button type="submit">Create book</button>
 </form>
 </div>`,
       ),
@@ -7575,7 +7596,7 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     const body = await c.req.parseBody();
     const name = formValue(body, "name");
     if (!name || name.length > 200) {
-      return this.booksPage(c, "Enter a company name.");
+      return this.booksPage(c, "Enter a book name.");
     }
     this.sql.exec("UPDATE gcw_books SET name = ? WHERE id = ?", name, id);
     this.logAudit(
@@ -7630,7 +7651,7 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
 <p class="muted">Book ${escapeHtml(c.get("tenantId"))}</p>
 <p>Signed in as <strong>${escapeHtml(user.email)}</strong> (${escapeHtml(user.role)}).</p>
 <p>Active company: <strong>${escapeHtml(book.name)}</strong> · ${escapeHtml(templateLabel(book.template_id))} · ${escapeHtml(book.currency)}</p>
-<form method="post" action="/app/books/${escapeHtml(book.id)}/rename">
+<form method="post" action="/app/books/${escapeHtml(book.id)}/rename" class="card form-card">
 <label for="book-name">Rename company</label>
 <input id="book-name" name="name" type="text" required maxlength="200" value="${escapeHtml(book.name)}">
 <button type="submit" class="secondary">Rename company</button>
@@ -7638,7 +7659,7 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
 <p><a href="/app/settings/versions">Backups and version history</a></p>
 <p><a href="/app/settings/bank-accounts">Linked bank accounts</a></p>
 <p>Two-factor authentication is enabled.</p>
-<form method="post" action="/app/logout"><button type="submit">Sign out</button></form>`,
+<form method="post" action="/app/logout" class="form-card"><button type="submit">Sign out</button></form>`,
       ),
       200,
     );
@@ -7776,9 +7797,9 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
 ${
   index === 0
     ? ""
-    : `<form method="post" action="/app/settings/versions/${escapeHtml(encodeURIComponent(version.id))}/restore">
+    : `<div class="actions"><form method="post" action="/app/settings/versions/${escapeHtml(encodeURIComponent(version.id))}/restore">
 <button type="submit" class="secondary">Restore this version</button>
-</form>`
+</form></div>`
 }
 </li>`;
       })
@@ -7932,7 +7953,7 @@ ${
 <p><a href="/app/accounts/new">Add account</a></p>`
     : `${preselectAccount ? `<p class="muted">Linking to <strong>${escapeHtml(preselectAccount.name)}</strong>.</p>` : ""}
 <p class="muted">Paste the one-time Setup Token from your SimpleFIN Bridge account (simplefin.org). It can only be claimed once, so if you've used it elsewhere already, generate a new one.</p>
-<form method="post" action="/app/settings/bank-accounts/new">
+<form method="post" action="/app/settings/bank-accounts/new" class="form-card">
 ${preselectAccount ? `<input type="hidden" name="preselect_target" value="${escapeHtml(preselectAccount.guid)}">` : ""}
 <label for="setup-token">Setup token</label>
 <textarea id="setup-token" name="setup_token" rows="3" required></textarea>
@@ -7962,7 +7983,7 @@ ${preselectAccount ? `<input type="hidden" name="preselect_target" value="${esca
       .join("");
     const rows = accounts
       .map(
-        (account) => `<li class="card" style="margin-bottom:1rem">
+        (account) => `<li class="card form-card" style="margin-bottom:1rem">
 <strong>${escapeHtml(account.name)}</strong>
 <form method="post" action="/app/settings/bank-accounts/new">
 <input type="hidden" name="connection_id" value="${escapeHtml(connectionId)}">
@@ -8751,7 +8772,7 @@ ${
         }</p>
 <p class="notice">This can take a while for a wide range -- keep this tab open until it finishes. Progress is shown month by month as it runs, and transactions already imported are always skipped automatically, so it's safe to run again over any range.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/backfill">
+<form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/backfill" class="form-card">
 <label for="backfill-from">From</label>
 <input id="backfill-from" name="from" type="date" required value="${escapeHtml(defaultFrom)}" max="${escapeHtml(today)}">
 <label for="backfill-to">To</label>
@@ -9362,7 +9383,7 @@ ${logRows ? `<ul class="journal">${logRows}</ul>` : ""}
         "Clients",
         `<h1>Clients</h1>
 ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
-<p><a class="button secondary" href="/app/customers/new">Add client</a></p>
+<div class="actions"><a class="button secondary" href="/app/customers/new">Add client</a></div>
 <ul style="list-style:none;padding:0">${rows || `<p class="muted">No clients yet.</p>`}</ul>`,
       ),
       200,
@@ -9379,7 +9400,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
         "Add client",
         `<h1>Add client</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/customers">
+<form method="post" action="/app/customers" class="form-card">
 ${this.customerFormFields()}
 <button type="submit">Add client</button>
 </form>
@@ -9459,11 +9480,11 @@ ${this.customerFormFields()}
         "Edit client",
         `<h1>Edit client</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/customers/${escapeHtml(guid)}">
+<form method="post" action="/app/customers/${escapeHtml(guid)}" class="form-card">
 ${this.customerFormFields(customer)}
 <button type="submit">Save client</button>
 </form>
-<form method="post" action="/app/customers/${escapeHtml(guid)}/delete">
+<form method="post" action="/app/customers/${escapeHtml(guid)}/delete" class="form-card">
 <button type="submit" class="danger">Delete client</button>
 </form>
 <p><a href="/app/customers">Cancel</a></p>`,
@@ -9627,7 +9648,7 @@ ${this.customerFormFields(customer)}
         "New invoice",
         `<h1>New invoice</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/invoices">
+<form method="post" action="/app/invoices" class="form-card">
 <label for="customer">Client</label>
 <select id="customer" name="customer">${options}</select>
 <label for="invoice_number">Invoice number</label>
@@ -9727,7 +9748,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       .join("");
     const actions = invoice.datePosted
       ? `<p class="muted">Posted ${escapeHtml(invoice.datePosted.slice(0, 10))}.</p>`
-      : `<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Add a line</h2>
+      : `<div class="card form-card" style="margin-top:1rem"><h2 style="margin-top:0">Add a line</h2>
 <form method="post" action="/app/invoices/${escapeHtml(guid)}/lines">
 <label for="description">Description</label>
 <input id="description" name="description" type="text" required>
@@ -9742,7 +9763,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <button type="submit">Add line</button>
 </form>
 </div>
-<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Post invoice</h2>
+<div class="card form-card" style="margin-top:1rem"><h2 style="margin-top:0">Post invoice</h2>
 <p class="muted">Posting debits the account below for ${formatMoney(total, 100n)} and credits each line's income account. This cannot be undone.</p>
 <form method="post" action="/app/invoices/${escapeHtml(guid)}/post">
 <label for="receivable_account">Deposit to</label>
@@ -9752,7 +9773,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <button type="submit" ${entries.length === 0 ? "disabled" : ""}>Post invoice</button>
 </form>
 </div>
-<form method="post" action="/app/invoices/${escapeHtml(guid)}/delete" style="margin-top:1rem">
+<form method="post" action="/app/invoices/${escapeHtml(guid)}/delete" class="form-card" style="margin-top:1rem">
 <button type="submit" class="danger">Delete draft</button>
 </form>`;
     return c.html(
@@ -9969,7 +9990,7 @@ ${actions}
         "Vendors",
         `<h1>Vendors</h1>
 ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
-<p><a class="button secondary" href="/app/vendors/new">Add vendor</a></p>
+<div class="actions"><a class="button secondary" href="/app/vendors/new">Add vendor</a></div>
 <ul style="list-style:none;padding:0">${rows || `<p class="muted">No vendors yet.</p>`}</ul>`,
       ),
       200,
@@ -9986,7 +10007,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
         "Add vendor",
         `<h1>Add vendor</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/vendors">
+<form method="post" action="/app/vendors" class="form-card">
 ${this.vendorFormFields()}
 <button type="submit">Add vendor</button>
 </form>
@@ -10066,11 +10087,11 @@ ${this.vendorFormFields()}
         "Edit vendor",
         `<h1>Edit vendor</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/vendors/${escapeHtml(guid)}">
+<form method="post" action="/app/vendors/${escapeHtml(guid)}" class="form-card">
 ${this.vendorFormFields(vendor)}
 <button type="submit">Save vendor</button>
 </form>
-<form method="post" action="/app/vendors/${escapeHtml(guid)}/delete">
+<form method="post" action="/app/vendors/${escapeHtml(guid)}/delete" class="form-card">
 <button type="submit" class="danger">Delete vendor</button>
 </form>
 <p><a href="/app/vendors">Cancel</a></p>`,
@@ -10234,7 +10255,7 @@ ${this.vendorFormFields(vendor)}
         "New bill",
         `<h1>New bill</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/bills">
+<form method="post" action="/app/bills" class="form-card">
 <label for="vendor">Vendor</label>
 <select id="vendor" name="vendor">${options}</select>
 <label for="bill_number">Bill number</label>
@@ -10334,7 +10355,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       .join("");
     const actions = bill.datePosted
       ? `<p class="muted">Posted ${escapeHtml(bill.datePosted.slice(0, 10))}.</p>`
-      : `<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Add a line</h2>
+      : `<div class="card form-card" style="margin-top:1rem"><h2 style="margin-top:0">Add a line</h2>
 <form method="post" action="/app/bills/${escapeHtml(guid)}/lines">
 <label for="description">Description</label>
 <input id="description" name="description" type="text" required>
@@ -10349,7 +10370,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <button type="submit">Add line</button>
 </form>
 </div>
-<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Post bill</h2>
+<div class="card form-card" style="margin-top:1rem"><h2 style="margin-top:0">Post bill</h2>
 <p class="muted">Posting debits each line's expense account and credits the account below for ${formatMoney(total, 100n)}. This cannot be undone.</p>
 <form method="post" action="/app/bills/${escapeHtml(guid)}/post">
 <label for="payable_account">Pay from</label>
@@ -10359,7 +10380,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <button type="submit" ${entries.length === 0 ? "disabled" : ""}>Post bill</button>
 </form>
 </div>
-<form method="post" action="/app/bills/${escapeHtml(guid)}/delete" style="margin-top:1rem">
+<form method="post" action="/app/bills/${escapeHtml(guid)}/delete" class="form-card" style="margin-top:1rem">
 <button type="submit" class="danger">Delete draft</button>
 </form>`;
     return c.html(
@@ -10588,7 +10609,7 @@ ${escapeHtml(tx.description)} &middot; ${escapeHtml(tx.datePosted.slice(0, 10))}
         "Receipts",
         `<h1>Receipts</h1>
 <p class="muted">Capture a receipt to post the expense it documents.</p>
-<p><a class="button secondary" href="/app/receipts/new">Add receipt</a></p>
+<div class="actions"><a class="button secondary" href="/app/receipts/new">Add receipt</a></div>
 <ul style="list-style:none;padding:0">${rows || `<p class="muted">No receipts yet.</p>`}</ul>`,
       ),
       200,
@@ -10648,7 +10669,7 @@ ${escapeHtml(tx.description)} &middot; ${escapeHtml(tx.datePosted.slice(0, 10))}
         "Add receipt",
         `<h1>Add receipt</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/app/receipts" enctype="multipart/form-data">
+<form method="post" action="/app/receipts" enctype="multipart/form-data" class="form-card">
 <label for="image">Receipt photo</label>
 <input id="image" name="image" type="file" accept="image/*" required>
 <label for="description">Description</label>

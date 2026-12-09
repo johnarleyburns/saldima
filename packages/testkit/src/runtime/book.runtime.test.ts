@@ -273,6 +273,22 @@ describe("Book auth in workerd", () => {
     expect(pettyGuid).toBeTruthy();
     if (!pettyGuid) throw new Error("missing account GUID");
 
+    // Real GnuCash desktop behaviour: clicking an account on the Accounts
+    // tree opens its register (the General Journal filtered to just this
+    // account), not its edit form -- the edit route below is still reached
+    // directly by URL, and also from the register's own "Edit account"
+    // button once filtered down to one real account.
+    expect(createdHtml).toContain(`href="/app/journal?account=${pettyGuid}"`);
+    expect(createdHtml).not.toContain(`href="/app/accounts/${pettyGuid}/edit"`);
+    const filteredRegister = await request(stub, `/app/journal?account=${pettyGuid}`, {
+      headers: { cookie },
+    });
+    expect(filteredRegister.status).toBe(200);
+    const filteredRegisterHtml = await filteredRegister.text();
+    expect(filteredRegisterHtml).toContain("Petty Cash");
+    expect(filteredRegisterHtml).toContain(`href="/app/accounts/${pettyGuid}/edit"`);
+    expect(filteredRegisterHtml).toContain("Edit account");
+
     const editPage = await request(stub, `/app/accounts/${pettyGuid}/edit`, {
       headers: { cookie },
     });

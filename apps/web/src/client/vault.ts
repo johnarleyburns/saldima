@@ -154,7 +154,7 @@ async function verifyBackup(
 
 function renderVaultApp(container: HTMLElement, bookId: string): void {
   container.innerHTML = `
-<section class="card">
+<section class="card form-card">
 <h2>1. Set up vault</h2>
 <p id="vault-setup-status" data-vault-exists="unknown">Checking vault status…</p>
 <label for="vault-setup-passphrase">Vault passphrase</label>
@@ -162,14 +162,14 @@ function renderVaultApp(container: HTMLElement, bookId: string): void {
 <button id="vault-setup-button" type="button">Set up vault</button>
 <p id="vault-setup-result"></p>
 </section>
-<section class="card">
+<section class="card form-card">
 <h2>2. Create encrypted backup now</h2>
 <label for="vault-backup-passphrase">Vault passphrase</label>
 <input id="vault-backup-passphrase" type="password">
 <button id="vault-backup-button" type="button">Create encrypted backup now</button>
 <p id="vault-backup-result"></p>
 </section>
-<section class="card">
+<section class="card form-card">
 <h2>3. Verify my encrypted backup</h2>
 <label for="vault-verify-snapshot">Snapshot id</label>
 <input id="vault-verify-snapshot" type="text">

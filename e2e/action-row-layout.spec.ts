@@ -178,6 +178,163 @@ test("desktop: the main nav still renders on one unwrapped row (PR #155 regressi
   expect(await rowsOf(items)).toBe(1);
 });
 
+/**
+ * Follow-up owner report, after the fixes above shipped in PR #172: the same
+ * full-width-button shape was still present on many more pages PR #172
+ * never touched (Books, Journal, Clients, Vendors, Receipts, every report
+ * page, Settings, the Vault) -- plus a sibling bug in the same uncapped-
+ * width shape on simple task *forms* (label/input/button groups stretching
+ * edge to edge), fixed with the new `.form-card` class. This block is a
+ * real, exhaustive pass over every page found, not just the ones named.
+ */
+
+/** A `.form-card` must stay well under the page's own ~1024px main width. */
+async function hasFormCardWidth(locator: Locator): Promise<void> {
+  const box = await locator.boundingBox();
+  expect(
+    box,
+    "a .form-card element must be visible and have a layout box",
+  ).not.toBeNull();
+  if (box) expect(box.width).toBeLessThanOrEqual(490);
+}
+
+test("desktop: the Books page's per-book Select/Delete row sits on one visual row, and the New Book form is a bounded card", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(DESKTOP);
+  const book = `wrenbooks${Date.now()}`;
+  const email = `wrenbooks-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await page.goto(bookUrl(book, testInfo, "/app/books"));
+
+  const rowActions = page.locator("li .actions");
+  expect(await rowActions.count()).toBeGreaterThanOrEqual(1);
+  // `.actions > form` is `display: contents` (no box of its own) -- check
+  // the buttons it contains, the actual visible row items.
+  expect(await rowsOf(rowActions.first().locator("> form > button"))).toBe(1);
+
+  await expect(page.getByRole("heading", { name: "New Book" })).toBeVisible();
+  await expect(page.getByLabel("Book name")).toBeVisible();
+  await hasFormCardWidth(page.locator("div.form-card").first());
+});
+
+test("desktop: the Journal page's search Search/Clear pair sits on one row, and the register is a bounded form card", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(DESKTOP);
+  const book = `wrenjournal${Date.now()}`;
+  const email = `wrenjournal-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await page.goto(bookUrl(book, testInfo, "/app/journal?q=nothing-matches-this"));
+
+  const items = page.locator(".actions > button, .actions > a");
+  expect(await items.count()).toBe(2);
+  expect(await rowsOf(items)).toBe(1);
+  await hasFormCardWidth(page.locator("form.form-card"));
+});
+
+test("desktop: clicking an account on the Accounts tree opens its register, with an explicit Edit account button there", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(DESKTOP);
+  const book = `wrenregister${Date.now()}`;
+  const email = `wrenregister-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await page.goto(bookUrl(book, testInfo, "/app/accounts"));
+
+  await expect(
+    page.getByRole("link", { name: "View all linked bank accounts" }),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "Checking", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "General Journal" })).toBeVisible();
+  await expect(page.getByText("Showing only")).toBeVisible();
+  const editButton = page.getByRole("link", { name: "Edit account" });
+  await expect(editButton).toBeVisible();
+  await editButton.click();
+  await expect(page.getByRole("heading", { name: "Edit account" })).toBeVisible();
+  // No longer offered per-account -- moved to the Accounts page above.
+  await expect(
+    page.getByRole("link", { name: "View all linked bank accounts" }),
+  ).toHaveCount(0);
+});
+
+test("desktop: Clients/Vendors/Receipts' lone 'Add' action sits inline, not stretched full width", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(DESKTOP);
+  const book = `wrenlone${Date.now()}`;
+  const email = `wrenlone-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+  for (const [path, label] of [
+    ["/app/customers", "Add client"],
+    ["/app/vendors", "Add vendor"],
+    ["/app/receipts", "Add receipt"],
+  ] as const) {
+    await page.goto(bookUrl(book, testInfo, path));
+    const action = page.locator(".actions > a");
+    await expect(action).toHaveText(label);
+    const mainBox = await page.locator("main").boundingBox();
+    const actionBox = await action.boundingBox();
+    expect(mainBox).not.toBeNull();
+    expect(actionBox).not.toBeNull();
+    if (mainBox && actionBox) expect(actionBox.width).toBeLessThan(mainBox.width * 0.5);
+  }
+});
+
+test("desktop: every dedicated report page's date-range filter is a bounded form card, not stretched full width", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(DESKTOP);
+  const book = `wrenreports${Date.now()}`;
+  const email = `wrenreports-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+  for (const path of [
+    "/app/reports/balance-sheet",
+    "/app/reports/income-statement",
+    "/app/reports/trial-balance",
+    "/app/reports/cash-flow",
+    "/app/reports/account-summary",
+    "/app/reports/transaction",
+  ]) {
+    await page.goto(bookUrl(book, testInfo, path));
+    await hasFormCardWidth(page.locator("form.form-card"));
+  }
+});
+
+test("desktop: the Settings page's Rename form and the Audit search form are bounded form cards", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(DESKTOP);
+  const book = `wrensettings${Date.now()}`;
+  const email = `wrensettings-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+  await page.goto(bookUrl(book, testInfo, "/app/settings"));
+  await hasFormCardWidth(page.locator("form.form-card").first());
+
+  await page.goto(bookUrl(book, testInfo, "/app/audit"));
+  await hasFormCardWidth(page.locator("form.form-card"));
+});
+
+test("desktop: the Backup Vault page's three task cards are bounded form cards, not stretched full width", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(DESKTOP);
+  const book = `wrenvault${Date.now()}`;
+  const email = `wrenvault-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await page.goto(bookUrl(book, testInfo, "/app/vault/setup"));
+
+  const cards = page.locator("#vault-app section.form-card");
+  await expect(cards).toHaveCount(3);
+  for (const card of await cards.all()) {
+    await hasFormCardWidth(card);
+  }
+});
+
 test("mobile: the linked bank accounts page keeps Sync/Backfill/Unlink on screen with no horizontal scroll (PR #166 regression check)", async ({
   page,
 }, testInfo) => {

@@ -94,9 +94,9 @@ test("gronewald: bulk-imports a complex German SME ledger and the numbers tie ou
   // Creating a company activates it immediately and lands on its Accounts
   // page, so no separate "Select" step is needed here.
   await clickNavLink(page, "Books");
-  await page.getByLabel("Company name").fill("Gronewald GL Demo");
+  await page.getByLabel("Book name").fill("Gronewald GL Demo");
   await page.getByLabel("Chart of accounts").selectOption("personal");
-  await page.getByRole("button", { name: "Create company" }).click();
+  await page.getByRole("button", { name: "Create book" }).click();
   await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
 
   await page.goto(bookUrl("gronewald", testInfo, "/app/import"));
@@ -196,9 +196,9 @@ test("journal: a three-leg expense + tax + payable entry posts, and an unbalance
   const email = `journal3-${testInfo.project.name}@example.test`;
   await setUpOwner(page, testInfo, "journal3", email);
   await clickNavLink(page, "Books");
-  await page.getByLabel("Company name").fill("Multi-split demo");
+  await page.getByLabel("Book name").fill("Multi-split demo");
   await page.getByLabel("Chart of accounts").selectOption("small-business");
-  await page.getByRole("button", { name: "Create company" }).click();
+  await page.getByRole("button", { name: "Create book" }).click();
   await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
 
   await page.goto(bookUrl("journal3", testInfo, "/app/journal/new"));
