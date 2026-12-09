@@ -1118,6 +1118,72 @@ function dateToEpochSecondsUtc(date: string): number {
   return Math.floor(epochMsOf(`${date}T00:00:00.000Z`) / 1000);
 }
 
+/** The tag `fetchBackfillMonthRows` logs alongside the JSON payload
+ * `buildZeroResultBackfillDiagnostics` returns, matching the
+ * `simplefin_sync_accounts_list_failed`-style naming already used for the
+ * other `console.error` diagnostics in this file. */
+export const ZERO_RESULT_BACKFILL_DIAGNOSTIC_TAG =
+  "simplefin_backfill_month_zero_result";
+
+/**
+ * Real diagnostic visibility for exactly the shape a real owner incident
+ * exposed had none at all: a backfill month that comes back a plain,
+ * technically-"successful" zero transactions with no `errlist` entry to
+ * explain it. `fetchBackfillMonthRows` logs this via `console.error` --
+ * visible to the owner through `wrangler tail`, the same surface
+ * `simplefin_sync_accounts_list_failed`/`simplefin_sync_transactions_map_failed`
+ * already use -- rather than only asserting a conclusion, so a future
+ * investigation into "why is there nothing before month X" starts from the
+ * real raw response SimpleFIN actually sent for that exact window instead
+ * of nothing.
+ *
+ * Kept as a pure function (never calling `console.error` itself) so its
+ * exact payload shape is unit-testable in Node without a Durable Object --
+ * a workerd Durable Object's own `console` binding is a separate object
+ * from a runtime test file's, so `vi.spyOn(console, "error")` cannot
+ * reliably observe a call made from inside one; see
+ * `book-backfill-diagnostics.test.ts`.
+ *
+ * Dug into the real protocol (simplefin.org/protocol.html v2.0.0) for
+ * every field it defines that this app doesn't otherwise read or store
+ * anywhere, on the chance one of them carries a real signal for this exact
+ * question: `balance-date` (when the reported balance became current),
+ * `available-balance`, `extra` (server-optional; its only documented key is
+ * `account-open-date`), and the top-level `connections` array (see
+ * `SimplefinProtocolConnection` in `@saldima/importers`). None of those is
+ * documented as a "connection established" timestamp -- confirmed directly
+ * against the spec's own wording -- but all are logged anyway since this
+ * app previously read none of them at all. Never includes the Access URL
+ * or any credential: only the already-credential-free fields above, the
+ * window this call requested, and the link's own non-secret ids.
+ */
+export function buildZeroResultBackfillDiagnostics(
+  link: Pick<BankLink, "id" | "simplefinAccountId">,
+  windowStartSeconds: number,
+  windowEndSeconds: number,
+  account: SimplefinAccount,
+  fetched: Pick<SimplefinAccountsResult, "errlist" | "connections">,
+): Record<string, unknown> {
+  const raw = account as unknown as Record<string, unknown>;
+  return {
+    linkId: link.id,
+    simplefinAccountId: link.simplefinAccountId,
+    windowStart: isoInstantFromEpochSeconds(windowStartSeconds),
+    windowEnd: isoInstantFromEpochSeconds(windowEndSeconds),
+    transactionsField: Array.isArray(account.transactions)
+      ? `array of ${account.transactions.length}`
+      : account.transactions === undefined
+        ? "absent"
+        : typeof account.transactions,
+    balance: raw.balance,
+    balanceDate: raw["balance-date"],
+    availableBalance: raw["available-balance"],
+    extra: raw.extra,
+    errlist: fetched.errlist,
+    connections: fetched.connections,
+  };
+}
+
 /**
  * Pages that can send the user to `/app/accounts/new` with a `return_to` so
  * account creation can hand them straight back (e.g. the "Add receipt"
@@ -7804,6 +7870,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
         const target = await this.accountByGuid(link.targetAccountGuid, bookId);
         return `<li class="card" id="bank-link-${escapeHtml(link.id)}" style="margin-bottom:1rem" data-link-id="${escapeHtml(link.id)}">
 <strong>${escapeHtml(link.simplefinAccountName)}</strong> &rarr; ${escapeHtml(target?.name ?? "(account removed)")}
+<p class="muted">Linked on: ${escapeHtml(link.createdAt.slice(0, 10))}</p>
 <p class="muted">Last synced: ${link.lastSyncedAt ? escapeHtml(link.lastSyncedAt) : "Never"}</p>
 <p class="muted">History available back to: ${link.earliestSyncedAt ? escapeHtml(link.earliestSyncedAt) : "Not yet pulled"}</p>
 <form method="post" action="/app/settings/bank-accounts/${escapeHtml(link.id)}/sync"><button type="submit">Sync now</button></form>
@@ -9019,6 +9086,20 @@ ${logRows ? `<ul class="journal">${logRows}</ul>` : ""}
           ok: false,
           message: `SimpleFIN returned transactions that could not be read (${detail}).`,
         };
+      }
+      if (mapped.length === 0) {
+        console.error(
+          ZERO_RESULT_BACKFILL_DIAGNOSTIC_TAG,
+          JSON.stringify(
+            buildZeroResultBackfillDiagnostics(
+              link,
+              windowStart,
+              windowEnd,
+              account,
+              fetched,
+            ),
+          ),
+        );
       }
       for (const row of mapped) {
         if (row.reference && seenReferences.has(row.reference)) continue;

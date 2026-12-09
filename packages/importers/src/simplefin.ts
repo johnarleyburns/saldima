@@ -47,6 +47,28 @@ export interface SimplefinErrlistEntry {
   readonly connId?: string;
 }
 
+/**
+ * The real protocol's Connection object (simplefin.org/protocol.html
+ * v2.0.0), which deprecated the older per-account Organization object in
+ * its favour: `conn_id`, `name`, `org_id`, `org_url` ("Domain name of the
+ * financial institution"), `sfin_url`. The spec documents no "connection
+ * established"/"consent given" timestamp anywhere on this object -- dug
+ * into directly (and confirmed against the spec's own wording) while
+ * investigating a real owner's "zero transactions for several leading
+ * months" report, since a connection-creation date would have been
+ * independent, concrete evidence either way. It isn't there to find.
+ * Parsed and surfaced anyway, leniently, purely as diagnostic value this
+ * app previously read nowhere and discarded entirely -- see
+ * `fetchSimplefinAccounts`'s own doc comment.
+ */
+export interface SimplefinProtocolConnection {
+  readonly connId?: string;
+  readonly name: string;
+  readonly orgId?: string;
+  readonly orgUrl?: string;
+  readonly sfinUrl?: string;
+}
+
 export interface SimplefinAccountsResult {
   readonly accounts: readonly SimplefinAccount[];
   /**
@@ -56,6 +78,16 @@ export interface SimplefinAccountsResult {
    * never `undefined`, so a caller can check `.length` unconditionally.
    */
   readonly errlist: readonly SimplefinErrlistEntry[];
+  /**
+   * Parsed from the response's top-level `connections` array (see
+   * `SimplefinProtocolConnection`). Always `[]` when the bridge sent none, never
+   * `undefined`. Diagnostic only today -- nothing in this app reads it to
+   * make a decision -- but callers investigating a real sync discrepancy
+   * (e.g. `apps/web/src/book.ts`'s backfill diagnostics) can log it
+   * alongside a zero-result window instead of having nothing at all to
+   * look at beyond "accounts" and "errlist".
+   */
+  readonly connections: readonly SimplefinProtocolConnection[];
 }
 
 /**
@@ -219,6 +251,7 @@ export async function fetchSimplefinAccounts(
     accounts?: unknown;
     errlist?: unknown;
     errors?: unknown;
+    connections?: unknown;
   };
   if (!Array.isArray(payload.accounts)) {
     throw new SimplefinError("SimpleFIN returned an unexpected accounts response.");
@@ -238,7 +271,38 @@ export async function fetchSimplefinAccounts(
   return {
     accounts: payload.accounts as SimplefinAccount[],
     errlist: parseSimplefinErrlist(payload),
+    connections: parseSimplefinConnections(payload),
   };
+}
+
+/**
+ * Lenient by design, same as `parseSimplefinErrlist`: this is diagnostic
+ * data, not something any caller depends on to function, so a malformed or
+ * unexpected `connections` entry is skipped rather than failing the whole
+ * fetch.
+ */
+function parseSimplefinConnections(payload: {
+  connections?: unknown;
+}): SimplefinProtocolConnection[] {
+  if (!Array.isArray(payload.connections)) return [];
+  const entries: SimplefinProtocolConnection[] = [];
+  for (const raw of payload.connections) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const name = (raw as { name?: unknown }).name;
+    if (typeof name !== "string") continue;
+    const connId = (raw as { conn_id?: unknown }).conn_id;
+    const orgId = (raw as { org_id?: unknown }).org_id;
+    const orgUrl = (raw as { org_url?: unknown }).org_url;
+    const sfinUrl = (raw as { sfin_url?: unknown }).sfin_url;
+    entries.push({
+      name,
+      ...(typeof connId === "string" ? { connId } : {}),
+      ...(typeof orgId === "string" ? { orgId } : {}),
+      ...(typeof orgUrl === "string" ? { orgUrl } : {}),
+      ...(typeof sfinUrl === "string" ? { sfinUrl } : {}),
+    });
+  }
+  return entries;
 }
 
 /**
