@@ -92,9 +92,12 @@ test("reconcile: checking off transactions updates the cleared total, and finish
   await expect(page.getByRole("heading", { name: "General Journal" })).toBeVisible();
 
   // Open the account edit page to find the Reconcile link's href (the
-  // account's guid), the same way a user would navigate there.
+  // account's guid), the same way a user would navigate there -- clicking
+  // the account opens its register first (real GnuCash desktop behaviour),
+  // so "Edit account" is the explicit next click to reach Reconcile.
   await page.goto(bookUrl(book, testInfo, "/app/accounts"));
   await page.getByRole("link", { name: "E2E Checking" }).click();
+  await page.getByRole("link", { name: "Edit account" }).click();
   await page.getByRole("link", { name: "Reconcile" }).click();
   await expect(
     page.getByRole("heading", { name: /Reconcile E2E Checking/ }),
@@ -114,6 +117,7 @@ test("reconcile: checking off transactions updates the cleared total, and finish
   // The reconciled split no longer shows up to reconcile again.
   await page.goto(bookUrl(book, testInfo, "/app/accounts"));
   await page.getByRole("link", { name: "E2E Checking" }).click();
+  await page.getByRole("link", { name: "Edit account" }).click();
   await page.getByRole("link", { name: "Reconcile" }).click();
   await expect(page.getByText("Nothing left to reconcile.")).toBeVisible();
 });

@@ -219,6 +219,26 @@ button.danger, .danger { background: #b91c1c; box-shadow: none; }
     width: auto;
   }
 }
+/*
+ * A simple task form -- a handful of stacked label/input pairs ending in
+ * one or two submit buttons (New Book, Rename Book, Audit's and the
+ * Journal's search filters, each report's date-range filter, and every
+ * New/Edit account, client, vendor, receipt, price, budget, scheduled
+ * transaction, invoice/bill line and bank-link form) inherits the page's
+ * own wide main width with no cap of its own, so it stretches edge to
+ * edge on a real desktop screen -- the same uncapped-width shape as the
+ * .actions bug above, just on the field/button that fills that width
+ * rather than a row of several. .form-card bounds it to a sensible card
+ * width instead, matching how a real desktop app sizes a form dialog to
+ * its content instead of the viewport; a full-width button *inside* that
+ * bounded card is still correct (PR #172's own point) because the card
+ * itself is no longer huge. Forms built around a genuine list or grid of
+ * rows -- reconcile's checklist, the budget grid, a report's own result
+ * table -- are deliberately NOT given this class: those need the real
+ * width. Pure width, no border or background of its own, so it composes
+ * with whatever classes (e.g. .card) already describe the form's look.
+ */
+.form-card { max-width: 30rem; }
 .error { padding: .8rem 1rem; border-radius: 12px; background: #7f1d1d; color: white; }
 .notice { padding: .8rem 1rem; border-radius: 12px; background: #78350f; color: white; }
 code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(--accent-soft); border-radius: 10px; }

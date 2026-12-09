@@ -92,7 +92,7 @@ export function validateBookInput(
   template: string,
   currencyRaw: string,
 ): BookInputResult {
-  if (!name || name.length > 200) return { error: "Enter a company name." };
+  if (!name || name.length > 200) return { error: "Enter a book name." };
   if (!isTemplateId(template)) return { error: "Choose a chart of accounts." };
   const currency = normaliseCurrency(currencyRaw);
   if (!currency) return { error: "Choose a three-letter currency." };

@@ -31,7 +31,11 @@ test("bank-link: the settings flow guards against no account and surfaces a real
   // before their parent, same as any other account deletion).
   await clickNavLink(page, "Accounts");
   for (const name of ["Checking", "Savings", "Bank"]) {
+    // Clicking an account now opens its register (real GnuCash desktop
+    // behaviour), not its edit page -- the edit page is still one explicit
+    // click away via the register's own "Edit account" button.
     await page.getByRole("link", { name, exact: true }).click();
+    await page.getByRole("link", { name: "Edit account" }).click();
     await page.getByRole("button", { name: "Delete account" }).click();
     await expect(page.getByText(name, { exact: true })).toHaveCount(0);
   }

@@ -27,10 +27,10 @@ test("books: renaming the active company through Settings sticks across a book s
   // first -- switching back and forth keeps each company's own name.
   // Creating a company also switches to it immediately, landing on its own
   // (empty) Accounts page.
-  await page.getByLabel("Company name").fill("Second Co");
+  await page.getByLabel("Book name").fill("Second Co");
   await page.getByLabel("Chart of accounts").selectOption("small-business");
   await page.getByLabel("Currency").selectOption("EUR");
-  await page.getByRole("button", { name: "Create company" }).click();
+  await page.getByRole("button", { name: "Create book" }).click();
   await expect(page.getByText(/Company: Second Co/)).toBeVisible();
 
   await clickNavLink(page, "Books");
@@ -60,9 +60,9 @@ test("books: the property-rental industry template seeds landlord accounts", asy
       .locator("option", { hasText: "Property rental" }),
   ).toHaveCount(1);
 
-  await page.getByLabel("Company name").fill("Mullins Rental Property");
+  await page.getByLabel("Book name").fill("Mullins Rental Property");
   await page.getByLabel("Chart of accounts").selectOption("property-rental");
-  await page.getByRole("button", { name: "Create company" }).click();
+  await page.getByRole("button", { name: "Create book" }).click();
   await expect(page.getByText(/Company: Mullins Rental Property/)).toBeVisible();
 
   // Landlord-specific accounts from the property-rental template are seeded...

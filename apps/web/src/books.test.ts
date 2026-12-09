@@ -56,10 +56,10 @@ describe("book scope", () => {
       currency: "EUR",
     });
     expect(validateBookInput("", "personal", "USD")).toEqual({
-      error: "Enter a company name.",
+      error: "Enter a book name.",
     });
     expect(validateBookInput("a".repeat(201), "personal", "USD")).toEqual({
-      error: "Enter a company name.",
+      error: "Enter a book name.",
     });
     expect(validateBookInput("Acme Ltd", "not-a-template", "USD")).toEqual({
       error: "Choose a chart of accounts.",

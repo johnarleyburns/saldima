@@ -87,7 +87,10 @@ test("backups: every save keeps a version, and restoring brings a deleted accoun
   // Delete the account, then restore the oldest version -- from before it
   // ever existed -- and confirm it comes back.
   await page.goto(bookUrl(book, testInfo, "/app/accounts"));
+  // Clicking an account opens its register, not its edit page -- editing
+  // is still one explicit click away via "Edit account".
   await page.getByText("Petty Cash").click();
+  await page.getByRole("link", { name: "Edit account" }).click();
   await page.getByRole("button", { name: "Delete account" }).click();
   await expect(page.getByText("Petty Cash")).toHaveCount(0);
 
