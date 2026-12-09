@@ -613,3 +613,135 @@ test("create_budget/set_budget_amount, create_price/convert_money, and the sched
   expect(finalCheck.auto_posted).toBe(0);
   expect(finalCheck.needs_review).toEqual([]);
 });
+
+interface BookView {
+  readonly book_id: string;
+  readonly name: string;
+  readonly template_id: string;
+  readonly template: string;
+  readonly currency: string;
+  readonly created_at: string;
+  readonly active: boolean;
+}
+
+/**
+ * list_books, create_book, switch_book (PR #131's MCP book management):
+ * every call is real, over the network, against the live `/mcp` endpoint --
+ * never the runtime-only `BookStub` the `mcp-books.runtime.test.ts` suite
+ * drives in-process. A fresh access token starts on the tenant's one
+ * default book; create_book adds a second one but does not switch to it
+ * (checked both via its own dry-run echo and, independently, by re-reading
+ * list_accounts/list_books -- never trusting only the write call's own
+ * response); switch_book then changes which book *every other tool call on
+ * this same token* operates on, confirmed through a different read tool
+ * (list_accounts sees the new book's own chart of accounts), and rejects an
+ * unknown book_id without changing anything.
+ */
+// biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
+test("list_books, create_book, switch_book: create_book adds a book without switching, and switch_book changes which book other tool calls operate on", async ({}, testInfo) => {
+  const book = `mcp-wr-books-${testInfo.project.name}`.toLowerCase();
+  const { accessToken: token } = await mintAccessToken(
+    book,
+    `owner-${book}@example.test`,
+    totp,
+    "personal",
+  );
+
+  const initial = await callTool<{ books: BookView[] }>(book, token, "list_books");
+  expect(initial.books).toHaveLength(1);
+  expect(initial.books[0]).toMatchObject({ name: "My book", active: true });
+
+  const accountsBefore = await callTool<{ accounts: AccountView[] }>(
+    book,
+    token,
+    "list_accounts",
+  );
+  expect(accountsBefore.accounts.map((a) => a.path)).toContain("Assets:Bank:Checking");
+
+  // A dry run validates and previews without creating anything.
+  const dryRun = await callTool<{ name: string; dry_run: boolean; book_id?: string }>(
+    book,
+    token,
+    "create_book",
+    { name: "Should not exist", dry_run: true },
+  );
+  expect(dryRun).toMatchObject({ name: "Should not exist", dry_run: true });
+  expect(dryRun.book_id).toBeUndefined();
+  expect(
+    (await callTool<{ books: BookView[] }>(book, token, "list_books")).books,
+  ).toHaveLength(1);
+
+  // The real create -- re-verified through list_books, a different tool
+  // than the one that made it.
+  const created = await callTool<{
+    book_id: string;
+    name: string;
+    template_id: string;
+    template: string;
+    currency: string;
+    dry_run: boolean;
+  }>(book, token, "create_book", {
+    name: "Acme Ltd",
+    template: "small-business",
+    currency: "EUR",
+  });
+  expect(created).toMatchObject({
+    name: "Acme Ltd",
+    template_id: "small-business",
+    template: "Small business",
+    currency: "EUR",
+    dry_run: false,
+  });
+  expect(created.book_id).toMatch(/^[0-9a-f]{32}$/);
+
+  const afterCreate = await callTool<{ books: BookView[] }>(book, token, "list_books");
+  expect(afterCreate.books).toHaveLength(2);
+  expect(afterCreate.books.find((b) => b.active)?.name).toBe("My book");
+  // create_book never switches: every tool call still sees the original book.
+  const accountsAfterCreate = await callTool<{ accounts: AccountView[] }>(
+    book,
+    token,
+    "list_accounts",
+  );
+  expect(accountsAfterCreate.accounts.map((a) => a.path)).toContain(
+    "Assets:Bank:Checking",
+  );
+
+  // switch_book changes which book every subsequent tool call on *this*
+  // token operates on.
+  const switched = await callTool<{ book_id: string; name: string }>(
+    book,
+    token,
+    "switch_book",
+    { book_id: created.book_id },
+  );
+  expect(switched).toMatchObject({ book_id: created.book_id, name: "Acme Ltd" });
+
+  const accountsAfterSwitch = await callTool<{ accounts: AccountView[] }>(
+    book,
+    token,
+    "list_accounts",
+  );
+  const pathsAfterSwitch = accountsAfterSwitch.accounts.map((a) => a.path);
+  expect(pathsAfterSwitch).toContain("Assets:Business Checking");
+  expect(pathsAfterSwitch).not.toContain("Assets:Bank:Checking");
+
+  const listAfterSwitch = await callTool<{ books: BookView[] }>(
+    book,
+    token,
+    "list_books",
+  );
+  expect(listAfterSwitch.books.find((b) => b.active)?.name).toBe("Acme Ltd");
+
+  // An unknown book_id is rejected and changes nothing.
+  const badSwitch = await callToolExpectError(book, token, "switch_book", {
+    book_id: "not-a-real-book",
+  });
+  expect(badSwitch).toContain("unknown book_id");
+  const stillOnAcme = await callTool<{ accounts: AccountView[] }>(
+    book,
+    token,
+    "list_accounts",
+  );
+  expect(stillOnAcme.accounts.map((a) => a.path)).not.toContain("Assets:Bank:Checking");
+});

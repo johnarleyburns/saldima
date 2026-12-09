@@ -112,16 +112,25 @@ test("gronewald: bulk-imports a complex German SME ledger and the numbers tie ou
   await expect(page.getByText("Trade payables")).toBeVisible();
   await expect(page.getByText("Revenue, 19%")).toBeVisible();
 
+  // Since the Reports restructure into dedicated per-report pages behind a
+  // landing list (#140/#148/#149), "Reports" in the nav lands on a plain
+  // list of report links -- no inline report, no dates -- and Trial Balance
+  // is one click further in.
   await clickNavLink(page, "Reports");
-  await expect(page.getByRole("heading", { name: "Trial balance" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Reports", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Trial Balance" }).click();
+  await expect(page.getByRole("heading", { name: "Trial Balance" })).toBeVisible();
   // 3,305 balanced journal entries across 22 real GnuCash accounts must still
   // balance once rolled up into a trial balance by this app's own engine.
-  await expect(page.getByText("Balanced")).toBeVisible();
+  await expect(page.getByText("Debits equal credits.")).toBeVisible();
 
   // The dedicated report pages (balance sheet, income statement, trial
   // balance, cash flow, account summary, transaction report) all read this
   // same imported fixture through their own route -- a real multi-
   // thousand-transaction GnuCash book, not a hand-built toy one.
+  await page.goto(bookUrl("gronewald", testInfo, "/app/reports"));
   await page.getByRole("link", { name: "Balance Sheet" }).click();
   await expect(page.getByRole("heading", { name: "Balance Sheet" })).toBeVisible();
   await expect(
