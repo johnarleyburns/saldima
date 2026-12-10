@@ -70,15 +70,16 @@ describe("buildZeroResultBackfillDiagnostics", () => {
   // `account-open-date`). A real bridge may or may not send any of these,
   // but if it does, this is now the one place that surfaces them instead
   // of silently dropping them along with the rest of the unused account
-  // shape.
-  it("surfaces balance-date, available-balance and extra even though SimplefinAccount's own type doesn't declare them", () => {
+  // shape -- as *whether* each was sent, plus the dates, never the money
+  // (see the next test).
+  it("surfaces balance-date, account-open-date and which balance/extra fields were sent, even though SimplefinAccount's own type doesn't declare them", () => {
     const accountWithRealProtocolExtras = {
       id: "acct-checking",
       name: "Checking",
       balance: "1000.00",
       "balance-date": 1765000000,
       "available-balance": "950.00",
-      extra: { "account-open-date": 1738368000 },
+      extra: { "account-open-date": 1738368000, "routing-hint": "x" },
       transactions: [],
     } as never;
     const diagnostics = buildZeroResultBackfillDiagnostics(
@@ -88,10 +89,53 @@ describe("buildZeroResultBackfillDiagnostics", () => {
       accountWithRealProtocolExtras,
       { errlist: [], connections: [] },
     );
-    expect(diagnostics.balance).toBe("1000.00");
+    expect(diagnostics.balance).toBe("present");
     expect(diagnostics.balanceDate).toBe(1765000000);
-    expect(diagnostics.availableBalance).toBe("950.00");
-    expect(diagnostics.extra).toEqual({ "account-open-date": 1738368000 });
+    expect(diagnostics.availableBalance).toBe("present");
+    expect(diagnostics.extraKeys).toEqual(["account-open-date", "routing-hint"]);
+    expect(diagnostics.accountOpenDate).toBe(1738368000);
+  });
+
+  it("reports absent balance/extra fields as absent rather than undefined", () => {
+    const diagnostics = buildZeroResultBackfillDiagnostics(
+      link,
+      0,
+      86400,
+      { id: "acct-checking", name: "Checking", transactions: [] } as never,
+      { errlist: [], connections: [] },
+    );
+    expect(diagnostics.balance).toBe("absent");
+    expect(diagnostics.availableBalance).toBe("absent");
+    expect(diagnostics.extraKeys).toBe("absent");
+    expect(diagnostics.accountOpenDate).toBeUndefined();
+  });
+
+  // TECHNICAL-DESIGN.md §18.2 ("Never log: ... account balances"): this
+  // payload goes to `console.error`, which with `observability.enabled`
+  // in wrangler.jsonc is persisted to Workers Logs, not just streamed to
+  // `wrangler tail`. A real customer's real bank balance must never land
+  // there -- whether it arrives as `balance`, `available-balance`, or an
+  // arbitrary server-defined key inside `extra`.
+  it("never includes a balance amount, available-balance amount, extra value or account name in the logged payload", () => {
+    const diagnostics = buildZeroResultBackfillDiagnostics(
+      link,
+      0,
+      86400,
+      {
+        id: "acct-checking",
+        name: "Private Name Checking",
+        balance: "12345.67",
+        "available-balance": "7654.32",
+        extra: { "account-open-date": 1738368000, "credit-limit": "5555.55" },
+        transactions: [],
+      } as never,
+      { errlist: [], connections: [] },
+    );
+    const serialized = JSON.stringify(diagnostics);
+    expect(serialized).not.toContain("12345.67");
+    expect(serialized).not.toContain("7654.32");
+    expect(serialized).not.toContain("5555.55");
+    expect(serialized).not.toContain("Private Name Checking");
   });
 
   it("includes the real errlist and connections arrays verbatim, for a future investigation to actually read", () => {
