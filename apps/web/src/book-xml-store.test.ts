@@ -4,6 +4,7 @@ import { type BookSnapshot, guidFrom } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import { BookXmlStore } from "./book-xml-store.ts";
 import type { R2BucketLike, R2ObjectLike } from "./ports/cloudflare-r2.ts";
+import { VaultStore } from "./vault-store.ts";
 
 const MASTER_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
@@ -342,6 +343,72 @@ describe("BookXmlStore", () => {
 
     const reread = await theStore.get("book-1");
     expect(reread?.accounts().some((account) => account.name === "Rent")).toBe(true);
+  });
+
+  it("a vault snapshot whose id mimics a version filename is never mistaken for a book version", async () => {
+    // VaultStore (apps/web/src/vault-store.ts) stores opaque, client-
+    // encrypted snapshots under tenants/<tenantId>/books/<bookId>/
+    // vault-snapshots/<snapshotId>.enc -- the same prefix BookXmlStore
+    // lists -- and `snapshotId` is taken verbatim from the
+    // `PUT /app/vault/snapshots/:id` route. An id like
+    // `x_abc.gnucash.gz` yields a key whose book-relative path
+    // (`vault-snapshots/x_abc.gnucash.gz.enc`) used to satisfy the version
+    // pattern, sort after every real ISO-8601 version ("v" > "2"), and so
+    // become "the latest version": every later `get` then tried to decrypt
+    // bytes the server never encrypted (the book stops opening), and
+    // `pruneOldVersions` counted it against the 30-version retention limit,
+    // deleting a real backup in its place.
+    const bucket = new FakeR2Bucket();
+    const theStore = store(bucket);
+    for (let day = 1; day <= 30; day += 1) {
+      const document = await theStore.replace(
+        "book-1",
+        snapshot(),
+        `2026-01-${String(day).padStart(2, "0")}T00:00:00.000Z`,
+      );
+      expect(document).not.toBeNull();
+    }
+    await new VaultStore(bucket, "tenant-1").saveSnapshot(
+      "book-1",
+      "x_abc.gnucash.gz",
+      new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
+    );
+
+    // One more real save triggers pruning: exactly one real (the oldest)
+    // version should go, never a second one to make room for the snapshot.
+    const document = await theStore.get("book-1");
+    if (!document) throw new Error("expected the book to exist");
+    await theStore.save("book-1", document, "2026-01-31T00:00:00.000Z");
+
+    const versions = await theStore.versions("book-1");
+    expect(versions).toHaveLength(30);
+    expect(versions.every((version) => !version.id.includes("/"))).toBe(true);
+    expect(versions.at(-1)?.timestamp).toBe("2026-01-02T00:00:00.000Z");
+
+    theStore.clear("book-1");
+    expect(await theStore.get("book-1")).not.toBeNull();
+  });
+
+  it("getVersion refuses ids that aren't one of this book's own top-level version objects", async () => {
+    const bucket = new FakeR2Bucket();
+    const theStore = store(bucket);
+    await theStore.replace("book-1", snapshot(), "2026-01-15T00:00:00.000Z");
+    await new VaultStore(bucket, "tenant-1").saveSnapshot(
+      "book-1",
+      "x_abc.gnucash.gz",
+      new Uint8Array(32),
+    );
+    expect(
+      await theStore.getVersion("book-1", "vault-snapshots/x_abc.gnucash.gz.enc"),
+    ).toBeNull();
+    expect(
+      await theStore.restore(
+        "book-1",
+        "vault-snapshots/x_abc.gnucash.gz.enc",
+        "2026-01-16T00:00:00.000Z",
+      ),
+    ).toBeNull();
+    expect(await theStore.versions("book-1")).toHaveLength(1);
   });
 
   it("keeps separate books isolated by key", async () => {

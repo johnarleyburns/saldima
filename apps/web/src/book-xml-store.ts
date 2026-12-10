@@ -16,9 +16,17 @@ function versionKey(tenantId: string, bookId: string, now: string): string {
   return `${versionPrefix(tenantId, bookId)}${now}_${nonce}.gnucash.gz.enc`;
 }
 
-/** A version id is the key with the tenant/book prefix stripped off. */
+/**
+ * A version id is the key with the tenant/book prefix stripped off. Real
+ * versions are always direct children of the book prefix (`versionKey`
+ * never writes a `/` after it), so the timestamp part must not contain one:
+ * other stores share this prefix under their own subdirectories
+ * (`receipts/`, `vault-snapshots/`), and `VaultStore` takes its snapshot id
+ * verbatim from a request, so a nested key like
+ * `vault-snapshots/x_abc.gnucash.gz.enc` must never count as a version.
+ */
 function versionTimestamp(id: string): string | null {
-  const match = id.match(/^(.+)_[0-9a-f-]+\.gnucash\.gz\.enc$/);
+  const match = id.match(/^([^/]+)_[0-9a-f-]+\.gnucash\.gz\.enc$/);
   return match?.[1] ?? null;
 }
 
@@ -96,6 +104,10 @@ export class BookXmlStore {
 
   /** Reads one specific past version without disturbing the cached current one. */
   async getVersion(bookId: string, versionId: string): Promise<GncXmlDocument | null> {
+    // `versionId` arrives from a route param; only ever load one of this
+    // book's own top-level version objects, never another store's object
+    // under the same prefix.
+    if (versionTimestamp(versionId) === null) return null;
     return this.loadKey(`${versionPrefix(this.tenantId, bookId)}${versionId}`);
   }
 
