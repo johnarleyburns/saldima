@@ -38,6 +38,35 @@ describe("seams for randomness and time", () => {
     expect(scanSource(file("ids.ts"), "Math.random();")[0]?.rule).toBe("math-random");
   });
 
+  // The gate used to match only the literal `Math.random()` call shape, so
+  // any of these reached the same non-cryptographic RNG without tripping it.
+  it.each([
+    ["aliased reference", "const r = Math.random; r();"],
+    ["element access", 'Math["random"]();'],
+    ["template-literal element access", "Math[`random`]();"],
+    ["parenthesised receiver", "(Math).random();"],
+    ["globalThis receiver", "globalThis.Math.random();"],
+    ["window receiver", "window.Math.random();"],
+    ["self receiver", "self.Math.random();"],
+    ["optional call", "Math.random?.();"],
+    ["passed as a callback", "Array.from({ length: 4 }, Math.random);"],
+    ["destructured", "const { random } = Math; random();"],
+    ["destructured with rename", "const { random: rng } = Math; rng();"],
+  ])("flags Math.random via %s", (_label, source) => {
+    expect(scanSource(file("ids.ts"), source).map((f) => f.rule)).toContain(
+      "math-random",
+    );
+  });
+
+  it("does not flag unrelated `random` names or other Math members", () => {
+    expect(
+      scanSource(
+        file("ids.ts"),
+        "const random = crypto.getRandomValues(new Uint8Array(4)); Math.floor(1.5); rng.random(); const { floor } = Math;",
+      ),
+    ).toEqual([]);
+  });
+
   it("flags direct clock reads in product code", () => {
     expect(scanSource(file("lease.ts"), "Date.now();")[0]?.rule).toBe("direct-clock");
     expect(scanSource(file("lease.ts"), "new Date();")[0]?.rule).toBe("direct-clock");
