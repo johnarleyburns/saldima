@@ -49,6 +49,20 @@ export function timingSafeStringEqual(left: string, right: string): boolean {
   return timingSafeEqual(encoder.encode(left), encoder.encode(right));
 }
 
+/**
+ * Constant-time check that an `Authorization` header is exactly
+ * `Bearer <secret>`. Every `PROVISION_SECRET`-gated check goes through
+ * this rather than a short-circuiting `!==` against attacker-supplied
+ * input. An unset/empty secret never matches anything.
+ */
+export function bearerSecretMatches(
+  header: string | undefined,
+  secret: string | undefined,
+): boolean {
+  if (!secret || header === undefined) return false;
+  return timingSafeStringEqual(header, `Bearer ${secret}`);
+}
+
 async function sha256(value: string): Promise<Uint8Array> {
   const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
   return new Uint8Array(digest);

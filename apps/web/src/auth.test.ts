@@ -5,6 +5,7 @@ import {
   base32Decode,
   base32Encode,
   base64UrlToBytes,
+  bearerSecretMatches,
   bytesToBase64Url,
   clearedSessionCookie,
   decryptSimplefinAccessUrl,
@@ -158,5 +159,33 @@ describe("tokens and cookies", () => {
     });
     expect(isSameOrigin(same)).toBe(true);
     expect(isSameOrigin(cross)).toBe(false);
+  });
+});
+
+// `PROVISION_SECRET` guards /internal/* and the /mcp test-support hook. Those
+// checks used to be a plain `!==` against `Bearer ${secret}` -- a
+// short-circuiting compare against attacker-supplied input. This helper is
+// the one constant-time replacement every one of those call sites uses.
+describe("bearerSecretMatches", () => {
+  it("accepts exactly `Bearer <secret>`", () => {
+    expect(bearerSecretMatches("Bearer s3cret-value", "s3cret-value")).toBe(true);
+  });
+
+  it("rejects a wrong, truncated, extended or differently-schemed value", () => {
+    expect(bearerSecretMatches("Bearer s3cret-valuX", "s3cret-value")).toBe(false);
+    expect(bearerSecretMatches("Bearer s3cret-valu", "s3cret-value")).toBe(false);
+    expect(bearerSecretMatches("Bearer s3cret-value2", "s3cret-value")).toBe(false);
+    expect(bearerSecretMatches("Basic s3cret-value", "s3cret-value")).toBe(false);
+    expect(bearerSecretMatches("s3cret-value", "s3cret-value")).toBe(false);
+  });
+
+  it("rejects everything when no secret is configured", () => {
+    expect(bearerSecretMatches("Bearer ", "")).toBe(false);
+    expect(bearerSecretMatches("Bearer undefined", undefined)).toBe(false);
+    expect(bearerSecretMatches(undefined, undefined)).toBe(false);
+  });
+
+  it("rejects a missing header", () => {
+    expect(bearerSecretMatches(undefined, "s3cret-value")).toBe(false);
   });
 });
