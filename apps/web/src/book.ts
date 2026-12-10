@@ -1156,6 +1156,14 @@ export const ZERO_RESULT_BACKFILL_DIAGNOSTIC_TAG =
  * app previously read none of them at all. Never includes the Access URL
  * or any credential: only the already-credential-free fields above, the
  * window this call requested, and the link's own non-secret ids.
+ *
+ * Never includes money either (TECHNICAL-DESIGN.md §18.2, "Never log: ...
+ * account balances"): `wrangler.jsonc` sets `observability.enabled`, so
+ * this line is persisted to Workers Logs, not just streamed to `wrangler
+ * tail`. `balance`/`available-balance` are logged only as whether the
+ * bridge sent them ("present"/"absent"), and `extra` -- a server-defined
+ * bag that may hold amounts under keys this app has never seen -- only as
+ * its key names plus the one documented date, `account-open-date`.
  */
 export function buildZeroResultBackfillDiagnostics(
   link: Pick<BankLink, "id" | "simplefinAccountId">,
@@ -1165,6 +1173,12 @@ export function buildZeroResultBackfillDiagnostics(
   fetched: Pick<SimplefinAccountsResult, "errlist" | "connections">,
 ): Record<string, unknown> {
   const raw = account as unknown as Record<string, unknown>;
+  const presence = (value: unknown) => (value === undefined ? "absent" : "present");
+  const extra = raw.extra;
+  const extraObject =
+    typeof extra === "object" && extra !== null && !Array.isArray(extra)
+      ? (extra as Record<string, unknown>)
+      : null;
   return {
     linkId: link.id,
     simplefinAccountId: link.simplefinAccountId,
@@ -1175,10 +1189,15 @@ export function buildZeroResultBackfillDiagnostics(
       : account.transactions === undefined
         ? "absent"
         : typeof account.transactions,
-    balance: raw.balance,
+    balance: presence(raw.balance),
     balanceDate: raw["balance-date"],
-    availableBalance: raw["available-balance"],
-    extra: raw.extra,
+    availableBalance: presence(raw["available-balance"]),
+    extraKeys: extraObject
+      ? Object.keys(extraObject).sort()
+      : extra === undefined
+        ? "absent"
+        : typeof extra,
+    accountOpenDate: extraObject?.["account-open-date"],
     errlist: fetched.errlist,
     connections: fetched.connections,
   };
