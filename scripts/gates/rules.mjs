@@ -47,6 +47,62 @@ function hasNumberLiteralInit(node) {
   return node != null && ts.isNumericLiteral(node);
 }
 
+const GLOBAL_OBJECTS = new Set(["globalThis", "window", "self", "global"]);
+
+/** @param {ts.Node} node */
+function unwrapParens(node) {
+  let current = node;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  return current;
+}
+
+/**
+ * `Math`, `(Math)`, or `globalThis.Math` / `window.Math` / `self.Math` /
+ * `global.Math` (each also through parentheses).
+ * @param {ts.Node} node
+ */
+function isMathReceiver(node) {
+  const target = unwrapParens(node);
+  if (ts.isIdentifier(target)) return target.text === "Math";
+  if (ts.isPropertyAccessExpression(target) && target.name.text === "Math") {
+    const base = unwrapParens(target.expression);
+    return ts.isIdentifier(base) && GLOBAL_OBJECTS.has(base.text);
+  }
+  return false;
+}
+
+/**
+ * Any reference to `Math.random`, not only the literal `Math.random()` call
+ * shape: aliasing (`const r = Math.random`), element access
+ * (`Math["random"]`), a global receiver (`globalThis.Math.random`),
+ * passing it as a callback, or destructuring it off `Math`.
+ * @param {ts.Node} node
+ */
+function isMathRandomReference(node) {
+  if (ts.isPropertyAccessExpression(node)) {
+    return node.name.text === "random" && isMathReceiver(node.expression);
+  }
+  if (ts.isElementAccessExpression(node)) {
+    const argument = node.argumentExpression;
+    return (
+      (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument)) &&
+      argument.text === "random" &&
+      isMathReceiver(node.expression)
+    );
+  }
+  if (
+    ts.isBindingElement(node) &&
+    ts.isObjectBindingPattern(node.parent) &&
+    ts.isVariableDeclaration(node.parent.parent) &&
+    node.parent.parent.initializer &&
+    isMathReceiver(node.parent.parent.initializer)
+  ) {
+    const key = node.propertyName ?? node.name;
+    return ts.isIdentifier(key) && key.text === "random";
+  }
+  return false;
+}
+
 /**
  * @param {string} filename
  * @param {string} source
@@ -112,12 +168,7 @@ export function scanSource(filename, source) {
       }
     }
 
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.expression.getText(sourceFile) === "Math" &&
-      node.expression.name.text === "random"
-    ) {
+    if (isMathRandomReference(node)) {
       report(node, "math-random", "use the injected Random port, not Math.random");
     }
 
