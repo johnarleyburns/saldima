@@ -845,3 +845,51 @@ describe("MCP OAuth tenant isolation (workerd)", () => {
     expect(onTenantB.status).toBe(401);
   });
 });
+
+// Defense in depth against clickjacking: the consent page's one-click
+// "Approve" grants an MCP client full read/write access to the book, so no
+// Book response may render inside another site's frame. (SameSite=Lax
+// already withholds the session cookie from a cross-site iframe, but not
+// from a same-site one -- every tenant subdomain is same-site with every
+// other -- and the header costs nothing.)
+describe("Book responses refuse to be framed (workerd)", () => {
+  function expectUnframeable(response: Response, label: string): void {
+    expect(response.headers.get("x-frame-options"), label).toBe("DENY");
+    expect(response.headers.get("content-security-policy") ?? "", label).toContain(
+      "frame-ancestors 'none'",
+    );
+  }
+
+  it("the OAuth consent page, a signed-in page and the login page all send anti-framing headers", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-anti-framing"));
+    const cookie = await setUpVerifiedOwner(stub, "frame@example.test", Date.now());
+    const redirectUri = "https://mcp-client.example/callback";
+    const clientId = await registerClient(stub, redirectUri);
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      scope: "mcp",
+      state: "s",
+      code_challenge: await sha256Base64Url(
+        "anti-framing-verifier-0123456789abcdefghij",
+      ),
+      code_challenge_method: "S256",
+    }).toString();
+
+    const consent = await request(stub, `/oauth/authorize?${query}`, {
+      headers: { cookie },
+    });
+    expect(consent.status).toBe(200);
+    expect(await consent.text()).toContain("Approve MCP access");
+    expectUnframeable(consent, "consent page");
+
+    const signedIn = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(signedIn.status).toBe(200);
+    expectUnframeable(signedIn, "/app/accounts");
+
+    const login = await request(stub, "/app/login");
+    expect(login.status).toBe(200);
+    expectUnframeable(login, "/app/login");
+  });
+});

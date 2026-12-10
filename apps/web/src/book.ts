@@ -63,6 +63,7 @@ import {
 } from "@saldima/importers";
 import { type Context, Hono } from "hono";
 import {
+  bearerSecretMatches,
   clearedSessionCookie,
   decryptSimplefinAccessUrl,
   decryptTotpSecret,
@@ -1592,6 +1593,15 @@ export class Book {
       // including ones that redirect -- this is a blanket response header,
       // not something each route has to remember.
       c.header("Cache-Control", "no-store");
+      // No Book page may render inside another site's frame: the OAuth
+      // consent page's one-click "Approve" grants an MCP client full
+      // read/write access to the book, and every other signed-in page has
+      // its own one-click actions. SameSite=Lax keeps the session cookie
+      // out of a cross-site iframe but not out of a same-site one, and
+      // every tenant subdomain is same-site with every other. Only
+      // `frame-ancestors` is set here -- this is not the app's script CSP.
+      c.header("X-Frame-Options", "DENY");
+      c.header("Content-Security-Policy", "frame-ancestors 'none'");
     });
 
     app.onError((error, c) => this.handleUnhandledError(error, c));
@@ -1604,7 +1614,7 @@ export class Book {
     // any page; unconditionally throws once past the bearer-secret check.
     app.post("/internal/test-support/throw", (c) => {
       const secret = this.env.PROVISION_SECRET;
-      if (!secret || c.req.header("authorization") !== `Bearer ${secret}`) {
+      if (!bearerSecretMatches(c.req.header("authorization"), secret)) {
         return c.text("Forbidden", 403);
       }
       throw new Error("deliberate test-support failure");
@@ -2068,7 +2078,7 @@ export class Book {
    */
   private internalAuditLog(c: BookContext): Response {
     const secret = this.env.PROVISION_SECRET;
-    if (!secret || c.req.header("authorization") !== `Bearer ${secret}`) {
+    if (!bearerSecretMatches(c.req.header("authorization"), secret)) {
       return c.text("Forbidden", 403);
     }
     const query = c.req.query();
@@ -2144,7 +2154,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
 
   private async internalProvision(c: BookContext): Promise<Response> {
     const secret = this.env.PROVISION_SECRET;
-    if (!secret || c.req.header("authorization") !== `Bearer ${secret}`) {
+    if (!bearerSecretMatches(c.req.header("authorization"), secret)) {
       return c.text("Forbidden", 403);
     }
     const body = (await c.req.json()) as { email?: unknown };
@@ -3050,7 +3060,10 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     // provision secret.
     if (
       this.env.PROVISION_SECRET &&
-      c.req.header("x-test-support-throw") === this.env.PROVISION_SECRET
+      timingSafeStringEqual(
+        c.req.header("x-test-support-throw") ?? "",
+        this.env.PROVISION_SECRET,
+      )
     ) {
       throw new Error("deliberate mcp test-support failure");
     }
