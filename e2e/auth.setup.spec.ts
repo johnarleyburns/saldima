@@ -32,8 +32,20 @@ function base32Decode(secret: string): Buffer {
   return Buffer.from(bytes);
 }
 
-function totp(secret: string): string {
-  const counter = Math.floor(Date.now() / 1000 / 30);
+/**
+ * `offsetMs` lets a caller request a code for a *later* step than
+ * `Date.now()`'s own, without really waiting -- needed when the same
+ * secret is used to log in a second time in one test (see the "alice"
+ * test's second `totp(secret, 30_000)` call below): the server now
+ * rejects a code already accepted once for this credential (see
+ * `book.ts`'s TOTP replay prevention), and the first UI flow through
+ * setup/enrollment/navigation/sign-out can easily finish inside the same
+ * real 30-second window as the original enrollment code. The server's own
+ * ±1-step window still accepts a code for one step ahead of its real
+ * "now", so this is never rejected as "not yet valid".
+ */
+function totp(secret: string, offsetMs = 0): string {
+  const counter = Math.floor((Date.now() + offsetMs) / 1000 / 30);
   const message = Buffer.alloc(8);
   message.writeBigUInt64BE(BigInt(counter));
   const digest = createHmac("sha1", base32Decode(secret)).update(message).digest();
@@ -167,7 +179,7 @@ test("alice: wrong setup token is refused, then owner setup, TOTP, sign-out and 
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
   await login(page, testInfo, "alice", email);
-  await page.getByLabel("6-digit code").fill(totp(secret));
+  await page.getByLabel("6-digit code").fill(totp(secret, 30_000));
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
 

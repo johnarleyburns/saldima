@@ -81,9 +81,9 @@ import {
   sha256Base64Url,
   sha256Hex,
   timingSafeStringEqual,
+  totpMatchedCounter,
   totpUri,
   verifyPassword,
-  verifyTotp,
 } from "./auth.ts";
 import { bookTotals, rolledUpTotals, sumSplitBalances } from "./balances.ts";
 import { BookXmlStore } from "./book-xml-store.ts";
@@ -531,6 +531,29 @@ interface DurableObjectStateLike {
 }
 
 /**
+ * Schema evolution for a column added after a table first shipped: this
+ * SQLite build has no `ADD COLUMN IF NOT EXISTS`, and `CREATE TABLE IF NOT
+ * EXISTS` is a no-op against a table that already exists without the new
+ * column, so the only way to add it to an existing DO is `ALTER TABLE ...
+ * ADD COLUMN`, which throws "duplicate column name" when run against a
+ * brand-new table that already has the column from its own `CREATE TABLE`.
+ * That one error is swallowed here; any other failure still surfaces. Same
+ * pattern already used inline for `gcw_sessions.last_active_at`,
+ * `gcw_bank_links.earliest_synced_at` and `gcw_oauth_tokens.current_book_id`
+ * -- factored out here for the new columns this change adds, without
+ * touching those existing call sites.
+ */
+function addColumnIfMissing(sql: SqlStorageLike, alterStatement: string): void {
+  try {
+    sql.exec(alterStatement);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes("duplicate column name")) {
+      throw error;
+    }
+  }
+}
+
+/**
  * How long the Book DO lets its decrypted-book cache (`BookXmlStore`) sit
  * idle before an alarm clears it, bounding how long decrypted data stays
  * reachable in memory instead of leaving that only to Cloudflare's own
@@ -574,10 +597,20 @@ interface SessionRow {
    * than forcing an immediate logout as a side effect of the migration.
    */
   last_active_at: string | null;
+  /** Consecutive wrong TOTP codes since the last success (or the last
+   * lockout) on this session; reset to 0 on a correct code. */
+  totp_failed_count: number;
+  /** Set once `totp_failed_count` reaches `TOTP_MAX_CONSECUTIVE_FAILURES`;
+   * null, or in the past, means this session isn't currently locked out. */
+  totp_locked_until: string | null;
 }
 
 interface CredentialRow {
   secret: string;
+  /** The last 30-second counter a code was successfully verified at for
+   * this credential, across every session -- null before first use. See
+   * `totp()`'s replay check. */
+  totp_last_counter: number | null;
 }
 
 interface TotpResetAttemptRow {
@@ -943,6 +976,23 @@ const OAUTH_PENDING_AUTHORIZATION_SECONDS = 10 * 60;
 const OAUTH_CODE_SECONDS = 60;
 const OAUTH_ACCESS_TOKEN_SECONDS = 60 * 60;
 const OAUTH_REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
+/**
+ * TOTP brute-force lockout (per session -- see `recordTotpFailure`/
+ * `totp()`). An audit measured 300 wrong guesses taking 3.8s locally with
+ * no slowdown at all, making full compromise practical in under an hour
+ * for anyone who already has the account password. After this many
+ * *consecutive* wrong codes on one session, further attempts on that
+ * session are rejected for `TOTP_LOCKOUT_SECONDS` regardless of whether
+ * the next code offered would otherwise be correct. The threshold
+ * mirrors the shape of the existing TOTP-reset request limit
+ * (`RESET_MAX_REQUESTS_PER_WINDOW`/`RESET_WINDOW_SECONDS` in
+ * totp-reset.ts, 3 requests/hour) for consistency; both are reasonable,
+ * industry-standard defaults chosen here, not dictated by the issue --
+ * adjust if the owner wants a different shape.
+ */
+const TOTP_MAX_CONSECUTIVE_FAILURES = 5;
+/** How long a lockout triggered by the above lasts. */
+const TOTP_LOCKOUT_SECONDS = 15 * 60;
 // This server implements only the classic initialize-handshake MCP surface
 // (initialize/tools-list/tools-call/notifications-initialized/ping) -- the
 // "legacy" era per the spec's own terminology (modelcontextprotocol.io/
@@ -1303,7 +1353,9 @@ export class Book {
         totp_verified INTEGER NOT NULL DEFAULT 0,
         pending_totp TEXT,
         created_at TEXT NOT NULL,
-        last_active_at TEXT
+        last_active_at TEXT,
+        totp_failed_count INTEGER NOT NULL DEFAULT 0,
+        totp_locked_until TEXT
       )`,
     );
     // Schema evolution for a `gcw_sessions` table that already existed
@@ -1323,14 +1375,35 @@ export class Book {
         throw error;
       }
     }
+    // Per-session TOTP brute-force lockout (see `totp()`): a consecutive
+    // wrong-code counter and the timestamp a lockout, once triggered, lasts
+    // until. Same schema-evolution shape as `last_active_at` above, for
+    // DOs created before these columns existed.
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_sessions ADD COLUMN totp_failed_count INTEGER NOT NULL DEFAULT 0",
+    );
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_sessions ADD COLUMN totp_locked_until TEXT",
+    );
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_credentials (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
         kind TEXT NOT NULL,
         secret TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        totp_last_counter INTEGER
       )`,
+    );
+    // Replay prevention: the 30-second TOTP counter last *accepted* for
+    // this credential, so the same code can never be consumed twice (see
+    // `totp()`) even though RFC 6238's own ±1-step window would otherwise
+    // still consider it valid for up to ~90 seconds after first use.
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_credentials ADD COLUMN totp_last_counter INTEGER",
     );
     // Reset tokens: one row per request, never deleted (used_at marks
     // completion), so the table also serves as the audit trail for "lost
@@ -1867,7 +1940,8 @@ export class Book {
   private credential(userId: string): CredentialRow | null {
     return (
       this.rows<CredentialRow>(
-        "SELECT secret FROM gcw_credentials WHERE user_id = ? AND kind = 'totp' LIMIT 1",
+        `SELECT secret, totp_last_counter FROM gcw_credentials
+         WHERE user_id = ? AND kind = 'totp' LIMIT 1`,
         userId,
       )[0] ?? null
     );
@@ -1935,7 +2009,8 @@ export class Book {
     const hash = await sha256Hex(token);
     const row =
       this.rows<SessionRow>(
-        `SELECT token_hash, user_id, expires_at, totp_verified, pending_totp, last_active_at
+        `SELECT token_hash, user_id, expires_at, totp_verified, pending_totp, last_active_at,
+                totp_failed_count, totp_locked_until
          FROM gcw_sessions WHERE token_hash = ? LIMIT 1`,
         hash,
       )[0] ?? null;
@@ -1988,7 +2063,9 @@ export class Book {
 
   private finishSession(tokenHash: string): void {
     this.sql.exec(
-      "UPDATE gcw_sessions SET totp_verified = 1, pending_totp = NULL WHERE token_hash = ?",
+      `UPDATE gcw_sessions
+       SET totp_verified = 1, pending_totp = NULL, totp_failed_count = 0, totp_locked_until = NULL
+       WHERE token_hash = ?`,
       tokenHash,
     );
   }
@@ -2374,6 +2451,14 @@ ${
     if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
     if (!this.env.MASTER_KEY) return c.text("Server is not configured for TOTP.", 503);
 
+    if (session.totp_locked_until && session.totp_locked_until > nowIso()) {
+      return this.totpPage(
+        c,
+        "Too many incorrect codes. Try again later.",
+        continueTarget,
+      );
+    }
+
     const code = formValue(body, "code");
     const credential = this.credential(session.user_id);
     let secret: string;
@@ -2392,7 +2477,22 @@ ${
       );
     }
 
-    if (!(await verifyTotp(secret, code, epochMs()))) {
+    // `totpMatchedCounter` (unlike a plain boolean verify) says *which*
+    // 30-second step the code matched, so a code already accepted once for
+    // this credential -- at this counter or an earlier one -- can be
+    // rejected as a replay even though RFC 6238's own ±1-step window would
+    // otherwise still consider it valid for up to ~90 seconds after first
+    // use. There's nothing to replay-check during enrollment (no
+    // credential/prior counter exists yet for this user).
+    const matchedCounter = await totpMatchedCounter(secret, code, epochMs());
+    const replayed =
+      matchedCounter !== null &&
+      credential !== null &&
+      credential.totp_last_counter !== null &&
+      matchedCounter <= credential.totp_last_counter;
+
+    if (matchedCounter === null || replayed) {
+      this.recordTotpFailure(session);
       return this.totpPage(
         c,
         "That code is not valid. Try the next one.",
@@ -2402,16 +2502,48 @@ ${
 
     if (!credential) {
       this.sql.exec(
-        `INSERT INTO gcw_credentials (id, user_id, kind, secret, created_at)
-         VALUES (?, ?, 'totp', ?, ?)`,
+        `INSERT INTO gcw_credentials (id, user_id, kind, secret, created_at, totp_last_counter)
+         VALUES (?, ?, 'totp', ?, ?, ?)`,
         newGuid(),
         session.user_id,
         await encryptTotpSecret(this.env.MASTER_KEY, c.get("tenantId"), secret),
         nowIso(),
+        matchedCounter,
+      );
+    } else {
+      this.sql.exec(
+        "UPDATE gcw_credentials SET totp_last_counter = ? WHERE user_id = ? AND kind = 'totp'",
+        matchedCounter,
+        session.user_id,
       );
     }
     this.finishSession(session.token_hash);
     return c.redirect(continueTarget || "/app/books");
+  }
+
+  /**
+   * Records one wrong or replayed TOTP attempt against this session,
+   * locking out further attempts on it for `TOTP_LOCKOUT_SECONDS` once
+   * `TOTP_MAX_CONSECUTIVE_FAILURES` consecutive failures accumulate. A
+   * triggered lockout resets the counter, so the cooldown is measured from
+   * the triggering attempt rather than extended by every attempt made
+   * while already locked out.
+   */
+  private recordTotpFailure(session: SessionRow): void {
+    const nextCount = session.totp_failed_count + 1;
+    if (nextCount >= TOTP_MAX_CONSECUTIVE_FAILURES) {
+      this.sql.exec(
+        "UPDATE gcw_sessions SET totp_failed_count = 0, totp_locked_until = ? WHERE token_hash = ?",
+        isoAfterSeconds(TOTP_LOCKOUT_SECONDS),
+        session.token_hash,
+      );
+    } else {
+      this.sql.exec(
+        "UPDATE gcw_sessions SET totp_failed_count = ? WHERE token_hash = ?",
+        nextCount,
+        session.token_hash,
+      );
+    }
   }
 
   private totpResetAttemptRow(userId: string): TotpResetAttemptRow | null {
