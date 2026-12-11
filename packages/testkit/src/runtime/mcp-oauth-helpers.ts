@@ -46,6 +46,29 @@ export async function setSessionLastActiveAt(
   );
 }
 
+/**
+ * Reaches past the Book DO's own `fetch` handler, straight into its real
+ * SQLite storage, to back-date every `gcw_oauth_tokens` row this tenant
+ * has -- the deterministic, no-sleeping way to put a connection's real
+ * original-approval instant far enough in the past for a refresh-token
+ * absolute-lifetime-ceiling test to observe the ceiling actually binding,
+ * without waiting 180 real days. Same pattern as `setSessionLastActiveAt`.
+ */
+export async function backDateOauthTokenFirstGrantedAt(
+  stub: BookStubLike,
+  iso: string,
+): Promise<void> {
+  await runInDurableObject(
+    stub as Parameters<typeof runInDurableObject>[0],
+    (_instance: unknown, state: unknown) => {
+      (state as SqlStateLike).storage.sql.exec(
+        "UPDATE gcw_oauth_tokens SET first_granted_at = ?",
+        iso,
+      );
+    },
+  );
+}
+
 export function cookieFrom(response: Response): string {
   const header = response.headers.get("set-cookie");
   if (!header) throw new Error("missing session cookie");

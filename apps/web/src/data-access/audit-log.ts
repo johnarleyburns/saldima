@@ -88,6 +88,8 @@ export const AUDIT_ACTIONS = [
   "backfill_bank_link",
   "delete_bank_link",
   "restore_version",
+  "change_password",
+  "revoke_mcp_connection",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

@@ -42,6 +42,18 @@ export function epochMsOf(iso: string): number {
 }
 
 /**
+ * The inverse of `epochMsOf`: the ISO-8601 instant a caller-supplied epoch
+ * milliseconds value represents. Pure -- never reads `now()` -- so a
+ * caller that needs to pick the earlier/later of two already-known
+ * ISO-8601 instants can do it with real numeric `Math.min`/`Math.max` (via
+ * `epochMsOf`) instead of relying on ISO-8601 strings happening to sort
+ * lexically the same way they sort chronologically.
+ */
+export function isoFromEpochMs(ms: number): string {
+  return new Date(ms).toISOString();
+}
+
+/**
  * The calendar date (`YYYY-MM-DD`) that `isoInstant` falls on in `timezone`,
  * an IANA zone name such as Cloudflare's `request.cf.timezone`
  * ("America/Chicago"). Pure -- never reads `now()` -- so tests can assert
