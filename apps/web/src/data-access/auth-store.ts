@@ -29,3 +29,40 @@ export function touchSessionLastActive(
 export function deleteSetupToken(sql: ExecLike, tokenHash: string): void {
   sql.exec("DELETE FROM gcw_setup_tokens WHERE token_hash = ?", tokenHash);
 }
+
+/**
+ * The real security payoff of a password change: evict everyone else who
+ * was signed in under the old password, while leaving the session making
+ * the change (`keepTokenHash`) alone. Without this, changing a password
+ * from a compromised account would do nothing to the attacker's own
+ * already-live session.
+ */
+export function deleteOtherSessions(
+  sql: ExecLike,
+  userId: string,
+  keepTokenHash: string,
+): void {
+  sql.exec(
+    "DELETE FROM gcw_sessions WHERE user_id = ? AND token_hash != ?",
+    userId,
+    keepTokenHash,
+  );
+}
+
+/**
+ * Forgot-password recovery has no "current" session to spare -- the
+ * visitor completing it isn't signed in at all -- so every session for the
+ * account is invalidated, full stop. See `password-reset.ts`'s file doc
+ * comment for why that's the right call here specifically.
+ */
+export function deleteAllSessionsForUser(sql: ExecLike, userId: string): void {
+  sql.exec("DELETE FROM gcw_sessions WHERE user_id = ?", userId);
+}
+
+export function setUserPasswordHash(
+  sql: ExecLike,
+  userId: string,
+  passwordHash: string,
+): void {
+  sql.exec("UPDATE gcw_users SET password_hash = ? WHERE id = ?", passwordHash, userId);
+}

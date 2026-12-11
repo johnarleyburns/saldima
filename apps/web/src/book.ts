@@ -108,8 +108,11 @@ import {
   insertAuditLogEntry,
 } from "./data-access/audit-log.ts";
 import {
+  deleteAllSessionsForUser,
+  deleteOtherSessions,
   deleteSession,
   deleteSetupToken,
+  setUserPasswordHash,
   touchSessionLastActive,
 } from "./data-access/auth-store.ts";
 import {
@@ -142,9 +145,16 @@ import {
 import {
   deleteOauthCode,
   deleteOauthToken,
+  deleteOauthTokensForClient,
   deletePendingAuthorization,
   setTokenCurrentBookId,
+  touchOauthTokenLastUsed,
 } from "./data-access/oauth-store.ts";
+import {
+  insertPasswordResetToken,
+  markPasswordResetTokenUsed,
+  upsertPasswordResetAttempt,
+} from "./data-access/password-resets.ts";
 import {
   clearTotpCredential,
   insertTotpResetToken,
@@ -185,6 +195,12 @@ import {
   toolSetBudgetAmount,
   toolSkipScheduledInstance,
 } from "./mcp-write-tools.ts";
+import {
+  confirmPasswordReset,
+  type PasswordResetDeps,
+  type PasswordResetEmailPort,
+  requestPasswordReset,
+} from "./password-reset.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { totpQrSvg } from "./qr.ts";
 import { ReceiptStore } from "./receipt-store.ts";
@@ -202,7 +218,9 @@ import {
 import {
   epochMs,
   epochMsOf,
+  isoAfter,
   isoAfterSeconds,
+  isoFromEpochMs,
   localDateFor,
   nowIso,
 } from "./time/system-clock.ts";
@@ -632,6 +650,19 @@ interface SetupTokenRow {
   expires_at: string;
 }
 
+interface PasswordResetAttemptRow {
+  email_key_hash: string;
+  window_started_at: string;
+  request_count: number;
+}
+
+interface PasswordResetTokenRow {
+  token_hash: string;
+  user_id: string;
+  expires_at: string;
+  used_at: string | null;
+}
+
 interface OauthClientRow {
   client_id: string;
   client_name: string;
@@ -674,6 +705,26 @@ interface OauthTokenRow {
   current_book_id: string | null;
   access_expires_at: string;
   refresh_expires_at: string;
+  /**
+   * When this connection was first approved, carried forward unchanged
+   * across every later refresh rotation -- unlike `created_at`, which is
+   * rewritten on every rotation. `issueOauthTokens` anchors the refresh
+   * token's absolute lifetime ceiling to this, never to `created_at`. Null
+   * only for a row written before this column existed; backfilled from
+   * `created_at` in `migrate()`.
+   */
+  first_granted_at: string;
+  /** Null until this access token is first presented to `/mcp`. */
+  last_used_at: string | null;
+}
+
+/** One row per approved MCP connection, for the "MCP connections" settings page. */
+interface McpConnectionRow {
+  client_id: string;
+  client_name: string;
+  user_id: string;
+  first_granted_at: string;
+  last_used_at: string | null;
 }
 
 /**
@@ -993,6 +1044,28 @@ const OAUTH_REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
 const TOTP_MAX_CONSECUTIVE_FAILURES = 5;
 /** How long a lockout triggered by the above lasts. */
 const TOTP_LOCKOUT_SECONDS = 15 * 60;
+/**
+ * The fix for a real audit finding: before this, every refresh rotation
+ * reset `refresh_expires_at` to `now + OAUTH_REFRESH_TOKEN_SECONDS` with
+ * nothing anchored to the original grant, so a connector that happened to
+ * refresh at least once every 30 days never expired on its own, no matter
+ * how long ago the owner actually approved it. `issueOauthTokens` now
+ * computes `refresh_expires_at` as `min(now + OAUTH_REFRESH_TOKEN_SECONDS,
+ * first_granted_at + OAUTH_REFRESH_ABSOLUTE_CEILING_SECONDS)`: the sliding
+ * 30-day window still renews on every use, but it can never slide past 180
+ * days from the original approval. Once that ceiling is reached, the
+ * stored `refresh_expires_at` is itself in the past, so the existing
+ * `refresh_expires_at <= nowIso()` check in `oauthTokenFromRefresh` already
+ * rejects the next refresh attempt with `invalid_grant` -- the connector's
+ * only way back in is a fresh `/oauth/authorize` approval, which is exactly
+ * the point: real, periodic owner re-approval instead of silent forever-
+ * access. Chosen over an unconditional "always stop refreshing after N
+ * days of total validity, even mid-active-use" cutoff, which would force a
+ * re-approval mid-session for a connector in daily use; a connection the
+ * owner is actually using keeps sliding (bounded), one that's never used
+ * again or stops refreshing simply lapses within 180 days either way.
+ */
+const OAUTH_REFRESH_ABSOLUTE_CEILING_SECONDS = 180 * 24 * 60 * 60;
 // This server implements only the classic initialize-handshake MCP surface
 // (initialize/tools-list/tools-call/notifications-initialized/ping) -- the
 // "legacy" era per the spec's own terminology (modelcontextprotocol.io/
@@ -1434,6 +1507,31 @@ export class Book {
         created_at TEXT NOT NULL
       )`,
     );
+    // Forgot-password reset tokens for a visitor who is NOT signed in --
+    // same shape and never-deleted-rows convention as `gcw_totp_resets`
+    // above, see `password-reset.ts`'s file doc comment for why this is a
+    // separate table/flow rather than reusing that one (no password
+    // re-check is possible here, and the request side must never reveal
+    // whether `email` matched an account).
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_password_resets (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        used_at TEXT,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    // Rolling-window request counter keyed by a hash of the *submitted
+    // email*, not a user id -- so the limiter behaves identically for a
+    // real account and a made-up one (see `password-reset.ts`).
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_password_reset_attempts (
+        email_key_hash TEXT PRIMARY KEY,
+        window_started_at TEXT NOT NULL,
+        request_count INTEGER NOT NULL
+      )`,
+    );
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_books (
         id TEXT PRIMARY KEY,
@@ -1632,6 +1730,35 @@ export class Book {
         throw error;
       }
     }
+    // `first_granted_at` (when this connection was first approved, carried
+    // forward unchanged across refresh rotation -- see `OauthTokenRow`'s
+    // doc comment and `issueOauthTokens`) and `last_used_at` (last real
+    // `/mcp` call, see `touchOauthTokenLastUsed`) were added once the MCP
+    // connections settings page and the refresh-token absolute-lifetime
+    // ceiling shipped. Same backfill convention as `current_book_id` above.
+    try {
+      this.sql.exec("ALTER TABLE gcw_oauth_tokens ADD COLUMN first_granted_at TEXT");
+    } catch (error) {
+      if (!(error instanceof Error) || !/duplicate column/i.test(error.message)) {
+        throw error;
+      }
+    }
+    try {
+      this.sql.exec("ALTER TABLE gcw_oauth_tokens ADD COLUMN last_used_at TEXT");
+    } catch (error) {
+      if (!(error instanceof Error) || !/duplicate column/i.test(error.message)) {
+        throw error;
+      }
+    }
+    // A row written before `first_granted_at` existed has no real "first
+    // approved" instant on file -- its own `created_at` is the closest
+    // available fact, so backfill from that rather than leaving existing
+    // connections with a null ceiling anchor (which would otherwise exempt
+    // them from the absolute refresh-token lifetime entirely). Idempotent:
+    // a no-op once every row has the column set.
+    this.sql.exec(
+      "UPDATE gcw_oauth_tokens SET first_granted_at = created_at WHERE first_granted_at IS NULL",
+    );
     this.sql.exec(
       `INSERT INTO gcw_books (id, name, template_id, currency, created_at)
        SELECT ?, ?, 'personal', 'USD', ?
@@ -1704,10 +1831,21 @@ export class Book {
       this.loginPage(c, "", "", oauthContinueTarget(c.req.query("continue"))),
     );
     app.post("/app/login", (c) => this.login(c));
+    app.get("/app/login/forgot", (c) => this.loginForgotPage(c));
+    app.post("/app/login/forgot", (c) => this.loginForgotRequest(c));
+    app.get("/app/login/forgot/confirm", (c) =>
+      this.loginForgotConfirmPage(c, c.req.query("token") ?? ""),
+    );
+    app.post("/app/login/forgot/confirm", (c) => this.loginForgotConfirm(c));
     app.post("/app/logout", (c) => this.logout(c));
     app.get("/app/setup", (c) => this.setupPage(c, "", c.req.query("token") ?? ""));
     app.post("/app/setup", (c) => this.setup(c));
     app.get("/app/settings", (c) => this.settingsPage(c));
+    app.post("/app/settings/password", (c) => this.changePassword(c));
+    app.get("/app/settings/mcp-connections", (c) => this.mcpConnectionsPage(c));
+    app.post("/app/settings/mcp-connections/:clientId/revoke", (c) =>
+      this.revokeMcpConnection(c),
+    );
     app.get("/app/settings/versions", (c) => this.versionsPage(c));
     app.post("/app/settings/versions/:id/restore", (c) => this.restoreVersion(c));
     app.get("/app/settings/bank-accounts", (c) => this.bankAccountsPage(c));
@@ -2200,7 +2338,8 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
 <button type="submit">Sign in</button>
-</form>`,
+</form>
+<p class="muted"><a href="/app/login/forgot">Forgot password?</a></p>`,
       ),
       200,
     );
@@ -2781,6 +2920,229 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     );
   }
 
+  /** Reuses the same SMTP transport totp-reset's own email port uses. */
+  private passwordResetEmailPort(): PasswordResetEmailPort | undefined {
+    const host = this.env.SMTP_HOST;
+    const user = this.env.SMTP_USER;
+    const pass = this.env.SMTP_PASS;
+    if (!host || !user || !pass) return undefined;
+    const port = Number(this.env.SMTP_PORT ?? "587");
+    const from = this.env.FROM_EMAIL ?? user;
+    return {
+      send: (message) => sendSmtpEmail({ host, port, user, pass, from }, message),
+    };
+  }
+
+  private passwordResetAttemptRow(
+    emailKeyHash: string,
+  ): PasswordResetAttemptRow | null {
+    return (
+      this.rows<PasswordResetAttemptRow>(
+        "SELECT email_key_hash, window_started_at, request_count FROM gcw_password_reset_attempts WHERE email_key_hash = ? LIMIT 1",
+        emailKeyHash,
+      )[0] ?? null
+    );
+  }
+
+  private passwordResetTokenRow(tokenHash: string): PasswordResetTokenRow | null {
+    return (
+      this.rows<PasswordResetTokenRow>(
+        "SELECT token_hash, user_id, expires_at, used_at FROM gcw_password_resets WHERE token_hash = ? LIMIT 1",
+        tokenHash,
+      )[0] ?? null
+    );
+  }
+
+  private passwordResetDeps(): PasswordResetDeps {
+    return {
+      store: {
+        getUserByEmail: async (email) => {
+          const user = this.userByEmail(email);
+          return user ? { id: user.id, email: user.email } : null;
+        },
+        // Keyed by a hash of the submitted email itself, never a user id --
+        // see password-reset.ts's file doc comment for why the limiter must
+        // behave identically whether or not the email matches an account.
+        getAttempt: async (emailKey) => {
+          const hash = await sha256Hex(emailKey);
+          const row = this.passwordResetAttemptRow(hash);
+          return row
+            ? { windowStartedAt: row.window_started_at, count: row.request_count }
+            : null;
+        },
+        setAttempt: async (emailKey, attempt) => {
+          const hash = await sha256Hex(emailKey);
+          upsertPasswordResetAttempt(
+            this.sql,
+            hash,
+            attempt.windowStartedAt,
+            attempt.count,
+          );
+        },
+        createToken: async (token) => {
+          insertPasswordResetToken(
+            this.sql,
+            token.tokenHash,
+            token.userId,
+            token.expiresAt,
+            nowIso(),
+          );
+        },
+        getToken: async (tokenHash) => {
+          const row = this.passwordResetTokenRow(tokenHash);
+          return row
+            ? {
+                tokenHash: row.token_hash,
+                userId: row.user_id,
+                expiresAt: row.expires_at,
+                usedAt: row.used_at,
+              }
+            : null;
+        },
+        markTokenUsed: async (tokenHash, usedAt) => {
+          markPasswordResetTokenUsed(this.sql, tokenHash, usedAt);
+        },
+        setPasswordHash: async (userId, passwordHash) => {
+          setUserPasswordHash(this.sql, userId, passwordHash);
+        },
+        invalidateAllSessions: async (userId) => {
+          deleteAllSessionsForUser(this.sql, userId);
+        },
+      },
+      email: this.passwordResetEmailPort(),
+      now: nowIso,
+    };
+  }
+
+  private loginForgotPage(
+    c: BookContext,
+    error = "",
+    notice = "",
+    email = "",
+  ): Response {
+    return c.html(
+      page(
+        "Forgot password",
+        `<h1>Forgot password</h1>
+<p>Enter your account's email. If it matches, we'll send a link to set a new password. The link expires in 20 minutes and works only once.</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
+<form method="post" action="/app/login/forgot">
+<label for="email">Email</label>
+<input id="email" name="email" type="email" autocomplete="username" required value="${escapeHtml(email)}">
+<button type="submit">Send reset link</button>
+</form>
+<p class="muted"><a href="/app/login">Back to sign in</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async loginForgotRequest(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const body = await c.req.parseBody();
+    const email = formValue(body, "email");
+    if (!email) return this.loginForgotPage(c, "Enter an email address.");
+    const origin = new URL(c.req.url).origin;
+    const outcome = await requestPasswordReset(
+      this.passwordResetDeps(),
+      email,
+      (rawToken) =>
+        `${origin}/app/login/forgot/confirm?${new URLSearchParams({ token: rawToken }).toString()}`,
+    );
+    if (outcome === "rate-limited") {
+      // Rate-limited purely by the submitted email string (see
+      // passwordResetDeps' getAttempt/setAttempt above), so showing this
+      // outcome never reveals whether `email` is a real account.
+      return this.loginForgotPage(
+        c,
+        "Too many reset requests. Try again later.",
+        "",
+        email,
+      );
+    }
+    // Identical response whether or not `email` matched a real account.
+    return this.loginForgotPage(
+      c,
+      "",
+      "If that email matches an account, we've sent a link to reset the password. It expires in 20 minutes and can only be used once.",
+    );
+  }
+
+  private loginForgotConfirmPage(c: BookContext, token: string, error = ""): Response {
+    if (!token) return c.text("Not found", 404);
+    return c.html(
+      page(
+        "Set a new password",
+        `<h1>Set a new password</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/app/login/forgot/confirm">
+<input type="hidden" name="token" value="${escapeHtml(token)}">
+<label for="new-password">New password (at least ${MIN_PASSWORD_LENGTH} characters)</label>
+<input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required>
+<label for="confirm-password">Confirm new password</label>
+<input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required>
+<button type="submit">Set new password</button>
+</form>`,
+      ),
+      200,
+    );
+  }
+
+  private async loginForgotConfirm(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const body = await c.req.parseBody();
+    const token = formValue(body, "token");
+    const newPassword = formValue(body, "new_password");
+    const confirmPassword = formValue(body, "confirm_password");
+    if (!token) return c.text("Not found", 404);
+
+    const outcome = await confirmPasswordReset(
+      this.passwordResetDeps(),
+      token,
+      newPassword,
+      confirmPassword,
+    );
+    if (outcome === "invalid-token") {
+      return c.html(
+        page(
+          "Reset link invalid",
+          `<h1>This reset link is no longer valid</h1>
+<p>It may have expired or already been used.</p>
+<p class="muted"><a href="/app/login/forgot">Request a new one</a></p>`,
+        ),
+        400,
+      );
+    }
+    if (outcome === "password-too-short") {
+      return this.loginForgotConfirmPage(
+        c,
+        token,
+        `Use at least ${MIN_PASSWORD_LENGTH} characters for the new password.`,
+      );
+    }
+    if (outcome === "password-mismatch") {
+      return this.loginForgotConfirmPage(
+        c,
+        token,
+        "New password and confirmation don't match.",
+      );
+    }
+    // No `logAudit` call here, by design, matching `totpResetConfirm`'s own
+    // convention just above: there is no human session to supply an
+    // `AuditActor` for a pre-auth recovery flow, so `gcw_password_resets`'
+    // never-deleted rows (used_at marks completion) are themselves the
+    // audit trail, the same way `gcw_totp_resets` is for 2FA recovery.
+    return c.html(
+      page(
+        "Password reset",
+        `<h1>Password reset</h1>
+<p>Your password has been changed, and every session on this account has been signed out. <a href="/app/login">Sign in</a> with your new password.</p>`,
+      ),
+      200,
+    );
+  }
+
   private oauthClientById(clientId: string): OauthClient | null {
     const row = this.rows<OauthClientRow>(
       "SELECT client_id, client_name, redirect_uris FROM gcw_oauth_clients WHERE client_id = ? LIMIT 1",
@@ -3060,24 +3422,32 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     const refreshHash = await sha256Hex(refreshToken);
     const row = this.rows<OauthTokenRow>(
       `SELECT access_token_hash, refresh_token_hash, client_id, user_id, scope,
-              current_book_id, refresh_expires_at
+              current_book_id, refresh_expires_at, first_granted_at
        FROM gcw_oauth_tokens WHERE refresh_token_hash = ? LIMIT 1`,
       refreshHash,
     )[0];
     // Rotate: the old access/refresh pair is dead either way once presented.
     if (row) deleteOauthToken(this.sql, row.access_token_hash);
     if (!row || row.refresh_expires_at <= nowIso() || row.client_id !== clientId) {
+      // This is also where a connection past its absolute refresh-token
+      // lifetime ceiling (`OAUTH_REFRESH_ABSOLUTE_CEILING_SECONDS`) ends up:
+      // `issueOauthTokens` never stores a `refresh_expires_at` later than
+      // that ceiling, so once it's passed, `refresh_expires_at <= nowIso()`
+      // is already true above -- no separate ceiling check needed here.
       return c.json({ error: "invalid_grant" }, 400);
     }
-    // Carry the chosen book forward across rotation -- a `switch_book`
-    // earlier in this session must not be silently undone by the next
-    // routine token refresh.
+    // Carry the chosen book, and the connection's real original-approval
+    // instant, forward across rotation -- a `switch_book` earlier in this
+    // session must not be silently undone by the next routine token
+    // refresh, and the refresh-lifetime ceiling must anchor to the real
+    // original grant, not reset on every rotation.
     return this.issueOauthTokens(
       c,
       row.client_id,
       row.user_id,
       row.scope,
       row.current_book_id,
+      row.first_granted_at,
     );
   }
 
@@ -3087,16 +3457,29 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     userId: string,
     scope: string,
     currentBookId: string | null = null,
+    firstGrantedAt: string = nowIso(),
   ): Promise<Response> {
     const accessToken = await newSessionToken();
     const refreshToken = await newSessionToken();
     const accessHash = await sha256Hex(accessToken);
     const refreshHash = await sha256Hex(refreshToken);
+    // The sliding 30-day window still renews on every refresh, but never
+    // past the absolute ceiling anchored to the connection's real original
+    // approval -- see `OAUTH_REFRESH_ABSOLUTE_CEILING_SECONDS`'s doc comment.
+    const slidingRefreshExpiresAt = isoAfterSeconds(OAUTH_REFRESH_TOKEN_SECONDS);
+    const absoluteCeiling = isoAfter(
+      firstGrantedAt,
+      OAUTH_REFRESH_ABSOLUTE_CEILING_SECONDS,
+    );
+    const refreshExpiresAt = isoFromEpochMs(
+      Math.min(epochMsOf(slidingRefreshExpiresAt), epochMsOf(absoluteCeiling)),
+    );
     this.sql.exec(
       `INSERT INTO gcw_oauth_tokens
        (access_token_hash, refresh_token_hash, client_id, user_id, scope,
-        current_book_id, access_expires_at, refresh_expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        current_book_id, access_expires_at, refresh_expires_at, created_at,
+        first_granted_at, last_used_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       accessHash,
       refreshHash,
       clientId,
@@ -3104,8 +3487,9 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       scope,
       currentBookId,
       isoAfterSeconds(OAUTH_ACCESS_TOKEN_SECONDS),
-      isoAfterSeconds(OAUTH_REFRESH_TOKEN_SECONDS),
+      refreshExpiresAt,
       nowIso(),
+      firstGrantedAt,
     );
     return c.json({
       access_token: accessToken,
@@ -3184,6 +3568,11 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     if (!row || row.access_expires_at <= nowIso()) {
       return this.oauthBearerChallenge(resourceMetadataUrl);
     }
+    // Real "last used" time for the MCP connections settings page -- every
+    // authenticated call counts, not just tool calls, so a connector that
+    // only pings still shows real recent activity instead of looking
+    // abandoned.
+    touchOauthTokenLastUsed(this.sql, tokenHash, nowIso());
     // Secret-gated, same convention as `/internal/test-support/throw` --
     // exists only so a runtime test can make a real, authenticated /mcp
     // request throw a real, uncaught error and check how this endpoint's
@@ -7800,7 +8189,11 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     return c.redirect("/app/books");
   }
 
-  private async settingsPage(c: BookContext): Promise<Response> {
+  private async settingsPage(
+    c: BookContext,
+    passwordError = "",
+    passwordNotice = "",
+  ): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
@@ -7822,11 +8215,177 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
 </form>
 <p><a href="/app/settings/versions">Backups and version history</a></p>
 <p><a href="/app/settings/bank-accounts">Linked bank accounts</a></p>
+<p><a href="/app/settings/mcp-connections">MCP connections</a></p>
 <p>Two-factor authentication is enabled.</p>
+<form method="post" action="/app/settings/password" class="card form-card" autocomplete="off">
+<h2>Change password</h2>
+${passwordError ? `<p class="error">${escapeHtml(passwordError)}</p>` : ""}
+${passwordNotice ? `<p class="notice">${escapeHtml(passwordNotice)}</p>` : ""}
+<label for="current-password">Current password</label>
+<input id="current-password" name="current_password" type="password" autocomplete="current-password" required>
+<label for="new-password">New password (at least ${MIN_PASSWORD_LENGTH} characters)</label>
+<input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required>
+<label for="confirm-password">Confirm new password</label>
+<input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required>
+<p class="muted">Changing your password signs out every other session on this account -- this one stays signed in.</p>
+<button type="submit" class="secondary">Change password</button>
+</form>
 <form method="post" action="/app/logout" class="form-card"><button type="submit">Sign out</button></form>`,
       ),
       200,
     );
+  }
+
+  /**
+   * Requires the account's current password (re-checked here even though
+   * the request is already behind a TOTP-verified session -- never trust
+   * the session alone for a credential change) and a new password that
+   * meets the exact same rule `setup()` enforces (`MIN_PASSWORD_LENGTH`,
+   * `hashPassword`'s own PBKDF2 format -- no separate, drifting
+   * implementation). On success, every *other* session for this account is
+   * evicted (`deleteOtherSessions`) -- the real security payoff of a
+   * password change: it actually ends anyone else's access gained under
+   * the old password, not just the session making the change.
+   */
+  private async changePassword(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const user = this.userById(session.user_id);
+    if (!user) return c.redirect("/app/login");
+
+    const body = await c.req.parseBody();
+    const currentPassword = formValue(body, "current_password");
+    const newPassword = formValue(body, "new_password");
+    const confirmPassword = formValue(body, "confirm_password");
+
+    if (!(await verifyPassword(currentPassword, user.password_hash))) {
+      return this.settingsPage(c, "Your current password is incorrect.");
+    }
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      return this.settingsPage(
+        c,
+        `Use at least ${MIN_PASSWORD_LENGTH} characters for the new password.`,
+      );
+    }
+    if (newPassword !== confirmPassword) {
+      return this.settingsPage(c, "New password and confirmation don't match.");
+    }
+    if (newPassword === currentPassword) {
+      return this.settingsPage(
+        c,
+        "Choose a new password different from the current one.",
+      );
+    }
+
+    setUserPasswordHash(this.sql, user.id, await hashPassword(newPassword));
+    deleteOtherSessions(this.sql, user.id, session.token_hash);
+    this.logAudit(
+      c.get("bookId"),
+      this.actorForSession(session),
+      "change_password",
+      "Changed account password; signed out every other session",
+      null,
+    );
+    return this.settingsPage(
+      c,
+      "",
+      "Password changed. Every other session on this account has been signed out.",
+    );
+  }
+
+  /**
+   * Every approved MCP connection for this tenant: one row per
+   * (client, user) pair that currently has a live `gcw_oauth_tokens` row,
+   * joined to `gcw_oauth_clients` for the human-readable name DCR
+   * registered. Grouped (not one row per token) because a client the owner
+   * re-approved before its previous token was ever refreshed to rotation
+   * can briefly hold two live rows for the same connection -- the owner
+   * sees and revokes one connection, not an implementation detail.
+   */
+  private mcpConnections(): McpConnectionRow[] {
+    return this.rows<McpConnectionRow>(
+      `SELECT t.client_id AS client_id, c.client_name AS client_name, t.user_id AS user_id,
+              MIN(t.first_granted_at) AS first_granted_at, MAX(t.last_used_at) AS last_used_at
+       FROM gcw_oauth_tokens t
+       JOIN gcw_oauth_clients c ON c.client_id = t.client_id
+       GROUP BY t.client_id, t.user_id
+       ORDER BY first_granted_at DESC`,
+    );
+  }
+
+  private async mcpConnectionsPage(c: BookContext, notice = ""): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+
+    const connections = this.mcpConnections();
+    const rows = connections.length
+      ? connections
+          .map(
+            (conn) => `<tr>
+<td>${escapeHtml(conn.client_name)}</td>
+<td>${escapeHtml(conn.first_granted_at)}</td>
+<td>${conn.last_used_at ? escapeHtml(conn.last_used_at) : "Never"}</td>
+<td><form method="post" action="/app/settings/mcp-connections/${encodeURIComponent(conn.client_id)}/revoke">
+<input type="hidden" name="user_id" value="${escapeHtml(conn.user_id)}">
+<button type="submit" class="danger">Revoke</button>
+</form></td>
+</tr>`,
+          )
+          .join("")
+      : `<tr><td colspan="4">No MCP connections are currently approved.</td></tr>`;
+
+    return c.html(
+      this.appPage(
+        c,
+        "MCP connections",
+        `<h1>MCP connections</h1>
+<p class="muted">Every AI assistant or tool currently approved to access this book over MCP. Revoking a connection immediately and permanently invalidates its access -- it must be reconnected and re-approved from scratch to regain access.</p>
+${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
+<table>
+<thead><tr><th>Connection</th><th>Approved</th><th>Last used</th><th></th></tr></thead>
+<tbody>${rows}</tbody>
+</table>
+<p><a href="/app/settings">Back to settings</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  /**
+   * Really, permanently revokes one MCP connection: deletes every live
+   * access/refresh token row this tenant issued to `clientId` for
+   * `user_id`, so the very next `/mcp` call (or `/oauth/token` refresh
+   * attempt) bearing the old access token -- or old refresh token -- gets a
+   * real 401 (`oauthBearerChallenge`) or `invalid_grant`, not merely
+   * disappears from this list. There is no soft "revoked" flag to forget
+   * to check elsewhere: the row is simply gone, and every lookup this app
+   * does against `gcw_oauth_tokens` already treats a missing row as
+   * unauthenticated.
+   */
+  private async revokeMcpConnection(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+
+    const clientId = c.req.param("clientId") ?? "";
+    const body = await c.req.parseBody();
+    const userId = formValue(body, "user_id");
+    if (!clientId || !userId) return c.text("Not found", 404);
+
+    const client = this.oauthClientById(clientId);
+    deleteOauthTokensForClient(this.sql, clientId, userId);
+    this.logAudit(
+      c.get("bookId"),
+      this.actorForSession(session),
+      "revoke_mcp_connection",
+      `Revoked MCP connection "${client?.client_name ?? clientId}"`,
+      null,
+    );
+    return this.mcpConnectionsPage(c, "Connection revoked.");
   }
 
   /**
