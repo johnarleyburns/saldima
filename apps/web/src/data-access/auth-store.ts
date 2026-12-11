@@ -66,3 +66,8 @@ export function setUserPasswordHash(
 ): void {
   sql.exec("UPDATE gcw_users SET password_hash = ? WHERE id = ?", passwordHash, userId);
 }
+
+/** Clears a login-lockout bucket's accumulated failures on a successful login. */
+export function deleteLoginAttempts(sql: ExecLike, bucketKey: string): void {
+  sql.exec("DELETE FROM gcw_login_attempts WHERE bucket_key = ?", bucketKey);
+}

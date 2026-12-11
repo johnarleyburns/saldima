@@ -10,6 +10,7 @@ import {
   clearedSessionCookie,
   decryptSimplefinAccessUrl,
   decryptTotpSecret,
+  dummyPasswordHash,
   encryptSimplefinAccessUrl,
   encryptTotpSecret,
   hashPassword,
@@ -44,6 +45,26 @@ describe("password hashing", () => {
     await expect(verifyPassword("x", "not-a-hash")).resolves.toBe(false);
     await expect(verifyPassword("x", "pbkdf2$0$a$b")).resolves.toBe(false);
     await expect(verifyPassword("x", "pbkdf2$1000$!!!$b")).resolves.toBe(false);
+  });
+
+  it("builds a dummy hash that never verifies but costs the same as a real one", async () => {
+    // A low iteration count here keeps this test fast; the critical
+    // property under test is the *default* below, not this value.
+    const dummy = await dummyPasswordHash(1_000);
+    expect(dummy.startsWith("pbkdf2$1000$")).toBe(true);
+    await expect(verifyPassword("anything at all", dummy)).resolves.toBe(false);
+    await expect(verifyPassword("", dummy)).resolves.toBe(false);
+  });
+
+  it("defaults to the real production iteration count, not a cheaper shortcut", async () => {
+    // This is the property that actually closes the login timing-oracle
+    // finding: `login()` runs this for an unknown email instead of
+    // skipping straight to the error page, and it must cost exactly what
+    // a real `verifyPassword` call against a real user costs -- a lower
+    // default here would silently reopen a smaller version of the same
+    // gap.
+    const dummy = await dummyPasswordHash();
+    expect(dummy.startsWith(`pbkdf2$${PASSWORD_ITERATIONS}$`)).toBe(true);
   });
 });
 
