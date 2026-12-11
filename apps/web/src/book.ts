@@ -67,6 +67,7 @@ import {
   clearedSessionCookie,
   decryptSimplefinAccessUrl,
   decryptTotpSecret,
+  dummyPasswordHash,
   encryptSimplefinAccessUrl,
   encryptTotpSecret,
   escapeHtml,
@@ -109,6 +110,7 @@ import {
 } from "./data-access/audit-log.ts";
 import {
   deleteAllSessionsForUser,
+  deleteLoginAttempts,
   deleteOtherSessions,
   deleteSession,
   deleteSetupToken,
@@ -631,6 +633,12 @@ interface CredentialRow {
   totp_last_counter: number | null;
 }
 
+interface LoginAttemptRow {
+  bucket_key: string;
+  failed_count: number;
+  locked_until: string | null;
+}
+
 interface TotpResetAttemptRow {
   user_id: string;
   window_started_at: string;
@@ -1066,6 +1074,33 @@ const TOTP_LOCKOUT_SECONDS = 15 * 60;
  * again or stops refreshing simply lapses within 180 days either way.
  */
 const OAUTH_REFRESH_ABSOLUTE_CEILING_SECONDS = 180 * 24 * 60 * 60;
+/**
+ * Login brute-force lockout (see `login()`), checked and updated against
+ * both an `ip:<address>` and an `email:<address>` bucket -- either one
+ * locking out blocks the attempt. An audit found three separate gaps here:
+ * unlimited password attempts, a timing side-channel (an unknown email
+ * returned immediately while a known one ran a full PBKDF2 first, letting
+ * a caller learn whether an email has an account from response time
+ * alone -- see `dummyPasswordHash` in auth.ts), and a cheap CPU-cost DoS
+ * (each attempt against a real email costs a real PBKDF2 round in the
+ * tenant's single-threaded DO). The lockout closes the first directly and
+ * the third as a side effect (once locked, further attempts short-circuit
+ * before running any PBKDF2 at all); the dummy hash closes the second.
+ * Same consecutive-failure/cooldown shape as `TOTP_MAX_CONSECUTIVE_
+ * FAILURES`/`TOTP_LOCKOUT_SECONDS` above, for consistency -- a reasonable,
+ * industry-standard default, not dictated by the issue.
+ *
+ * Known, accepted trade-off: locking a bucket by *email* means an
+ * attacker who only wants to deny a specific known owner access can do so
+ * by deliberately failing their login a few times -- the standard
+ * trade-off of any account-lockout defense, not something this specific
+ * threshold introduces. The *IP* bucket bounds the cost of that to one
+ * account per attacking IP, and a real owner locked out this way can
+ * still use "lost access"-style recovery flows unaffected by this table.
+ */
+const LOGIN_MAX_CONSECUTIVE_FAILURES = 5;
+/** How long a lockout triggered by the above lasts. */
+const LOGIN_LOCKOUT_SECONDS = 15 * 60;
 // This server implements only the classic initialize-handshake MCP surface
 // (initialize/tools-list/tools-call/notifications-initialized/ping) -- the
 // "legacy" era per the spec's own terminology (modelcontextprotocol.io/
@@ -1205,6 +1240,20 @@ ${htmxScript}
 function formValue(body: Record<string, unknown>, key: string): string {
   const value = body[key];
   return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * The real client address Cloudflare's own edge sets on every request
+ * reaching a Worker -- never attacker-controlled the way `X-Forwarded-For`
+ * would be on its own, since Cloudflare overwrites this header rather than
+ * trusting whatever the inbound connection sent. Falls back to a shared
+ * `"unknown"` bucket outside that environment (local dev, and this file's
+ * own tests), which simply means every such request shares one IP-keyed
+ * login-lockout bucket -- harmless locally, since nothing internet-facing
+ * ever reaches this fallback in production.
+ */
+function clientIp(c: BookContext): string {
+  return c.req.header("CF-Connecting-IP") ?? "unknown";
 }
 
 /**
@@ -1530,6 +1579,18 @@ export class Book {
         email_key_hash TEXT PRIMARY KEY,
         window_started_at TEXT NOT NULL,
         request_count INTEGER NOT NULL
+      )`,
+    );
+    // Login brute-force lockout (see `login()`): one row per bucket --
+    // `ip:<address>` and `email:<lowercased email>` are both checked and
+    // updated on every attempt, so either one locking out blocks further
+    // attempts. Same consecutive-failure/cooldown shape as the TOTP
+    // lockout above.
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_login_attempts (
+        bucket_key TEXT PRIMARY KEY,
+        failed_count INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT
       )`,
     );
     this.sql.exec(
@@ -2351,8 +2412,35 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     const email = formValue(body, "email").toLowerCase();
     const password = formValue(body, "password");
     const continueTarget = oauthContinueTarget(formValue(body, "continue"));
+
+    const ipKey = `ip:${clientIp(c)}`;
+    const emailKey = `email:${email}`;
+    if (this.loginLocked(ipKey) || this.loginLocked(emailKey)) {
+      return this.loginPage(
+        c,
+        "Too many attempts. Try again later.",
+        email,
+        continueTarget,
+      );
+    }
+
     const user = this.userByEmail(email);
-    if (!user || !(await verifyPassword(password, user.password_hash))) {
+    // Always run one real PBKDF2 computation, known email or not: a dummy
+    // hash of the same cost when the email doesn't match any account, so
+    // an unauthenticated caller can't learn whether an email has an
+    // account from how fast this request fails (see `dummyPasswordHash`
+    // in auth.ts). The dummy check's own result is discarded -- it can
+    // never be "correct", there's no real password to match.
+    let passwordOk: boolean;
+    if (user) {
+      passwordOk = await verifyPassword(password, user.password_hash);
+    } else {
+      await verifyPassword(password, await this.dummyLoginHash());
+      passwordOk = false;
+    }
+    if (!user || !passwordOk) {
+      this.recordLoginFailure(ipKey);
+      this.recordLoginFailure(emailKey);
       return this.loginPage(
         c,
         "Email or password is incorrect.",
@@ -2360,12 +2448,28 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         continueTarget,
       );
     }
+    this.clearLoginFailures(ipKey);
+    this.clearLoginFailures(emailKey);
     await this.startSession(c, user.id);
     return c.redirect(
       continueTarget
         ? `/app/security/totp?continue=${encodeURIComponent(continueTarget)}`
         : "/app/security/totp",
     );
+  }
+
+  /**
+   * Memoized per DO instance: the dummy hash itself costs one real PBKDF2
+   * computation to build, so computing it fresh on every unknown-email
+   * login would make *that* request slower than a real one instead of
+   * the same speed. Cached after the first call for this DO's lifetime,
+   * matching how a real user's stored hash is computed once (at signup)
+   * and merely checked against on every login thereafter.
+   */
+  private dummyLoginHashPromise: Promise<string> | null = null;
+  private dummyLoginHash(): Promise<string> {
+    this.dummyLoginHashPromise ??= dummyPasswordHash();
+    return this.dummyLoginHashPromise;
   }
 
   private async internalProvision(c: BookContext): Promise<Response> {
@@ -2683,6 +2787,56 @@ ${
         session.token_hash,
       );
     }
+  }
+
+  private loginAttemptRow(bucketKey: string): LoginAttemptRow | null {
+    return (
+      this.rows<LoginAttemptRow>(
+        "SELECT bucket_key, failed_count, locked_until FROM gcw_login_attempts WHERE bucket_key = ? LIMIT 1",
+        bucketKey,
+      )[0] ?? null
+    );
+  }
+
+  /** True while `bucketKey` is currently within a triggered lockout window. */
+  private loginLocked(bucketKey: string): boolean {
+    const row = this.loginAttemptRow(bucketKey);
+    return Boolean(row?.locked_until && row.locked_until > nowIso());
+  }
+
+  /**
+   * Records one failed login attempt against `bucketKey` (an `ip:...` or
+   * `email:...` bucket -- see `login()`), locking it out for
+   * `LOGIN_LOCKOUT_SECONDS` once `LOGIN_MAX_CONSECUTIVE_FAILURES`
+   * consecutive failures accumulate. Same shape as `recordTotpFailure`,
+   * but upserts since a bucket's row may not exist yet on its first
+   * failure.
+   */
+  private recordLoginFailure(bucketKey: string): void {
+    const existing = this.loginAttemptRow(bucketKey);
+    const nextCount = (existing?.failed_count ?? 0) + 1;
+    if (nextCount >= LOGIN_MAX_CONSECUTIVE_FAILURES) {
+      this.sql.exec(
+        `INSERT INTO gcw_login_attempts (bucket_key, failed_count, locked_until)
+         VALUES (?, 0, ?)
+         ON CONFLICT(bucket_key) DO UPDATE SET failed_count = 0, locked_until = excluded.locked_until`,
+        bucketKey,
+        isoAfterSeconds(LOGIN_LOCKOUT_SECONDS),
+      );
+    } else {
+      this.sql.exec(
+        `INSERT INTO gcw_login_attempts (bucket_key, failed_count, locked_until)
+         VALUES (?, ?, NULL)
+         ON CONFLICT(bucket_key) DO UPDATE SET failed_count = excluded.failed_count, locked_until = NULL`,
+        bucketKey,
+        nextCount,
+      );
+    }
+  }
+
+  /** Clears any accumulated failures for `bucketKey` on a successful login. */
+  private clearLoginFailures(bucketKey: string): void {
+    deleteLoginAttempts(this.sql, bucketKey);
   }
 
   private totpResetAttemptRow(userId: string): TotpResetAttemptRow | null {

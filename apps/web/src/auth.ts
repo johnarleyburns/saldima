@@ -144,6 +144,24 @@ export async function verifyPassword(
   return timingSafeEqual(actual, expected);
 }
 
+/**
+ * A `hashPassword`-shaped hash nothing will ever match, for a caller that
+ * needs to run a real PBKDF2 computation of the *same* cost as a genuine
+ * `verifyPassword` call without having a real stored hash to check
+ * against -- `book.ts`'s `login()` calls this when an email doesn't match
+ * any account, so the response takes the same real time either way and
+ * doesn't let an unauthenticated caller learn which emails have accounts
+ * from how fast the login attempt failed. The default iteration count
+ * matters: it must stay `PASSWORD_ITERATIONS`, the same cost a real
+ * `verifyPassword` call pays, or this reopens a smaller version of the
+ * same timing gap it exists to close.
+ */
+export async function dummyPasswordHash(
+  iterations: number = PASSWORD_ITERATIONS,
+): Promise<string> {
+  return hashPassword(crypto.randomUUID(), iterations);
+}
+
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 export function base32Encode(bytes: Uint8Array): string {
