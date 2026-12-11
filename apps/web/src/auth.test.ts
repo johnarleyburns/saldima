@@ -21,6 +21,7 @@ import {
   sha256Base64Url,
   sha256Hex,
   totpCode,
+  totpMatchedCounter,
   totpUri,
   verifyPassword,
   verifyTotp,
@@ -67,6 +68,15 @@ describe("base32 and TOTP", () => {
     await expect(verifyTotp(rfcSecret, code, 150_000)).resolves.toBe(false);
     await expect(verifyTotp(rfcSecret, "000000", 59_000)).resolves.toBe(false);
     await expect(verifyTotp(rfcSecret, "12345", 59_000)).resolves.toBe(false);
+  });
+
+  it("exposes which counter a valid code matched, for replay detection", async () => {
+    // T = 59s -> counter 1 (see the RFC vector above).
+    await expect(totpMatchedCounter(rfcSecret, "287082", 59_000)).resolves.toBe(1);
+    // A code offered a step early still matches, at its own counter.
+    await expect(totpMatchedCounter(rfcSecret, "287082", 89_000)).resolves.toBe(1);
+    await expect(totpMatchedCounter(rfcSecret, "000000", 59_000)).resolves.toBeNull();
+    await expect(totpMatchedCounter(rfcSecret, "12345", 59_000)).resolves.toBeNull();
   });
 
   it("builds a secret and otpauth URI", () => {

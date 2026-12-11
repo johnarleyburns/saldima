@@ -354,7 +354,13 @@ describe("Book auth in workerd", () => {
     expect(login.status).toBe(302);
     const loginCookie = cookieFrom(login);
 
-    const codeAgain = await totpCode(secret, Date.now());
+    // A fresh code for the *next* 30s step, not the one already spent
+    // enrolling above -- a spent code is now rejected as a replay (see the
+    // lockout/replay describe block below), so a genuine second login must
+    // present a code for a counter that hasn't been accepted yet. The
+    // server's own `verifyTotp` window (±1 step around its real "now")
+    // still accepts it immediately, with no real wait needed.
+    const codeAgain = await totpCode(secret, Date.now() + 30_000);
     const verified = await request(stub, "/app/security/totp", {
       method: "POST",
       headers: {
@@ -519,6 +525,99 @@ describe("Book auth in workerd", () => {
   });
 });
 
+describe("Book TOTP brute-force lockout and replay prevention", () => {
+  async function enrolledSession(
+    tenant: string,
+  ): Promise<{ stub: BookStub; cookie: string; secret: string }> {
+    const stub = env.BOOK.get(env.BOOK.idFromName(tenant));
+    const setup = await request(stub, "/app/setup", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        token: "local-setup-token",
+        name: "Lockout Owner",
+        email: "lockout@example.test",
+        password: "correct horse battery staple",
+        template: "personal",
+      }),
+    });
+    const cookie = cookieFrom(setup);
+    const totpPage = await request(stub, "/app/security/totp", { headers: { cookie } });
+    const secret = /data-secret="([A-Z2-7]+)"/.exec(await totpPage.text())?.[1];
+    if (!secret) throw new Error("missing TOTP secret");
+    await request(stub, "/app/security/totp", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
+    });
+    return { stub, cookie, secret };
+  }
+
+  async function freshLoginCookie(stub: BookStub): Promise<string> {
+    const login = await request(stub, "/app/login", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        email: "lockout@example.test",
+        password: "correct horse battery staple",
+      }),
+    });
+    expect(login.status).toBe(302);
+    return cookieFrom(login);
+  }
+
+  it("locks out further attempts after 5 consecutive wrong codes", async () => {
+    const { stub, secret } = await enrolledSession("tenant-totp-lockout");
+    const cookie = await freshLoginCookie(stub);
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const wrong = await request(stub, "/app/security/totp", {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ code: "000000" }),
+      });
+      expect(wrong.status).toBe(200);
+      expect(await wrong.text()).toContain("not valid");
+    }
+
+    // The 6th attempt, even with the genuinely correct code, is locked out.
+    const lockedOut = await request(stub, "/app/security/totp", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code: await totpCode(secret, Date.now() + 60_000) }),
+    });
+    expect(lockedOut.status).toBe(200);
+    expect(await lockedOut.text()).toContain("Too many incorrect codes");
+  });
+
+  it("rejects a previously-accepted code when it is replayed", async () => {
+    const { stub, secret } = await enrolledSession("tenant-totp-replay");
+    const cookie = await freshLoginCookie(stub);
+    const code = await totpCode(secret, Date.now() + 30_000);
+    const first = await request(stub, "/app/security/totp", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code }),
+    });
+    expect(first.status).toBe(302);
+
+    // A second, independent session (e.g. an attacker who captured the
+    // code in transit) presents the exact same code again, still within
+    // its real validity window -- it must not be accepted twice.
+    const secondCookie = await freshLoginCookie(stub);
+    const replayed = await request(stub, "/app/security/totp", {
+      method: "POST",
+      headers: {
+        cookie: secondCookie,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ code }),
+    });
+    expect(replayed.status).toBe(200);
+    expect(await replayed.text()).toContain("not valid");
+  });
+});
+
 /**
  * Writes a new, "newer than anything real" R2 version directly -- bypassing
  * the Book DO's own `fetch` handler and its in-memory `BookXmlStore` cache
@@ -671,13 +770,16 @@ describe("Book DO decrypted-book cache eviction", () => {
     });
     expect(login.status).toBe(302);
     const loginCookie = cookieFrom(login);
+    // A fresh code for the *next* step, not the one `setUpOwnerAndSignIn`
+    // already spent enrolling -- see the TOTP replay-prevention tests
+    // above for why reusing it would now be rejected.
     const verified = await request(stub, "/app/security/totp", {
       method: "POST",
       headers: {
         cookie: loginCookie,
         "content-type": "application/x-www-form-urlencoded",
       },
-      body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
+      body: new URLSearchParams({ code: await totpCode(secret, Date.now() + 30_000) }),
     });
     expect(verified.status).toBe(302);
 

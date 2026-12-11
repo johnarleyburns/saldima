@@ -219,25 +219,42 @@ export async function totpCode(secretBase32: string, nowMs: number): Promise<str
   return totpCodeAt(base32Decode(secretBase32), counter);
 }
 
+/**
+ * Like `verifyTotp`, but also says *which* 30-second counter the code
+ * matched -- the piece `verifyTotp`'s plain boolean throws away. Callers
+ * that need to reject reuse of an already-spent code (see `book.ts`'s
+ * `totp()`) compare this against the last counter accepted for the same
+ * credential; `verifyTotp` itself stays a pure "is this code valid right
+ * now" check with no notion of history, so its own tests are unaffected.
+ */
+export async function totpMatchedCounter(
+  secretBase32: string,
+  code: string,
+  nowMs: number,
+  window = 1,
+): Promise<number | null> {
+  if (!/^\d{6}$/.test(code)) return null;
+  let secret: Uint8Array;
+  try {
+    secret = base32Decode(secretBase32);
+  } catch {
+    return null;
+  }
+  const counter = Math.floor(nowMs / 1000 / 30);
+  for (let offset = -window; offset <= window; offset += 1) {
+    const candidate = await totpCodeAt(secret, counter + offset);
+    if (timingSafeStringEqual(candidate, code)) return counter + offset;
+  }
+  return null;
+}
+
 export async function verifyTotp(
   secretBase32: string,
   code: string,
   nowMs: number,
   window = 1,
 ): Promise<boolean> {
-  if (!/^\d{6}$/.test(code)) return false;
-  let secret: Uint8Array;
-  try {
-    secret = base32Decode(secretBase32);
-  } catch {
-    return false;
-  }
-  const counter = Math.floor(nowMs / 1000 / 30);
-  for (let offset = -window; offset <= window; offset += 1) {
-    const candidate = await totpCodeAt(secret, counter + offset);
-    if (timingSafeStringEqual(candidate, code)) return true;
-  }
-  return false;
+  return (await totpMatchedCounter(secretBase32, code, nowMs, window)) !== null;
 }
 
 async function totpEncryptionKey(

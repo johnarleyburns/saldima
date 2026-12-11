@@ -164,11 +164,15 @@ describe("TOTP reset flow in workerd", () => {
     expect(wrongPassword.status).toBe(200);
     expect(await wrongPassword.text()).toContain("That password is incorrect.");
 
-    // The credential was never touched: the original secret still verifies.
+    // The credential was never touched: the original secret still verifies
+    // -- with a fresh code for the *next* step, since `setUpOwnerWithTotp`
+    // already spent the one for `Date.now()` enrolling (a spent code is
+    // now rejected as a replay; see book.runtime.test.ts's TOTP
+    // lockout/replay suite).
     const verified = await request(stub, "/app/security/totp", {
       method: "POST",
       headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
+      body: new URLSearchParams({ code: await totpCode(secret, Date.now() + 30_000) }),
     });
     expect(verified.status).toBe(302);
     expect(verified.headers.get("location")).toBe("/app/books");
@@ -224,11 +228,13 @@ describe("TOTP reset flow in workerd", () => {
     expect(confirmed.status).toBe(400);
     expect(await confirmed.text()).toContain("no longer valid");
 
-    // The credential is intact: the original enrollment still verifies.
+    // The credential is intact: the original enrollment still verifies --
+    // with a fresh code for the next step (see the comment in the "wrong
+    // password" test above for why).
     const verified = await request(stub, "/app/security/totp", {
       method: "POST",
       headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
+      body: new URLSearchParams({ code: await totpCode(secret, Date.now() + 30_000) }),
     });
     expect(verified.status).toBe(302);
     expect(verified.headers.get("location")).toBe("/app/books");
