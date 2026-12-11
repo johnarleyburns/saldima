@@ -85,3 +85,38 @@ export function touchOauthTokenLastUsed(
     accessTokenHash,
   );
 }
+
+/**
+ * The first real `/oauth/authorize` approval for a DCR-registered client
+ * marks it authorized forever (`AND authorized_at IS NULL` makes this a
+ * no-op on every later approval) -- see `cleanupUnauthorizedOauthClients`
+ * in `book.ts`, which only ever deletes a client that's never reached
+ * this point.
+ */
+export function markOauthClientAuthorized(
+  sql: ExecLike,
+  clientId: string,
+  nowIso: string,
+): void {
+  sql.exec(
+    "UPDATE gcw_oauth_clients SET authorized_at = ? WHERE client_id = ? AND authorized_at IS NULL",
+    nowIso,
+    clientId,
+  );
+}
+
+/**
+ * Bounds total `gcw_oauth_clients` storage under sustained DCR abuse: a
+ * client that has never completed a real consent approval and is older
+ * than `olderThanIso` is deleted. Opportunistic (run from
+ * `oauthRegisterClient` itself) rather than a separate scheduled job.
+ */
+export function deleteUnauthorizedOauthClientsOlderThan(
+  sql: ExecLike,
+  olderThanIso: string,
+): void {
+  sql.exec(
+    "DELETE FROM gcw_oauth_clients WHERE authorized_at IS NULL AND created_at < ?",
+    olderThanIso,
+  );
+}

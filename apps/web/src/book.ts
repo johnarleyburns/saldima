@@ -149,6 +149,8 @@ import {
   deleteOauthToken,
   deleteOauthTokensForClient,
   deletePendingAuthorization,
+  deleteUnauthorizedOauthClientsOlderThan,
+  markOauthClientAuthorized,
   setTokenCurrentBookId,
   touchOauthTokenLastUsed,
 } from "./data-access/oauth-store.ts";
@@ -639,6 +641,12 @@ interface LoginAttemptRow {
   locked_until: string | null;
 }
 
+interface OauthRegisterAttemptRow {
+  bucket_key: string;
+  window_started_at: string;
+  request_count: number;
+}
+
 interface TotpResetAttemptRow {
   user_id: string;
   window_started_at: string;
@@ -1101,6 +1109,43 @@ const OAUTH_REFRESH_ABSOLUTE_CEILING_SECONDS = 180 * 24 * 60 * 60;
 const LOGIN_MAX_CONSECUTIVE_FAILURES = 5;
 /** How long a lockout triggered by the above lasts. */
 const LOGIN_LOCKOUT_SECONDS = 15 * 60;
+/**
+ * DCR (`POST /oauth/register`) abuse-resistant caps. An audit found this
+ * route fully unauthenticated (by design -- see below) with no caps at
+ * all: no limit on the number or length of `redirect_uris`, no per-caller
+ * rate limit, and no cleanup of clients that register and never finish a
+ * real authorization. DCR itself deliberately stays unauthenticated --
+ * requiring login here would break the standard MCP connector flow
+ * (Claude/ChatGPT self-register before the human ever signs in) -- so
+ * these are abuse-resistant *caps*, not an auth requirement; the actual
+ * access-granting step (`/oauth/authorize`) already requires a real
+ * TOTP-verified session.
+ */
+const OAUTH_REGISTER_MAX_REDIRECT_URIS = 10;
+/** 2KB per URI -- generous for any real redirect URI, cheap to enforce. */
+const OAUTH_REGISTER_MAX_REDIRECT_URI_LENGTH = 2048;
+/**
+ * Per-IP rolling window, same shape as the existing TOTP-reset request
+ * limiter (`RESET_MAX_REQUESTS_PER_WINDOW`/`RESET_WINDOW_SECONDS` in
+ * totp-reset.ts). Chosen generously: a real self-registering MCP client
+ * (Claude, ChatGPT, or any other connector) registers once per
+ * install/reconnect, rarely more than a handful of times an hour even
+ * across several people behind the same office IP -- this bounds sustained
+ * abuse without breaking that legitimate flow.
+ */
+const OAUTH_REGISTER_MAX_REQUESTS_PER_WINDOW = 20;
+const OAUTH_REGISTER_WINDOW_SECONDS = 60 * 60;
+/**
+ * A DCR-registered client that never completes a real `/oauth/authorize`
+ * approval within this long is deleted on the next registration
+ * (`cleanupUnauthorizedOauthClients`) -- bounds total storage under
+ * sustained registration abuse without a separate scheduled job. Chosen
+ * at the upper end of a reasonable 24-48h window: long enough that a
+ * legitimate connector mid-setup (e.g. a human who registered, got
+ * distracted, and comes back the next day to actually approve it) is
+ * never affected, short enough to actually bound abuse.
+ */
+const OAUTH_CLIENT_UNAUTHORIZED_EXPIRY_SECONDS = 48 * 60 * 60;
 // This server implements only the classic initialize-handshake MCP surface
 // (initialize/tools-list/tools-call/notifications-initialized/ping) -- the
 // "legacy" era per the spec's own terminology (modelcontextprotocol.io/
@@ -1689,7 +1734,25 @@ export class Book {
         client_id TEXT PRIMARY KEY,
         client_name TEXT NOT NULL,
         redirect_uris TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        authorized_at TEXT
+      )`,
+    );
+    // Schema evolution: `authorized_at` (set once this client completes a
+    // real `/oauth/authorize` approval -- see `markOauthClientAuthorized`)
+    // for a `gcw_oauth_clients` table that already existed before it did.
+    // Same pattern as `gcw_sessions.last_active_at` above.
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_oauth_clients ADD COLUMN authorized_at TEXT",
+    );
+    // DCR per-IP rate limiting (see `oauthRegisterClient`): a rolling
+    // window, same shape as `gcw_totp_reset_attempts`.
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_oauth_register_attempts (
+        bucket_key TEXT PRIMARY KEY,
+        window_started_at TEXT NOT NULL,
+        request_count INTEGER NOT NULL
       )`,
     );
     this.sql.exec(
@@ -3457,6 +3520,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       isoAfterSeconds(OAUTH_CODE_SECONDS),
       nowIso(),
     );
+    // This client has now completed a real approval: it's exempt from
+    // `cleanupUnauthorizedOauthClients` from here on, no matter how old it
+    // gets.
+    markOauthClientAuthorized(this.sql, pending.client_id, nowIso());
 
     let redirect: URL;
     try {
@@ -3470,6 +3537,20 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
   }
 
   private async oauthRegisterClient(c: BookContext): Promise<Response> {
+    // Checked before anything else, including JSON parsing: a per-IP rate
+    // limit is the main defense against sustained DCR abuse (see
+    // `OAUTH_REGISTER_MAX_REQUESTS_PER_WINDOW`'s doc comment), and it
+    // should cost as little as possible per rejected request.
+    if (this.oauthRegisterRateLimited(`ip:${clientIp(c)}`)) {
+      return c.json(
+        {
+          error: "too_many_requests",
+          error_description: "Too many registration attempts. Try again later.",
+        },
+        429,
+      );
+    }
+
     let payload: Record<string, unknown>;
     try {
       payload = (await c.req.json()) as Record<string, unknown>;
@@ -3484,12 +3565,16 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           (value): value is string => typeof value === "string",
         )
       : [];
-    if (redirectUris.length === 0 || !redirectUris.every(isAllowedOauthRedirectUri)) {
+    if (
+      redirectUris.length === 0 ||
+      redirectUris.length > OAUTH_REGISTER_MAX_REDIRECT_URIS ||
+      redirectUris.some((uri) => uri.length > OAUTH_REGISTER_MAX_REDIRECT_URI_LENGTH) ||
+      !redirectUris.every(isAllowedOauthRedirectUri)
+    ) {
       return c.json(
         {
           error: "invalid_redirect_uri",
-          error_description:
-            "redirect_uris must be a non-empty array of https (or loopback http) URIs.",
+          error_description: `redirect_uris must be a non-empty array of at most ${OAUTH_REGISTER_MAX_REDIRECT_URIS} https (or loopback http) URIs, each at most ${OAUTH_REGISTER_MAX_REDIRECT_URI_LENGTH} characters.`,
         },
         400,
       );
@@ -3498,6 +3583,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       typeof payload.client_name === "string" && payload.client_name.trim()
         ? payload.client_name.trim().slice(0, 200)
         : "MCP client";
+    // Opportunistic, not a separate scheduled job: bounds total storage
+    // under sustained registration abuse by sweeping stale, never-
+    // authorized clients every time a new one registers.
+    deleteUnauthorizedOauthClientsOlderThan(
+      this.sql,
+      isoAfterSeconds(-OAUTH_CLIENT_UNAUTHORIZED_EXPIRY_SECONDS),
+    );
     const clientId = newGuid();
     this.sql.exec(
       `INSERT INTO gcw_oauth_clients (client_id, client_name, redirect_uris, created_at)
@@ -3522,6 +3614,45 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       },
       201,
     );
+  }
+
+  private oauthRegisterAttemptRow(bucketKey: string): OauthRegisterAttemptRow | null {
+    return (
+      this.rows<OauthRegisterAttemptRow>(
+        `SELECT bucket_key, window_started_at, request_count
+         FROM gcw_oauth_register_attempts WHERE bucket_key = ? LIMIT 1`,
+        bucketKey,
+      )[0] ?? null
+    );
+  }
+
+  /**
+   * Rolling-window rate limit for DCR, same shape as `requestTotpReset`'s
+   * own limiter (totp-reset.ts): records this attempt and returns `true`
+   * if `bucketKey` has already reached `OAUTH_REGISTER_MAX_REQUESTS_PER_
+   * WINDOW` within the last `OAUTH_REGISTER_WINDOW_SECONDS` -- in which
+   * case the attempt is *not* recorded again, so the window doesn't keep
+   * sliding forward under sustained abuse.
+   */
+  private oauthRegisterRateLimited(bucketKey: string): boolean {
+    const now = nowIso();
+    const existing = this.oauthRegisterAttemptRow(bucketKey);
+    const withinWindow =
+      existing !== null &&
+      isoAfter(existing.window_started_at, OAUTH_REGISTER_WINDOW_SECONDS) > now;
+    const countSoFar = withinWindow && existing ? existing.request_count : 0;
+    if (countSoFar >= OAUTH_REGISTER_MAX_REQUESTS_PER_WINDOW) return true;
+    this.sql.exec(
+      `INSERT INTO gcw_oauth_register_attempts (bucket_key, window_started_at, request_count)
+       VALUES (?, ?, ?)
+       ON CONFLICT(bucket_key) DO UPDATE SET
+         window_started_at = excluded.window_started_at,
+         request_count = excluded.request_count`,
+      bucketKey,
+      withinWindow && existing ? existing.window_started_at : now,
+      countSoFar + 1,
+    );
+    return false;
   }
 
   private async oauthToken(c: BookContext): Promise<Response> {
