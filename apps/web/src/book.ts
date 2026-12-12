@@ -1622,6 +1622,22 @@ export class Book {
         created_at TEXT NOT NULL
       )`,
     );
+    // A real check-and-set for the signup race described on
+    // `internalClaimHost` below: a singleton row (`id = 1`), present on
+    // only the one real "claim lock" DO this table's own real tenant book
+    // DOs never otherwise touch. The `INSERT ... WHERE NOT EXISTS` in
+    // `internalClaimHost` is what makes the claim atomic; this table only
+    // needs to exist everywhere `migrate()` runs, including on every
+    // ordinary tenant book DO, since there's no cheap way to create it
+    // lazily only for `idFromName("claim:"+host)` instances.
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_host_claims (
+        id INTEGER PRIMARY KEY,
+        host TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        claimed_at TEXT NOT NULL
+      )`,
+    );
     // Forgot-password reset tokens for a visitor who is NOT signed in --
     // same shape and never-deleted-rows convention as `gcw_totp_resets`
     // above, see `password-reset.ts`'s file doc comment for why this is a
@@ -1951,6 +1967,7 @@ export class Book {
 
     app.onError((error, c) => this.handleUnhandledError(error, c));
     app.post("/internal/provision", (c) => this.internalProvision(c));
+    app.post("/internal/claim-host", (c) => this.internalClaimHost(c));
     app.get("/internal/audit-log", (c) => this.internalAuditLog(c));
     // Secret-gated, same convention as `internalProvision`/`internalAuditLog`
     // above -- exists only so a runtime test can make a real request throw
@@ -2579,6 +2596,70 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       nowIso(),
     );
     return c.json({ token });
+  }
+
+  /**
+   * A real check-and-set for a book address, fixing a real signup race:
+   * `provisionTenant` (provision.ts) used to check `host:<host>` in KV
+   * for availability, then write it, as two separate steps -- a KV read
+   * that can be stale and a later KV write with no atomicity between
+   * them. Two near-simultaneous signups for the same name could both
+   * pass the read, both provision a real book, and then race on the
+   * write, with the second write silently repointing that address at the
+   * second book and orphaning the first owner's -- not cross-tenant data
+   * exposure (each book is still only ever reachable from its own
+   * caller's own request), but a real lost-access incident for whichever
+   * signup lost the race.
+   *
+   * The fix reuses the one piece of real infrastructure this app already
+   * has for "exactly one thing happens at a time": a Durable Object,
+   * which Cloudflare guarantees processes one request at a time. Calling
+   * this on a *second*, purpose-built identity on the very same `Book`
+   * class -- `idFromName("claim:"+host)`, never a real tenant id (those
+   * are `randomTenantId()`'s `"tenant-"+32 hex chars`, so the two
+   * namespaces can never collide) -- gets a real, serialized
+   * check-and-set with no new infrastructure: whichever caller's request
+   * reaches this DO instance first wins the claim; every other caller for
+   * the same host, ever, gets told who already holds it.
+   *
+   * This DO instance never serves a real book through any other route;
+   * `gcw_host_claims` existing on every ordinary tenant DO too (via
+   * `migrate()`) is just this table happening to be declared where every
+   * other `gcw_` table is, not a sign this DO is otherwise special.
+   */
+  private async internalClaimHost(c: BookContext): Promise<Response> {
+    const secret = this.env.PROVISION_SECRET;
+    if (!bearerSecretMatches(c.req.header("authorization"), secret)) {
+      return c.text("Forbidden", 403);
+    }
+    const body = (await c.req.json()) as { host?: unknown; tenantId?: unknown };
+    if (typeof body.host !== "string" || !body.host) {
+      return c.json({ error: "host required" }, 400);
+    }
+    if (typeof body.tenantId !== "string" || !body.tenantId) {
+      return c.json({ error: "tenantId required" }, 400);
+    }
+    const host = body.host;
+    const tenantId = body.tenantId;
+    // Atomic: `this.sql.exec` runs synchronously within this single
+    // request, which Cloudflare already guarantees is the only request
+    // this DO instance is processing right now -- no other call to this
+    // same method, for this same host, can interleave between the check
+    // and the set below.
+    this.sql.exec(
+      `INSERT INTO gcw_host_claims (id, host, tenant_id, claimed_at)
+       SELECT 1, ?, ?, ?
+       WHERE NOT EXISTS (SELECT 1 FROM gcw_host_claims WHERE id = 1)`,
+      host,
+      tenantId,
+      nowIso(),
+    );
+    const claim = this.rows<{ tenant_id: string }>(
+      "SELECT tenant_id FROM gcw_host_claims WHERE id = 1",
+    )[0];
+    const claimedBy = claim?.tenant_id ?? tenantId;
+    const claimed = claimedBy === tenantId;
+    return c.json({ claimed, tenantId: claimedBy }, claimed ? 200 : 409);
   }
 
   private async setupTokenFor(raw: string): Promise<SetupTokenRow | null> {
