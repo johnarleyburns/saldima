@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { type Context, Hono } from "hono";
 import { designCss } from "./design.ts";
+import { tryConsumeRateLimit } from "./edge-rate-limit.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
 import { bookAddressEmailText, hostsForEmail } from "./email-lookup.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
@@ -72,6 +73,28 @@ const LOCAL_SUBDOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // usable setup page, so it should expire at the same time, not sit in KV
 // forever the way it did before this had any TTL at all.
 const CHECKOUT_SETUP_URL_TTL_SECONDS = 24 * 60 * 60;
+
+// /signin/email's resource under attack is the *recipient's inbox*, not
+// this Worker -- an attacker who knows (or guesses) a victim's email can
+// otherwise trigger an unlimited stream of "your book address" emails to
+// it. Keyed by the normalized target address, generously high (a real
+// owner mistyping or retrying a few times should never see this) but
+// low enough to make flooding a specific inbox meaningfully harder.
+const SIGNIN_EMAIL_MAX_PER_WINDOW = 5;
+const SIGNIN_EMAIL_WINDOW_SECONDS = 60 * 60;
+
+// /api/signup/checkout's cost is a real Stripe Checkout Session created
+// per request; the caller's email isn't verified at this point (that
+// only happens once Stripe actually collects payment), so there is no
+// better identity to key this on than the caller's own IP. Generous
+// enough that a real owner retrying a failed card or trying a few plan
+// combinations never sees this, low enough to cap automated flooding.
+const SIGNUP_CHECKOUT_MAX_PER_WINDOW = 10;
+const SIGNUP_CHECKOUT_WINDOW_SECONDS = 60 * 60;
+
+function clientIp(request: Request): string {
+  return request.headers.get("CF-Connecting-IP") ?? "unknown";
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -532,7 +555,23 @@ export function createApp(): Hono<AppEnv> {
     const body = (await c.req.parseBody()) as Record<string, unknown>;
     const email = typeof body.email === "string" ? body.email.trim() : "";
     if (!validateEmail(email)) return c.html(signinPage("Enter a valid email."), 400);
-    const hosts = await hostsForEmail(c.env.KV, email);
+    // Keyed by the target address (lowercased, matching how it's indexed
+    // elsewhere) so this caps how many emails a given inbox can be sent,
+    // regardless of which caller is asking -- the resource under attack
+    // here is the recipient's inbox, not this Worker. Checked before the
+    // lookup so an attacker gains nothing by racing it, but the response
+    // below stays identical either way: a rate-limited request and an
+    // unknown-email request both silently skip the send and return the
+    // same generic confirmation, so this never becomes a new way to
+    // learn whether an address is linked to a book.
+    const underLimit = await tryConsumeRateLimit(
+      c.env.KV,
+      `ratelimit:signin-email:${email.toLowerCase()}`,
+      SIGNIN_EMAIL_MAX_PER_WINDOW,
+      SIGNIN_EMAIL_WINDOW_SECONDS,
+      epochMs(),
+    );
+    const hosts = underLimit ? await hostsForEmail(c.env.KV, email) : [];
     const emailPort = smtpEmailPort(c.env);
     if (hosts.length > 0 && emailPort) {
       detachedSend(c, () =>
@@ -573,6 +612,21 @@ export function createApp(): Hono<AppEnv> {
       !c.env.STRIPE_PRICE_YEARLY
     ) {
       return c.html(signupPage("Billing is not configured yet."), 503);
+    }
+    // Keyed by caller IP, not by email: the email given here isn't
+    // verified until Stripe actually collects payment, so it's not a
+    // trustworthy identity to rate-limit on, and the real cost this caps
+    // -- a Stripe Checkout Session created per request -- is incurred
+    // per caller regardless of what email they typed.
+    const underLimit = await tryConsumeRateLimit(
+      c.env.KV,
+      `ratelimit:signup-checkout:${clientIp(c.req.raw)}`,
+      SIGNUP_CHECKOUT_MAX_PER_WINDOW,
+      SIGNUP_CHECKOUT_WINDOW_SECONDS,
+      epochMs(),
+    );
+    if (!underLimit) {
+      return c.html(signupPage("Too many attempts. Please try again later."), 429);
     }
     const body = (await c.req.parseBody()) as Record<string, unknown>;
     const name = typeof body.name === "string" ? body.name : "";
