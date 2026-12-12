@@ -91,20 +91,109 @@ export interface SimplefinAccountsResult {
 }
 
 /**
- * SimpleFIN's one-time Setup Token is a base64 string that decodes to the
- * claim URL. Thrown for anything that isn't base64 or doesn't decode to an
- * `http(s)://` URL.
+ * True for `localhost`, a bare IPv4 literal in a private/loopback/link-
+ * local/"this network" range, or a bare IPv6 literal (bracketed, as
+ * `URL.hostname` always renders one) in the loopback/link-local/unique-
+ * local ranges. Deliberately a literal-hostname check only, not a DNS
+ * lookup: `packages/importers` is pure (no network access of its own
+ * beyond the `fetchImpl` callers inject), and a real DNS-rebinding attack
+ * (a public-looking hostname that resolves to a private address at
+ * request time) is out of scope for this fix -- see `assertSafeOutboundUrl`'s
+ * own doc comment for why that's an acceptable, deliberate limit here.
  */
-export function decodeSetupToken(setupToken: string): string {
+export function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    // The regex above guarantees each group is 1-3 ASCII digits, so
+    // `Number(...)` here is always a valid non-negative integer -- no
+    // further validation needed before the range checks below.
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 127) return true; // loopback (127.0.0.0/8)
+    if (a === 10) return true; // private (10.0.0.0/8)
+    if (a === 172 && b >= 16 && b <= 31) return true; // private (172.16.0.0/12)
+    if (a === 192 && b === 168) return true; // private (192.168.0.0/16)
+    if (a === 169 && b === 254) return true; // link-local (169.254.0.0/16)
+    if (a === 0) return true; // "this network" (0.0.0.0/8)
+    return false;
+  }
+  if (host.startsWith("[")) {
+    if (host === "[::1]") return true; // loopback
+    if (host === "[::]") return true; // unspecified
+    if (host.startsWith("[fe8") || host.startsWith("[fe9")) return true; // link-local fe80::/10
+    if (host.startsWith("[fea") || host.startsWith("[feb")) return true;
+    if (host.startsWith("[fc") || host.startsWith("[fd")) return true; // unique-local fc00::/7
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Closes a blind SSRF: a SimpleFIN setup token decodes to an arbitrary
+ * URL, and a claimed Access URL is itself just whatever that claim
+ * response handed back -- this app POSTs/GETs to both. In Cloudflare's
+ * hosted deployment the real risk is already low (no server credentials
+ * attached, the response body is never shown back to the caller, and
+ * Cloudflare's own network can't reach private addresses anyway), but
+ * it's cheap and correct to close regardless, and it matters more for
+ * anyone self-hosting (the AGPL path), where `localhost`/LAN addresses
+ * really could be reachable. Requires `https` and rejects a private,
+ * loopback or link-local target before either outbound call is made --
+ * unless `allowInsecureLocalTargets` is set, which `apps/web/src/book.ts`
+ * only ever does for `ENVIRONMENT === "local"` (never `dev`/`staging`/
+ * `production`): local dev and this repo's own e2e suite routinely stand
+ * a real loopback HTTP server in for a SimpleFIN bridge, since there is
+ * no injectable `FETCH` port reachable from a real `wrangler dev`
+ * process the way there is in the Vitest/workerd suites (see
+ * `e2e/bank-link-sync.spec.ts`'s own doc comment).
+ */
+function assertSafeOutboundUrl(
+  rawUrl: string,
+  context: string,
+  allowInsecureLocalTargets: boolean,
+): URL {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new SimplefinError(`${context} is not a valid URL.`);
+  }
+  if (allowInsecureLocalTargets) return url;
+  if (url.protocol !== "https:") {
+    throw new SimplefinError(`${context} must use https.`);
+  }
+  if (isPrivateOrLoopbackHost(url.hostname)) {
+    throw new SimplefinError(
+      `${context} may not target a private, loopback or link-local address.`,
+    );
+  }
+  return url;
+}
+
+/**
+ * SimpleFIN's one-time Setup Token is a base64 string that decodes to the
+ * claim URL. Thrown for anything that isn't base64, doesn't decode to a
+ * URL, isn't `https`, or targets a private/loopback/link-local address
+ * (see `assertSafeOutboundUrl` -- `allowInsecureLocalTargets` relaxes the
+ * latter two, same meaning as there).
+ */
+export function decodeSetupToken(
+  setupToken: string,
+  allowInsecureLocalTargets = false,
+): string {
   let decoded: string;
   try {
     decoded = atob(setupToken.trim());
   } catch {
     throw new SimplefinError("That setup token could not be read.");
   }
-  if (!/^https?:\/\//.test(decoded)) {
-    throw new SimplefinError("That setup token did not decode to a claim URL.");
-  }
+  assertSafeOutboundUrl(
+    decoded,
+    "That setup token's claim URL",
+    allowInsecureLocalTargets,
+  );
   return decoded;
 }
 
@@ -120,8 +209,9 @@ function errorDetail(error: unknown): string {
 export async function claimSetupToken(
   fetchImpl: typeof fetch,
   setupToken: string,
+  allowInsecureLocalTargets = false,
 ): Promise<string> {
-  const claimUrl = decodeSetupToken(setupToken);
+  const claimUrl = decodeSetupToken(setupToken, allowInsecureLocalTargets);
   let response: Response;
   try {
     response = await fetchImpl(claimUrl, { method: "POST" });
@@ -152,16 +242,23 @@ export async function claimSetupToken(
  * `fetchImpl`. This mirrors `saldima-mcp`'s `splitAccessUrl` for the same
  * protocol.
  */
-function splitAccessUrl(accessUrl: string): {
+function splitAccessUrl(
+  accessUrl: string,
+  allowInsecureLocalTargets: boolean,
+): {
   url: string;
   authorizationHeader: string | null;
 } {
-  let parsed: URL;
-  try {
-    parsed = new URL(accessUrl);
-  } catch {
-    throw new SimplefinError("The stored SimpleFIN Access URL is not a valid URL.");
-  }
+  // Validated here, right before the one place this URL is ever
+  // dereferenced (`fetchSimplefinAccounts`'s GET): the Access URL is
+  // whatever `claimSetupToken`'s response handed back, not something
+  // this app itself constructed, so it gets the same SSRF check as the
+  // claim URL (see `assertSafeOutboundUrl`).
+  const parsed = assertSafeOutboundUrl(
+    accessUrl,
+    "The stored SimpleFIN Access URL",
+    allowInsecureLocalTargets,
+  );
   const { username, password } = parsed;
   parsed.username = "";
   parsed.password = "";
@@ -221,8 +318,12 @@ export async function fetchSimplefinAccounts(
   accessUrl: string,
   startDateSeconds?: number,
   endDateSeconds?: number,
+  allowInsecureLocalTargets = false,
 ): Promise<SimplefinAccountsResult> {
-  const { url, authorizationHeader } = splitAccessUrl(accessUrl);
+  const { url, authorizationHeader } = splitAccessUrl(
+    accessUrl,
+    allowInsecureLocalTargets,
+  );
   const base = url.endsWith("/") ? url.slice(0, -1) : url;
   const queryParts = ["version=2"];
   if (startDateSeconds !== undefined) {

@@ -9029,6 +9029,20 @@ ${
     );
   }
 
+  /**
+   * Relaxes `packages/importers`' SimpleFIN SSRF guard (https-only,
+   * no private/loopback/link-local targets) only for `ENVIRONMENT ===
+   * "local"` -- never `dev`/`staging`/`production`. Local dev and this
+   * repo's own e2e suite routinely stand a real loopback HTTP server in
+   * for a SimpleFIN bridge (see `e2e/bank-link-sync.spec.ts`'s own doc
+   * comment for why: there's no injectable `FETCH` port reachable from a
+   * real `wrangler dev` process the way there is in the Vitest/workerd
+   * suites), which the guard would otherwise correctly reject.
+   */
+  private allowInsecureSimplefinTargets(): boolean {
+    return this.env.ENVIRONMENT === "local";
+  }
+
   private async claimOrLinkBankAccount(c: BookContext): Promise<Response> {
     if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
     const session = await this.currentSession(c);
@@ -9076,7 +9090,11 @@ ${
     const fetchImpl = c.env.FETCH ?? fetch;
     let accessUrl: string;
     try {
-      accessUrl = await claimSetupToken(fetchImpl, setupToken);
+      accessUrl = await claimSetupToken(
+        fetchImpl,
+        setupToken,
+        this.allowInsecureSimplefinTargets(),
+      );
     } catch (error) {
       const message =
         error instanceof SimplefinError
@@ -9090,7 +9108,15 @@ ${
     }
     let accounts: readonly SimplefinAccount[];
     try {
-      accounts = (await fetchSimplefinAccounts(fetchImpl, accessUrl)).accounts;
+      accounts = (
+        await fetchSimplefinAccounts(
+          fetchImpl,
+          accessUrl,
+          undefined,
+          undefined,
+          this.allowInsecureSimplefinTargets(),
+        )
+      ).accounts;
     } catch (error) {
       console.error(
         "simplefin_accounts_list_failed",
@@ -9376,6 +9402,7 @@ ${
           accessUrl,
           windowStart,
           windowEnd,
+          this.allowInsecureSimplefinTargets(),
         );
       } catch (error) {
         console.error(
@@ -10075,6 +10102,7 @@ ${logRows ? `<ul class="journal">${logRows}</ul>` : ""}
           accessUrl,
           windowStart,
           windowEnd,
+          this.allowInsecureSimplefinTargets(),
         );
       } catch (error) {
         const detail =
