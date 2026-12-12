@@ -418,6 +418,41 @@ describe("email me my book's address", () => {
     );
     expect(response.status).toBe(404);
   });
+
+  it("caps how many emails a single inbox can be sent per hour, without changing the response", async () => {
+    const app = createApp();
+    const kv = new InMemoryKeyValueStore();
+    await indexEmailForHost(kv, "owner@example.test", "acme-dev.saldima.com");
+    const fakeEmail = new FakeEmail();
+
+    const requestOnce = () =>
+      app.request(
+        "http://dev.saldima.com/signin/email",
+        {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ email: "owner@example.test" }),
+        },
+        { ...env(kv), EMAIL: fakeEmail },
+      );
+
+    // SIGNIN_EMAIL_MAX_PER_WINDOW is 5 -- the first 5 requests each send.
+    for (let i = 0; i < 5; i += 1) {
+      const response = await requestOnce();
+      expect(response.status).toBe(200);
+    }
+    expect(fakeEmail.messages).toHaveLength(5);
+
+    // The 6th request within the same hour is rate-limited: no new send,
+    // but the exact same response as every other request to this route --
+    // a rate-limited request must look identical to a successful one.
+    const sixth = await requestOnce();
+    expect(sixth.status).toBe(200);
+    expect(await sixth.text()).toContain(
+      "If that email is linked to a Saldima book, we've emailed its address",
+    );
+    expect(fakeEmail.messages).toHaveLength(5);
+  });
 });
 
 describe("Stripe signup", () => {
@@ -491,6 +526,49 @@ describe("Stripe signup", () => {
     expect(response.headers.get("location")).toBe("https://checkout.stripe.test/1");
     expect(body).toContain("price_year");
     expect(body).toContain("dev.saldima.com%2Fbilling%2Fsuccess");
+  });
+
+  it("caps Checkout Session creation per caller IP per hour, independently per IP", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const fakeFetch = (async () =>
+      Response.json({
+        id: "cs_1",
+        url: "https://checkout.stripe.test/1",
+      })) as typeof fetch;
+    const app = createApp();
+    const requestFrom = (ip: string) =>
+      app.request(
+        "http://dev.saldima.com/api/signup/checkout",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            "CF-Connecting-IP": ip,
+          },
+          body: new URLSearchParams({
+            name: "acme",
+            email: "owner@example.test",
+            plan: "yearly",
+          }),
+        },
+        stripeEnv(kv, fakeFetch),
+      );
+
+    // SIGNUP_CHECKOUT_MAX_PER_WINDOW is 10 -- the first 10 from one IP
+    // each start a real Checkout Session.
+    for (let i = 0; i < 10; i += 1) {
+      expect((await requestFrom("203.0.113.1")).status).toBe(303);
+    }
+    // The 11th from that same IP within the hour is rejected, with a
+    // clear (not silently-identical) error -- unlike /signin/email, this
+    // route has no enumeration secret to protect, so an honest 429 is
+    // the more useful response for a real caller to see.
+    const eleventh = await requestFrom("203.0.113.1");
+    expect(eleventh.status).toBe(429);
+    expect(await eleventh.text()).toContain("Too many attempts");
+
+    // A different caller IP has its own, untouched budget.
+    expect((await requestFrom("203.0.113.2")).status).toBe(303);
   });
 
   it("provisions a tenant from a signed webhook and exposes the setup link", async () => {
