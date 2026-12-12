@@ -533,4 +533,53 @@ describe("Stripe signup", () => {
       "https://acme-dev.saldima.com/app/setup?token=setup-token",
     );
   });
+
+  it("gives the checkout:<sessionId> KV entry a 24h TTL, matching the setup token's own lifetime", async () => {
+    // InMemoryKeyValueStore.put() takes no third `options` argument and
+    // so can't itself record one -- this thin spy wraps it only to
+    // capture what app.ts actually passes, the same way a real
+    // Cloudflare KVNamespace.put(key, value, { expirationTtl }) would
+    // receive it.
+    const puts: Array<{
+      key: string;
+      options: { expirationTtl?: number } | undefined;
+    }> = [];
+    const kv = new InMemoryKeyValueStore();
+    const spyKv = {
+      get: (key: string) => kv.get(key),
+      put: (key: string, value: string, options?: { expirationTtl?: number }) => {
+        puts.push({ key, options });
+        return kv.put(key, value);
+      },
+    };
+    const event = JSON.stringify({
+      id: "evt_ttl",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_ttl",
+          customer_email: "owner@example.test",
+          metadata: {
+            tenantName: "ttl-test",
+            plan: "yearly",
+            email: "owner@example.test",
+          },
+        },
+      },
+    });
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = await signing(event, "whsec_test", timestamp);
+    const response = await createApp().request(
+      "http://dev.saldima.com/stripe/webhook",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "stripe-signature": signature },
+        body: event,
+      },
+      { ...stripeEnv(kv, fetch), KV: spyKv },
+    );
+    expect(response.status).toBe(200);
+    const checkoutPut = puts.find((put) => put.key === "checkout:cs_ttl");
+    expect(checkoutPut?.options?.expirationTtl).toBe(24 * 60 * 60);
+  });
 });

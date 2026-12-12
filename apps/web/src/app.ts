@@ -65,6 +65,14 @@ const APEX_HOSTS = new Set([
 ]);
 const LOCAL_SUBDOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
+// Matches the owner-setup token's own 24h lifetime (see book.ts's
+// `internalProvision`, `isoAfterSeconds(24 * 60 * 60)`): once the setup
+// link this `checkout:<sessionId>` KV entry points to has expired, the
+// entry itself is pure dead weight -- it can never again resolve to a
+// usable setup page, so it should expire at the same time, not sit in KV
+// forever the way it did before this had any TTL at all.
+const CHECKOUT_SETUP_URL_TTL_SECONDS = 24 * 60 * 60;
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -691,7 +699,9 @@ export function createApp(): Hono<AppEnv> {
         },
         { name, email, plan },
       );
-      await c.env.KV.put(`checkout:${String(session.id ?? "")}`, result.setupUrl);
+      await c.env.KV.put(`checkout:${String(session.id ?? "")}`, result.setupUrl, {
+        expirationTtl: CHECKOUT_SETUP_URL_TTL_SECONDS,
+      });
       await c.env.KV.put(eventKey, "1");
       return c.json({ received: true });
     } catch (error) {
