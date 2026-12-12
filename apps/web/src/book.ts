@@ -73,6 +73,7 @@ import {
   escapeHtml,
   hashPassword,
   isSameOrigin,
+  isValidMasterKey,
   MIN_PASSWORD_LENGTH,
   newSessionToken,
   newTotpSecret,
@@ -2686,7 +2687,8 @@ ${TEMPLATE_IDS.map((id) => `<option value="${id}">${escapeHtml(templateById(id).
       );
     }
     if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
-    if (!this.env.MASTER_KEY) return c.text("Server is not configured for TOTP.", 503);
+    if (!isValidMasterKey(this.env.MASTER_KEY))
+      return c.text("Server is not configured for TOTP.", 503);
 
     const credential = this.credential(session.user_id);
     let setupBlock = "";
@@ -2755,7 +2757,8 @@ ${
       );
     }
     if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
-    if (!this.env.MASTER_KEY) return c.text("Server is not configured for TOTP.", 503);
+    if (!isValidMasterKey(this.env.MASTER_KEY))
+      return c.text("Server is not configured for TOTP.", 503);
 
     if (session.totp_locked_until && session.totp_locked_until > nowIso()) {
       return this.totpPage(

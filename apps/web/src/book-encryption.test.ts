@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
+import { bytesToBase64Url, InvalidMasterKeyError } from "./auth.ts";
 import { decryptBookBytes, encryptBookBytes } from "./book-encryption.ts";
 
 const MASTER_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
@@ -51,7 +52,18 @@ describe("book encryption", () => {
   it("throws clearly when no master key is configured", async () => {
     const plaintext = new TextEncoder().encode("x");
     await expect(encryptBookBytes("", "tenant-1", plaintext)).rejects.toThrow(
-      RangeError,
+      InvalidMasterKeyError,
+    );
+  });
+
+  // A misconfigured secret (e.g. a placeholder or truncated value) must
+  // never be silently accepted as a weaker-than-intended AES-256-GCM key:
+  // this is refused the same way an absent key always has been.
+  it("throws clearly when the master key decodes to fewer than 32 bytes", async () => {
+    const shortKey = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+    const plaintext = new TextEncoder().encode("x");
+    await expect(encryptBookBytes(shortKey, "tenant-1", plaintext)).rejects.toThrow(
+      InvalidMasterKeyError,
     );
   });
 });

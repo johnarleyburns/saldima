@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { base64UrlToBytes } from "./auth.ts";
+import { masterKeyBytes } from "./auth.ts";
 
 const encoder = new TextEncoder();
 const IV_BYTES = 12;
@@ -15,12 +15,9 @@ async function bookEncryptionKey(
   masterKeyBase64: string,
   tenantId: string,
 ): Promise<CryptoKey> {
-  if (!masterKeyBase64) {
-    throw new RangeError("MASTER_KEY is not configured; cannot encrypt book data");
-  }
   const material = await crypto.subtle.importKey(
     "raw",
-    bufferSource(base64UrlToBytes(masterKeyBase64)),
+    bufferSource(masterKeyBytes(masterKeyBase64)),
     "HKDF",
     false,
     ["deriveKey"],
