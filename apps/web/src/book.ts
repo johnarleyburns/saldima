@@ -759,6 +759,26 @@ interface JsonRpcRequest {
 /** A `tools/call` request named a tool `tools/list` never advertised. */
 class UnknownMcpToolError extends Error {}
 
+/**
+ * What `tools/call`'s catch-all shows an MCP client for a thrown error.
+ * `GncXmlError` is this codebase's own typed, intentional validation
+ * error -- every argument check and domain-rule check `callMcpTool`
+ * itself and the pure tool functions it calls throw is one of these
+ * (`missing required argument "name"`, `unknown book_id "..."`, and so
+ * on), so its `.message` is always safe and useful to show verbatim.
+ * Anything else reaching this catch -- a crypto decrypt failure from a
+ * corrupted or wrong-tenant R2 object, a raw SQLite error, a bug -- is
+ * exactly the kind of internal detail `handleUnhandledError` already
+ * keeps server-side-only for every other route in this file; `tools/call`
+ * had its own separate catch block and had grown its own separate way to
+ * leak that, which this closes by routing every other error through the
+ * same generic message instead of its own `.message`.
+ */
+export function mcpToolErrorMessage(error: unknown): string {
+  if (error instanceof GncXmlError) return error.message;
+  return "Internal error processing this tool call.";
+}
+
 function stringArg(args: Record<string, unknown>, key: string): string | undefined {
   const value = args[key];
   return typeof value === "string" ? value : undefined;
@@ -3988,12 +4008,21 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             error: { code: -32602, message: `Unknown tool: ${toolName}` },
           });
         }
-        const errorMessage = error instanceof Error ? error.message : String(error);
+        // The client only ever sees mcpToolErrorMessage()'s result below;
+        // the real error (which may be exactly the internal detail that
+        // message withholds) still reaches the logs.
+        if (!(error instanceof GncXmlError)) {
+          console.error(
+            "mcp_tool_call_failed",
+            toolName,
+            error instanceof Error ? error.message : String(error),
+          );
+        }
         return c.json({
           jsonrpc: "2.0",
           id: request.id,
           result: {
-            content: [{ type: "text", text: `Error: ${errorMessage}` }],
+            content: [{ type: "text", text: `Error: ${mcpToolErrorMessage(error)}` }],
             isError: true,
           },
         });
