@@ -477,15 +477,39 @@ describe("Stripe signup", () => {
     })();
   }
 
-  const stripeEnv = (kv: InMemoryKeyValueStore, fetchImpl: typeof fetch) => ({
+  // Shared across every BOOK.get() call this fixture's fetch makes
+  // (keyed by host, same as the real `internalClaimHost` -- one row per
+  // host, first writer wins), so a test that fires two signup webhooks
+  // for the same host can see them race against the same claim state,
+  // the same way two real `idFromName("claim:"+host)` DO instances would
+  // actually be the *same* DO instance.
+  const stripeEnv = (
+    kv: InMemoryKeyValueStore,
+    fetchImpl: typeof fetch,
+    claims = new Map<string, string>(),
+  ) => ({
     KV: kv,
     R2: {} as never,
     BOOK: {
       idFromName: (name: string) => name,
       get: () => ({
         async fetch(request: Request) {
-          if (new URL(request.url).pathname === "/internal/provision") {
+          const url = new URL(request.url);
+          if (url.pathname === "/internal/provision") {
             return Response.json({ token: "setup-token" });
+          }
+          if (url.pathname === "/internal/claim-host") {
+            const body = (await request.json()) as { host: string; tenantId: string };
+            const existing = claims.get(body.host);
+            if (existing === undefined) {
+              claims.set(body.host, body.tenantId);
+              return Response.json({ claimed: true, tenantId: body.tenantId });
+            }
+            const claimed = existing === body.tenantId;
+            return Response.json(
+              { claimed, tenantId: existing },
+              { status: claimed ? 200 : 409 },
+            );
           }
           return new Response("book");
         },

@@ -417,6 +417,31 @@ function bookProvisioner(env: AppBindings) {
   };
 }
 
+// Calls through to book.ts's `internalClaimHost` on a second, dedicated
+// Book DO identity (`idFromName("claim:"+host)`, never a real tenant id)
+// -- the real, atomic fix for provisionTenant's signup race (see
+// provision.ts's `ProvisionDeps.claimHost` doc comment). Same bearer-secret
+// convention as `bookProvisioner`'s `/internal/provision` call above.
+function hostClaimer(env: AppBindings) {
+  return async (host: string, tenantId: string): Promise<boolean> => {
+    if (!env.PROVISION_SECRET) throw new Error("provisioning is not configured");
+    const stub = env.BOOK.get(env.BOOK.idFromName(`claim:${host}`));
+    const response = await stub.fetch(
+      new Request("https://book.internal/internal/claim-host", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.PROVISION_SECRET}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ host, tenantId }),
+      }),
+    );
+    if (response.status === 409) return false;
+    if (!response.ok) throw new Error(`Host claim failed (${response.status})`);
+    return true;
+  };
+}
+
 // The one place that builds a real SMTP-backed sender from env secrets --
 // reused by the Stripe webhook's provisioning email and by /signin/email
 // below, rather than each growing its own copy. `env.EMAIL` is a test-only
@@ -744,6 +769,7 @@ export function createApp(): Hono<AppEnv> {
         {
           kv: c.env.KV,
           provisionBook: bookProvisioner(c.env),
+          claimHost: hostClaimer(c.env),
           email: smtpEmailPort(c.env),
           domain: c.env.TENANT_DOMAIN ?? "localhost",
           suffix: c.env.TENANT_SUFFIX ?? "",

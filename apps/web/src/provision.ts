@@ -25,6 +25,15 @@ export interface ProvisionDeps {
     tenantId: string,
     email: string,
   ) => Promise<{ setupToken: string }>;
+  /**
+   * Atomically claims `host` for `tenantId` -- see book.ts's
+   * `internalClaimHost` for the real check-and-set this calls through
+   * to. Resolves `true` if this call won the claim (including winning it
+   * on a prior identical retry of this exact tenantId -- idempotent),
+   * `false` if a *different* tenantId already holds it, in which case
+   * `provisionTenant` below must not write `host:<host>` to `kv` at all.
+   */
+  readonly claimHost: (host: string, tenantId: string) => Promise<boolean>;
   readonly email?: ProvisionEmail | undefined;
   readonly domain: string;
   readonly suffix: string;
@@ -47,10 +56,22 @@ export async function provisionTenant(
   input: SignupInput,
 ): Promise<ProvisionResult> {
   const host = tenantHost(input.name, deps.domain, deps.suffix);
+  // Fast pre-check only: a stale/racy KV read, cheap enough to reject
+  // most real "that name is taken" cases before paying for a real book
+  // provision below. The *authoritative* check is `claimHost` after
+  // `provisionBook` -- seeing `null` here is never enough on its own to
+  // conclude the host is actually free.
   if (await deps.kv.get(`host:${host}`)) throw new TenantExistsError(host);
 
   const tenantId = randomTenantId();
   const { setupToken } = await deps.provisionBook(tenantId, input.email);
+  // The real, atomic decision: deliberately placed after `provisionBook`
+  // (so a transient provisioning failure never leaves this host claimed
+  // forever with no book behind it -- nothing has been claimed yet if
+  // the line above throws) and before every KV write below (so a lost
+  // race here writes nothing at all, leaving the winner's KV state
+  // untouched). See book.ts's `internalClaimHost`.
+  if (!(await deps.claimHost(host, tenantId))) throw new TenantExistsError(host);
   await deps.kv.put(`host:${host}`, tenantId);
   await deps.kv.put(
     `tenant:${tenantId}`,
