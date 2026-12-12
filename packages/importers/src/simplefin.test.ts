@@ -7,6 +7,7 @@ import {
   decodeSetupToken,
   fetchSimplefinAccounts,
   guessDateRangeCapDays,
+  isPrivateOrLoopbackHost,
   mapSimplefinTransactionsToImportRows,
   type SimplefinAccount,
   SimplefinError,
@@ -31,6 +32,83 @@ describe("SimpleFIN setup token", () => {
   it("rejects a token that is not base64 or does not decode to a URL", () => {
     expect(() => decodeSetupToken("not valid base64!!")).toThrow(SimplefinError);
     expect(() => decodeSetupToken(btoa("not a url"))).toThrow(SimplefinError);
+  });
+
+  it("rejects a claim URL that isn't https (blind SSRF)", () => {
+    expect(() => decodeSetupToken(btoa("http://bridge.simplefin.org/claim"))).toThrow(
+      SimplefinError,
+    );
+  });
+
+  it("rejects a claim URL targeting a private, loopback or link-local address", () => {
+    for (const host of [
+      "localhost",
+      "127.0.0.1",
+      "10.0.0.5",
+      "172.16.0.5",
+      "192.168.1.1",
+      "169.254.1.1",
+      "[::1]",
+      "[fe80::1]",
+      "[fc00::1]",
+    ]) {
+      expect(
+        () => decodeSetupToken(btoa(`https://${host}/claim`)),
+        `expected ${host} to be rejected`,
+      ).toThrow(SimplefinError);
+    }
+  });
+
+  it("still accepts a normal public https claim URL", () => {
+    expect(decodeSetupToken(btoa("https://bridge.simplefin.org/claim"))).toBe(
+      "https://bridge.simplefin.org/claim",
+    );
+  });
+
+  it("allowInsecureLocalTargets opts back into a private/loopback http target -- only ever set for ENVIRONMENT === local, see book.ts", () => {
+    expect(decodeSetupToken(btoa("http://127.0.0.1:4000/claim"), true)).toBe(
+      "http://127.0.0.1:4000/claim",
+    );
+  });
+});
+
+describe("isPrivateOrLoopbackHost", () => {
+  it("flags every private/loopback/link-local/unique-local range it documents", () => {
+    for (const host of [
+      "localhost",
+      "sub.localhost",
+      "127.0.0.1",
+      "127.255.255.255",
+      "10.1.2.3",
+      "172.16.0.1",
+      "172.31.255.255",
+      "192.168.0.1",
+      "169.254.1.1",
+      "0.0.0.0",
+      "[::1]",
+      "[::]",
+      "[fe80::1]",
+      "[febf::1]",
+      "[fc00::1]",
+      "[fd12::1]",
+    ]) {
+      expect(isPrivateOrLoopbackHost(host), `expected ${host} to be flagged`).toBe(
+        true,
+      );
+    }
+  });
+
+  it("allows a normal public hostname, a public IPv4 literal and a public IPv6 literal", () => {
+    for (const host of [
+      "bridge.simplefin.org",
+      "8.8.8.8",
+      "172.32.0.1", // just outside the 172.16.0.0/12 private range
+      "[2001:4860:4860::8888]",
+    ]) {
+      expect(isPrivateOrLoopbackHost(host), `expected ${host} to be allowed`).toBe(
+        false,
+      );
+    }
   });
 });
 
@@ -118,6 +196,39 @@ describe("fetching SimpleFIN accounts", () => {
     await expect(fetchSimplefinAccounts(fetchImpl, "not a url")).rejects.toThrow(
       SimplefinError,
     );
+  });
+
+  it("rejects an Access URL that isn't https (blind SSRF)", async () => {
+    const fetchImpl = fakeFetch(() => new Response("unreachable"));
+    await expect(
+      fetchSimplefinAccounts(
+        fetchImpl,
+        "http://user:pass@bridge.simplefin.org/simplefin",
+      ),
+    ).rejects.toThrow(SimplefinError);
+  });
+
+  it("rejects an Access URL targeting a private, loopback or link-local address -- the real risk: SimpleFIN's own claim response could hand back any Access URL it likes", async () => {
+    const fetchImpl = fakeFetch(() => new Response("unreachable"));
+    for (const host of ["localhost", "127.0.0.1", "10.0.0.5", "169.254.169.254"]) {
+      await expect(
+        fetchSimplefinAccounts(fetchImpl, `https://user:pass@${host}/simplefin`),
+        `expected ${host} to be rejected`,
+      ).rejects.toThrow(SimplefinError);
+    }
+  });
+
+  it("allowInsecureLocalTargets opts back into a private/loopback http Access URL -- only ever set for ENVIRONMENT === local, see book.ts", async () => {
+    const fetchImpl = fakeFetch(() => Response.json({ accounts: [] }));
+    await expect(
+      fetchSimplefinAccounts(
+        fetchImpl,
+        "http://e2euser:e2epass@127.0.0.1:4000/simplefin",
+        undefined,
+        undefined,
+        true,
+      ),
+    ).resolves.toMatchObject({ accounts: [] });
   });
 
   it("surfaces a SimpleFIN error on a non-OK accounts response", async () => {

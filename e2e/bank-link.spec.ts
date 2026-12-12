@@ -11,12 +11,17 @@ test.setTimeout(60_000);
  * simplefin.org, then listing that connection's real accounts) -- this repo
  * never hits the network in tests, and there is no injectable `FETCH` port
  * reachable from a real `wrangler dev` process the way there is in the
- * Vitest/workerd suites. So this spec exercises every real click path up to
- * that boundary -- the "add a bank account first" guard and the Setup
- * Token's own client-visible validation (`decodeSetupToken`, which runs
- * before any fetch) -- without ever calling `claimSetupToken`'s network
- * step. The network step itself is covered by the project's unit tests with
- * a fake `FETCH` port, per CLAUDE.md.
+ * Vitest/workerd suites (see `bank-link-sync.spec.ts`, which closes that
+ * gap a different way, with a real loopback HTTP server). So this spec
+ * exercises every real click path up to that boundary -- the "add a bank
+ * account first" guard and the Setup Token's own base64-validity check
+ * (`decodeSetupToken`, which runs before any fetch) -- without ever calling
+ * `claimSetupToken`'s network step. The network step itself, and
+ * `decodeSetupToken`'s SSRF guard (https-only, no private/loopback/link-
+ * local targets), are covered by the project's unit tests with a fake
+ * `FETCH` port, per CLAUDE.md -- not here, since this environment
+ * deliberately relaxes that exact guard for `bank-link-sync.spec.ts`'s
+ * sake (see its own doc comment).
  */
 test("bank-link: the settings flow guards against no account and surfaces a real validation error, with no network call", async ({
   page,
@@ -68,22 +73,21 @@ test("bank-link: the settings flow guards against no account and surfaces a real
   await expect(page.locator("#setup-token")).toBeVisible();
 
   // Not valid base64, so `decodeSetupToken` rejects it before any fetch.
+  // (Its SSRF guard -- https-only, no private/loopback/link-local targets,
+  // see `packages/importers/src/simplefin.ts` -- is covered exhaustively
+  // by that package's own unit tests, not here: this repo's `ENVIRONMENT
+  // === "local"` deliberately relaxes that exact guard, since
+  // `bank-link-sync.spec.ts`'s real end-to-end click path stands a real
+  // loopback `http://127.0.0.1` server in for a SimpleFIN bridge -- there
+  // is no injectable `FETCH` port reachable from a real `wrangler dev`
+  // process the way there is in the Vitest/workerd suites -- so asserting
+  // a scheme/host rejection here would be asserting behaviour this exact
+  // environment intentionally doesn't have.)
   await page.locator("#setup-token").fill("not*a*setup*token");
   await page.getByRole("button", { name: "Claim setup token" }).click();
   await expect(
     page.getByText(
       "That setup token could not be claimed: That setup token could not be read.",
-    ),
-  ).toBeVisible();
-
-  // Valid base64, but it doesn't decode to an http(s) URL -- still rejected
-  // before any fetch.
-  const nonHttpToken = Buffer.from("ftp://not-a-claim-url").toString("base64");
-  await page.locator("#setup-token").fill(nonHttpToken);
-  await page.getByRole("button", { name: "Claim setup token" }).click();
-  await expect(
-    page.getByText(
-      "That setup token could not be claimed: That setup token did not decode to a claim URL.",
     ),
   ).toBeVisible();
 
