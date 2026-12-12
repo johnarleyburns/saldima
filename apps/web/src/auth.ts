@@ -34,6 +34,76 @@ export function base64UrlToBytes(value: string): Uint8Array {
   return base64ToBytes(padded + "=".repeat((4 - (padded.length % 4)) % 4));
 }
 
+/**
+ * AES-256-GCM needs a 256-bit key: every `MASTER_KEY`-derived encryption
+ * key in this codebase (book contents, TOTP secrets, SimpleFIN access
+ * URLs) is derived via HKDF from the decoded secret, so a `MASTER_KEY`
+ * that decodes to fewer than this many bytes feeds that derivation far
+ * less entropy than the 256 bits the rest of the design assumes.
+ */
+export const MASTER_KEY_MIN_BYTES = 32;
+
+/**
+ * Thrown by `masterKeyBytes` for a `MASTER_KEY` that's missing,
+ * malformed, or too short -- the three cases this deliberately never
+ * tells apart, since a config mistake that produces any of them should
+ * be treated exactly like no key being configured at all, not silently
+ * downgraded to a weaker-than-intended key.
+ */
+export class InvalidMasterKeyError extends RangeError {
+  constructor() {
+    super(
+      `MASTER_KEY is missing, malformed, or decodes to fewer than ${MASTER_KEY_MIN_BYTES} bytes; refusing to derive an encryption key from it`,
+    );
+    this.name = "InvalidMasterKeyError";
+  }
+}
+
+/**
+ * The one place a raw `MASTER_KEY` secret is turned into key material for
+ * `crypto.subtle.importKey`. Every key-derivation function that consumes
+ * `MASTER_KEY` -- `bookEncryptionKey` (book-encryption.ts),
+ * `totpEncryptionKey` and `simplefinEncryptionKey` below -- calls this
+ * instead of `base64UrlToBytes` directly, so a too-short or malformed key
+ * is refused at the one real consumption point for every one of them,
+ * not just checked by a separate "is it configured" guard clause that a
+ * new call site could forget to add.
+ */
+export function masterKeyBytes(masterKeyBase64: string): Uint8Array {
+  if (!masterKeyBase64) throw new InvalidMasterKeyError();
+  let decoded: Uint8Array;
+  try {
+    decoded = base64UrlToBytes(masterKeyBase64);
+  } catch {
+    throw new InvalidMasterKeyError();
+  }
+  if (decoded.length < MASTER_KEY_MIN_BYTES) throw new InvalidMasterKeyError();
+  return decoded;
+}
+
+/**
+ * Same validation as `masterKeyBytes`, as a boolean -- for the "is this
+ * deployment configured for encryption at all" guard clauses (e.g. the
+ * TOTP setup/login routes' `if (!this.env.MASTER_KEY) return 503`) that
+ * want to answer that question *before* calling a function that would
+ * otherwise throw partway through handling the request. A too-short key
+ * now fails this the same way a missing one always has. The type
+ * predicate return type also keeps those call sites' existing `string |
+ * undefined -> string` narrowing after an early return, the same as the
+ * plain truthiness check it replaces did.
+ */
+export function isValidMasterKey(
+  masterKeyBase64: string | undefined,
+): masterKeyBase64 is string {
+  if (!masterKeyBase64) return false;
+  try {
+    masterKeyBytes(masterKeyBase64);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function timingSafeEqual(left: Uint8Array, right: Uint8Array): boolean {
   if (left.length !== right.length) return false;
   let difference = 0;
@@ -281,7 +351,7 @@ async function totpEncryptionKey(
 ): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey(
     "raw",
-    bufferSource(base64UrlToBytes(masterKeyBase64)),
+    bufferSource(masterKeyBytes(masterKeyBase64)),
     "HKDF",
     false,
     ["deriveKey"],
@@ -345,7 +415,7 @@ async function simplefinEncryptionKey(
 ): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey(
     "raw",
-    bufferSource(base64UrlToBytes(masterKeyBase64)),
+    bufferSource(masterKeyBytes(masterKeyBase64)),
     "HKDF",
     false,
     ["deriveKey"],

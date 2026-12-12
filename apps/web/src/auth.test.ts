@@ -14,7 +14,11 @@ import {
   encryptSimplefinAccessUrl,
   encryptTotpSecret,
   hashPassword,
+  InvalidMasterKeyError,
   isSameOrigin,
+  isValidMasterKey,
+  MASTER_KEY_MIN_BYTES,
+  masterKeyBytes,
   newTotpSecret,
   PASSWORD_ITERATIONS,
   readCookie,
@@ -120,6 +124,54 @@ describe("TOTP secret encryption", () => {
 
   it("rejects malformed payloads", async () => {
     await expect(decryptTotpSecret(master, "t", "nope")).rejects.toThrow();
+  });
+});
+
+// A short or malformed MASTER_KEY must be refused exactly like a missing
+// one, everywhere it's actually consumed -- never silently used to derive
+// a weaker-than-intended AES-256-GCM key.
+describe("MASTER_KEY validation", () => {
+  const validKey = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const shortKey = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+
+  it("accepts a key that decodes to at least 32 bytes", () => {
+    expect(() => masterKeyBytes(validKey)).not.toThrow();
+    expect(masterKeyBytes(validKey)).toHaveLength(MASTER_KEY_MIN_BYTES);
+    expect(isValidMasterKey(validKey)).toBe(true);
+  });
+
+  it("rejects a missing key the same way as a too-short one", () => {
+    expect(() => masterKeyBytes("")).toThrow(InvalidMasterKeyError);
+    expect(isValidMasterKey("")).toBe(false);
+    expect(isValidMasterKey(undefined)).toBe(false);
+  });
+
+  it("rejects a key that decodes to fewer than 32 bytes", () => {
+    expect(() => masterKeyBytes(shortKey)).toThrow(InvalidMasterKeyError);
+    expect(isValidMasterKey(shortKey)).toBe(false);
+  });
+
+  it("rejects a malformed (non-base64url) key", () => {
+    expect(() => masterKeyBytes("not valid base64url!!!")).toThrow(
+      InvalidMasterKeyError,
+    );
+    expect(isValidMasterKey("not valid base64url!!!")).toBe(false);
+  });
+
+  it("refuses to derive a TOTP-secret key from a too-short MASTER_KEY", async () => {
+    await expect(
+      encryptTotpSecret(shortKey, "tenant-alice", "JBSWY3DPEHPK3PXP"),
+    ).rejects.toThrow(InvalidMasterKeyError);
+  });
+
+  it("refuses to derive a SimpleFIN-access-URL key from a too-short MASTER_KEY", async () => {
+    await expect(
+      encryptSimplefinAccessUrl(
+        shortKey,
+        "tenant-alice",
+        "https://bridge.simplefin.org",
+      ),
+    ).rejects.toThrow(InvalidMasterKeyError);
   });
 });
 
