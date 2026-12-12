@@ -77,6 +77,57 @@ function hostOf(request: Request): string {
   return new URL(request.url).hostname.toLowerCase();
 }
 
+// /app/*, /oauth/*, /mcp and the two .well-known discovery routes are never
+// rendered by this Worker: `forwardToBook` hands the raw request straight
+// to the per-tenant Book DO's own Hono app, and returns its Response
+// unmodified. That DO already sets its own anti-framing
+// `Content-Security-Policy`/`X-Frame-Options` (book.ts, #178) tuned for a
+// signed-in, htmx-driven app; this file's own security-headers middleware
+// (below) must never add a second, conflicting `Content-Security-Policy`
+// on top of a response that already has one from there -- `c.header()`
+// after the fact appends rather than replaces, which would leave two
+// policy headers (`default-src 'none'` here would be too strict for the
+// book app's own fetches). `isForwardedPath` is the one place that knows
+// which paths this Worker never renders itself.
+function isForwardedPath(pathname: string): boolean {
+  return (
+    pathname === "/mcp" ||
+    pathname === "/app" ||
+    pathname.startsWith("/app/") ||
+    pathname.startsWith("/oauth/") ||
+    pathname.startsWith("/.well-known/")
+  );
+}
+
+// A real policy for every page this Worker renders itself -- the public
+// landing/signup/signin/billing pages. None of them load a script
+// (e2e/landing-page.spec.ts's "loads nothing from a third party" case
+// already checks this): each is server-rendered HTML with only an inline
+// `<style>` block (and, on the marketing page, a couple of inline
+// `style=""` attributes) and, on the marketing page, same-origin
+// screenshots under `/screenshots/`. That lets the policy be as strict as
+// `default-src 'none'` gets: no `script-src` exception needed at all,
+// `style-src 'unsafe-inline'` only for this repo's own inline CSS, and
+// `img-src 'self'` only for those self-hosted screenshots.
+//
+// Deliberately no `form-action`: Chrome enforces that directive against a
+// form submission's *final*, post-redirect destination, not just the
+// `action` URL itself, and `/signin/go`'s GET form is a real, intentional
+// cross-subdomain redirect (e.g. the apex host to `acme.saldima.com`) --
+// `form-action 'self'` broke exactly that flow in a real e2e run
+// (landing-page.spec.ts), not just in theory, which is why this was caught
+// before merging rather than after. `default-src 'none'` already blocks
+// anything a form-action restriction would meaningfully add here (no
+// script can run to forge a form in the first place).
+//
+// `frame-ancestors 'none'` + `X-Frame-Options: DENY` is the same
+// anti-clickjacking stance book.ts already takes for the signed-in app,
+// applied here too even though these particular pages have no one-click
+// action to protect, since there's no cost to it and it keeps the posture
+// consistent.
+const APP_TS_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'";
+
 async function tenantFor(host: string, kv: AppBindings["KV"]): Promise<string | null> {
   const stored = await kv.get(`host:${host}`);
   if (stored) return stored;
@@ -376,6 +427,19 @@ function detachedSend(c: Context<AppEnv>, send: () => Promise<void>): void {
 
 export function createApp(): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+
+  // Registered first so it wraps every other middleware/route below: by
+  // the time its own `await next()` resumes, `c.res` is whatever the rest
+  // of the app produced -- a page this Worker rendered itself, or (for
+  // `isForwardedPath`) the Book DO's own Response, untouched.
+  app.use("*", async (c, next) => {
+    await next();
+    if (!isForwardedPath(new URL(c.req.url).pathname)) {
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header("X-Frame-Options", "DENY");
+      c.header("Content-Security-Policy", APP_TS_CSP);
+    }
+  });
 
   app.use("*", async (c, next) => {
     const host = hostOf(c.req.raw);

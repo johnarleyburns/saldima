@@ -119,6 +119,58 @@ describe("tenant resolution before routing", () => {
   });
 });
 
+// book.ts (#178) already gives /app, /oauth and /mcp their own anti-framing
+// CSP; this app.ts has had none of its own until now -- the public
+// landing/signup/signin/billing pages this Worker renders itself.
+describe("security headers on this Worker's own pages", () => {
+  it.each([
+    ["http://localhost/", 200],
+    ["http://localhost/health", 200],
+    ["http://localhost/signup", 200],
+    ["http://localhost/signin", 200],
+    ["http://localhost/nope-not-a-route", 404],
+  ])("sets a real CSP and nosniff on %s", async (url, status) => {
+    const app = createApp();
+    const response = await app.request(url, {}, env());
+    expect(response.status).toBe(status);
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    const csp = response.headers.get("content-security-policy");
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("style-src 'unsafe-inline'");
+    expect(csp).toContain("img-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+  });
+
+  it("never stacks a second Content-Security-Policy on top of a forwarded /app response", async () => {
+    const app = createApp();
+    const response = await app.request(
+      "http://alice.localhost/app/login",
+      {},
+      {
+        KV: new InMemoryKeyValueStore(),
+        R2: {} as never,
+        BOOK: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            async fetch() {
+              // Mirrors book.ts's own, narrower anti-framing header, not
+              // app.ts's public-page CSP -- proves app.ts left it alone.
+              return new Response("book", {
+                headers: { "Content-Security-Policy": "frame-ancestors 'none'" },
+              });
+            },
+          }),
+        },
+      },
+    );
+    expect(response.headers.get("content-security-policy")).toBe(
+      "frame-ancestors 'none'",
+    );
+    expect(response.headers.get("x-content-type-options")).toBeNull();
+  });
+});
+
 describe("the logged-out marketing page", () => {
   it("states positioning, pricing, zero lock-in, encryption and the real GnuCash/parso.guru links", async () => {
     const app = createApp();
@@ -198,6 +250,15 @@ describe("sign in to your own book's address", () => {
     // No APP_ORIGIN configured, so it falls back to this request's own
     // origin -- http://localhost, no port, matching the request made above.
     expect(redirect.headers.get("location")).toBe("http://acme.localhost/app");
+    // Regression guard: a `form-action 'self'` CSP directive on this
+    // response would make Chrome block the real browser from following
+    // this redirect at all, since `form-action` is enforced against a
+    // form submission's post-redirect destination, and that destination
+    // (a different subdomain) is never 'self' -- caught in a real e2e run
+    // (landing-page.spec.ts), not just here. See app.ts's APP_TS_CSP.
+    expect(redirect.headers.get("content-security-policy")).not.toContain(
+      "form-action",
+    );
   });
 
   it("rejects an invalid book name with the same validation signup uses", async () => {
