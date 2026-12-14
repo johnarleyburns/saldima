@@ -9332,7 +9332,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
         c,
         "Linked bank accounts",
         `<h1>Linked bank accounts</h1>
-<p class="muted">SimpleFIN Bridge connects your own bank login directly to your books -- you pay SimpleFIN directly for your own access (not Saldima), the same bring-your-own-credential pattern Actual Budget and Firefly III use. Bank accounts only this round. Syncing is always something you tap below; nothing syncs automatically.</p>
+<p class="muted">SimpleFIN is a separate bank-connectivity service, not part of Saldima: you sign up and pay SimpleFIN directly (a few dollars a month) to connect your real bank login there, then give Saldima a one-time Setup Token so it can pull in your transactions. Only bank accounts can be linked this way right now, not credit cards. Syncing is always something you tap below; nothing syncs automatically.</p>
 ${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${
@@ -9384,7 +9384,8 @@ ${
     ? `<p class="error">Add a bank account first, so there's somewhere to link it to.</p>
 <p><a href="/app/accounts/new">Add account</a></p>`
     : `${preselectAccount ? `<p class="muted">Linking to <strong>${escapeHtml(preselectPath)}</strong>.</p>` : ""}
-<p class="muted">Paste the one-time Setup Token from your SimpleFIN Bridge account (simplefin.org). It can only be claimed once, so if you've used it elsewhere already, generate a new one.</p>
+<p class="muted">Don't have a Setup Token yet? Go to <a href="https://bridge.simplefin.org" target="_blank" rel="noopener noreferrer">SimpleFIN Bridge</a>, sign up (a few dollars a month) or sign in, connect your bank there, then generate a one-time Setup Token and come back and paste it below.</p>
+<p class="muted">A Setup Token can only be claimed once, so if you've already used this one elsewhere, generate a new one at SimpleFIN Bridge first.</p>
 <form method="post" action="/app/settings/bank-accounts/new" class="form-card">
 ${preselectAccount ? `<input type="hidden" name="preselect_target" value="${escapeHtml(preselectAccount.guid)}">` : ""}
 <label for="setup-token">Setup token</label>

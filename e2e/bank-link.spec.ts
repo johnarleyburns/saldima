@@ -52,6 +52,17 @@ test("bank-link: the settings flow guards against no account and surfaces a real
   ).toBeVisible();
   await expect(page.getByText("No bank accounts linked yet.")).toBeVisible();
 
+  // The page explains SimpleFIN in plain terms for a real end user: a
+  // separate, paid service, not an internal engineering comparison to other
+  // GnuCash-adjacent tools.
+  await expect(
+    page.getByText(
+      "SimpleFIN is a separate bank-connectivity service, not part of Saldima",
+    ),
+  ).toBeVisible();
+  await expect(page.getByText("Actual Budget")).toHaveCount(0);
+  await expect(page.getByText("Firefly III")).toHaveCount(0);
+
   // With no BANK-type account left, the "link a bank account" form doesn't
   // even render -- just a guard pointing at adding one first.
   await page.getByRole("link", { name: "Link a bank account" }).click();
@@ -71,6 +82,16 @@ test("bank-link: the settings flow guards against no account and surfaces a real
   await page.getByRole("link", { name: "Linked bank accounts" }).click();
   await page.getByRole("link", { name: "Link a bank account" }).click();
   await expect(page.locator("#setup-token")).toBeVisible();
+
+  // Concrete, verified steps to get a Setup Token from the real SimpleFIN
+  // Bridge service, not invented specifics.
+  await expect(page.getByRole("link", { name: "SimpleFIN Bridge" })).toHaveAttribute(
+    "href",
+    "https://bridge.simplefin.org",
+  );
+  await expect(
+    page.getByText("generate a one-time Setup Token and come back and paste it below"),
+  ).toBeVisible();
 
   // Not valid base64, so `decodeSetupToken` rejects it before any fetch.
   // (Its SSRF guard -- https-only, no private/loopback/link-local targets,
