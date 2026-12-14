@@ -6,3 +6,8 @@ export { createFakePorts } from "./create-fake-ports.ts";
 export { FaultInjector } from "./faults.ts";
 export type * from "./ports.ts";
 export { FakeSimplefin } from "./simplefin/fake-simplefin.ts";
+export {
+  type FakePortalSession,
+  FakeStripe,
+  signStripeWebhook,
+} from "./stripe/fake-stripe.ts";

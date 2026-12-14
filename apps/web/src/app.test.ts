@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { FakeEmail } from "../../../packages/testkit/src/email/fake-email.ts";
 import { InMemoryKeyValueStore } from "../../../packages/testkit/src/storage/memory-kv.ts";
+import { signStripeWebhook } from "../../../packages/testkit/src/stripe/fake-stripe.ts";
 import { createApp } from "./app.ts";
 import { indexEmailForHost } from "./email-lookup.ts";
 
@@ -462,6 +463,16 @@ describe("email me my book's address", () => {
   });
 });
 
+// What the edge sent each tenant's Book DO during a webhook test.
+interface BookCalls {
+  provisions: number;
+  failBilling: number;
+  billing: Array<{ tenant: string; body: unknown }>;
+}
+function newBookCalls(): BookCalls {
+  return { provisions: 0, failBilling: 0, billing: [] };
+}
+
 describe("Stripe signup", () => {
   function signing(payload: string, secret: string, timestamp: number) {
     return (async () => {
@@ -494,16 +505,29 @@ describe("Stripe signup", () => {
     kv: InMemoryKeyValueStore,
     fetchImpl: typeof fetch,
     claims = new Map<string, string>(),
+    books: BookCalls = newBookCalls(),
   ) => ({
     KV: kv,
     R2: {} as never,
     BOOK: {
       idFromName: (name: string) => name,
-      get: () => ({
+      get: (id: unknown) => ({
         async fetch(request: Request) {
           const url = new URL(request.url);
           if (url.pathname === "/internal/provision") {
+            books.provisions += 1;
             return Response.json({ token: "setup-token" });
+          }
+          if (url.pathname === "/internal/billing") {
+            if (request.headers.get("authorization") !== "Bearer provision-secret") {
+              return new Response("Forbidden", { status: 403 });
+            }
+            if (books.failBilling > 0) {
+              books.failBilling -= 1;
+              return new Response("boom", { status: 500 });
+            }
+            books.billing.push({ tenant: String(id), body: await request.json() });
+            return Response.json({ applied: true });
           }
           if (url.pathname === "/internal/claim-host") {
             const body = (await request.json()) as { host: string; tenantId: string };
@@ -690,5 +714,238 @@ describe("Stripe signup", () => {
     expect(response.status).toBe(200);
     const checkoutPut = puts.find((put) => put.key === "checkout:cs_ttl");
     expect(checkoutPut?.options?.expirationTtl).toBe(24 * 60 * 60);
+  });
+
+  // --- Subscription lifecycle: the cancellation path. Every event below is
+  // signed with Stripe's real scheme (testkit's signStripeWebhook) and goes
+  // through app.ts's real verifyStripeSignature, not around it.
+  const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+  async function deliver(
+    env: ReturnType<typeof stripeEnv>,
+    event: Record<string, unknown>,
+    secret = "whsec_test",
+  ): Promise<Response> {
+    const payload = JSON.stringify(event);
+    return createApp().request(
+      "http://dev.saldima.com/stripe/webhook",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "stripe-signature": await signStripeWebhook(payload, secret, nowSeconds()),
+        },
+        body: payload,
+      },
+      env,
+    );
+  }
+
+  const checkoutCompleted = (created = 1_765_000_000) => ({
+    id: "evt_checkout",
+    type: "checkout.session.completed",
+    created,
+    data: {
+      object: {
+        id: "cs_live",
+        customer: "cus_acme",
+        subscription: "sub_acme",
+        customer_email: "owner@example.test",
+        metadata: { tenantName: "acme", plan: "monthly", email: "owner@example.test" },
+      },
+    },
+  });
+
+  const subscriptionEvent = (
+    id: string,
+    type: string,
+    status: string,
+    created: number,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    id,
+    type,
+    created,
+    data: {
+      object: {
+        id: "sub_acme",
+        object: "subscription",
+        customer: "cus_acme",
+        status,
+        cancel_at_period_end: false,
+        cancel_at: null,
+        ...extra,
+      },
+    },
+  });
+
+  it("links the Stripe customer to the new tenant at checkout and marks its book active", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    const response = await deliver(env, checkoutCompleted());
+    expect(response.status).toBe(200);
+    const tenantId = await kv.get("host:acme-dev.saldima.com");
+    expect(tenantId).toMatch(/^tenant-/);
+    expect(await kv.get("stripe:customer:cus_acme")).toBe(tenantId);
+    expect(books.billing).toEqual([
+      {
+        tenant: tenantId,
+        body: {
+          customerId: "cus_acme",
+          subscriptionId: "sub_acme",
+          status: "active",
+          cancelAtPeriodEnd: false,
+          cancelAt: null,
+          eventCreated: 1_765_000_000,
+        },
+      },
+    ]);
+  });
+
+  it("retries a checkout whose billing link failed without provisioning a second book", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    books.failBilling = 1;
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    const first = await deliver(env, checkoutCompleted());
+    expect(first.status).toBe(500);
+    expect(await kv.get("stripe:event:evt_checkout")).toBeNull();
+
+    // Stripe redelivers the same event; before this fix a retry hit
+    // TenantExistsError forever, since the host was already claimed.
+    const retry = await deliver(env, checkoutCompleted());
+    expect(retry.status).toBe(200);
+    expect(books.provisions).toBe(1);
+    expect(books.billing).toHaveLength(1);
+    expect(await kv.get("stripe:event:evt_checkout")).toBe("1");
+    expect(await kv.get("checkout:cs_live")).toContain("/app/setup?token=setup-token");
+  });
+
+  it("revokes access on customer.subscription.deleted, for the tenant that customer belongs to", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    await deliver(env, checkoutCompleted());
+    const tenantId = await kv.get("stripe:customer:cus_acme");
+
+    const deleted = subscriptionEvent(
+      "evt_deleted",
+      "customer.subscription.deleted",
+      "canceled",
+      1_765_100_000,
+    );
+    const response = await deliver(env, deleted);
+    expect(response.status).toBe(200);
+    expect(books.billing.at(-1)).toEqual({
+      tenant: tenantId,
+      body: {
+        customerId: "cus_acme",
+        subscriptionId: "sub_acme",
+        status: "canceled",
+        cancelAtPeriodEnd: false,
+        cancelAt: null,
+        eventCreated: 1_765_100_000,
+      },
+    });
+    // The book's data is never touched: no provisioning, no deletion
+    // call -- the only thing sent to the tenant's DO is the status change.
+    expect(books.provisions).toBe(1);
+
+    // Stripe redelivering the same event id is a no-op.
+    const again = await deliver(env, deleted);
+    expect(again.status).toBe(200);
+    expect(books.billing).toHaveLength(2);
+  });
+
+  it("forwards customer.subscription.updated statuses (past_due after a failed renewal, then unpaid)", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    await deliver(env, checkoutCompleted());
+
+    await deliver(
+      env,
+      subscriptionEvent(
+        "evt_pd",
+        "customer.subscription.updated",
+        "past_due",
+        1_765_200_000,
+      ),
+    );
+    await deliver(
+      env,
+      subscriptionEvent(
+        "evt_unpaid",
+        "customer.subscription.updated",
+        "unpaid",
+        1_765_300_000,
+        {
+          cancel_at_period_end: true,
+          cancel_at: 1_767_000_000,
+        },
+      ),
+    );
+    expect(
+      books.billing.map((call) => (call.body as { status: string }).status),
+    ).toEqual(["active", "past_due", "unpaid"]);
+    expect(books.billing.at(-1)?.body).toMatchObject({
+      cancelAtPeriodEnd: true,
+      cancelAt: 1_767_000_000,
+    });
+  });
+
+  it("acknowledges, but applies nothing for, a subscription event from a customer no book is linked to", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    const response = await deliver(
+      env,
+      subscriptionEvent("evt_stranger", "customer.subscription.deleted", "canceled", 1),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      received: true,
+      ignored: "unknown customer",
+    });
+    expect(books.billing).toEqual([]);
+  });
+
+  it("rejects a subscription event with a bad signature or a malformed body", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    await deliver(env, checkoutCompleted());
+    const forged = await deliver(
+      env,
+      subscriptionEvent("evt_forged", "customer.subscription.deleted", "canceled", 2),
+      "whsec_wrong",
+    );
+    expect(forged.status).toBe(400);
+    const malformed = await deliver(env, {
+      id: "evt_bad",
+      type: "customer.subscription.deleted",
+      data: { object: { id: "sub_acme" } },
+    });
+    expect(malformed.status).toBe(400);
+    expect(books.billing).toHaveLength(1);
+  });
+
+  it("returns 500 (so Stripe retries) when the tenant's book can't record the change", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    await deliver(env, checkoutCompleted());
+    books.failBilling = 1;
+    const event = subscriptionEvent(
+      "evt_retry",
+      "customer.subscription.deleted",
+      "canceled",
+      1_765_400_000,
+    );
+    expect((await deliver(env, event)).status).toBe(500);
+    expect(await kv.get("stripe:event:evt_retry")).toBeNull();
+    expect((await deliver(env, event)).status).toBe(200);
+    expect(await kv.get("stripe:event:evt_retry")).toBe("1");
   });
 });

@@ -21,7 +21,7 @@ import { SeededIdGenerator } from "./ids/seeded-id-generator.ts";
 import { SeededRandom } from "./random/seeded-random.ts";
 import { InMemoryKeyValueStore } from "./storage/memory-kv.ts";
 import { InMemoryObjectStore } from "./storage/memory-object-store.ts";
-import { FakeStripe } from "./stripe/fake-stripe.ts";
+import { FakeStripe, signStripeWebhook } from "./stripe/fake-stripe.ts";
 import { ManualClock } from "./time/manual-clock.ts";
 import { ManualScheduler } from "./time/manual-scheduler.ts";
 
@@ -182,5 +182,111 @@ describe("fake transports record calls", () => {
       cancelUrl: "https://y.test",
     });
     expect(stripe.sessions).toHaveLength(1);
+  });
+});
+
+describe("FakeStripe REST surface", () => {
+  const auth = { Authorization: "Bearer sk_test_fake" };
+
+  it("only serves api.stripe.com, and rejects anything but a test secret key", async () => {
+    const stripe = new FakeStripe();
+    expect((await stripe.fetch("https://example.test/v1/customers")).status).toBe(502);
+    const unauthorized = await stripe.fetch("https://api.stripe.com/v1/customers", {
+      method: "POST",
+      headers: { Authorization: "Bearer sk_live_real" },
+    });
+    expect(unauthorized.status).toBe(401);
+    expect(await unauthorized.json()).toEqual({
+      error: { type: "invalid_request_error", message: "Invalid API Key provided." },
+    });
+  });
+
+  it("creates customers and portal sessions from form bodies, including a Request input", async () => {
+    const stripe = new FakeStripe();
+    const created = await stripe.fetch(
+      new Request("https://api.stripe.com/v1/customers", {
+        method: "POST",
+        headers: auth,
+        body: new URLSearchParams({ email: "a@example.test" }),
+      }),
+    );
+    const customer = (await created.json()) as { id: string; email: string };
+    expect(customer.id).toMatch(/^cus_test_/);
+    expect(customer.email).toBe("a@example.test");
+    expect(stripe.customers.has(customer.id)).toBe(true);
+
+    const portal = await stripe.fetch(
+      new URL("https://api.stripe.com/v1/billing_portal/sessions"),
+      {
+        method: "POST",
+        headers: auth,
+        body: new URLSearchParams({ customer: customer.id }),
+      },
+    );
+    expect(portal.status).toBe(200);
+    expect(await portal.json()).toMatchObject({
+      object: "billing_portal.session",
+      customer: customer.id,
+      return_url: null,
+    });
+    expect(stripe.portalSessions).toHaveLength(1);
+  });
+
+  it("returns Stripe's own errors for a missing or unknown customer and an unknown route", async () => {
+    const stripe = new FakeStripe();
+    const post = (path: string, body: Record<string, string> = {}) =>
+      stripe.fetch(`https://api.stripe.com${path}`, {
+        method: "POST",
+        headers: auth,
+        body: new URLSearchParams(body),
+      });
+    const missing = await post("/v1/billing_portal/sessions");
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({
+      error: { message: "Missing required param: customer.", param: "customer" },
+    });
+    const unknown = await post("/v1/billing_portal/sessions", { customer: "cus_nope" });
+    expect(await unknown.json()).toMatchObject({
+      error: { message: "No such customer: 'cus_nope'" },
+    });
+    const route = await stripe.fetch("https://api.stripe.com/v1/charges", {
+      headers: auth,
+    });
+    expect(route.status).toBe(404);
+    expect(await route.json()).toMatchObject({
+      error: { message: "Unrecognized request URL (GET: /v1/charges)." },
+    });
+  });
+
+  it("can fail a portal session on demand", async () => {
+    const stripe = new FakeStripe();
+    const customer = stripe.addCustomer("cus_given");
+    expect(customer).toBe("cus_given");
+    stripe.faults.failNext(
+      "stripe.createBillingPortalSession",
+      new Error("stripe down"),
+    );
+    await expect(
+      stripe.fetch("https://api.stripe.com/v1/billing_portal/sessions", {
+        method: "POST",
+        headers: auth,
+        body: new URLSearchParams({ customer }),
+      }),
+    ).rejects.toThrow("stripe down");
+  });
+});
+
+describe("signStripeWebhook", () => {
+  it("produces Stripe's documented t=<unix>,v1=<HMAC-SHA256 hex> header", async () => {
+    const header = await signStripeWebhook(
+      '{"id":"evt_1"}',
+      "whsec_test",
+      1_700_000_000,
+    );
+    const { createHmac } = await import("node:crypto");
+    const expected = createHmac("sha256", "whsec_test")
+      .update('1700000000.{"id":"evt_1"}')
+      .digest("hex");
+    expect(header).toBe(`t=1700000000,v1=${expected}`);
   });
 });

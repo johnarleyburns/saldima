@@ -206,6 +206,74 @@ export function stripeContract(name: string, make: Factory<StripePort>): void {
   });
 }
 
+/** A Stripe REST endpoint to run `stripeBillingPortalContract` against. */
+export interface StripeRestTarget {
+  readonly fetch: typeof fetch;
+  readonly secretKey: string;
+}
+
+/** The app-side function under contract (`apps/web/src/billing.ts`). */
+export type CreateBillingPortalSession = (
+  fetchImpl: typeof fetch,
+  secretKey: string,
+  customerId: string,
+  returnUrl: string,
+) => Promise<{ url: string }>;
+
+/**
+ * Runs the app's real billing-portal call against a Stripe REST target:
+ * `FakeStripe.fetch` in every unit run, and real Stripe *test mode* when a
+ * caller supplies a real `sk_test_...` key (see `billing.test.ts`), so the
+ * fake's wire shapes can't drift from Stripe's own. Creates its own
+ * throwaway customer over the same REST surface rather than assuming one.
+ */
+export function stripeBillingPortalContract(
+  name: string,
+  make: Factory<StripeRestTarget>,
+  createPortal: CreateBillingPortalSession,
+): void {
+  describe(`Stripe billing portal contract: ${name}`, () => {
+    async function createCustomer(target: StripeRestTarget): Promise<string> {
+      const response = await target.fetch("https://api.stripe.com/v1/customers", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${target.secretKey}`,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ email: "portal-contract@example.test" }),
+      });
+      const body = (await response.json()) as { id?: string };
+      expect(response.ok).toBe(true);
+      expect(body.id).toMatch(/^cus_/);
+      return String(body.id);
+    }
+
+    it("creates a portal session for a real customer and returns an https URL", async () => {
+      const target = await make();
+      const customer = await createCustomer(target);
+      const session = await createPortal(
+        target.fetch,
+        target.secretKey,
+        customer,
+        "https://acme.saldima.test/app/settings",
+      );
+      expect(session.url).toMatch(/^https:\/\//);
+    });
+
+    it("rejects an unknown customer with Stripe's own error message", async () => {
+      const target = await make();
+      await expect(
+        createPortal(
+          target.fetch,
+          target.secretKey,
+          "cus_saldima_contract_does_not_exist",
+          "https://acme.saldima.test/app/settings",
+        ),
+      ).rejects.toThrow(/No such customer/);
+    });
+  });
+}
+
 export function emailContract(name: string, make: Factory<EmailPort>): void {
   describe(`Email contract: ${name}`, () => {
     it("accepts a message", async () => {
