@@ -2081,6 +2081,7 @@ export class Book {
     app.post("/app/books", (c) => this.createBook(c));
     app.post("/app/books/:id/select", (c) => this.selectBook(c));
     app.post("/app/books/:id/rename", (c) => this.renameBook(c));
+    app.get("/app/books/:id/delete/confirm", (c) => this.confirmDeleteBookPage(c));
     app.post("/app/books/:id/delete", (c) => this.deleteBook(c));
     app.get("/app/accounts", (c) => this.accountsPage(c));
     app.post("/app/accounts/bank-links/sync", (c) => this.syncAllBankLinks(c));
@@ -8767,7 +8768,11 @@ ${body}
 <p class="muted">${escapeHtml(templateLabel(book.template_id))} · ${escapeHtml(book.currency)} · created ${escapeHtml(book.created_at.slice(0, 10))}</p>
 <div class="actions">
 <form method="post" action="/app/books/${escapeHtml(book.id)}/select"><button type="submit" class="secondary">Select</button></form>
-<form method="post" action="/app/books/${escapeHtml(book.id)}/delete"><button type="submit" class="danger">Delete</button></form>
+${
+  books.length > 1
+    ? `<a class="button danger" href="/app/books/${escapeHtml(book.id)}/delete/confirm">Delete</a>`
+    : ""
+}
 </div>
 </li>`;
       })
@@ -8864,6 +8869,36 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
       id,
     );
     return c.redirect("/app/settings");
+  }
+
+  /**
+   * Deleting a company permanently destroys its accounts, transactions and
+   * bank links -- there's no confirmation on the Books list itself, just a
+   * link to this page, so a stray click never deletes anything by itself.
+   */
+  private async confirmDeleteBookPage(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const id = c.req.param("id") ?? "";
+    const book = id ? this.bookById(id) : null;
+    if (!id || !book) return c.text("Company not found", 404);
+    // Deleting your only company is never useful; the Books list already
+    // hides the Delete link in that case, but guard the direct URL too.
+    if (this.bookCount() <= 1) return c.redirect("/app/books");
+    return c.html(
+      this.appPage(
+        c,
+        "Delete book",
+        `<h1>Delete &quot;${escapeHtml(book.name)}&quot;?</h1>
+<p class="error">This permanently deletes this company's accounts, transactions, bank links and any imported statements. It cannot be undone.</p>
+<div class="actions">
+<form method="post" action="/app/books/${escapeHtml(id)}/delete"><button type="submit" class="danger">Yes, delete this company</button></form>
+<a class="button secondary" href="/app/books">Cancel</a>
+</div>`,
+      ),
+      200,
+    );
   }
 
   private async deleteBook(c: BookContext): Promise<Response> {

@@ -77,3 +77,51 @@ test("books: the property-rental industry template seeds landlord accounts", asy
     page.getByRole("link", { name: "Business Checking", exact: true }),
   ).toHaveCount(0);
 });
+
+test("books: Delete is hidden for your only book and requires confirmation once you have more than one", async ({
+  page,
+}, testInfo) => {
+  const book = "delia";
+  const email = `delia-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+  await clickNavLink(page, "Books");
+  const onlyBook = page.locator("[data-book-id]").filter({ hasText: "My book" });
+  // Deleting your only company is never useful -- the action doesn't even
+  // appear, instead of landing on a confusing "Keep at least one company"
+  // error after the fact.
+  await expect(onlyBook.getByRole("link", { name: "Delete" })).toHaveCount(0);
+  await expect(onlyBook.getByRole("button", { name: "Delete" })).toHaveCount(0);
+
+  await page.getByLabel("Book name").fill("Second Co");
+  await page.getByLabel("Chart of accounts").selectOption("small-business");
+  await page.getByRole("button", { name: "Create book" }).click();
+  await expect(page.getByText(/Company: Second Co/)).toBeVisible();
+
+  await clickNavLink(page, "Books");
+  const secondBookRow = page.locator("[data-book-id]").filter({ hasText: "Second Co" });
+  const firstBookRow = page.locator("[data-book-id]").filter({ hasText: "My book" });
+
+  // With two books, Delete now shows -- but it's a confirmation step, not a
+  // one-click destructive form submit right next to Select.
+  await expect(secondBookRow.getByRole("link", { name: "Delete" })).toBeVisible();
+  await secondBookRow.getByRole("link", { name: "Delete" }).click();
+  await expect(
+    page.getByRole("heading", { name: 'Delete "Second Co"?' }),
+  ).toBeVisible();
+  await expect(page.getByText(/cannot be undone/)).toBeVisible();
+
+  // Cancelling leaves both books untouched.
+  await page.getByRole("link", { name: "Cancel" }).click();
+  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByText("Second Co")).toBeVisible();
+  await expect(page.getByText("My book")).toBeVisible();
+
+  await secondBookRow.getByRole("link", { name: "Delete" }).click();
+  await page.getByRole("button", { name: "Yes, delete this company" }).click();
+  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByText("Second Co")).toHaveCount(0);
+
+  // Back down to one book -- Delete disappears again.
+  await expect(firstBookRow.getByRole("link", { name: "Delete" })).toHaveCount(0);
+});
