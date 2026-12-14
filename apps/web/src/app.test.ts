@@ -189,6 +189,13 @@ describe("the logged-out marketing page", () => {
     expect(html).toContain("/signin");
   });
 
+  it("points to Connect AI where the app really puts it: its own menu, not under Settings", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    expect(html).not.toContain("Settings → Connect AI");
+    expect(html).toContain("open <strong>Connect AI</strong> in the menu");
+  });
+
   it("names parso.guru as Saldima's creator, not just the team that runs it", async () => {
     const app = createApp();
     const html = await (await app.request("http://localhost/", {}, env())).text();

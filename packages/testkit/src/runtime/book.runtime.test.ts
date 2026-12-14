@@ -70,6 +70,7 @@ const NAV_ROUTES = [
   "/app/vault/setup",
   "/app/books",
   "/app/help",
+  "/app/help/connect-ai",
   "/app/settings",
   "/app/settings/versions",
   "/app/settings/bank-accounts",
@@ -831,6 +832,84 @@ describe("Book help page", () => {
       '<a href="https://github.com/johnarleyburns/saldima#encryption">Encryption</a>',
     );
   });
+
+  it("covers connecting an AI assistant, linking a bank and exporting, with no stale or untrue lines", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-help-topics"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "help-topics@example.test");
+
+    const html = await (
+      await request(stub, "/app/help", { headers: { cookie } })
+    ).text();
+    expect(html).toContain("Connect an AI assistant");
+    expect(html).toContain('href="/app/help/connect-ai"');
+    expect(html).toContain("Linking a bank account");
+    expect(html).toContain('href="/app/settings/bank-accounts"');
+    expect(html).toContain("Exporting your book");
+    expect(html).toContain('href="/app/export/xml"');
+    // Reports already have date-range options; the old line said they didn't.
+    expect(html).not.toContain("when reports gain options");
+    // There is no appearance/preferences setting in Settings.
+    expect(html).not.toContain("Preferences and appearance");
+  });
+});
+
+describe("Book Connect AI setup guide", () => {
+  it("is signed-in only, like the rest of Help", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-connect-ai-guide-auth"));
+    const response = await request(stub, "/app/help/connect-ai");
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("/app/login");
+  });
+
+  it("walks through Claude and ChatGPT step by step with this book's real /mcp address", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-connect-ai-guide"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "connect-ai-guide@example.test");
+
+    const response = await request(stub, "/app/help/connect-ai", {
+      headers: { cookie },
+    });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+
+    expect(html).toContain("<h1>Connect an AI assistant</h1>");
+    // The address comes from the request's own origin, same as the nav popovers.
+    expect(html).toContain("<code>https://alice.localhost/mcp</code>");
+
+    expect(html).toContain('<h2 id="claude" style="margin-top:0">Claude</h2>');
+    expect(html).toContain("Add custom connector");
+    expect(html).toContain('href="https://claude.ai"');
+
+    expect(html).toContain('<h2 id="chatgpt" style="margin-top:0">ChatGPT</h2>');
+    expect(html).toContain("Developer mode");
+    expect(html).toContain('href="https://chatgpt.com"');
+
+    // Claude's and ChatGPT's menus are outside this app; say so rather than
+    // presenting their labels as guaranteed.
+    expect(html).toContain("menu names change from time to time");
+
+    // Saldima's own side of the flow, which this app controls exactly.
+    expect(html).toContain("Approve MCP access");
+    expect(html).toContain("6-digit");
+
+    // Disconnecting, and the fact a password change does not do it.
+    expect(html).toContain('href="/app/settings/mcp-connections"');
+    expect(html).toContain("Changing your password does not disconnect");
+  });
+
+  it("uses a tenant's own hostname, never a hardcoded host", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-connect-ai-guide-host"));
+    const { cookie } = await setUpOwnerAndSignIn(stub, "connect-ai-host@example.test");
+
+    const response = await stub.fetch(
+      new Request("https://a-tenants-own-domain.example/app/help/connect-ai", {
+        headers: { cookie, Origin: "https://a-tenants-own-domain.example" },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain("<code>https://a-tenants-own-domain.example/mcp</code>");
+    expect(html).not.toContain("alice.localhost");
+  });
 });
 
 describe("Book session 1-hour inactivity timeout", () => {
@@ -1170,8 +1249,16 @@ describe("Hierarchical main menu", () => {
     expect(html).toContain("Add custom connector");
     expect(html).toContain('href="https://claude.ai"');
 
-    expect(html).toContain("Customize ChatGPT → Connectors");
+    // "Customize ChatGPT" is ChatGPT's personalization dialog, not where
+    // connectors are added.
+    expect(html).not.toContain("Customize ChatGPT");
+    expect(html).toContain("Developer mode");
     expect(html).toContain('href="https://chatgpt.com"');
+
+    // The step every connector hits on Saldima's own side, and a way to the
+    // full guide, in both the Claude and ChatGPT popovers.
+    expect(html.split("click <strong>Approve</strong>").length - 1).toBe(2);
+    expect(html.split('href="/app/help/connect-ai#').length - 1).toBe(2);
 
     expect(html).toContain("Settings → Connected apps");
     expect(html).toContain('href="https://gemini.google.com"');

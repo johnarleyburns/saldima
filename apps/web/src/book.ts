@@ -101,6 +101,7 @@ import {
   signInBookName,
   validateBookInput,
 } from "./books.ts";
+import { connectAiGuideBody } from "./connect-ai-guide.ts";
 import {
   AUDIT_ACTIONS,
   type AuditAction,
@@ -2138,6 +2139,7 @@ export class Book {
     app.put("/app/vault/snapshots/:id", (c) => this.vaultPutSnapshot(c));
     app.get("/app/vault/bundle-check", (c) => this.vaultBundleCheckPage(c));
     app.get("/app/help", (c) => this.helpPage(c));
+    app.get("/app/help/connect-ai", (c) => this.connectAiGuidePage(c));
     app.get("/app/audit", (c) => this.auditPage(c));
     app.get("/app/journal", (c) => this.journalPage(c));
     app.get("/app/journal/new", (c) => this.newTransactionPage(c));
@@ -6615,10 +6617,13 @@ ${body}
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    // Each body is trusted, static HTML written here (no request or book
+    // data is interpolated), so it renders as-is rather than escaped --
+    // which lets a topic link straight to the page it describes.
     const topics: Array<[string, string]> = [
       [
         "Getting started",
-        "Create a book from a template, pick the currency and add your first bank account. Everything is stored in a file you own.",
+        "Create a book from a template, pick the currency and add your first bank account. Already use GnuCash? Bring your .gnucash file in from Accounts → Import instead.",
       ],
       [
         "Accounts",
@@ -6633,8 +6638,20 @@ ${body}
         "Upload a QIF, CSV or OFX/QFX file against the bank or card account it belongs to. Map statement categories to accounts, then post. Rows matching an existing posting on the same account, amount and a date within three days are marked as possible duplicates and skipped unless you include them.",
       ],
       [
+        "Linking a bank account",
+        '<a href="/app/settings/bank-accounts">Settings → Linked bank accounts</a> connects a bank through SimpleFIN Bridge, a separate service you sign up for and pay directly. Paste the one-time setup token SimpleFIN gives you, choose which Saldima account each bank account feeds, then tap Sync whenever you want new transactions. Nothing syncs on its own.',
+      ],
+      [
         "Reports",
-        "Trial balance, balance sheet and income statement all read the same posted splits. Change the date range when reports gain options.",
+        "Trial balance, balance sheet and income statement all read the same posted splits. Each report page has its own date range and a Print / Save as PDF link.",
+      ],
+      [
+        "Connect an AI assistant",
+        'Add this book to Claude or ChatGPT as a custom connector, then ask about your real numbers or have it record transactions. <a href="/app/help/connect-ai">Step-by-step setup guide</a>.',
+      ],
+      [
+        "Exporting your book",
+        'Your book is always yours. <a href="/app/export/xml">Download it as a .gnucash file</a> any time; desktop GnuCash opens it directly. Accounts also offers QIF and CSV exports.',
       ],
       [
         "Compatible with GnuCash",
@@ -6642,7 +6659,7 @@ ${body}
       ],
       [
         "Settings and security",
-        "Two-factor authentication protects the hosted book. Preferences and appearance live in Settings.",
+        "Two-factor authentication protects the hosted book. Settings is where you rename the book, change your password, see backups and version history, and manage linked banks and AI connections.",
       ],
     ];
     return c.html(
@@ -6651,9 +6668,27 @@ ${body}
         "Help",
         `<h1>Help</h1>
 <p class="muted">The same chapter structure as the desktop manual, written for this app.</p>
-${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">${escapeHtml(title)}</h2><p class="muted">${escapeHtml(body)}</p></div>`).join("")}
+${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">${escapeHtml(title)}</h2><p class="muted">${body}</p></div>`).join("")}
 <div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">About</h2><p class="muted">Saldima is AGPL-3.0-only and compatible with GnuCash. Read how books are encrypted, what that does and does not protect against, in the <a href="https://github.com/johnarleyburns/saldima#encryption">Encryption</a> section of the project README.</p></div>`,
       ),
+      200,
+    );
+  }
+
+  /**
+   * The full Connect AI setup guide behind Help's "Connect an AI assistant"
+   * topic and the nav popovers' "Step-by-step guide" links. The `/mcp`
+   * address is built from the request's own origin, exactly as
+   * `appPage()`'s popovers build it, so it is always this tenant's real
+   * connector address on whatever hostname the owner is using.
+   */
+  private async connectAiGuidePage(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const mcpUrl = `${new URL(c.req.url).origin}/mcp`;
+    return c.html(
+      this.appPage(c, "Connect an AI assistant", connectAiGuideBody(mcpUrl)),
       200,
     );
   }
@@ -8415,20 +8450,20 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <h2>Connect Claude</h2>
 <ol>
 <li>In Claude, open <strong>Settings → Connectors</strong>.</li>
-<li>Choose <strong>Add custom connector</strong>.</li>
-<li>Enter <code>${escapeHtml(mcpUrl)}</code> and finish connecting.</li>
+<li>Choose <strong>Add custom connector</strong>, name it Saldima, and enter <code>${escapeHtml(mcpUrl)}</code>.</li>
+<li>Click <strong>Connect</strong>. When Saldima asks, sign in, enter your 6-digit code and click <strong>Approve</strong>.</li>
 </ol>
-<p><a href="https://claude.ai" target="_blank" rel="noopener noreferrer">Open claude.ai →</a></p>
+<p><a href="/app/help/connect-ai#claude">Step-by-step guide</a> · <a href="https://claude.ai" target="_blank" rel="noopener noreferrer">Open claude.ai →</a></p>
 <button type="button" class="secondary" popovertarget="ai-popover-claude" popovertargetaction="hide">Close</button>
 </div>
 <div id="ai-popover-chatgpt" popover class="ai-popover">
 <h2>Connect ChatGPT</h2>
 <ol>
-<li>In ChatGPT, open <strong>Customize ChatGPT → Connectors</strong>.</li>
-<li>Click <strong>+ Add</strong>, then <strong>Add custom connector</strong>.</li>
-<li>Enter <code>${escapeHtml(mcpUrl)}</code>, continue, and confirm the sign-in method.</li>
+<li>In ChatGPT, open <strong>Settings → Apps &amp; Connectors</strong>. If you can't add your own, turn on <strong>Developer mode</strong> under Advanced settings.</li>
+<li>Choose <strong>Create</strong>, name it Saldima, enter <code>${escapeHtml(mcpUrl)}</code> and choose OAuth.</li>
+<li>When Saldima asks, sign in, enter your 6-digit code and click <strong>Approve</strong>.</li>
 </ol>
-<p><a href="https://chatgpt.com" target="_blank" rel="noopener noreferrer">Open chatgpt.com →</a></p>
+<p><a href="/app/help/connect-ai#chatgpt">Step-by-step guide</a> · <a href="https://chatgpt.com" target="_blank" rel="noopener noreferrer">Open chatgpt.com →</a></p>
 <button type="button" class="secondary" popovertarget="ai-popover-chatgpt" popovertargetaction="hide">Close</button>
 </div>
 <div id="ai-popover-gemini" popover class="ai-popover">

@@ -160,9 +160,58 @@ test("the Connect AI group opens a real popover per provider with a copy-pasteab
     const popover = page.locator(".ai-popover", { hasText: `Connect ${name}` });
     await expect(popover).toBeVisible();
     await expect(popover.locator("code")).toHaveText(expectedMcpUrl);
-    await expect(popover.getByRole("link")).toHaveAttribute("href", providerSite);
+    await expect(popover.getByRole("link", { name: /^Open / })).toHaveAttribute(
+      "href",
+      providerSite,
+    );
 
     await popover.getByRole("button", { name: "Close" }).click();
     await expect(popover).toBeHidden();
   }
+});
+
+test("the Claude and ChatGPT popovers each link to the full setup guide, which shows this book's real /mcp address", async ({
+  page,
+}, testInfo) => {
+  const book = "juno";
+  const email = `juno-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  const expectedMcpUrl = new URL(bookUrl(book, testInfo, "/mcp")).toString();
+
+  for (const [name, anchor] of [
+    ["Claude", "claude"],
+    ["ChatGPT", "chatgpt"],
+  ] as const) {
+    await page.goto(bookUrl(book, testInfo, "/app/books"));
+    await openNavPanel(page);
+    const group = page.locator(".nav-group", { hasText: "Connect AI" });
+    await group.locator("summary").click();
+    await group.getByRole("button", { name, exact: true }).click();
+    const popover = page.locator(".ai-popover", { hasText: `Connect ${name}` });
+    await expect(popover).toBeVisible();
+    await popover.getByRole("link", { name: "Step-by-step guide" }).click();
+
+    await expect(page).toHaveURL(
+      bookUrl(book, testInfo, `/app/help/connect-ai#${anchor}`),
+    );
+    await expect(
+      page.getByRole("heading", { name: "Connect an AI assistant", level: 1 }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name, exact: true, level: 2 }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Approve on Saldima" }),
+    ).toBeVisible();
+    await expect(
+      page.locator(".card", { hasText: "Your connector address" }).locator("code"),
+    ).toHaveText(expectedMcpUrl);
+  }
+
+  // And Help itself reaches the guide.
+  await page.goto(bookUrl(book, testInfo, "/app/help"));
+  await page.getByRole("link", { name: "Step-by-step setup guide" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Connect an AI assistant", level: 1 }),
+  ).toBeVisible();
 });

@@ -363,7 +363,7 @@ ${mobileShotFigures()}
 
 <section class="marketing">
 <h2>Connect Claude or ChatGPT to your book — free</h2>
-<p class="section-lede">Every Saldima book includes a built-in AI connector at no extra charge. Once you're signed in, open Settings → Connect AI, add Saldima as a custom connector in Claude or ChatGPT (or any other MCP-compatible assistant), and ask questions about your real numbers over a secure, sign-in-protected connection you approve and control.</p>
+<p class="section-lede">Every Saldima book includes a built-in AI connector at no extra charge. Once you're signed in, open <strong>Connect AI</strong> in the menu, add Saldima as a custom connector in Claude or ChatGPT (or any other MCP-compatible assistant), and ask questions about your real numbers over a secure, sign-in-protected connection you approve and control. Help has a step-by-step setup guide for each.</p>
 </section>
 
 <section class="marketing">
