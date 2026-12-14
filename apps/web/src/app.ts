@@ -10,6 +10,7 @@ import { designCss } from "./design.ts";
 import { tryConsumeRateLimit } from "./edge-rate-limit.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
 import { bookAddressEmailText, hostsForEmail } from "./email-lookup.ts";
+import { legalFooter, privacyPage, termsPage } from "./legal.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { type ProvisionEmail, provisionTenant } from "./provision.ts";
@@ -195,7 +196,7 @@ function signupPage(error = ""): string {
 <body><main class="narrow">
 <a class="brand" href="/">Saldima</a>
 <h1>Start your book</h1>
-<p class="muted">$5 a month or $50 a year. Cancel from Settings; your .gnucash file is always yours.</p>
+<p class="muted">$5 a month or $50 a year. Cancel any time from Settings (<a href="/terms#billing">billing terms</a>); your .gnucash file is always yours.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <div class="card">
 <form method="post" action="/api/signup/checkout">
@@ -210,6 +211,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </div>
 <p class="muted">Already have a book? <a href="/signin">Sign in</a></p>
 <p class="muted">Prefer no hosting? The iPhone and Android apps work entirely offline.</p>
+<p class="muted"><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a> (drafts, pending legal review)</p>
 </main></body></html>`;
 }
 
@@ -399,14 +401,7 @@ ${mobileShotFigures()}
 </section>
 
 </main>
-<footer class="appfoot">
-<span>AGPL-3.0-only. Compatible with GnuCash; not affiliated with the GnuCash project.</span>
-<a href="https://github.com/johnarleyburns/saldima">Source code</a>
-<a href="https://www.gnucash.org">GnuCash</a>
-<span>Created by <a href="https://parso.guru">parso.guru</a></span>
-<a href="/signin">Sign in</a>
-<a href="/signup">Start a book</a>
-</footer>
+${legalFooter()}
 </body></html>`;
 }
 
@@ -558,6 +553,11 @@ export function createApp(): Hono<AppEnv> {
       host: c.get("host"),
     }),
   );
+
+  // Served on every host (the apex and each book's own address), so the
+  // signed-in app's footer can link to them without leaving the book.
+  app.get("/terms", (c) => c.html(termsPage(), 200));
+  app.get("/privacy", (c) => c.html(privacyPage(), 200));
 
   app.get("/signup", (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);
