@@ -732,6 +732,14 @@ interface OauthCodeRow {
   code_challenge: string;
   user_id: string;
   scope: string;
+  /**
+   * The browser's currently-open book (`currentBookId`'s `book` cookie
+   * read) at the moment this grant was approved -- see
+   * `oauthAuthorizeDecision`. Null only for a code row written before this
+   * column existed, or for a code-exchange error page hit with no browser
+   * session at all.
+   */
+  book_id: string | null;
   expires_at: string;
 }
 
@@ -1899,10 +1907,28 @@ export class Book {
         code_challenge TEXT NOT NULL,
         user_id TEXT NOT NULL,
         scope TEXT NOT NULL,
+        book_id TEXT,
         expires_at TEXT NOT NULL,
         created_at TEXT NOT NULL
       )`,
     );
+    // `book_id` -- the browser's currently-open book (the `book` cookie,
+    // see `currentBookId`) at the exact moment the owner approved this
+    // grant -- was added after this table first shipped. SQLite has no
+    // `ADD COLUMN IF NOT EXISTS`, so a DO whose `gcw_oauth_codes` predates
+    // the column gets it backfilled here, same convention as
+    // `gcw_oauth_tokens.current_book_id` below. `/oauth/token` is a
+    // cookie-less back-channel request from the MCP client's own
+    // infrastructure, so this is the only hop in the whole
+    // authorization-code flow where a real browser session is available to
+    // read -- see `oauthAuthorizeDecision`/`oauthTokenFromCode`.
+    try {
+      this.sql.exec("ALTER TABLE gcw_oauth_codes ADD COLUMN book_id TEXT");
+    } catch (error) {
+      if (!(error instanceof Error) || !/duplicate column/i.test(error.message)) {
+        throw error;
+      }
+    }
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_oauth_tokens (
         access_token_hash TEXT PRIMARY KEY,
@@ -3890,16 +3916,27 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 
     const code = await newSessionToken();
     const codeHash = await sha256Hex(code);
+    // Bind this grant to whichever book the owner's browser actually had
+    // open (the `book` cookie) at the moment they clicked "Approve" --
+    // not the oldest book, which is what a freshly issued token would
+    // otherwise default to (`resolveMcpBookId`'s fallback). This is the
+    // only point in the whole authorization-code flow where a real
+    // browser session is present: `/oauth/token` is a cookie-less
+    // back-channel request from the MCP client's own infrastructure, so
+    // the chosen book has to be carried forward through this code row to
+    // reach `issueOauthTokens` (`oauthTokenFromCode`).
+    const approvedBookId = this.currentBookId(c);
     this.sql.exec(
       `INSERT INTO gcw_oauth_codes
-       (code_hash, client_id, redirect_uri, code_challenge, user_id, scope, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (code_hash, client_id, redirect_uri, code_challenge, user_id, scope, book_id, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       codeHash,
       pending.client_id,
       pending.redirect_uri,
       pending.code_challenge,
       pending.user_id,
       pending.scope,
+      approvedBookId,
       isoAfterSeconds(OAUTH_CODE_SECONDS),
       nowIso(),
     );
@@ -4059,7 +4096,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
     const codeHash = await sha256Hex(code);
     const row = this.rows<OauthCodeRow>(
-      `SELECT code_hash, client_id, redirect_uri, code_challenge, user_id, scope, expires_at
+      `SELECT code_hash, client_id, redirect_uri, code_challenge, user_id, scope, book_id, expires_at
        FROM gcw_oauth_codes WHERE code_hash = ? LIMIT 1`,
       codeHash,
     )[0];
@@ -4077,7 +4114,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!timingSafeStringEqual(challenge, row.code_challenge)) {
       return c.json({ error: "invalid_grant" }, 400);
     }
-    return this.issueOauthTokens(c, row.client_id, row.user_id, row.scope);
+    // Carry the book bound at approval time (see `oauthAuthorizeDecision`)
+    // into the freshly issued token, instead of leaving `issueOauthTokens`
+    // to fall back to the oldest book.
+    return this.issueOauthTokens(c, row.client_id, row.user_id, row.scope, row.book_id);
   }
 
   private async oauthTokenFromRefresh(

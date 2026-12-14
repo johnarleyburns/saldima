@@ -7,6 +7,7 @@ import { sha256Base64Url } from "../../../../apps/web/src/auth.ts";
 import {
   authorizeAndApprove,
   type BookStubLike,
+  cookieFrom,
   registerClient,
   request,
   setSessionLastActiveAt,
@@ -23,6 +24,40 @@ declare module "cloudflare:test" {
     BOOK: BookNamespaceLike;
     PROVISION_SECRET: string;
   }
+}
+
+interface McpToolCallResult {
+  readonly result: {
+    readonly content: ReadonlyArray<{ readonly type: string; readonly text: string }>;
+    readonly isError?: boolean;
+  };
+}
+
+/** Calls one MCP tool over the real `/mcp` endpoint and returns its parsed JSON payload. */
+async function callMcpTool(
+  stub: BookStubLike,
+  accessToken: string,
+  name: string,
+  args: Record<string, unknown> = {},
+  // biome-ignore lint/suspicious/noExplicitAny: each tool's result shape differs; callers narrow it.
+): Promise<any> {
+  const response = await request(stub, "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as McpToolCallResult;
+  expect(body.result.isError).toBeUndefined();
+  return JSON.parse(body.result.content[0]?.text ?? "null");
 }
 
 describe("MCP OAuth 2.1 authorization server (workerd)", () => {
@@ -583,6 +618,100 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
       body: JSON.stringify({ redirect_uris: [] }),
     });
     expect(empty.status).toBe(400);
+  });
+
+  // Go-live readiness audit finding: a freshly issued MCP token always
+  // started on `bookRows()[0]` (the oldest book), not whichever book the
+  // owner's browser actually had open (the `book` cookie) at the moment
+  // they clicked "Approve" -- so a tenant with more than one book always
+  // got MCP access bound to its very first book, regardless of which one
+  // was open.
+  it("binds a freshly issued OAuth token to whichever book the owner's browser had open at approval, not the oldest book", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-book-binding"));
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
+
+    // The owner creates and switches their browser to a second book --
+    // `createBook`'s own Set-Cookie response is exactly what a real
+    // browser would carry into the next request, just like `selectBook`'s
+    // would for an owner who switched back to an older book.
+    const createResponse = await request(stub, "/app/books", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        name: "Acme Ltd",
+        template: "small-business",
+        currency: "EUR",
+      }),
+    });
+    expect(createResponse.status).toBe(302);
+    const bookCookiePair = cookieFrom(createResponse);
+    expect(bookCookiePair).toMatch(/^book=/);
+    const browserCookie = `${cookie}; ${bookCookiePair}`;
+
+    const redirectUri = "https://mcp-client.example/callback";
+    const clientId = await registerClient(stub, redirectUri);
+    const verifier = "book-binding-verifier-0123456789abcdefghijklmnop";
+    const challenge = await sha256Base64Url(verifier);
+    const code = await authorizeAndApprove(
+      stub,
+      browserCookie,
+      clientId,
+      redirectUri,
+      challenge,
+      "s1",
+    );
+    const tokenResponse = await request(stub, "/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: clientId,
+        code_verifier: verifier,
+      }),
+    });
+    expect(tokenResponse.status).toBe(200);
+    const { access_token: accessToken } = (await tokenResponse.json()) as {
+      access_token: string;
+    };
+
+    const list = await callMcpTool(stub, accessToken, "list_books");
+    expect(list.books).toHaveLength(2);
+    expect(list.books.find((book: { active: boolean }) => book.active)?.name).toBe(
+      "Acme Ltd",
+    );
+
+    // A second token minted later, with the browser back on its original
+    // (default) book, binds to that one instead -- proving this reads the
+    // cookie at approval time, not some sticky per-tenant default.
+    const secondCode = await authorizeAndApprove(
+      stub,
+      cookie,
+      clientId,
+      redirectUri,
+      await sha256Base64Url("book-binding-verifier-second-0123456789abcdef"),
+      "s2",
+    );
+    const secondTokenResponse = await request(stub, "/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: secondCode,
+        redirect_uri: redirectUri,
+        client_id: clientId,
+        code_verifier: "book-binding-verifier-second-0123456789abcdef",
+      }),
+    });
+    expect(secondTokenResponse.status).toBe(200);
+    const { access_token: secondAccessToken } = (await secondTokenResponse.json()) as {
+      access_token: string;
+    };
+    const secondList = await callMcpTool(stub, secondAccessToken, "list_books");
+    expect(
+      secondList.books.find((book: { active: boolean }) => book.active)?.name,
+    ).toBe("My book");
   });
 });
 
