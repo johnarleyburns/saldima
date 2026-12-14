@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { BookSnapshot, SnapshotAccount } from "./book-file";
+import { gncTimestamp } from "./gnc-date.ts";
 
 const GUID = /^[0-9a-f]{32}$/;
 
@@ -81,8 +82,8 @@ function transactionXml(
   return `<gnc:transaction version="2.0.0">
   <trn:id type="guid">${escapeXml(transaction.guid)}</trn:id>
   <trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>${escapeXml(transaction.currencyCode ?? currency)}</cmdty:id></trn:currency>
-  <trn:date-posted><ts:date>${date} 00:00:00 +0000</ts:date></trn:date-posted>
-  <trn:date-entered><ts:date>${date} 00:00:00 +0000</ts:date></trn:date-entered>
+  <trn:date-posted><ts:date>${gncTimestamp(date)}</ts:date></trn:date-posted>
+  <trn:date-entered><ts:date>${gncTimestamp(date)}</ts:date></trn:date-entered>
   <trn:description>${escapeXml(transaction.description)}</trn:description>
   <trn:splits>${splits.join("")}</trn:splits>
 </gnc:transaction>`;

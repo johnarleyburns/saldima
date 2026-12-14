@@ -22,6 +22,7 @@ import {
   text,
   type XmlNode,
 } from "./book-file.ts";
+import { gncTimestamp } from "./gnc-date.ts";
 import type { Guid } from "./guid.ts";
 import {
   addMoney,
@@ -1603,8 +1604,8 @@ export class GncXmlDocument {
     const templateTransactionNode = node("gnc:transaction", { version: "2.0.0" }, [
       guidNode("trn:id", ids.templateTransaction),
       commodityNode("trn:currency", input.currency),
-      node("trn:date-posted", {}, [leaf("ts:date", `${input.start} 00:00:00 +0000`)]),
-      node("trn:date-entered", {}, [leaf("ts:date", `${input.start} 00:00:00 +0000`)]),
+      node("trn:date-posted", {}, [leaf("ts:date", gncTimestamp(input.start))]),
+      node("trn:date-entered", {}, [leaf("ts:date", gncTimestamp(input.start))]),
       leaf("trn:description", input.description),
       node("trn:splits", {}, splitNodes),
     ]);
@@ -1834,8 +1835,8 @@ export class GncXmlDocument {
     const result = this.postTransaction(
       {
         currency: sx.currency,
-        datePosted: `${date} 00:00:00 +0000`,
-        dateEntered: `${date} 00:00:00 +0000`,
+        datePosted: gncTimestamp(date),
+        dateEntered: gncTimestamp(date),
         description: sx.description,
         splits: sx.templateSplits.map((split) => ({
           accountGuid: split.accountGuid,
