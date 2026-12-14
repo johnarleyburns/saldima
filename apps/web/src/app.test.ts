@@ -200,11 +200,14 @@ describe("Terms of Service and Privacy Policy", () => {
     },
   );
 
-  it("marks business and jurisdiction decisions as owner input instead of inventing them", async () => {
+  it("states the real operating entity and governing law, and still marks unresolved business decisions as owner input instead of inventing them", async () => {
     const terms = await (
       await createApp().request("http://localhost/terms", {}, env())
     ).text();
-    expect(terms).toContain("[owner to specify jurisdiction]");
+    expect(terms).toContain("ArleyXu Financial Services LLC");
+    expect(terms).toContain("5606 Hazen St, Houston, TX 77081");
+    expect(terms).toContain("laws of the State of Texas");
+    expect(terms).toContain("[owner and lawyer to confirm venue");
     expect(terms).toContain("owner to specify the refund policy");
     expect(terms).toContain("Settings &rarr; Billing &rarr; Manage billing");
     expect(terms).toContain("Nothing is deleted when a subscription ends");

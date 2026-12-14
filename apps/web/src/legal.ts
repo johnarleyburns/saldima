@@ -37,9 +37,7 @@ const LEGAL_CSS = `
 .draft-banner mark, mark.owner-input { background: #fde68a; color: #451a03; padding: 0 .2rem; border-radius: 4px; }
 `;
 
-const OPERATOR = ownerInput(
-  "owner to specify the legal entity that operates Saldima, its address, and a contact email",
-);
+const OPERATOR = "ArleyXu Financial Services LLC, 5606 Hazen St, Houston, TX 77081";
 const CONTACT = ownerInput(
   "owner to specify a contact email for privacy and account requests",
 );
@@ -145,7 +143,7 @@ export function termsPage(): string {
 <p>${ownerInput("owner and lawyer to finalize. Typical wording limits liability to the fees you paid in the 12 months before a claim and excludes indirect or consequential losses, to the extent the law allows. The exact wording and any consumer-law carve-outs depend on the governing law below")}</p>
 
 <h2 id="law">13. Governing law and disputes</h2>
-<p>Governing law: ${ownerInput("owner to specify jurisdiction")}. Where disputes are heard: ${ownerInput("owner to specify courts or dispute-resolution process")}.</p>
+<p>These terms are governed by the laws of the State of Texas, without regard to its conflict-of-laws rules. Where disputes are heard: ${ownerInput("owner and lawyer to confirm venue -- likely the state or federal courts located in Harris County, Texas, given the operating address above -- and whether disputes go through arbitration instead")}.</p>
 
 <h2 id="changes">14. Changes to these terms</h2>
 <p>If we change these terms in a way that matters, we'll tell you before the change takes effect. ${ownerInput("owner to specify how (email, in-app notice) and how far in advance")}</p>
