@@ -1567,6 +1567,14 @@ export class Book {
         created_at TEXT NOT NULL
       )`,
     );
+    // Set once the owner dismisses the one-time "New here?" nudge on the
+    // Books page (see `dismissOnboardingNudge`/`booksPage`). Same
+    // schema-evolution shape as `gcw_sessions.last_active_at` above, for DOs
+    // created before this column existed.
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_users ADD COLUMN onboarding_dismissed_at TEXT",
+    );
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_sessions (
         token_hash TEXT PRIMARY KEY,
@@ -2079,6 +2087,7 @@ export class Book {
     );
     app.get("/app/books", (c) => this.booksPage(c));
     app.post("/app/books", (c) => this.createBook(c));
+    app.post("/app/onboarding/dismiss", (c) => this.dismissOnboardingNudge(c));
     app.post("/app/books/:id/select", (c) => this.selectBook(c));
     app.post("/app/books/:id/rename", (c) => this.renameBook(c));
     app.get("/app/books/:id/delete/confirm", (c) => this.confirmDeleteBookPage(c));
@@ -8754,12 +8763,47 @@ ${body}
     );
   }
 
+  /**
+   * True once this owner has dismissed the one-time "New here?" nudge on
+   * the Books page (see `booksPage`/`dismissOnboardingNudge`). A brand-new
+   * book is never actually empty -- it's seeded from the owner's chosen
+   * template -- so the gap this closes isn't "no accounts to show", it's
+   * that nothing after first sign-in points a new owner at importing their
+   * real file or at the Accounts/Journal pages to start using their own.
+   */
+  private hasDismissedOnboardingNudge(userId: string): boolean {
+    const row = this.rows<{ onboarding_dismissed_at: string | null }>(
+      "SELECT onboarding_dismissed_at FROM gcw_users WHERE id = ? LIMIT 1",
+      userId,
+    )[0];
+    return Boolean(row?.onboarding_dismissed_at);
+  }
+
+  private async dismissOnboardingNudge(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    this.sql.exec(
+      "UPDATE gcw_users SET onboarding_dismissed_at = ? WHERE id = ?",
+      nowIso(),
+      session.user_id,
+    );
+    return c.redirect("/app/books");
+  }
+
   private async booksPage(c: BookContext, error = ""): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const activeId = c.get("bookId");
     const books = this.bookRows();
+    const nudge = this.hasDismissedOnboardingNudge(session.user_id)
+      ? ""
+      : `<div class="card" id="first-run-nudge" style="margin-bottom:1rem">
+<h2 style="margin-top:0">New here?</h2>
+<p class="muted">Each book starts with a few sample accounts from the template you picked. <a href="/app/import">Import your existing GnuCash file</a> to bring in your real data, or just start using your own in <a href="/app/accounts">Accounts</a> and recording transactions in the <a href="/app/journal">Journal</a>.</p>
+<form method="post" action="/app/onboarding/dismiss"><button type="submit" class="secondary">Got it, don't show this again</button></form>
+</div>`;
     const rows = books
       .map((book) => {
         const active = book.id === activeId;
@@ -8783,6 +8827,7 @@ ${
         "Books",
         `<h1>Books</h1>
 <p class="muted">Each book is one company, like a GnuCash file. Importing or exporting touches only the active company.</p>
+${nudge}
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <ul style="list-style:none;padding:0">${rows}</ul>
 <div class="card form-card">
