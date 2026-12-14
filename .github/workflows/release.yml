@@ -21,6 +21,8 @@ jobs:
       vars.DEPLOY_PRODUCTION == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: write
     environment:
       name: production
       url: ${{ vars.PRODUCTION_URL }}
@@ -49,6 +51,14 @@ jobs:
         run: ./scripts/smoke.sh
         env:
           SMOKE_URL: ${{ vars.PRODUCTION_URL }}
+      - name: Publish GitHub release
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Roll back on failure
         if: failure()
         run: pnpm exec wrangler rollback --env production
