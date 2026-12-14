@@ -172,6 +172,70 @@ describe("security headers on this Worker's own pages", () => {
   });
 });
 
+describe("Terms of Service and Privacy Policy", () => {
+  it.each([
+    ["http://localhost/terms", "Terms of Service"],
+    ["http://localhost/privacy", "Privacy Policy"],
+    // Also served on every book's own host, for the signed-in app's footer.
+    ["http://alice.localhost/terms", "Terms of Service"],
+    ["http://alice.localhost/privacy", "Privacy Policy"],
+  ])(
+    "serves %s as a real page carrying the not-yet-reviewed draft notice",
+    async (url, title) => {
+      const response = await createApp().request(url, {}, env());
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-security-policy")).toContain(
+        "default-src 'none'",
+      );
+      const html = await response.text();
+      expect(html).toContain(`<h1>${title}</h1>`);
+      expect(html).toContain("Draft &mdash; pending legal review.");
+      expect(html).toContain("has not yet been reviewed by a lawyer");
+      // The notice sits above the page's own content.
+      expect(html.indexOf("draft-banner")).toBeLessThan(
+        html.indexOf(`<h1>${title}</h1>`),
+      );
+      expect(html).not.toContain("<script");
+      expect(html).toContain('href="https://github.com/johnarleyburns/saldima"');
+    },
+  );
+
+  it("marks business and jurisdiction decisions as owner input instead of inventing them", async () => {
+    const terms = await (
+      await createApp().request("http://localhost/terms", {}, env())
+    ).text();
+    expect(terms).toContain("[owner to specify jurisdiction]");
+    expect(terms).toContain("owner to specify the refund policy");
+    expect(terms).toContain("Settings &rarr; Billing &rarr; Manage billing");
+    expect(terms).toContain("Nothing is deleted when a subscription ends");
+  });
+
+  it("states the real data practices: encryption, the zero-knowledge distinction, third parties, retention", async () => {
+    const privacy = await (
+      await createApp().request("http://localhost/privacy", {}, env())
+    ).text();
+    for (const fact of [
+      "No analytics, no ads, no trackers.",
+      "AES-256-GCM",
+      "HKDF-SHA256",
+      "Not zero-knowledge for everyday use",
+      "Backup vault: genuinely zero-knowledge.",
+      "600,000 iterations",
+      "Cloudflare",
+      "Stripe",
+      "SimpleFIN Bridge",
+      "Our email provider",
+      "the 30 most recent versions of each company are kept",
+      "The audit log is append-only and kept indefinitely",
+      "There's no self-service way to delete a whole account yet.",
+      "an EU-only storage option is planned but not available yet",
+      "AGPL-3.0-only",
+    ]) {
+      expect(privacy, fact).toContain(fact);
+    }
+  });
+});
+
 describe("the logged-out marketing page", () => {
   it("states positioning, pricing, zero lock-in, encryption and the real GnuCash/parso.guru links", async () => {
     const app = createApp();
@@ -239,6 +303,28 @@ describe("the logged-out marketing page", () => {
     const html = await (await app.request("http://localhost/", {}, env())).text();
     expect(html).toContain("AGPL-3.0-only");
     expect(html).toContain("github.com/johnarleyburns/saldima");
+  });
+});
+
+describe("links to the Terms and Privacy pages", () => {
+  it("puts Terms and Privacy in the landing footer, next to the AGPL source offer", async () => {
+    const html = await (
+      await createApp().request("http://localhost/", {}, env())
+    ).text();
+    const footer = html.slice(html.indexOf('<footer class="appfoot">'));
+    expect(footer).toContain(
+      'href="https://github.com/johnarleyburns/saldima">Source code</a>',
+    );
+    expect(footer).toContain('<a href="/terms">Terms</a>');
+    expect(footer).toContain('<a href="/privacy">Privacy</a>');
+  });
+
+  it("links the signup page's cancel-any-time promise to the billing terms", async () => {
+    const html = await (
+      await createApp().request("http://localhost/signup", {}, env())
+    ).text();
+    expect(html).toContain('href="/terms#billing"');
+    expect(html).toContain('href="/privacy"');
   });
 });
 

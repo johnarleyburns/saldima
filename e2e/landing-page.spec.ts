@@ -151,6 +151,32 @@ test.describe("the logged-out marketing page", () => {
     expect(thirdParty).toEqual([]);
   });
 
+  test("links Terms and Privacy from the footer; both are real pages flagged as drafts pending legal review", async ({
+    page,
+  }) => {
+    const requestUrls: string[] = [];
+    page.on("request", (req) => requestUrls.push(req.url()));
+    for (const [link, heading] of [
+      ["Terms", "Terms of Service"],
+      ["Privacy", "Privacy Policy"],
+    ] as const) {
+      await page.goto("/");
+      await page
+        .locator("footer.appfoot")
+        .getByRole("link", { name: link, exact: true })
+        .click();
+      await expect(
+        page.getByRole("heading", { level: 1, name: heading }),
+      ).toBeVisible();
+      const notice = page.getByRole("note");
+      await expect(notice).toContainText("Draft — pending legal review.");
+      await expect(notice).toContainText("has not yet been reviewed by a lawyer");
+      await expect(page.locator("script")).toHaveCount(0);
+    }
+    const origin = new URL(page.url()).origin;
+    expect(requestUrls.filter((url) => !url.startsWith(origin))).toEqual([]);
+  });
+
   test("keeps the AGPL source offer in the footer", async ({ page }) => {
     await page.goto("/");
     const footer = page.locator("footer.appfoot");

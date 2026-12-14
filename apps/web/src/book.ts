@@ -8696,7 +8696,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </div>
 ${this.billingBanner()}
 ${body}
-<footer class="appfoot"><a href="https://github.com/johnarleyburns/saldima">Source code</a> · AGPL-3.0-only</footer>`,
+<footer class="appfoot"><a href="https://github.com/johnarleyburns/saldima">Source code</a> · AGPL-3.0-only · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></footer>`,
       { narrow: false, htmx: options.htmx ?? false },
     );
   }
