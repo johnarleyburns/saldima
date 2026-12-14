@@ -180,9 +180,13 @@ test("journal: a simple two-leg payment posts through the UI", async ({
   await clickNavLink(page, "Journal");
   await page.getByRole("link", { name: "New transaction" }).click();
   await page.getByLabel("Description").fill("Coffee for the office");
-  await page.locator("#split-account-0").selectOption({ label: "Checking" });
+  // Account picker options now show the full path, not just the leaf
+  // name, so two accounts that happen to share one stay distinguishable.
+  await page
+    .locator("#split-account-0")
+    .selectOption({ label: "Assets:Bank:Checking" });
   await page.locator("#split-amount-0").fill("-18.50");
-  await page.locator("#split-account-1").selectOption({ label: "Groceries" });
+  await page.locator("#split-account-1").selectOption({ label: "Expenses:Groceries" });
   await page.locator("#split-amount-1").fill("18.50");
   await page.getByRole("button", { name: "Post transaction" }).click();
 
@@ -203,11 +207,17 @@ test("journal: a three-leg expense + tax + payable entry posts, and an unbalance
 
   await page.goto(bookUrl("journal3", testInfo, "/app/journal/new"));
   await page.getByLabel("Description").fill("Supplier invoice with input tax");
-  await page.locator("#split-account-0").selectOption({ label: "Supplies" });
+  // Account picker options now show the full path, not just the leaf
+  // name, so two accounts that happen to share one stay distinguishable.
+  await page.locator("#split-account-0").selectOption({ label: "Expenses:Supplies" });
   await page.locator("#split-amount-0").fill("100.00");
-  await page.locator("#split-account-1").selectOption({ label: "Business Checking" });
+  await page
+    .locator("#split-account-1")
+    .selectOption({ label: "Assets:Business Checking" });
   await page.locator("#split-amount-1").fill("19.00");
-  await page.locator("#split-account-2").selectOption({ label: "Accounts Payable" });
+  await page
+    .locator("#split-account-2")
+    .selectOption({ label: "Liabilities:Accounts Payable" });
   await page.locator("#split-amount-2").fill("-119.00");
   await page.getByRole("button", { name: "Post transaction" }).click();
 
@@ -216,9 +226,11 @@ test("journal: a three-leg expense + tax + payable entry posts, and an unbalance
 
   await page.goto(bookUrl("journal3", testInfo, "/app/journal/new"));
   await page.getByLabel("Description").fill("Should not post");
-  await page.locator("#split-account-0").selectOption({ label: "Supplies" });
+  await page.locator("#split-account-0").selectOption({ label: "Expenses:Supplies" });
   await page.locator("#split-amount-0").fill("10.00");
-  await page.locator("#split-account-1").selectOption({ label: "Accounts Payable" });
+  await page
+    .locator("#split-account-1")
+    .selectOption({ label: "Liabilities:Accounts Payable" });
   await page.locator("#split-amount-1").fill("-5.00");
   await page.getByRole("button", { name: "Post transaction" }).click();
   await expect(page.getByText("The splits must sum to zero.")).toBeVisible();

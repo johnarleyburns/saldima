@@ -48,7 +48,7 @@ import {
   subtractMoney,
   type WeekendAdjust,
 } from "@saldima/gnucash";
-import { accountPathOrGuid } from "./account-view.ts";
+import { accountPathOrGuid, hasDuplicateAccountPath } from "./account-view.ts";
 import { accountBalanceAsOf, type DatedSplitAmount } from "./balances.ts";
 import type { AccountRowLike } from "./mcp-tools.ts";
 import { type StatementView, toStatementView } from "./statement-view.ts";
@@ -117,6 +117,11 @@ export function toolCreateAccount(
     !visibleRows.some((row) => row.guid === args.parent_id)
   ) {
     throw new GncXmlError("The selected parent no longer exists.");
+  }
+  if (hasDuplicateAccountPath(document, args.parent_id ?? null, name)) {
+    throw new GncXmlError(
+      `An account named "${name}" already exists under that parent.`,
+    );
   }
   const account = document.createAccount(
     {

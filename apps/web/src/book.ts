@@ -64,6 +64,11 @@ import {
 } from "@saldima/importers";
 import { type Context, Hono } from "hono";
 import {
+  accountPath,
+  accountRowPaths,
+  hasDuplicateAccountPath,
+} from "./account-view.ts";
+import {
   bearerSecretMatches,
   clearedSessionCookie,
   decryptSimplefinAccessUrl,
@@ -5309,11 +5314,19 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
     exclude: ReadonlySet<string> = new Set(),
     selected = "",
   ): Promise<string> {
+    const rows = await this.visibleAccountRows(bookId);
+    const paths = accountRowPaths(rows);
     const visit = (nodes: AccountNode[], depth: number): string =>
       nodes
         .map((node) => {
           if (exclude.has(node.guid)) return "";
-          const label = `${"  ".repeat(depth)}${node.name} (${accountTypeLabel(node.account_type)})`;
+          // The full path, not just the leaf name: two different accounts
+          // can share a leaf name under different parents (e.g. two
+          // "Checking" accounts in different top-level categories), and
+          // this indentation alone can't disambiguate them in a flat
+          // <select> -- two same-named accounts at the same depth would
+          // render identically.
+          const label = `${"  ".repeat(depth)}${paths.get(node.guid) ?? node.name} (${accountTypeLabel(node.account_type)})`;
           const chosen = node.guid === selected ? " selected" : "";
           return `<option value="${escapeHtml(node.guid)}"${chosen}>${escapeHtml(label)}</option>${visit(node.children, depth + 1)}`;
         })
@@ -5497,16 +5510,23 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
     return [...categories].sort((left, right) => left.localeCompare(right));
   }
 
+  /**
+   * `allRows` is the full visible row list, used only to resolve full paths
+   * (an ancestor can be a placeholder excluded from `accounts`, the actual
+   * subset rendered as `<option>`s) -- see `accountRowPaths`.
+   */
   private accountOptionsFor(
+    allRows: readonly AccountRow[],
     accounts: readonly AccountRow[],
     selected: string,
     exclude: string,
   ): string {
+    const paths = accountRowPaths(allRows);
     return accounts
       .filter((account) => account.guid !== exclude)
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}"${account.guid === selected ? " selected" : ""}>${escapeHtml(account.name)} (${escapeHtml(accountTypeLabel(account.account_type))})</option>`,
+          `<option value="${escapeHtml(account.guid)}"${account.guid === selected ? " selected" : ""}>${escapeHtml(paths.get(account.guid) ?? account.name)} (${escapeHtml(accountTypeLabel(account.account_type))})</option>`,
       )
       .join("");
   }
@@ -5612,6 +5632,13 @@ ${bankLinkSection}
     }
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
+    if (hasDuplicateAccountPath(document, parent || null, name, guid)) {
+      return this.editAccountPage(
+        c,
+        guid,
+        `An account named "${name}" already exists under that parent.`,
+      );
+    }
     document.updateAccount(guid, {
       name,
       type,
@@ -5708,6 +5735,13 @@ ${bankLinkSection}
     const bookId = c.get("bookId");
     const account = await this.accountByGuid(guid, bookId);
     if (!account) return c.text("Account not found", 404);
+    // Full path, not just the leaf name: two different accounts can share
+    // one (e.g. two "Checking" accounts in different top-level categories),
+    // and this heading is the only thing on the page naming which one is
+    // being reconciled.
+    const accountTitle =
+      accountRowPaths(await this.visibleAccountRows(bookId)).get(account.guid) ??
+      account.name;
     const rows = await this.unreconciledSplits(bookId, guid);
     const clearedTotal = rows
       .filter((row) => row.split.reconcileState === "c")
@@ -5721,8 +5755,8 @@ ${bankLinkSection}
     return c.html(
       this.appPage(
         c,
-        `Reconcile ${account.name}`,
-        `<h1>Reconcile ${escapeHtml(account.name)}</h1>
+        `Reconcile ${accountTitle}`,
+        `<h1>Reconcile ${escapeHtml(accountTitle)}</h1>
 <p class="muted">Check off every transaction that appears on your statement. The cleared total must match the statement's ending balance before you can finish.</p>
 ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
 <form method="post" action="/app/accounts/${escapeHtml(guid)}/reconcile">
@@ -5926,6 +5960,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const targets = await this.importTargetAccounts(bookId);
+    const paths = accountRowPaths(await this.visibleAccountRows(bookId));
     return c.html(
       this.appPage(
         c,
@@ -5940,7 +5975,7 @@ ${
     : `<form method="post" action="/app/import/transactions" enctype="multipart/form-data" class="form-card">
 <label for="target">Statement account</label>
 <select id="target" name="target" required>
-${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)} (${escapeHtml(accountTypeLabel(account.account_type))})</option>`).join("")}
+${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escapeHtml(paths.get(account.guid) ?? account.name)} (${escapeHtml(accountTypeLabel(account.account_type))})</option>`).join("")}
 </select>
 <label for="statement">Statement file</label>
 <input id="statement" name="file" type="file" required accept=".qif,.csv,.ofx,.qfx,text/csv,application/x-ofx,application/vnd.intu.qfx">
@@ -6057,6 +6092,7 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
       const imports = await this.accountByGuid(importsGuid, bookId);
       if (imports) accounts.push(imports);
     }
+    const allRows = await this.visibleAccountRows(bookId);
     const byName = new Map(
       accounts
         .filter((account) => account.guid !== target.guid)
@@ -6066,7 +6102,7 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
     const categoryRows = categories
       .map((key, index) => {
         const chosen = byName.get(key.toLowerCase()) ?? importsGuid;
-        return `<tr><td>${escapeHtml(key)}</td><td><select name="category_${index}">${this.accountOptionsFor(accounts, chosen, target.guid)}</select></td></tr>`;
+        return `<tr><td>${escapeHtml(key)}</td><td><select name="category_${index}">${this.accountOptionsFor(allRows, accounts, chosen, target.guid)}</select></td></tr>`;
       })
       .join("");
     const preview = rows
@@ -6094,7 +6130,7 @@ ${
 <h2>Default account</h2>
 <p class="muted">Used for rows without a mapped category.</p>
 <label for="default-account">Default account</label>
-<select id="default-account" name="default_account" required>${this.accountOptionsFor(accounts, importsGuid, target.guid)}</select>
+<select id="default-account" name="default_account" required>${this.accountOptionsFor(allRows, accounts, importsGuid, target.guid)}</select>
 ${
   duplicateCount > 0
     ? `<label><input type="checkbox" name="include_duplicates"> Import possible duplicates too</label>`
@@ -6787,10 +6823,11 @@ ${body}
       fromRaw || toRaw
         ? `${escapeHtml(fromRaw || "the start")} to ${escapeHtml(toRaw || "now")}`
         : "all time";
+    const reportAccountPaths = accountRowPaths(accounts);
     const accountOptions = accounts
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}"${account.guid === accountGuid ? " selected" : ""}>${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}"${account.guid === accountGuid ? " selected" : ""}>${escapeHtml(reportAccountPaths.get(account.guid) ?? account.name)}</option>`,
       )
       .join("");
 
@@ -7185,11 +7222,12 @@ ${items || `<p class="muted">${query ? "No matching transactions." : "No transac
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const visible = await this.visibleAccountRows(c.get("bookId"));
+    const splitAccountPaths = accountRowPaths(visible);
     const options = visible
       .filter((row) => !row.placeholder && !row.hidden)
       .map(
         (row) =>
-          `<option value="${escapeHtml(row.guid)}">${escapeHtml(row.name)}</option>`,
+          `<option value="${escapeHtml(row.guid)}">${escapeHtml(splitAccountPaths.get(row.guid) ?? row.name)}</option>`,
       )
       .join("");
     const rows = Array.from(
@@ -7365,11 +7403,12 @@ ${rows || `<p class="muted">No scheduled transactions yet.</p>`}`,
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const visible = await this.visibleAccountRows(c.get("bookId"));
+    const splitAccountPaths = accountRowPaths(visible);
     const options = visible
       .filter((row) => !row.placeholder && !row.hidden)
       .map(
         (row) =>
-          `<option value="${escapeHtml(row.guid)}">${escapeHtml(row.name)}</option>`,
+          `<option value="${escapeHtml(row.guid)}">${escapeHtml(splitAccountPaths.get(row.guid) ?? row.name)}</option>`,
       )
       .join("");
     const rows = Array.from(
@@ -8005,6 +8044,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const accounts = (await this.budgetableAccountRows(bookId)).sort((left, right) =>
       left.name.localeCompare(right.name),
     );
+    // Full path, not just the leaf name: two different accounts can share
+    // one, and this grid's row header is the only thing identifying which
+    // account a row's budgeted/actual amounts belong to.
+    const budgetAccountPaths = accountRowPaths(await this.visibleAccountRows(bookId));
     const periods = Array.from({ length: budget.periodCount }, (_, index) => index);
 
     const headerCells = periods
@@ -8027,7 +8070,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             return `<td class="muted">${escapeHtml(formatMoney(actual, 100n))}</td>`;
           })
           .join("");
-        return `<tr><th>${escapeHtml(account.name)}</th>${cells}</tr>
+        return `<tr><th>${escapeHtml(budgetAccountPaths.get(account.guid) ?? account.name)}</th>${cells}</tr>
 <tr><td class="muted">actual</td>${actualCells}</tr>`;
       })
       .join("");
@@ -8579,6 +8622,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
+    if (hasDuplicateAccountPath(document, parent || null, name)) {
+      return this.newAccountPage(
+        c,
+        `An account named "${name}" already exists under that parent.`,
+      );
+    }
     const currency = this.bookById(bookId)?.currency ?? "USD";
     const account = document.createAccount(
       {
@@ -9319,6 +9368,11 @@ ${
     const bookId = c.get("bookId");
     const targets = await this.bankLinkTargetAccounts(bookId);
     const preselectAccount = targets.find((account) => account.guid === preselectGuid);
+    const preselectPath = preselectAccount
+      ? (accountRowPaths(await this.visibleAccountRows(bookId)).get(
+          preselectAccount.guid,
+        ) ?? preselectAccount.name)
+      : "";
     return c.html(
       this.appPage(
         c,
@@ -9329,7 +9383,7 @@ ${
   targets.length === 0
     ? `<p class="error">Add a bank account first, so there's somewhere to link it to.</p>
 <p><a href="/app/accounts/new">Add account</a></p>`
-    : `${preselectAccount ? `<p class="muted">Linking to <strong>${escapeHtml(preselectAccount.name)}</strong>.</p>` : ""}
+    : `${preselectAccount ? `<p class="muted">Linking to <strong>${escapeHtml(preselectPath)}</strong>.</p>` : ""}
 <p class="muted">Paste the one-time Setup Token from your SimpleFIN Bridge account (simplefin.org). It can only be claimed once, so if you've used it elsewhere already, generate a new one.</p>
 <form method="post" action="/app/settings/bank-accounts/new" class="form-card">
 ${preselectAccount ? `<input type="hidden" name="preselect_target" value="${escapeHtml(preselectAccount.guid)}">` : ""}
@@ -9353,10 +9407,11 @@ ${preselectAccount ? `<input type="hidden" name="preselect_target" value="${esca
   ): Promise<Response> {
     const bookId = c.get("bookId");
     const targets = await this.bankLinkTargetAccounts(bookId);
+    const targetPaths = accountRowPaths(await this.visibleAccountRows(bookId));
     const targetOptions = targets
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}"${account.guid === preselectGuid ? " selected" : ""}>${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}"${account.guid === preselectGuid ? " selected" : ""}>${escapeHtml(targetPaths.get(account.guid) ?? account.name)}</option>`,
       )
       .join("");
     const rows = accounts
@@ -11129,7 +11184,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       money(0n),
     );
     const accounts = new Map(
-      document.accounts().map((account) => [account.guid, account.name]),
+      document
+        .accounts()
+        .map((account) => [account.guid, accountPath(document, account)]),
     );
     const lineRows = entries
       .map((entry) => {
@@ -11143,13 +11200,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const incomeOptions = this.incomeAccountRows(document)
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}">${escapeHtml(accountPath(document, account))}</option>`,
       )
       .join("");
     const receivableOptions = this.receivableAccountRows(document)
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}">${escapeHtml(accountPath(document, account))}</option>`,
       )
       .join("");
     const actions = invoice.datePosted
@@ -11736,7 +11793,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       money(0n),
     );
     const accounts = new Map(
-      document.accounts().map((account) => [account.guid, account.name]),
+      document
+        .accounts()
+        .map((account) => [account.guid, accountPath(document, account)]),
     );
     const lineRows = entries
       .map((entry) => {
@@ -11750,13 +11809,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const expenseOptions = this.expenseAccountRows(document)
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}">${escapeHtml(accountPath(document, account))}</option>`,
       )
       .join("");
     const payableOptions = this.payableAccountRows(document)
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}">${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}">${escapeHtml(accountPath(document, account))}</option>`,
       )
       .join("");
     const actions = bill.datePosted
@@ -12056,16 +12115,23 @@ ${escapeHtml(tx.description)} &middot; ${escapeHtml(tx.datePosted.slice(0, 10))}
       ? rememberedPaymentAccount
       : "";
 
+    // `expenseAccounts`/`paymentAccounts` are both already `[]` whenever
+    // `document` is null (see `expenseAccountRows`/`receiptPaymentAccountRows`
+    // above), so `accountLabel` below never actually runs its `document`
+    // branch with a null document -- the ternary just keeps that provable to
+    // the type checker too.
+    const accountLabel = (account: XmlAccount): string =>
+      document ? accountPath(document, account) : account.name;
     const expenseOptions = expenseAccounts
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}"${account.guid === selectedExpenseAccount ? " selected" : ""}>${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}"${account.guid === selectedExpenseAccount ? " selected" : ""}>${escapeHtml(accountLabel(account))}</option>`,
       )
       .join("");
     const paymentOptions = paymentAccounts
       .map(
         (account) =>
-          `<option value="${escapeHtml(account.guid)}"${account.guid === selectedPaymentAccount ? " selected" : ""}>${escapeHtml(account.name)}</option>`,
+          `<option value="${escapeHtml(account.guid)}"${account.guid === selectedPaymentAccount ? " selected" : ""}>${escapeHtml(accountLabel(account))}</option>`,
       )
       .join("");
     const defaultDate = localDateFor(nowIso(), requestTimezone(c.req.raw));
