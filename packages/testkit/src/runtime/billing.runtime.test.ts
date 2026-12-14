@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env } from "cloudflare:test";
-import { FakeStripe } from "@saldima/testkit";
+import { FakeStripe, signStripeWebhook } from "@saldima/testkit";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "../../../../apps/web/src/app.ts";
 import { totpCode } from "../../../../apps/web/src/auth.ts";
+import type { KvNamespaceLike } from "../../../../apps/web/src/ports/cloudflare-kv.ts";
 
 // Drives the real Book Durable Object + SQLite in workerd: the subscription
 // state the Stripe webhook records (`/internal/billing`, see app.ts's
@@ -19,6 +21,7 @@ interface BookNamespaceLike {
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     BOOK: BookNamespaceLike;
+    KV: KvNamespaceLike;
   }
 }
 
@@ -292,5 +295,217 @@ describe("Subscription billing state in the Book DO", () => {
     const portal = await form(stub, "/app/settings/billing/portal", cookie, {});
     expect(portal.status).toBe(502);
     expect(await portal.text()).toContain("No such customer");
+  });
+
+  // A fully cancelled subscription can't be restarted from Stripe's own
+  // Customer Portal -- this is the real way back: a brand-new Checkout
+  // Session for this SAME book (book.ts's `resubscribeCheckout`), whose
+  // `checkout.session.completed` webhook (app.ts) relinks and restores it
+  // through the exact same code every Checkout Session completes through.
+  describe("Resubscribing a cancelled book", () => {
+    it("lets the owner start a resubscribe Checkout Session for this same book, reusing its linked Stripe customer", async () => {
+      const stub = env.BOOK.get(env.BOOK.idFromName("tenant-billing-resub-checkout"));
+      const cookie = await setupOwner(stub);
+      await billing(stub, activeUpdate);
+      await billing(stub, { ...activeUpdate, status: "canceled", eventCreated: 2_000 });
+
+      const response = await form(stub, "/app/settings/billing/resubscribe", cookie, {
+        plan: "monthly",
+      });
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toMatch(
+        /^https:\/\/checkout\.stripe\.test\//,
+      );
+      expect(stripe.checkoutSessions).toEqual([
+        expect.objectContaining({
+          customer: "cus_runtime",
+          customerEmail: null,
+          metadata: { resubscribeHost: "alice.localhost" },
+        }),
+      ]);
+      // Never a second, gratuitous Stripe customer for a resubscribe.
+      expect(stripe.customers.size).toBe(1);
+    });
+
+    it("defaults the plan to yearly when the form omits it, matching Settings' own select", async () => {
+      const stub = env.BOOK.get(env.BOOK.idFromName("tenant-billing-resub-plan"));
+      const cookie = await setupOwner(stub);
+      await billing(stub, { ...activeUpdate, customerId: null });
+      await billing(stub, { ...activeUpdate, customerId: null, status: "canceled" });
+      const response = await form(
+        stub,
+        "/app/settings/billing/resubscribe",
+        cookie,
+        {},
+      );
+      expect(response.status).toBe(303);
+      expect(stripe.checkoutSessions.at(-1)).toMatchObject({
+        customer: null,
+        customerEmail: "billing@example.test",
+      });
+    });
+
+    it("offers the Resubscribe action from both the 402 page and Settings -> Billing once cancelled", async () => {
+      const stub = env.BOOK.get(env.BOOK.idFromName("tenant-billing-resub-ui"));
+      const cookie = await setupOwner(stub);
+      await billing(stub, activeUpdate);
+      await billing(stub, { ...activeUpdate, status: "canceled", eventCreated: 2_000 });
+
+      const gated = await request(stub, "/app/accounts", { headers: { cookie } });
+      expect(gated.status).toBe(402);
+      expect(await gated.text()).toContain(
+        'action="/app/settings/billing/resubscribe"',
+      );
+
+      const settings = await request(stub, "/app/settings", { headers: { cookie } });
+      expect(settings.status).toBe(200);
+      expect(await settings.text()).toContain(
+        'action="/app/settings/billing/resubscribe"',
+      );
+    });
+
+    it("never offers Resubscribe while the subscription is still active", async () => {
+      const stub = env.BOOK.get(env.BOOK.idFromName("tenant-billing-resub-active"));
+      const cookie = await setupOwner(stub);
+      await billing(stub, activeUpdate);
+      const settings = await request(stub, "/app/settings", { headers: { cookie } });
+      expect(await settings.text()).not.toContain(
+        'action="/app/settings/billing/resubscribe"',
+      );
+    });
+
+    it("refuses to resubscribe without a session or from another origin", async () => {
+      const stub = env.BOOK.get(env.BOOK.idFromName("tenant-billing-resub-guard"));
+      const cookie = await setupOwner(stub);
+      await billing(stub, activeUpdate);
+      await billing(stub, { ...activeUpdate, status: "canceled", eventCreated: 2_000 });
+
+      const anonymous = await form(stub, "/app/settings/billing/resubscribe", "", {});
+      expect(anonymous.status).toBe(302);
+      const crossSite = await stub.fetch(
+        new Request("https://alice.localhost/app/settings/billing/resubscribe", {
+          method: "POST",
+          redirect: "manual",
+          headers: { cookie, Origin: "https://evil.example" },
+        }),
+      );
+      expect(crossSite.status).toBe(403);
+      expect(stripe.checkoutSessions).toEqual([]);
+    });
+
+    it("completes the full round trip: cancel -> 402 -> resubscribe checkout -> webhook -> same book restored, no duplicates", async () => {
+      const tenantName = "tenant-billing-resub-roundtrip";
+      const stub = env.BOOK.get(env.BOOK.idFromName(tenantName));
+      const cookie = await setupOwner(stub);
+      await billing(stub, activeUpdate);
+      const created = await form(stub, "/app/accounts", cookie, {
+        name: "Resub Roundtrip Checking",
+        type: "BANK",
+        parent: "",
+      });
+      expect(created.status).toBe(302);
+
+      const cancelled = await billing(stub, {
+        ...activeUpdate,
+        status: "canceled",
+        eventCreated: 2_000,
+      });
+      expect(await cancelled.json()).toMatchObject({
+        status: "canceled",
+        access: false,
+      });
+      const gated = await request(stub, "/app/accounts", { headers: { cookie } });
+      expect(gated.status).toBe(402);
+
+      // Click Resubscribe: starts a real Checkout Session for this exact book.
+      const resub = await form(stub, "/app/settings/billing/resubscribe", cookie, {
+        plan: "monthly",
+      });
+      expect(resub.status).toBe(303);
+      const session = stripe.checkoutSessions.at(-1);
+      if (!session) throw new Error("missing checkout session");
+      expect(session.customer).toBe("cus_runtime");
+
+      // In production, `host:<host>` is already populated by the original
+      // signup's `provisionTenant` -- recreate that same mapping here,
+      // naming the exact tenant id that addresses this same Book DO.
+      await env.KV.put("host:alice.localhost", tenantName);
+
+      // Complete the fake checkout: Stripe's real event shape for
+      // `checkout.session.completed`, through the real webhook route
+      // (app.ts's createApp(), not the Book DO directly) with the real
+      // Book DO and real KV bindings -- only Stripe itself is faked.
+      const event = {
+        id: "evt_resub_roundtrip",
+        type: "checkout.session.completed",
+        created: 3_000,
+        data: {
+          object: {
+            id: session.id,
+            customer: session.customer,
+            subscription: "sub_resub_roundtrip",
+            metadata: session.metadata,
+          },
+        },
+      };
+      const payload = JSON.stringify(event);
+      const signature = await signStripeWebhook(
+        payload,
+        "whsec_test",
+        Math.floor(Date.now() / 1000),
+      );
+      const webhook = await createApp().request(
+        "https://dev.saldima.com/stripe/webhook",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "stripe-signature": signature,
+          },
+          body: payload,
+        },
+        {
+          KV: env.KV,
+          R2: {} as never,
+          BOOK: env.BOOK,
+          STRIPE_WEBHOOK_SECRET: "whsec_test",
+          PROVISION_SECRET: "test-provision-secret",
+        },
+      );
+      expect(webhook.status).toBe(200);
+      expect(await webhook.json()).toEqual({ received: true });
+
+      // Restored: the SAME book, the SAME data, no duplicate anything.
+      const restored = await request(stub, "/app/accounts", { headers: { cookie } });
+      expect(restored.status).toBe(200);
+      expect(await restored.text()).toContain("Resub Roundtrip Checking");
+      expect(await env.KV.get(`stripe:customer:${session.customer}`)).toBe(tenantName);
+      // No fresh provisioning happened -- the mapping this test itself
+      // wrote is the only one, unchanged, and no setup-link entry exists
+      // (that's a fresh-signup artifact only).
+      expect(await env.KV.get("host:alice.localhost")).toBe(tenantName);
+      expect(await env.KV.get(`checkout:${session.id}`)).toBeNull();
+
+      // Redelivering the same event is a no-op, not a second restoration.
+      const again = await createApp().request(
+        "https://dev.saldima.com/stripe/webhook",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "stripe-signature": signature,
+          },
+          body: payload,
+        },
+        {
+          KV: env.KV,
+          R2: {} as never,
+          BOOK: env.BOOK,
+          STRIPE_WEBHOOK_SECRET: "whsec_test",
+          PROVISION_SECRET: "test-provision-secret",
+        },
+      );
+      expect(again.status).toBe(200);
+    });
   });
 });

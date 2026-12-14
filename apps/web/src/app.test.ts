@@ -911,6 +911,149 @@ describe("Stripe signup", () => {
     expect(await kv.get("checkout:cs_live")).toContain("/app/setup?token=setup-token");
   });
 
+  // A resubscribe Checkout Session (book.ts's `resubscribeCheckout`, from
+  // the 402 page or Settings -> Billing) names the existing book's own
+  // hostname in metadata instead of a brand-new signup's tenantName/email
+  // -- this webhook resolves that through the same `host:<host>` mapping
+  // that already routes every normal request, and must never re-provision,
+  // only relink and restore the SAME tenant through the exact same code
+  // every Checkout Session completes through.
+  const resubscribeCheckoutCompleted = (
+    host: string,
+    created = 1_765_300_000,
+    customer = "cus_acme",
+  ) => ({
+    id: "evt_resubscribe",
+    type: "checkout.session.completed",
+    created,
+    data: {
+      object: {
+        id: "cs_resub",
+        customer,
+        subscription: "sub_acme_2",
+        metadata: { resubscribeHost: host },
+      },
+    },
+  });
+
+  it("relinks an existing tenant from a resubscribe Checkout Session's host metadata, without provisioning a second book", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    const tenantId = "tenant-acme-existing";
+    const host = "acme-existing.saldima.com";
+    await kv.put(`host:${host}`, tenantId);
+    const response = await deliver(env, resubscribeCheckoutCompleted(host));
+    expect(response.status).toBe(200);
+    // No provisioning call at all -- this is the same book, not a new one.
+    expect(books.provisions).toBe(0);
+    expect(await kv.get("stripe:customer:cus_acme")).toBe(tenantId);
+    expect(books.billing).toEqual([
+      {
+        tenant: tenantId,
+        body: {
+          customerId: "cus_acme",
+          subscriptionId: "sub_acme_2",
+          status: "active",
+          cancelAtPeriodEnd: false,
+          cancelAt: null,
+          eventCreated: 1_765_300_000,
+        },
+      },
+    ]);
+    expect(await kv.get("stripe:event:evt_resubscribe")).toBe("1");
+    // Never a setup-link entry -- that only exists for a fresh signup.
+    expect(await kv.get("checkout:cs_resub")).toBeNull();
+  });
+
+  it("retries a resubscribe checkout whose billing link failed, without provisioning a second book", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    books.failBilling = 1;
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    const tenantId = "tenant-acme-existing";
+    const host = "acme-existing.saldima.com";
+    await kv.put(`host:${host}`, tenantId);
+    const event = resubscribeCheckoutCompleted(host);
+    const first = await deliver(env, event);
+    expect(first.status).toBe(500);
+    expect(await kv.get("stripe:event:evt_resubscribe")).toBeNull();
+
+    const retry = await deliver(env, event);
+    expect(retry.status).toBe(200);
+    expect(books.provisions).toBe(0);
+    expect(books.billing).toHaveLength(1);
+    expect(await kv.get("stripe:event:evt_resubscribe")).toBe("1");
+  });
+
+  it("resubscribing with the already-linked customer never creates a duplicate stripe:customer mapping", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const books = newBookCalls();
+    const env = stripeEnv(kv, fetch, new Map(), books);
+    // The book signed up, then cancelled -- its customer is already linked,
+    // and its host (`acme-dev.saldima.com`, from TENANT_DOMAIN/TENANT_SUFFIX
+    // above) is already in KV from that original provisioning.
+    await deliver(env, checkoutCompleted());
+    const tenantId = await kv.get("stripe:customer:cus_acme");
+    if (!tenantId) throw new Error("missing tenant for cus_acme");
+    await deliver(
+      env,
+      subscriptionEvent(
+        "evt_deleted_before_resub",
+        "customer.subscription.deleted",
+        "canceled",
+        1_765_250_000,
+      ),
+    );
+
+    // The owner clicks Resubscribe; Stripe reuses the same customer for the
+    // new Checkout Session (createResubscribeCheckout's job) and this
+    // webhook relinks the SAME tenant to it.
+    const response = await deliver(
+      env,
+      resubscribeCheckoutCompleted("acme-dev.saldima.com", 1_765_300_000, "cus_acme"),
+    );
+    expect(response.status).toBe(200);
+    expect(await kv.get("stripe:customer:cus_acme")).toBe(tenantId);
+    expect(books.billing.at(-1)).toMatchObject({
+      tenant: tenantId,
+      body: { customerId: "cus_acme", status: "active" },
+    });
+    // Still exactly one book provisioned, for the original signup only.
+    expect(books.provisions).toBe(1);
+  });
+
+  it("rejects a resubscribe Checkout Session naming a host with no known tenant", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const env = stripeEnv(kv, fetch);
+    const response = await deliver(
+      env,
+      resubscribeCheckoutCompleted("ghost.saldima.com"),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("Invalid checkout metadata");
+  });
+
+  it("rejects checkout metadata that names neither a resubscribe host nor a new signup", async () => {
+    const kv = new InMemoryKeyValueStore();
+    const env = stripeEnv(kv, fetch);
+    const event = {
+      id: "evt_blank_resub",
+      type: "checkout.session.completed",
+      created: 1_765_400_000,
+      data: {
+        object: {
+          id: "cs_blank",
+          customer: "cus_x",
+          metadata: { resubscribeHost: "" },
+        },
+      },
+    };
+    const response = await deliver(env, event);
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("Invalid checkout metadata");
+  });
+
   it("revokes access on customer.subscription.deleted, for the tenant that customer belongs to", async () => {
     const kv = new InMemoryKeyValueStore();
     const books = newBookCalls();

@@ -821,50 +821,79 @@ export function createApp(): Hono<AppEnv> {
     const session = event.data.object;
     const sessionId = String(session.id ?? "");
     const metadata = (session.metadata ?? {}) as Record<string, unknown>;
-    const name = typeof metadata.tenantName === "string" ? metadata.tenantName : "";
-    const email =
-      typeof session.customer_email === "string"
-        ? session.customer_email
-        : typeof metadata.email === "string"
-          ? metadata.email
-          : "";
-    const plan: SignupPlan = metadata.plan === "monthly" ? "monthly" : "yearly";
-    if (validateName(name) || !validateEmail(email)) {
-      return c.text("Invalid checkout metadata", 400);
-    }
-    const checkoutTenantKey = `stripe:checkout-tenant:${sessionId}`;
-    let tenantId = await c.env.KV.get(checkoutTenantKey);
-    if (!tenantId) {
-      try {
-        const result = await provisionTenant(
-          {
-            kv: c.env.KV,
-            provisionBook: bookProvisioner(c.env),
-            claimHost: hostClaimer(c.env),
-            email: smtpEmailPort(c.env),
-            domain: c.env.TENANT_DOMAIN ?? "localhost",
-            suffix: c.env.TENANT_SUFFIX ?? "",
-            scheme: (c.env.APP_ORIGIN ?? "https://").startsWith("http://")
-              ? "http"
-              : "https",
-          },
-          { name, email, plan },
-        );
-        tenantId = result.tenantId;
-        await c.env.KV.put(checkoutTenantKey, tenantId, {
-          expirationTtl: CHECKOUT_TENANT_TTL_SECONDS,
-        });
-        await c.env.KV.put(`checkout:${sessionId}`, result.setupUrl, {
-          expirationTtl: CHECKOUT_SETUP_URL_TTL_SECONDS,
-        });
-      } catch (error) {
-        console.error("stripe_provision_failed", error);
-        return c.text("Provisioning failed", 500);
+
+    // A resubscribe Checkout Session (book.ts's `resubscribeCheckout`,
+    // reached from the 402 page or Settings -> Billing) names the existing
+    // book's own hostname directly, instead of a brand-new signup's
+    // tenantName/email -- it's the book's own Book DO creating the session
+    // for its own tenant host, so this metadata is exactly as trustworthy
+    // as the signup path's (both only ever reach this webhook inside a
+    // Stripe-signed event). Resolved through the exact same `host:<host>`
+    // -> tenant id mapping that already routes every normal request to
+    // this book (`tenantFor`, above), never the Book DO's own internal
+    // self id (which `idFromName` can't reverse). This skips provisioning
+    // entirely and falls straight into the same customer-linking code
+    // every Checkout Session completes through below, so a resubscribe
+    // never creates a second book, billing record, or Stripe customer.
+    const resubscribeHost =
+      typeof metadata.resubscribeHost === "string" && metadata.resubscribeHost !== ""
+        ? metadata.resubscribeHost
+        : null;
+
+    let tenantId: string;
+    if (resubscribeHost) {
+      const resolvedTenantId = await c.env.KV.get(`host:${resubscribeHost}`);
+      if (!resolvedTenantId) return c.text("Invalid checkout metadata", 400);
+      tenantId = resolvedTenantId;
+    } else {
+      const name = typeof metadata.tenantName === "string" ? metadata.tenantName : "";
+      const email =
+        typeof session.customer_email === "string"
+          ? session.customer_email
+          : typeof metadata.email === "string"
+            ? metadata.email
+            : "";
+      const plan: SignupPlan = metadata.plan === "monthly" ? "monthly" : "yearly";
+      if (validateName(name) || !validateEmail(email)) {
+        return c.text("Invalid checkout metadata", 400);
+      }
+      const checkoutTenantKey = `stripe:checkout-tenant:${sessionId}`;
+      const existingTenantId = await c.env.KV.get(checkoutTenantKey);
+      if (existingTenantId) {
+        tenantId = existingTenantId;
+      } else {
+        try {
+          const result = await provisionTenant(
+            {
+              kv: c.env.KV,
+              provisionBook: bookProvisioner(c.env),
+              claimHost: hostClaimer(c.env),
+              email: smtpEmailPort(c.env),
+              domain: c.env.TENANT_DOMAIN ?? "localhost",
+              suffix: c.env.TENANT_SUFFIX ?? "",
+              scheme: (c.env.APP_ORIGIN ?? "https://").startsWith("http://")
+                ? "http"
+                : "https",
+            },
+            { name, email, plan },
+          );
+          tenantId = result.tenantId;
+          await c.env.KV.put(checkoutTenantKey, tenantId, {
+            expirationTtl: CHECKOUT_TENANT_TTL_SECONDS,
+          });
+          await c.env.KV.put(`checkout:${sessionId}`, result.setupUrl, {
+            expirationTtl: CHECKOUT_SETUP_URL_TTL_SECONDS,
+          });
+        } catch (error) {
+          console.error("stripe_provision_failed", error);
+          return c.text("Provisioning failed", 500);
+        }
       }
     }
     // Links the Stripe customer Checkout created to this tenant, so later
     // `customer.subscription.*` events find their book and the owner's
-    // Settings -> Manage billing can open that customer's portal.
+    // Settings -> Manage billing can open that customer's portal. The same
+    // code a resubscribe's own Checkout Session completes through, above.
     const link = checkoutBillingLink(session);
     if (link) {
       try {

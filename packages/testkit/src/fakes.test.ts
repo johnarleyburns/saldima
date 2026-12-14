@@ -232,6 +232,61 @@ describe("FakeStripe REST surface", () => {
     expect(stripe.portalSessions).toHaveLength(1);
   });
 
+  it("creates a Checkout Session from a form body, recording metadata and any reused customer", async () => {
+    const stripe = new FakeStripe();
+    const customer = stripe.addCustomer("cus_resub");
+    const created = await stripe.fetch("https://api.stripe.com/v1/checkout/sessions", {
+      method: "POST",
+      headers: auth,
+      body: new URLSearchParams({
+        mode: "subscription",
+        "line_items[0][price]": "price_month",
+        "line_items[0][quantity]": "1",
+        success_url: "https://acme.saldima.test/app/settings",
+        cancel_url: "https://acme.saldima.test/app/settings",
+        customer,
+        "metadata[resubscribeHost]": "acme.saldima.test",
+      }),
+    });
+    expect(created.status).toBe(200);
+    const body = (await created.json()) as { id: string; url: string };
+    expect(body.id).toMatch(/^cs_test_/);
+    expect(body.url).toMatch(/^https:\/\//);
+    expect(stripe.checkoutSessions).toEqual([
+      expect.objectContaining({
+        id: body.id,
+        customer,
+        customerEmail: null,
+        metadata: { resubscribeHost: "acme.saldima.test" },
+        successUrl: "https://acme.saldima.test/app/settings",
+      }),
+    ]);
+
+    // A second session from the same request gets its own distinct id --
+    // the resubscribe route (book.ts) must never be able to collide two
+    // owners' sessions.
+    const second = await stripe.fetch("https://api.stripe.com/v1/checkout/sessions", {
+      method: "POST",
+      headers: auth,
+      body: new URLSearchParams({ customer, customer_email: "owner@example.test" }),
+    });
+    expect(((await second.json()) as { id: string }).id).not.toBe(body.id);
+  });
+
+  it("rejects a Checkout Session naming an unknown customer, same as real Stripe", async () => {
+    const stripe = new FakeStripe();
+    const response = await stripe.fetch("https://api.stripe.com/v1/checkout/sessions", {
+      method: "POST",
+      headers: auth,
+      body: new URLSearchParams({ customer: "cus_nope" }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { message: "No such customer: 'cus_nope'", param: "customer" },
+    });
+    expect(stripe.checkoutSessions).toEqual([]);
+  });
+
   it("returns Stripe's own errors for a missing or unknown customer and an unknown route", async () => {
     const stripe = new FakeStripe();
     const post = (path: string, body: Record<string, string> = {}) =>
