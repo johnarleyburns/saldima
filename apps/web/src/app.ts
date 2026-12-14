@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { type Context, Hono } from "hono";
+import {
+  type BillingUpdate,
+  checkoutBillingLink,
+  isSubscriptionEventType,
+  parseSubscriptionEvent,
+} from "./billing.ts";
 import { designCss } from "./design.ts";
 import { tryConsumeRateLimit } from "./edge-rate-limit.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
@@ -73,6 +79,14 @@ const LOCAL_SUBDOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // usable setup page, so it should expire at the same time, not sit in KV
 // forever the way it did before this had any TTL at all.
 const CHECKOUT_SETUP_URL_TTL_SECONDS = 24 * 60 * 60;
+
+// `stripe:checkout-tenant:<sessionId>` records which tenant a completed
+// Checkout Session already provisioned, so a redelivery of the same
+// `checkout.session.completed` (Stripe retries a non-2xx for up to three
+// days) finishes linking billing instead of trying to provision the same
+// host again and failing forever on TenantExistsError. Kept a little
+// longer than Stripe's own retry window.
+const CHECKOUT_TENANT_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 // /signin/email's resource under attack is the *recipient's inbox*, not
 // this Worker -- an attacker who knows (or guesses) a victim's email can
@@ -442,6 +456,30 @@ function hostClaimer(env: AppBindings) {
   };
 }
 
+// Records a subscription state change in the tenant's own Book DO
+// (book.ts's `internalBilling`, the `gcw_billing` row its access gate
+// reads). Same bearer-secret convention as `bookProvisioner` above. The DO
+// decides whether the update is newer than what it already holds; this
+// only has to deliver it, and throws on failure so the webhook answers 5xx
+// and Stripe redelivers.
+function billingRecorder(env: AppBindings) {
+  return async (tenantId: string, update: BillingUpdate): Promise<void> => {
+    if (!env.PROVISION_SECRET) throw new Error("provisioning is not configured");
+    const stub = env.BOOK.get(env.BOOK.idFromName(tenantId));
+    const response = await stub.fetch(
+      new Request("https://book.internal/internal/billing", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.PROVISION_SECRET}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(update),
+      }),
+    );
+    if (!response.ok) throw new Error(`Billing update failed (${response.status})`);
+  };
+}
+
 // The one place that builds a real SMTP-backed sender from env secrets --
 // reused by the Stripe webhook's provisioning email and by /signin/email
 // below, rather than each growing its own copy. `env.EMAIL` is a test-only
@@ -739,6 +777,7 @@ export function createApp(): Hono<AppEnv> {
     let event: {
       id?: string;
       type?: string;
+      created?: number;
       data?: { object?: Record<string, unknown> };
     };
     try {
@@ -746,12 +785,41 @@ export function createApp(): Hono<AppEnv> {
     } catch {
       return c.text("Invalid JSON", 400);
     }
+
+    // Subscription lifecycle: cancellation (`.deleted`) and every status
+    // change (`.updated` -- e.g. `past_due` after a failed renewal, then
+    // `unpaid`/`canceled` once Stripe's retries run out, or back to
+    // `active` once the owner fixes their card in the billing portal).
+    // The customer was linked to its tenant at checkout below; a customer
+    // no book was ever linked to is acknowledged and ignored, never
+    // guessed at (e.g. from metadata naming a host someone else won).
+    if (isSubscriptionEventType(event.type)) {
+      const subscription = parseSubscriptionEvent(event);
+      if (!subscription) return c.text("Invalid event", 400);
+      const eventKey = `stripe:event:${subscription.eventId}`;
+      if (await c.env.KV.get(eventKey)) return c.json({ received: true });
+      const tenantId = await c.env.KV.get(`stripe:customer:${subscription.customerId}`);
+      if (!tenantId) {
+        console.warn("stripe_subscription_unknown_customer", subscription.eventId);
+        return c.json({ received: true, ignored: "unknown customer" });
+      }
+      try {
+        await billingRecorder(c.env)(tenantId, subscription.update);
+      } catch (error) {
+        console.error("stripe_billing_update_failed", error);
+        return c.text("Billing update failed", 500);
+      }
+      await c.env.KV.put(eventKey, "1");
+      return c.json({ received: true });
+    }
+
     if (event.type !== "checkout.session.completed") return c.json({ received: true });
     if (!event.id || !event.data?.object) return c.text("Invalid event", 400);
     const eventKey = `stripe:event:${event.id}`;
     if (await c.env.KV.get(eventKey)) return c.json({ received: true });
 
     const session = event.data.object;
+    const sessionId = String(session.id ?? "");
     const metadata = (session.metadata ?? {}) as Record<string, unknown>;
     const name = typeof metadata.tenantName === "string" ? metadata.tenantName : "";
     const email =
@@ -764,30 +832,61 @@ export function createApp(): Hono<AppEnv> {
     if (validateName(name) || !validateEmail(email)) {
       return c.text("Invalid checkout metadata", 400);
     }
-    try {
-      const result = await provisionTenant(
-        {
-          kv: c.env.KV,
-          provisionBook: bookProvisioner(c.env),
-          claimHost: hostClaimer(c.env),
-          email: smtpEmailPort(c.env),
-          domain: c.env.TENANT_DOMAIN ?? "localhost",
-          suffix: c.env.TENANT_SUFFIX ?? "",
-          scheme: (c.env.APP_ORIGIN ?? "https://").startsWith("http://")
-            ? "http"
-            : "https",
-        },
-        { name, email, plan },
-      );
-      await c.env.KV.put(`checkout:${String(session.id ?? "")}`, result.setupUrl, {
-        expirationTtl: CHECKOUT_SETUP_URL_TTL_SECONDS,
-      });
-      await c.env.KV.put(eventKey, "1");
-      return c.json({ received: true });
-    } catch (error) {
-      console.error("stripe_provision_failed", error);
-      return c.text("Provisioning failed", 500);
+    const checkoutTenantKey = `stripe:checkout-tenant:${sessionId}`;
+    let tenantId = await c.env.KV.get(checkoutTenantKey);
+    if (!tenantId) {
+      try {
+        const result = await provisionTenant(
+          {
+            kv: c.env.KV,
+            provisionBook: bookProvisioner(c.env),
+            claimHost: hostClaimer(c.env),
+            email: smtpEmailPort(c.env),
+            domain: c.env.TENANT_DOMAIN ?? "localhost",
+            suffix: c.env.TENANT_SUFFIX ?? "",
+            scheme: (c.env.APP_ORIGIN ?? "https://").startsWith("http://")
+              ? "http"
+              : "https",
+          },
+          { name, email, plan },
+        );
+        tenantId = result.tenantId;
+        await c.env.KV.put(checkoutTenantKey, tenantId, {
+          expirationTtl: CHECKOUT_TENANT_TTL_SECONDS,
+        });
+        await c.env.KV.put(`checkout:${sessionId}`, result.setupUrl, {
+          expirationTtl: CHECKOUT_SETUP_URL_TTL_SECONDS,
+        });
+      } catch (error) {
+        console.error("stripe_provision_failed", error);
+        return c.text("Provisioning failed", 500);
+      }
     }
+    // Links the Stripe customer Checkout created to this tenant, so later
+    // `customer.subscription.*` events find their book and the owner's
+    // Settings -> Manage billing can open that customer's portal.
+    const link = checkoutBillingLink(session);
+    if (link) {
+      try {
+        await c.env.KV.put(`stripe:customer:${link.customerId}`, tenantId);
+        await billingRecorder(c.env)(tenantId, {
+          customerId: link.customerId,
+          subscriptionId: link.subscriptionId,
+          status: "active",
+          cancelAtPeriodEnd: false,
+          cancelAt: null,
+          eventCreated:
+            typeof event.created === "number" && Number.isInteger(event.created)
+              ? event.created
+              : 0,
+        });
+      } catch (error) {
+        console.error("stripe_billing_link_failed", error);
+        return c.text("Billing link failed", 500);
+      }
+    }
+    await c.env.KV.put(eventKey, "1");
+    return c.json({ received: true });
   });
 
   app.get("/", (c) => {

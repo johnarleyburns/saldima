@@ -89,6 +89,13 @@ import {
   verifyPassword,
 } from "./auth.ts";
 import { bookTotals, rolledUpTotals, sumSplitBalances } from "./balances.ts";
+import {
+  applyBillingUpdate,
+  billingExemptPath,
+  createBillingPortalSession,
+  parseBillingUpdate,
+  subscriptionGrantsAccess,
+} from "./billing.ts";
 import { BookXmlStore } from "./book-xml-store.ts";
 import {
   BOOK_COOKIE,
@@ -139,6 +146,11 @@ import {
   updateBankLinkEarliestSyncedAt,
   updateBankLinkSyncedAt,
 } from "./data-access/bank-links.ts";
+import {
+  CREATE_BILLING_TABLE,
+  readBillingState,
+  writeBillingState,
+} from "./data-access/billing.ts";
 import { deleteBook } from "./data-access/books.ts";
 import {
   deleteImportBatch,
@@ -530,6 +542,9 @@ export interface BookEnv {
   SETUP_TOKEN?: string;
   PROVISION_SECRET?: string;
   MASTER_KEY?: string;
+  /** Same Worker secret app.ts's Checkout uses; here only for Settings ->
+   * Manage billing's Customer Portal session (see `billingPortal`). */
+  STRIPE_SECRET_KEY?: string;
   FETCH?: typeof fetch;
   R2: R2BucketLike;
   SMTP_HOST?: string;
@@ -1254,6 +1269,18 @@ function oauthConsentBody(
 </form>`;
 }
 
+/** Stripe's subscription status as an owner would say it. */
+function billingStatusLabel(status: string): string {
+  switch (status) {
+    case "canceled":
+      return "cancelled";
+    case "incomplete_expired":
+      return "expired";
+    default:
+      return status.replaceAll("_", " ");
+  }
+}
+
 /**
  * `narrow` (default true) picks the page's own width explicitly, rather
  * than the CSS guessing it from whether the body happens to contain a
@@ -1640,6 +1667,9 @@ export class Book {
         claimed_at TEXT NOT NULL
       )`,
     );
+    // The tenant's Stripe subscription state, written only by the webhook
+    // through `/internal/billing`; `billingGate` reads it on every request.
+    this.sql.exec(CREATE_BILLING_TABLE);
     // Forgot-password reset tokens for a visitor who is NOT signed in --
     // same shape and never-deleted-rows convention as `gcw_totp_resets`
     // above, see `password-reset.ts`'s file doc comment for why this is a
@@ -1942,7 +1972,14 @@ export class Book {
       // not partway through active use. See `alarm()` and
       // `IDLE_CACHE_EVICTION_MS`.
       await this.state.storage.setAlarm(epochMs() + IDLE_CACHE_EVICTION_MS);
-      await next();
+      // A lapsed subscription pauses the hosted app (see `billingGate`);
+      // the blocked response still gets every header below.
+      const blocked = await this.billingGate(c);
+      if (blocked) {
+        c.res = blocked;
+      } else {
+        await next();
+      }
       // `currentSession`'s 1-hour inactivity timeout (and session validity
       // generally) is a server-side check that only ever runs when a real
       // request reaches this DO. A browser's back/forward cache -- and, for
@@ -1970,6 +2007,7 @@ export class Book {
     app.onError((error, c) => this.handleUnhandledError(error, c));
     app.post("/internal/provision", (c) => this.internalProvision(c));
     app.post("/internal/claim-host", (c) => this.internalClaimHost(c));
+    app.post("/internal/billing", (c) => this.internalBilling(c));
     app.get("/internal/audit-log", (c) => this.internalAuditLog(c));
     // Secret-gated, same convention as `internalProvision`/`internalAuditLog`
     // above -- exists only so a runtime test can make a real request throw
@@ -2006,6 +2044,7 @@ export class Book {
     app.post("/app/setup", (c) => this.setup(c));
     app.get("/app/settings", (c) => this.settingsPage(c));
     app.post("/app/settings/password", (c) => this.changePassword(c));
+    app.post("/app/settings/billing/portal", (c) => this.billingPortal(c));
     app.get("/app/settings/mcp-connections", (c) => this.mcpConnectionsPage(c));
     app.post("/app/settings/mcp-connections/:clientId/revoke", (c) =>
       this.revokeMcpConnection(c),
@@ -2663,6 +2702,184 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     const claimedBy = claim?.tenant_id ?? tenantId;
     const claimed = claimedBy === tenantId;
     return c.json({ claimed, tenantId: claimedBy }, claimed ? 200 : 409);
+  }
+
+  /**
+   * Records a Stripe subscription state change pushed by the edge's webhook
+   * handler (app.ts's `billingRecorder`). Same bearer-secret gate as
+   * `internalProvision`. `applyBillingUpdate` drops out-of-order and
+   * would-revive-a-cancellation deliveries, so Stripe's unordered retries
+   * can't flip access back and forth. Never touches book data.
+   */
+  private async internalBilling(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid JSON" }, 400);
+    }
+    const update = parseBillingUpdate(body);
+    if (!update) return c.json({ error: "invalid billing update" }, 400);
+    const current = readBillingState(this.sql);
+    const next = applyBillingUpdate(current, update);
+    if (next) writeBillingState(this.sql, next, nowIso());
+    const stored = next ?? current ?? update;
+    return c.json({
+      applied: next !== null,
+      status: stored.status,
+      access: subscriptionGrantsAccess(stored.status),
+    });
+  }
+
+  /**
+   * What "access revoked" means for this app: once the tenant's Stripe
+   * subscription is no longer in an access-granting status (see
+   * `subscriptionGrantsAccess`), every route outside `billingExemptPath`
+   * answers 402 -- the app's pages, every mutation, and the MCP/OAuth
+   * connector. Nothing is deleted: the encrypted book versions in R2 and
+   * every `gcw_` row stay exactly as they were, sign-in, Settings ->
+   * Manage billing and every export keep working, and a later
+   * reactivation restores access to the same data. A book with no billing
+   * record (local dev, self-hosted, pre-billing tenants) is never gated.
+   *
+   * Only a signed-in, two-factor-verified owner sees the lapsed page; any
+   * other visitor falls through to the route's own sign-in redirect, so
+   * the book's billing status isn't announced to whoever knows its
+   * address. MCP/OAuth requests carry no session cookie and get a JSON
+   * 402 instead.
+   */
+  private async billingGate(c: BookContext): Promise<Response | null> {
+    const pathname = new URL(c.req.url).pathname;
+    if (billingExemptPath(c.req.method, pathname)) return null;
+    const state = readBillingState(this.sql);
+    if (!state || subscriptionGrantsAccess(state.status)) return null;
+    if (pathname !== "/app" && !pathname.startsWith("/app/")) {
+      return c.json(
+        {
+          error: "subscription_inactive",
+          error_description:
+            "This book's Saldima subscription isn't active. Sign in on the web to export your data or manage billing.",
+        },
+        402,
+      );
+    }
+    const session = await this.currentSession(c);
+    if (session?.totp_verified !== 1) return null;
+    return c.html(
+      page(
+        "Subscription inactive",
+        `<a class="brand" href="/app/books">Saldima</a>
+<h1>This book's subscription isn't active</h1>
+<p>Stripe reports this book's Saldima subscription as <strong>${escapeHtml(billingStatusLabel(state.status))}</strong>, so the hosted app is paused.</p>
+<div class="card">
+<p><strong>Nothing has been deleted.</strong> Every company, account, transaction and receipt is still stored, encrypted, exactly as you left it. You can download a complete .gnucash file of each company &mdash; desktop GnuCash opens it directly &mdash; with or without a subscription.</p>
+<div class="actions"><a class="button" href="/app/export/xml">Download .gnucash file</a> <a class="button secondary" href="/app/books">Choose company</a> <a class="button secondary" href="/app/settings">Manage billing</a></div>
+</div>
+<form method="post" action="/app/logout" class="form-card"><button type="submit" class="secondary">Sign out</button></form>`,
+      ),
+      402,
+    );
+  }
+
+  /**
+   * Settings -> Manage billing: a Stripe Customer Portal session for this
+   * tenant's linked customer, then a redirect there. Stripe hosts
+   * cancelling, plan changes, card updates and invoices; each change
+   * returns here as a `customer.subscription.*` webhook. Owner-only by
+   * construction (a book has exactly one user, its owner), behind the same
+   * same-origin + two-factor session checks as every other POST.
+   */
+  private async billingPortal(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const state = readBillingState(this.sql);
+    const secretKey = this.env.STRIPE_SECRET_KEY;
+    if (!state?.customerId || !secretKey) {
+      return this.settingsPage(
+        c,
+        "",
+        "",
+        "No Stripe subscription is linked to this book, so there's no billing to manage here.",
+        409,
+      );
+    }
+    try {
+      const portal = await createBillingPortalSession(
+        c.env.FETCH ?? fetch,
+        secretKey,
+        state.customerId,
+        `${new URL(c.req.url).origin}/app/settings`,
+      );
+      return c.redirect(portal.url, 303);
+    } catch (error) {
+      console.error("stripe_billing_portal_failed", error);
+      const message = error instanceof Error ? error.message : String(error);
+      return this.settingsPage(
+        c,
+        "",
+        "",
+        `Couldn't open the billing page: ${message}`,
+        502,
+      );
+    }
+  }
+
+  /** The Settings page's Billing card (empty for a self-hosted, Stripe-less book). */
+  private billingSection(billingError: string): string {
+    const state = readBillingState(this.sql);
+    const stripeConfigured = Boolean(this.env.STRIPE_SECRET_KEY);
+    const error = billingError
+      ? `<p class="error">${escapeHtml(billingError)}</p>`
+      : "";
+    if (!state) {
+      if (!stripeConfigured && !billingError) return "";
+      return `<section class="card form-card"><h2>Billing</h2>${error}
+<p class="muted">No Stripe subscription is linked to this book.</p></section>`;
+    }
+    let summary: string;
+    if (!subscriptionGrantsAccess(state.status)) {
+      const ended =
+        state.status === "canceled" || state.status === "incomplete_expired";
+      summary = `<p class="error">${
+        ended
+          ? "Your subscription has ended."
+          : `Your subscription isn't active (${escapeHtml(billingStatusLabel(state.status))}).`
+      } The hosted app is paused, but nothing has been deleted: you can still <a href="/app/export/xml">download a full .gnucash file</a> of each company any time.</p>`;
+    } else if (state.status === "past_due") {
+      summary = `<p class="error">Your last payment failed. Stripe will retry it; update your card under Manage billing to keep using Saldima.</p>`;
+    } else if (state.cancelAt !== null) {
+      summary = `<p>Your subscription is set to end on ${escapeHtml(isoFromEpochMs(state.cancelAt * 1000).slice(0, 10))}. You can keep using Saldima until then, and your data stays exportable afterwards.</p>`;
+    } else if (state.cancelAtPeriodEnd) {
+      summary = `<p>Your subscription is set to end when the current billing period closes. Your data stays exportable afterwards.</p>`;
+    } else {
+      summary = `<p>Your subscription is ${state.status === "trialing" ? "in its trial period" : "active"}.</p>`;
+    }
+    const manage =
+      state.customerId && stripeConfigured
+        ? `<form method="post" action="/app/settings/billing/portal"><button type="submit" class="secondary">Manage billing</button></form>
+<p class="muted">Opens Stripe's secure billing page, where you can update your card, see invoices, or cancel. Cancelling pauses the hosted app once the subscription ends; your data is never deleted and stays exportable.</p>`
+        : "";
+    return `<section class="card form-card"><h2>Billing</h2>${error}${summary}${manage}</section>`;
+  }
+
+  /** A one-line, app-wide notice while billing needs the owner's attention. */
+  private billingBanner(): string {
+    const state = readBillingState(this.sql);
+    if (!state) return "";
+    if (state.status === "past_due") {
+      return `<p class="error" role="status">Your last payment failed. <a href="/app/settings">Update your card in Settings &rarr; Billing</a> to keep using Saldima.</p>`;
+    }
+    if (!subscriptionGrantsAccess(state.status)) {
+      return `<p class="error" role="status">This book's subscription isn't active. <a href="/app/export/xml">Download your .gnucash file</a> or <a href="/app/settings">manage billing</a>.</p>`;
+    }
+    return "";
   }
 
   private async setupTokenFor(raw: string): Promise<SetupTokenRow | null> {
@@ -8477,6 +8694,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p><a href="https://gemini.google.com" target="_blank" rel="noopener noreferrer">Open gemini.google.com →</a></p>
 <button type="button" class="secondary" popovertarget="ai-popover-gemini" popovertargetaction="hide">Close</button>
 </div>
+${this.billingBanner()}
 ${body}
 <footer class="appfoot"><a href="https://github.com/johnarleyburns/saldima">Source code</a> · AGPL-3.0-only</footer>`,
       { narrow: false, htmx: options.htmx ?? false },
@@ -8627,6 +8845,8 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     c: BookContext,
     passwordError = "",
     passwordNotice = "",
+    billingError = "",
+    status: 200 | 409 | 502 = 200,
   ): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
@@ -8647,6 +8867,7 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
 <input id="book-name" name="name" type="text" required maxlength="200" value="${escapeHtml(book.name)}">
 <button type="submit" class="secondary">Rename company</button>
 </form>
+${this.billingSection(billingError)}
 <p><a href="/app/settings/versions">Backups and version history</a></p>
 <p><a href="/app/settings/bank-accounts">Linked bank accounts</a></p>
 <p><a href="/app/settings/mcp-connections">MCP connections</a></p>
@@ -8666,7 +8887,7 @@ ${passwordNotice ? `<p class="notice">${escapeHtml(passwordNotice)}</p>` : ""}
 </form>
 <form method="post" action="/app/logout" class="form-card"><button type="submit">Sign out</button></form>`,
       ),
-      200,
+      status,
     );
   }
 

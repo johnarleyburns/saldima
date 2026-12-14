@@ -74,7 +74,11 @@ relevant plan.
   boundary already matches the target architecture — keep it as-is.
 - **Tooling:** pnpm workspace, Vitest (Node + `@cloudflare/vitest-pool-workers`),
   Playwright, Biome, fast-check, Stryker weekly on money/sync packages.
-- **Payments:** Stripe Checkout + webhook (test mode locally and on staging).
+- **Payments:** Stripe Checkout + webhook (test mode locally and on staging);
+  the webhook also handles `customer.subscription.updated`/`.deleted`, which
+  gate the hosted app (never delete data) via the Book DO's `gcw_billing`
+  row, and Settings → Manage billing opens a Stripe Customer Portal session
+  (`apps/web/src/billing.ts`).
 
 ### Repository layout
 

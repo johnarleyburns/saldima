@@ -86,13 +86,45 @@ Developers → **Webhooks** → **Add endpoint**:
 
 - Endpoint: `https://dev.saldima.com/stripe/webhook`
 - Events:
-  - `checkout.session.completed`
-  - `invoice.paid`
-  - `invoice.payment_failed`
-  - `customer.subscription.deleted`
+  - `checkout.session.completed` — provisions the book and links the Stripe
+    customer to it (`stripe:customer:<id>` in KV, `gcw_billing` in the book).
+  - `customer.subscription.updated` — every status change: `past_due` after a
+    failed renewal, `unpaid`/`canceled` once retries run out, back to
+    `active` once the card is fixed, a scheduled cancellation.
+  - `customer.subscription.deleted` — the subscription has ended.
+  - `invoice.paid`, `invoice.payment_failed` — optional; acknowledged and
+    ignored (the subscription events above already carry the state).
+
+`customer.subscription.updated` is required: without it a failed payment
+never reaches the book. What each status means for access is in
+`apps/web/src/billing.ts` (`subscriptionGrantsAccess`): `active`, `trialing`
+and `past_due` (Stripe's retry window) keep the hosted app usable; anything
+else pauses it, never deleting data, with sign-in, Settings → Billing and
+every export still available.
 
 Copy the endpoint signing secret (`whsec_...`). Add a second endpoint for
 `https://stage.saldima.com/stripe/webhook` when staging is cut.
+
+### 4a. Customer portal (Settings → Manage billing)
+
+Settings → **Billing → Customer portal** (in test mode/sandbox), then
+**Save**. Stripe refuses `billing_portal.sessions.create` with "No
+configuration provided and your test mode default configuration has not been
+created" until this page has been saved once. Suggested settings:
+
+- Customers can **cancel subscriptions** — "At end of billing period" (the
+  book stays usable until then; the app shows the end date in Settings).
+- Customers can **update payment methods** and see **invoice history**.
+- Return URL: leave blank; the app passes `return_url` (the book's own
+  `/app/settings`) on every session.
+
+The portal is not a code parameter of Checkout, so this is the one
+dashboard-only step. Check it with the portal contract against real test
+mode (creates one throwaway test customer):
+
+```sh
+STRIPE_TEST_SECRET_KEY='sk_test_...' pnpm exec vitest run apps/web/src/billing.test.ts
+```
 
 ### 5. Store values
 
@@ -121,6 +153,13 @@ stripe listen --forward-to localhost:8787/stripe/webhook
 
 Copy the printed local `whsec_...` into `.dev.vars` as
 `STRIPE_WEBHOOK_SECRET`.
+
+`stripe trigger customer.subscription.deleted` creates a brand-new fixture
+customer no book is linked to, so the app acknowledges it and changes
+nothing (`{"received":true,"ignored":"unknown customer"}`). To see a real
+state change, cancel a subscription that went through this app's own
+Checkout, or run `e2e/billing-lifecycle.spec.ts`, which signs real events
+for a provisioned book.
 
 ### 7. Test payments
 

@@ -12,8 +12,12 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
+    // The two --var values are test-only, local-only placeholders (never real
+    // secrets): they switch on the Stripe webhook and the edge-to-Book
+    // internal calls so e2e/billing-lifecycle.spec.ts can send real,
+    // signed Stripe events through the real stack.
     command:
-      "pnpm exec wrangler dev --ip :: --port 8789 --persist-to .wrangler/e2e-state",
+      "pnpm exec wrangler dev --ip :: --port 8789 --persist-to .wrangler/e2e-state --var STRIPE_WEBHOOK_SECRET:whsec_e2e_local_only --var PROVISION_SECRET:e2e-provision-secret-local-only",
     url: "http://localhost:8789/health",
     reuseExistingServer: false,
     timeout: 120_000,

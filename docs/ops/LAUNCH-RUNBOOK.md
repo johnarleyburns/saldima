@@ -179,9 +179,16 @@ equivalents.
 3. **Developers → API keys** (live mode) → copy the live secret key
    (`sk_live_...`) and live publishable key (`pk_live_...`).
 4. **Developers → Webhooks → Add endpoint** → `https://saldima.com/stripe/webhook`
-   → events `checkout.session.completed`, `invoice.paid`,
-   `invoice.payment_failed`, `customer.subscription.deleted` → copy the live
+   → events `checkout.session.completed`, `customer.subscription.updated`,
+   `customer.subscription.deleted` (required: these three drive provisioning
+   and the cancellation/failed-payment access gate; `invoice.paid` and
+   `invoice.payment_failed` are optional and ignored) → copy the live
    webhook signing secret (`whsec_...`).
+5. **Settings → Billing → Customer portal** (live mode) → allow cancelling
+   (at end of billing period), payment-method updates and invoice history →
+   **Save**. Settings → Manage billing fails with Stripe's "No configuration
+   provided" error until this live-mode configuration has been saved once;
+   see `docs/integrations/stripe-and-email.md` §4a.
 
 ### Where these actually go — important correction
 
