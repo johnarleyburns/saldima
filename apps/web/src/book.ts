@@ -7119,11 +7119,14 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
         const voidControls = tx.voided
           ? `<p class="muted">Voided: ${escapeHtml(tx.voidReason ?? "")} (${escapeHtml(tx.voidTime?.slice(0, 10) ?? "")})</p>
 <form method="post" action="/app/journal/${escapeHtml(tx.guid)}/unvoid"><button type="submit" class="secondary">Unvoid</button></form>`
-          : `<form method="post" action="/app/journal/${escapeHtml(tx.guid)}/void">
+          : `<details>
+<summary>Void</summary>
+<form method="post" action="/app/journal/${escapeHtml(tx.guid)}/void">
 <label for="void-reason-${escapeHtml(tx.guid)}">Void reason</label>
 <input id="void-reason-${escapeHtml(tx.guid)}" name="reason" type="text" required maxlength="200">
-<button type="submit" class="secondary">Void</button>
-</form>`;
+<button type="submit" class="secondary">Confirm void</button>
+</form>
+</details>`;
         const touchesBank = tx.splits.some(
           (split) => accountRows.get(split.accountGuid)?.type === "BANK",
         );

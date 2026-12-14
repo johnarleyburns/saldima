@@ -103,8 +103,13 @@ test("void: voiding a transaction zeroes its balance effect without deleting it,
   await expect(card.getByText("250.00", { exact: true })).toBeVisible();
   await expect(card.locator(".chip", { hasText: "VOID" })).toHaveCount(0);
 
+  // The void reason field and its submit button are collapsed by default --
+  // most rows are never voided, so this shouldn't be an always-open input
+  // every row permanently shows. Clicking the "Void" disclosure reveals it.
+  await expect(card.getByLabel("Void reason")).toBeHidden();
+  await card.locator("summary").filter({ hasText: "Void" }).click();
   await card.getByLabel("Void reason").fill("Entered in error");
-  await card.getByRole("button", { name: "Void" }).click();
+  await card.getByRole("button", { name: "Confirm void" }).click();
 
   const voidedCard = page.locator(".card").filter({ hasText: "Deposit to void" });
   await expect(voidedCard.locator(".chip", { hasText: "VOID" })).toBeVisible();
