@@ -207,9 +207,21 @@ describe("Receipts: remembered expense/payment accounts", () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-receipts-remembered"));
     const cookie = await signUpAndVerify(stub, "remembered@example.test");
 
-    const groceriesGuid = await createAccount(stub, cookie, "Groceries", "EXPENSE");
+    // Deliberately distinct from the "personal" template's own seeded leaf
+    // names ("Expenses:Groceries", "Assets:Bank:Checking"): `createAccount`'s
+    // `accountGuidFrom` matches by bare leaf name with no disambiguation, so
+    // a same-named account here would grab the template's pre-existing
+    // guid instead of this test's own new one -- exactly the real-world
+    // mixup this fix's account-path display addresses, just hitting the
+    // test fixture instead of a live form.
+    const groceriesGuid = await createAccount(
+      stub,
+      cookie,
+      "Office Supplies",
+      "EXPENSE",
+    );
     const travelGuid = await createAccount(stub, cookie, "Travel", "EXPENSE");
-    const checkingGuid = await createAccount(stub, cookie, "Checking", "BANK");
+    const checkingGuid = await createAccount(stub, cookie, "Business Checking", "BANK");
     const cashGuid = await createAccount(stub, cookie, "Petty Cash", "CASH");
 
     // First receipt: nothing remembered yet, so neither account is
@@ -238,13 +250,13 @@ describe("Receipts: remembered expense/payment accounts", () => {
       })
     ).text();
     expect(secondFormHtml).toContain(
-      `<option value="${groceriesGuid}" selected>Groceries</option>`,
+      `<option value="${groceriesGuid}" selected>Office Supplies</option>`,
     );
     expect(secondFormHtml).not.toContain(
       `<option value="${travelGuid}" selected>Travel</option>`,
     );
     expect(secondFormHtml).toContain(
-      `<option value="${checkingGuid}" selected>Checking</option>`,
+      `<option value="${checkingGuid}" selected>Business Checking</option>`,
     );
     expect(secondFormHtml).not.toContain(
       `<option value="${cashGuid}" selected>Petty Cash</option>`,
@@ -266,7 +278,7 @@ describe("Receipts: remembered expense/payment accounts", () => {
   it("falls back to no preselection when the remembered account no longer exists", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-receipts-stale-cookie"));
     const cookie = await signUpAndVerify(stub, "stale@example.test");
-    await createAccount(stub, cookie, "Groceries", "EXPENSE");
+    await createAccount(stub, cookie, "Office Supplies", "EXPENSE");
 
     const staleCookie = `${cookie}; receipt_expense_account=${"a".repeat(32)}; receipt_payment_account=${"b".repeat(32)}`;
     const formHtml = await (

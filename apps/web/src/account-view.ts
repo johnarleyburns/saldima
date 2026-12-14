@@ -20,7 +20,21 @@ export interface AccountView {
   readonly currency: string | null;
 }
 
-/** `"Assets:Bank:Checking"`-style full path, the way desktop GnuCash's account picker shows it. */
+/**
+ * `"Assets:Bank:Checking"`-style full path, the way desktop GnuCash's account
+ * picker shows it.
+ *
+ * Ancestor walk stops naming a parent once it reaches the structural ROOT --
+ * detected by `type === "ROOT"`, not by "has no parent of its own". Those are
+ * not the same thing in this app: a top-level account can be parented either
+ * way (a book template parents it under the real ROOT account; the "New
+ * account" form's "No parent (top level)" choice stores `parentGuid: null`
+ * directly, with no reference to ROOT at all). Checking "no parent" would
+ * wrongly treat any *manually*-created top-level account as if it were the
+ * ROOT itself, silently dropping its own name from every descendant's path
+ * (e.g. a manually created top-level "Taxes" with a child "Federal" would
+ * report the child's path as just "Federal" instead of "Taxes:Federal").
+ */
 export function accountPath(document: GncXmlDocument, account: XmlAccount): string {
   const names: string[] = [account.name];
   let parentGuid = account.parentGuid;
@@ -29,7 +43,7 @@ export function accountPath(document: GncXmlDocument, account: XmlAccount): stri
     const parent = document.account(parentGuid);
     if (!parent || seen.has(parent.guid)) break;
     seen.add(parent.guid);
-    if (parent.parentGuid !== null) names.unshift(parent.name);
+    if (parent.type !== "ROOT") names.unshift(parent.name);
     parentGuid = parent.parentGuid;
   }
   return names.join(":");
@@ -42,6 +56,104 @@ export function accountPathOrGuid(
 ): string {
   const account = document.account(accountGuid);
   return account ? accountPath(document, account) : accountGuid;
+}
+
+/**
+ * Minimal account shape `accountRowPaths` needs -- matches `book.ts`'s own
+ * `AccountRow`/`AccountNode` (and `reports.ts`'s `ReportAccount`)
+ * structurally, so callers pass their existing rows with no reshaping.
+ */
+export interface AccountPathRow {
+  readonly guid: string;
+  readonly name: string;
+  readonly parent_guid?: string | null;
+}
+
+/**
+ * `"Assets:Bank:Checking"`-style full paths for a whole list of accounts at
+ * once, keyed by guid -- the same convention as `accountPath` above, but for
+ * callers that already have a flat row list (`book.ts`'s account pickers)
+ * instead of a `GncXmlDocument` to call `document.account(guid)` against.
+ *
+ * Pass the *full* visible row list here, even when only rendering a
+ * filtered-down subset as `<option>`s (e.g. non-placeholder leaf accounts
+ * only): an ancestor that is itself a placeholder (the common case -- "Bank"
+ * above "Checking" is almost always one) must still be present to resolve,
+ * or its descendants' paths get silently truncated.
+ *
+ * Two different accounts can legitimately share a leaf name under different
+ * parents (e.g. two "Checking" accounts in different top-level categories),
+ * and a flat `<select>` has no tree indentation to tell them apart the way
+ * desktop GnuCash's own account-tree widget does -- every picker must show
+ * enough of the path to disambiguate them, and the full path is simplest.
+ *
+ * Unlike `accountPath`, this never needs to special-case the structural
+ * ROOT: every caller (`visibleAccountRows` and everything derived from it)
+ * already excludes ROOT-typed rows, so a top-level account's `parent_guid`
+ * either is `null` or simply isn't a key in `rows` -- the walk stops there
+ * either way, with no ROOT name to accidentally include or skip.
+ */
+export function accountRowPaths<T extends AccountPathRow>(
+  rows: readonly T[],
+): Map<string, string> {
+  const byGuid = new Map<string, AccountPathRow>(rows.map((row) => [row.guid, row]));
+  const paths = new Map<string, string>();
+  for (const row of rows) {
+    const names: string[] = [row.name];
+    let parentGuid = row.parent_guid;
+    const seen = new Set<string>([row.guid]);
+    while (parentGuid) {
+      const parent = byGuid.get(parentGuid);
+      if (!parent || seen.has(parent.guid)) break;
+      seen.add(parent.guid);
+      names.unshift(parent.name);
+      parentGuid = parent.parent_guid;
+    }
+    paths.set(row.guid, names.join(":"));
+  }
+  return paths;
+}
+
+/**
+ * True when an account named `name` already exists directly under
+ * `parentGuid` -- i.e. creating (or renaming/reparenting into) it would
+ * produce a second account with the exact same full path, which should
+ * never happen even though two *different* accounts legitimately share a
+ * leaf name under different parents (that's the problem `accountRowPaths`
+ * disambiguates in pickers, not this). Case/whitespace-insensitive, matching
+ * `ensureImportsAccount`'s own name-matching convention elsewhere in this
+ * app.
+ *
+ * `parentGuid` is normalized so a `null` parent and the structural ROOT's
+ * own guid are treated as the same "top level" slot: this app creates
+ * top-level accounts both ways (a book template parents them under the real
+ * ROOT account; the "New account" form's "No parent (top level)" choice
+ * stores `null`), so comparing the raw values would miss a real top-level
+ * duplicate whenever the two sides used different representations.
+ *
+ * Pass `excludeGuid` (the account being edited) when checking a rename/
+ * reparent, so renaming an account to the name and parent it already has
+ * doesn't flag itself as a duplicate.
+ */
+export function hasDuplicateAccountPath(
+  document: GncXmlDocument,
+  parentGuid: string | null,
+  name: string,
+  excludeGuid?: string,
+): boolean {
+  const accounts = document.accounts();
+  const rootGuid = accounts.find((account) => account.type === "ROOT")?.guid ?? null;
+  const normalize = (guid: string | null): string | null =>
+    guid === rootGuid ? null : guid;
+  const target = normalize(parentGuid);
+  const trimmed = name.trim().toLowerCase();
+  return accounts.some(
+    (account) =>
+      account.type !== "ROOT" &&
+      account.guid !== excludeGuid &&
+      normalize(account.parentGuid) === target &&
+      account.name.trim().toLowerCase() === trimmed,
+  );
 }
 
 export function toAccountView(

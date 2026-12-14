@@ -167,6 +167,34 @@ describe("toolCreateAccount", () => {
       }),
     ).toThrow(/parent no longer exists/);
   });
+
+  it("rejects a second top-level account with the exact same name (same full path) -- 'Checking' already exists at the top level from buildFixture", () => {
+    const { document } = buildFixture();
+    const before = document.accounts().length;
+    expect(() =>
+      toolCreateAccount(document, visibleRows(document), ACCOUNT_TYPES, "USD", {
+        name: "Checking",
+        type: "BANK",
+      }),
+    ).toThrow(/already exists/);
+    expect(document.accounts()).toHaveLength(before);
+  });
+
+  it("allows a second 'Checking' account under a different parent -- two different accounts legitimately sharing a leaf name is not the same bug as a duplicate full path", () => {
+    const { document, bankGuid } = buildFixture();
+    const result = toolCreateAccount(
+      document,
+      visibleRows(document),
+      ACCOUNT_TYPES,
+      "USD",
+      {
+        name: "Checking",
+        type: "BANK",
+        parent_id: bankGuid,
+      },
+    );
+    expect(result.path).toBe("Checking:Checking");
+  });
 });
 
 describe("toolCreateTransaction", () => {

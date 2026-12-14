@@ -448,6 +448,113 @@ describe("Book auth in workerd", () => {
     ).not.toContain("Should not post");
   });
 
+  it("disambiguates two accounts that share a leaf name in the New Transaction split picker, instead of showing two indistinguishable 'Checking' options", async () => {
+    // Reproduces the real collision: the "personal" template seeds
+    // "Assets:Bank:Checking", and a second, differently-nested account
+    // named "Checking" is entirely legitimate (e.g. a top-level one) --
+    // before this fix, every account picker (including this one) rendered
+    // only the leaf name, so the two were indistinguishable and a
+    // transaction could silently post to the wrong one.
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-duplicate-leaf-name"));
+    const setup = await request(stub, "/app/setup", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        token: "local-setup-token",
+        name: "Collision Owner",
+        email: "collision@example.test",
+        password: "correct horse battery staple",
+        template: "personal",
+      }),
+    });
+    const cookie = cookieFrom(setup);
+    const totpPage = await request(stub, "/app/security/totp", { headers: { cookie } });
+    const secret = /data-secret="([A-Z2-7]+)"/.exec(await totpPage.text())?.[1];
+    if (!secret) throw new Error("missing TOTP secret");
+    await request(stub, "/app/security/totp", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
+    });
+
+    // Grab the template-seeded "Checking" guid before a second "Checking"
+    // exists, while its name is still unique in the HTML.
+    const accountsBefore = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const nestedCheckingGuid = accountGuidFrom(accountsBefore, "Checking");
+    expect(nestedCheckingGuid).not.toBe("");
+
+    // A second, top-level "Checking" -- a different real account, not a
+    // duplicate of the first (different parent, so this is legitimate
+    // accounting, same as two different "Checking" accounts under two
+    // different top-level categories).
+    const created = await request(stub, "/app/accounts", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ name: "Checking", type: "CASH", parent: "" }),
+    });
+    expect(created.status).toBe(302);
+    const accountsAfter = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const checkingGuids = [
+      ...accountsAfter.matchAll(
+        /data-account-guid="([0-9a-f]{32})" data-account-name="Checking"/g,
+      ),
+    ].map((match) => match[1]);
+    expect(checkingGuids).toHaveLength(2);
+    const topLevelCheckingGuid = checkingGuids.find(
+      (guid) => guid !== nestedCheckingGuid,
+    );
+    expect(topLevelCheckingGuid).toBeTruthy();
+
+    const newTransactionHtml = await (
+      await request(stub, "/app/journal/new", { headers: { cookie } })
+    ).text();
+    // The whole point: each guid's own <option> now carries enough of the
+    // path to tell the two "Checking" accounts apart.
+    expect(newTransactionHtml).toContain(
+      `<option value="${nestedCheckingGuid}">Assets:Bank:Checking</option>`,
+    );
+    expect(newTransactionHtml).toContain(
+      `<option value="${topLevelCheckingGuid}">Checking</option>`,
+    );
+    // Never the old, ambiguous rendering -- both as the bare leaf name.
+    expect(newTransactionHtml).not.toContain(
+      `<option value="${nestedCheckingGuid}">Checking</option>`,
+    );
+
+    // Functional proof, not just a label check: posting against the
+    // specific nested guid lands on that account's own register, not the
+    // top-level one's.
+    const posted = await request(stub, "/app/journal", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        date: "2026-03-01",
+        description: "Paycheck",
+        "split-account-0": nestedCheckingGuid,
+        "split-amount-0": "500.00",
+        "split-account-1": accountGuidFrom(accountsBefore, "Salary"),
+        "split-amount-1": "-500.00",
+      }),
+    });
+    expect(posted.status).toBe(302);
+    const nestedRegister = await (
+      await request(stub, `/app/journal?account=${nestedCheckingGuid}`, {
+        headers: { cookie },
+      })
+    ).text();
+    expect(nestedRegister).toContain("Paycheck");
+    const topLevelRegister = await (
+      await request(stub, `/app/journal?account=${topLevelCheckingGuid}`, {
+        headers: { cookie },
+      })
+    ).text();
+    expect(topLevelRegister).not.toContain("Paycheck");
+  });
+
   it("exports an account's register as QIF and CSV", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-register-export"));
     const setup = await request(stub, "/app/setup", {

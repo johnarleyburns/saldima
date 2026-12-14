@@ -241,7 +241,7 @@ test("imports: a QIF statement is mapped, posted and flagged as a duplicate", as
   await page.goto(bookUrl("imports", testInfo, "/app/import/transactions"));
   await page
     .getByLabel("Statement account")
-    .selectOption({ label: "Business Checking (Bank)" });
+    .selectOption({ label: "Assets:Business Checking (Bank)" });
   await page.getByLabel("Statement file").setInputFiles({
     name: "bank.qif",
     mimeType: "text/plain",
@@ -262,7 +262,7 @@ LSales
   await page.goto(bookUrl("imports", testInfo, "/app/import/transactions"));
   await page
     .getByLabel("Statement account")
-    .selectOption({ label: "Business Checking (Bank)" });
+    .selectOption({ label: "Assets:Business Checking (Bank)" });
   await page.getByLabel("Statement file").setInputFiles({
     name: "bank.qif",
     mimeType: "text/plain",
