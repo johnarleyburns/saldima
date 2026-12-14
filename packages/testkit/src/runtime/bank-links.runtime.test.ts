@@ -1248,7 +1248,30 @@ describe("SimpleFIN bank-account linking: dedup holds across every sync path", (
       await request(stub, "/app/accounts", { headers: { cookie } })
     ).text();
     const sales = accountGuid(accountsHtml, "Sales");
-    const sharedPosted = Math.floor(Date.now() / 1000) - 1 * 86400;
+    // Comfortably inside the 1-day (`SIMPLEFIN_SYNC_OVERLAP_SECONDS`) window
+    // the second sync re-requests -- never exactly on its edge. This test's
+    // own `Date.now()` read here and production's own later `nowIso()` read
+    // (captured only once the first sync's SimpleFIN round trip resolves,
+    // when `lastSyncedAt` is set) are two independent reads of the real
+    // wall clock a few instructions apart, same risk `rangeEnd`'s `+ 1`
+    // slack in `stageBankLinkSync` already guards against on the window's
+    // *end* boundary (see its own comment). There is no equivalent slack on
+    // the *start* boundary, so a `sharedPosted` placed exactly one day
+    // before "now" sits right on that edge: if a whole-second boundary
+    // happens to fall between this read and production's later one (a few
+    // milliseconds of real scheduling jitter -- not something tied to real
+    // UTC midnight specifically, just to *any* second tick landing between
+    // the two reads), `windowStart` ends up a second *after* `sharedPosted`
+    // and the fake's `posted >= start-date` filter silently drops this
+    // transaction from the second fetch entirely -- it's never re-fetched
+    // at all, so the mapping page shows 0 duplicates instead of 1. Confirmed
+    // by forcing exactly that crossing with a pinned clock: this exact
+    // assertion fails the same way CI saw, and passes again with this
+    // half-day margin, at any clock position. 12 hours of margin tolerates
+    // any real scheduling gap far larger than the few ms ever seen between
+    // these two reads, while still proving the real "normal sync re-fetches
+    // something inside its overlap window" behavior this test is named for.
+    const sharedPosted = Math.floor(Date.now() / 1000) - 12 * 60 * 60;
     const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
       {
         id: "acct-checking",
