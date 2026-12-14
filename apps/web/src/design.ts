@@ -44,6 +44,25 @@ body {
     var(--bg);
   color: var(--text);
   line-height: 1.55;
+  /*
+   * A single unbroken long token in running text (the Settings page's own
+   * "Book <64-char tenantId hash>" and the setup page's "Create the owner
+   * account for <tenantId>." -- real SHA-256 hex, not space-separated) has
+   * no break opportunity, so a narrow phone viewport can't wrap it. Without
+   * this, the browser widens the layout viewport to fit that one word
+   * (measured: 542px on a 412px-wide device) while the visual viewport
+   * stays at the real device width, and scales the whole page down to
+   * compensate -- not just a visual nuisance: it desyncs every subsequent
+   * coordinate a tap (real or Playwright's) resolves against, so taps land
+   * on the wrong element anywhere below the overflowing text (this is what
+   * made the password-change form intercept clicks meant for Sign out,
+   * nowhere near either visually). overflow-wrap (inherited) is the
+   * systemic fix -- any future long, unbroken identifier shown as plain
+   * text anywhere in the app gets the same protection the code selector's
+   * own overflow-wrap: anywhere below already gives code blocks, instead
+   * of each page having to remember to wrap its own IDs.
+   */
+  overflow-wrap: anywhere;
 }
 main { width: min(64rem, 100% - 2.5rem); margin: 0 auto; padding: 2rem 0 5rem; }
 main.narrow { width: min(28rem, 100% - 2.5rem); }
