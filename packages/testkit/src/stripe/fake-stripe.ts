@@ -16,6 +16,25 @@ export interface FakePortalSession {
   readonly url: string;
 }
 
+/**
+ * One `POST /v1/checkout/sessions` this fake accepted, as sent -- both the
+ * original signup flow's call (`signup.ts`'s `createStripeCheckout`,
+ * `customerEmail` set, `customer` null) and a resubscribe's (`billing.ts`'s
+ * `createResubscribeCheckout`, `customer` set when an existing Stripe
+ * customer is reused). `metadata[key]` form fields are flattened into
+ * `metadata` the same way Stripe itself parses them.
+ */
+export interface FakeCheckoutSession {
+  readonly id: string;
+  readonly mode: string | null;
+  readonly customer: string | null;
+  readonly customerEmail: string | null;
+  readonly successUrl: string | null;
+  readonly cancelUrl: string | null;
+  readonly metadata: Readonly<Record<string, string>>;
+  readonly url: string;
+}
+
 function stripeError(status: number, message: string, param?: string): Response {
   return Response.json(
     {
@@ -41,6 +60,10 @@ export class FakeStripe implements StripePort {
   readonly customers = new Set<string>();
   /** Every billing-portal session created through `fetch`, in order. */
   readonly portalSessions: FakePortalSession[] = [];
+  /** Every REST Checkout Session created through `fetch`, in order (see
+   * `FakeCheckoutSession`) -- distinct from `sessions`, which only the
+   * legacy `createCheckoutSession` method above fills. */
+  readonly checkoutSessions: FakeCheckoutSession[] = [];
   private counter = 0;
 
   constructor(readonly faults = new FaultInjector()) {}
@@ -148,6 +171,42 @@ export class FakeStripe implements StripePort {
         object: "billing_portal.session",
         customer: session.customer,
         return_url: session.returnUrl,
+        url: session.url,
+      });
+    }
+
+    if (method === "POST" && url.pathname === "/v1/checkout/sessions") {
+      this.faults.throwIfPlanned("stripe.createCheckoutSessionRest");
+      const customer = form.get("customer");
+      if (customer && !this.customers.has(customer)) {
+        return stripeError(400, `No such customer: '${customer}'`, "customer");
+      }
+      const metadata: Record<string, string> = {};
+      for (const [key, value] of form.entries()) {
+        const match = /^metadata\[(.+)\]$/.exec(key);
+        if (match?.[1] !== undefined) metadata[match[1]] = value;
+      }
+      this.counter += 1;
+      const session: FakeCheckoutSession = {
+        id: `cs_test_${this.counter}`,
+        mode: form.get("mode"),
+        customer,
+        customerEmail: form.get("customer_email"),
+        successUrl: form.get("success_url"),
+        cancelUrl: form.get("cancel_url"),
+        metadata,
+        url: `https://checkout.stripe.test/c/session/test_${this.counter}`,
+      };
+      this.checkoutSessions.push(session);
+      return Response.json({
+        id: session.id,
+        object: "checkout.session",
+        mode: session.mode,
+        customer: session.customer,
+        customer_email: session.customerEmail,
+        success_url: session.successUrl,
+        cancel_url: session.cancelUrl,
+        metadata: session.metadata,
         url: session.url,
       });
     }

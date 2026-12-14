@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {
+  type CheckoutSession,
+  createCheckoutSessionFromParams,
+  type SignupPlan,
+} from "./signup.ts";
+
 /**
  * Subscription lifecycle for the hosted service: what a Stripe subscription
  * status means for access, how Stripe's webhook events map onto the one
@@ -263,4 +269,79 @@ export async function createBillingPortalSession(
     throw new Error(payload.error?.message ?? `Stripe returned ${response.status}`);
   }
   return { url: payload.url };
+}
+
+/**
+ * What a resubscribe needs to start a new Checkout Session for a book that
+ * already exists: its own hostname (carried in `metadata[resubscribeHost]`
+ * so the webhook can resolve the *same* `host:<host>` -> tenant id mapping
+ * every normal request already resolves to reach this exact DO, and
+ * restore that same book, never a new one -- the Book DO's own internal
+ * self id, `this.state.id.toString()`, is not the right value here: it is
+ * never the string `app.ts` hashes through `idFromName()` to address a
+ * tenant, so round-tripping it back out would resolve nothing, or worse,
+ * a different DO entirely), the plan, and either the Stripe customer
+ * already linked to it (reused, so this never creates a gratuitous second
+ * customer for the same owner) or, for the rare book with none on record,
+ * the owner's own email so Stripe can create one.
+ */
+export interface ResubscribeInput {
+  readonly host: string;
+  readonly customerId: string | null;
+  readonly email: string;
+  readonly plan: SignupPlan;
+}
+
+/**
+ * Builds the `POST /v1/checkout/sessions` form body for a resubscribe --
+ * `signup.ts`'s `checkoutParams` sibling for an *existing* book instead of a
+ * brand-new signup. Success/cancel both return to this book's own Settings
+ * page (its own tenant host, not the apex `/billing/success` a fresh signup
+ * uses, since there is no setup link to show here -- the Stripe webhook
+ * restores access to the book the owner is already signed into).
+ */
+export function resubscribeCheckoutParams(
+  input: ResubscribeInput,
+  origin: string,
+  prices: { monthly: string; yearly: string },
+): URLSearchParams {
+  const price = input.plan === "monthly" ? prices.monthly : prices.yearly;
+  const params = new URLSearchParams({
+    mode: "subscription",
+    "line_items[0][price]": price,
+    "line_items[0][quantity]": "1",
+    success_url: `${origin}/app/settings`,
+    cancel_url: `${origin}/app/settings`,
+    "metadata[resubscribeHost]": input.host,
+  });
+  // Stripe rejects a Checkout Session that sets both `customer` and
+  // `customer_email` -- only one is ever included here.
+  if (input.customerId) {
+    params.set("customer", input.customerId);
+  } else {
+    params.set("customer_email", input.email);
+  }
+  return params;
+}
+
+/**
+ * Starts a new subscription Checkout Session for a book whose subscription
+ * has lapsed (see `billingGate`'s 402 page and Settings -> Billing). Its
+ * `checkout.session.completed` webhook re-links to this same tenant and
+ * restores access through the exact linking code every other Checkout
+ * Session completes through (`app.ts`'s webhook handler) -- never a second,
+ * parallel linking path.
+ */
+export async function createResubscribeCheckout(
+  fetchImpl: typeof fetch,
+  secretKey: string,
+  input: ResubscribeInput,
+  origin: string,
+  prices: { monthly: string; yearly: string },
+): Promise<CheckoutSession> {
+  return createCheckoutSessionFromParams(
+    fetchImpl,
+    secretKey,
+    resubscribeCheckoutParams(input, origin, prices),
+  );
 }

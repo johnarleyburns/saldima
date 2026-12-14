@@ -9,8 +9,10 @@ import {
   billingExemptPath,
   checkoutBillingLink,
   createBillingPortalSession,
+  createResubscribeCheckout,
   parseBillingUpdate,
   parseSubscriptionEvent,
+  resubscribeCheckoutParams,
   subscriptionGrantsAccess,
 } from "./billing.ts";
 
@@ -72,6 +74,94 @@ describe("createBillingPortalSession", () => {
     await expect(
       createBillingPortalSession(failing, "sk_test_x", "cus_x", "https://a.test/"),
     ).rejects.toThrow("Stripe returned 503");
+  });
+});
+
+const resubscribePrices = { monthly: "price_month", yearly: "price_year" };
+
+describe("resubscribeCheckoutParams", () => {
+  it("names the existing book's host in metadata and reuses the customer when one is known", () => {
+    const params = resubscribeCheckoutParams(
+      {
+        host: "acme.saldima.com",
+        customerId: "cus_acme",
+        email: "owner@example.test",
+        plan: "monthly",
+      },
+      "https://acme.saldima.com",
+      resubscribePrices,
+    );
+    expect(params.get("mode")).toBe("subscription");
+    expect(params.get("line_items[0][price]")).toBe("price_month");
+    expect(params.get("customer")).toBe("cus_acme");
+    expect(params.get("customer_email")).toBeNull();
+    expect(params.get("metadata[resubscribeHost]")).toBe("acme.saldima.com");
+    expect(params.get("success_url")).toBe("https://acme.saldima.com/app/settings");
+    expect(params.get("cancel_url")).toBe("https://acme.saldima.com/app/settings");
+  });
+
+  it("falls back to the owner's email when no Stripe customer is linked yet", () => {
+    const params = resubscribeCheckoutParams(
+      {
+        host: "acme.saldima.com",
+        customerId: null,
+        email: "owner@example.test",
+        plan: "yearly",
+      },
+      "https://acme.saldima.com",
+      resubscribePrices,
+    );
+    expect(params.get("customer")).toBeNull();
+    expect(params.get("customer_email")).toBe("owner@example.test");
+    expect(params.get("line_items[0][price]")).toBe("price_year");
+  });
+});
+
+describe("createResubscribeCheckout", () => {
+  it("creates a real Checkout Session reusing the book's existing Stripe customer", async () => {
+    const stripe = new FakeStripe();
+    const customer = stripe.addCustomer("cus_acme");
+    const session = await createResubscribeCheckout(
+      stripe.fetch,
+      "sk_test_fake",
+      {
+        host: "acme.saldima.com",
+        customerId: customer,
+        email: "owner@example.test",
+        plan: "monthly",
+      },
+      "https://acme.saldima.com",
+      resubscribePrices,
+    );
+    expect(session.id).toMatch(/^cs_test_/);
+    expect(session.url).toMatch(/^https:\/\//);
+    expect(stripe.checkoutSessions).toEqual([
+      expect.objectContaining({
+        customer,
+        customerEmail: null,
+        metadata: { resubscribeHost: "acme.saldima.com" },
+      }),
+    ]);
+    // Never a second, gratuitous Stripe customer for a resubscribe.
+    expect(stripe.customers.size).toBe(1);
+  });
+
+  it("never creates a new customer implicitly: an unknown customer id surfaces Stripe's own error", async () => {
+    const stripe = new FakeStripe();
+    await expect(
+      createResubscribeCheckout(
+        stripe.fetch,
+        "sk_test_fake",
+        {
+          host: "acme.saldima.com",
+          customerId: "cus_gone",
+          email: "owner@example.test",
+          plan: "monthly",
+        },
+        "https://acme.saldima.com",
+        resubscribePrices,
+      ),
+    ).rejects.toThrow("No such customer: 'cus_gone'");
   });
 });
 
@@ -279,6 +369,7 @@ describe("billingExemptPath", () => {
       ["POST", "/app/security/totp/reset/confirm"],
       ["GET", "/app/settings"],
       ["POST", "/app/settings/billing/portal"],
+      ["POST", "/app/settings/billing/resubscribe"],
       ["GET", "/app/books"],
       ["POST", "/app/books/abc123/select"],
       ["GET", "/app/export/xml"],

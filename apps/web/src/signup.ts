@@ -104,12 +104,17 @@ export function checkoutParams(
   });
 }
 
-export async function createStripeCheckout(
+/**
+ * The raw `POST /v1/checkout/sessions` call itself, shared by every caller
+ * that builds its own `URLSearchParams` -- this signup flow's
+ * `createStripeCheckout` below and `billing.ts`'s `createResubscribeCheckout`
+ * (an existing book restarting a lapsed subscription). Same raw-REST
+ * convention as `createBillingPortalSession`: no Stripe SDK in this repo.
+ */
+export async function createCheckoutSessionFromParams(
   fetchImpl: typeof fetch,
   secretKey: string,
-  input: SignupInput,
-  origin: string,
-  prices: { monthly: string; yearly: string },
+  params: URLSearchParams,
 ): Promise<CheckoutSession> {
   const response = await fetchImpl("https://api.stripe.com/v1/checkout/sessions", {
     method: "POST",
@@ -117,7 +122,7 @@ export async function createStripeCheckout(
       Authorization: `Bearer ${secretKey}`,
       "content-type": "application/x-www-form-urlencoded",
     },
-    body: checkoutParams(input, origin, prices),
+    body: params,
   });
   const payload = (await response.json()) as {
     id?: string;
@@ -128,6 +133,20 @@ export async function createStripeCheckout(
     throw new Error(payload.error?.message ?? `Stripe returned ${response.status}`);
   }
   return { id: payload.id, url: payload.url };
+}
+
+export async function createStripeCheckout(
+  fetchImpl: typeof fetch,
+  secretKey: string,
+  input: SignupInput,
+  origin: string,
+  prices: { monthly: string; yearly: string },
+): Promise<CheckoutSession> {
+  return createCheckoutSessionFromParams(
+    fetchImpl,
+    secretKey,
+    checkoutParams(input, origin, prices),
+  );
 }
 
 function bytesToHex(bytes: Uint8Array): string {

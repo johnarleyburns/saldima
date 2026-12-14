@@ -126,6 +126,18 @@ mode (creates one throwaway test customer):
 STRIPE_TEST_SECRET_KEY='sk_test_...' pnpm exec vitest run apps/web/src/billing.test.ts
 ```
 
+### 4b. Resubscribing after a full cancellation
+
+The Customer Portal above can't restart a subscription that's already fully
+cancelled -- Stripe only lets it cancel, change plan or update the card on a
+_live_ one. Once a book's status leaves the access-granting set (see 4
+above), the 402 page and Settings → Billing both offer **Resubscribe**: a
+brand-new subscription-mode Checkout Session for that exact book
+(`metadata[resubscribeHost]` names its own hostname), reusing the existing
+Stripe customer when one is on record. Its `checkout.session.completed`
+delivery is handled by the exact same webhook code path as a fresh signup's
+-- no second linking path, no new event type to add to the endpoint above.
+
 ### 5. Store values
 
 Never commit them. Worker secrets per environment:

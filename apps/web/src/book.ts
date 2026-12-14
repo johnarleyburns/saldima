@@ -98,6 +98,7 @@ import {
   applyBillingUpdate,
   billingExemptPath,
   createBillingPortalSession,
+  createResubscribeCheckout,
   parseBillingUpdate,
   subscriptionGrantsAccess,
 } from "./billing.ts";
@@ -239,6 +240,7 @@ import {
   transactionReport,
   trialBalance,
 } from "./reports.ts";
+import type { SignupPlan } from "./signup.ts";
 import {
   epochMs,
   epochMsOf,
@@ -547,9 +549,15 @@ export interface BookEnv {
   SETUP_TOKEN?: string;
   PROVISION_SECRET?: string;
   MASTER_KEY?: string;
-  /** Same Worker secret app.ts's Checkout uses; here only for Settings ->
-   * Manage billing's Customer Portal session (see `billingPortal`). */
+  /** Same Worker secret app.ts's Checkout uses; here for Settings -> Manage
+   * billing's Customer Portal session (`billingPortal`) and a lapsed
+   * book's own Resubscribe Checkout Session (`resubscribeCheckout`). */
   STRIPE_SECRET_KEY?: string;
+  /** Same two Price ids app.ts's signup Checkout uses, needed here so a
+   * resubscribe can start a real subscription-mode Checkout Session for
+   * this same book without going back through the edge. */
+  STRIPE_PRICE_MONTHLY?: string;
+  STRIPE_PRICE_YEARLY?: string;
   FETCH?: typeof fetch;
   R2: R2BucketLike;
   SMTP_HOST?: string;
@@ -2128,6 +2136,7 @@ export class Book {
     app.get("/app/settings", (c) => this.settingsPage(c));
     app.post("/app/settings/password", (c) => this.changePassword(c));
     app.post("/app/settings/billing/portal", (c) => this.billingPortal(c));
+    app.post("/app/settings/billing/resubscribe", (c) => this.resubscribeCheckout(c));
     app.get("/app/settings/mcp-connections", (c) => this.mcpConnectionsPage(c));
     app.post("/app/settings/mcp-connections/:clientId/revoke", (c) =>
       this.revokeMcpConnection(c),
@@ -2855,6 +2864,13 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     }
     const session = await this.currentSession(c);
     if (session?.totp_verified !== 1) return null;
+    // The quickest way back for the owner who's already standing here
+    // locked out: one click, defaulting to the cheaper monthly plan.
+    // Settings -> Billing has the full plan choice; this is the win-back
+    // shortcut from the page that's actually blocking them.
+    const resubscribe = this.env.STRIPE_SECRET_KEY
+      ? `<form method="post" action="/app/settings/billing/resubscribe" class="inline"><input type="hidden" name="plan" value="monthly"><button type="submit" class="button">Resubscribe</button></form> `
+      : "";
     return c.html(
       page(
         "Subscription inactive",
@@ -2863,7 +2879,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
 <p>Stripe reports this book's Saldima subscription as <strong>${escapeHtml(billingStatusLabel(state.status))}</strong>, so the hosted app is paused.</p>
 <div class="card">
 <p><strong>Nothing has been deleted.</strong> Every company, account, transaction and receipt is still stored, encrypted, exactly as you left it. You can download a complete .gnucash file of each company &mdash; desktop GnuCash opens it directly &mdash; with or without a subscription.</p>
-<div class="actions"><a class="button" href="/app/export/xml">Download .gnucash file</a> <a class="button secondary" href="/app/books">Choose company</a> <a class="button secondary" href="/app/settings">Manage billing</a></div>
+<div class="actions">${resubscribe}<a class="button" href="/app/export/xml">Download .gnucash file</a> <a class="button secondary" href="/app/books">Choose company</a> <a class="button secondary" href="/app/settings">Manage billing</a></div>
 </div>
 <form method="post" action="/app/logout" class="form-card"><button type="submit" class="secondary">Sign out</button></form>`,
       ),
@@ -2916,6 +2932,62 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     }
   }
 
+  /**
+   * Starts a brand-new subscription Checkout Session for THIS SAME book --
+   * reachable from the 402 page (`billingGate`) and Settings -> Billing,
+   * the one real way back once a subscription is fully cancelled (Stripe's
+   * own Customer Portal can't restart one). Its own hostname goes into
+   * `metadata[resubscribeHost]` so `app.ts`'s webhook can resolve the same
+   * `host:<host>` -> tenant id mapping that already routes every normal
+   * request here, and restore this exact book on `checkout.session.
+   * completed`, through the same code every Checkout Session completes
+   * through -- never a new book, a new `gcw_billing` row, or (when one is
+   * already on record) a second Stripe customer. Same same-origin +
+   * two-factor session gate as `billingPortal`.
+   */
+  private async resubscribeCheckout(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const user = this.userById(session.user_id);
+    if (!user) return c.redirect("/app/login");
+    const secretKey = this.env.STRIPE_SECRET_KEY;
+    const priceMonthly = this.env.STRIPE_PRICE_MONTHLY;
+    const priceYearly = this.env.STRIPE_PRICE_YEARLY;
+    if (!secretKey || !priceMonthly || !priceYearly) {
+      return this.settingsPage(c, "", "", "Billing is not configured yet.", 503);
+    }
+    const body = await c.req.parseBody();
+    const plan: SignupPlan =
+      formValue(body, "plan") === "monthly" ? "monthly" : "yearly";
+    const state = readBillingState(this.sql);
+    try {
+      const url = new URL(c.req.url);
+      const checkout = await createResubscribeCheckout(
+        c.env.FETCH ?? fetch,
+        secretKey,
+        {
+          // The book's own real hostname, not `c.get("tenantId")`: that is
+          // this DO's own internal self id, never the string `app.ts`
+          // hashes through `idFromName()` to address a tenant (see
+          // `ResubscribeInput`'s doc comment in billing.ts).
+          host: url.hostname.toLowerCase(),
+          customerId: state?.customerId ?? null,
+          email: user.email,
+          plan,
+        },
+        url.origin,
+        { monthly: priceMonthly, yearly: priceYearly },
+      );
+      return c.redirect(checkout.url, 303);
+    } catch (error) {
+      console.error("stripe_resubscribe_checkout_failed", error);
+      const message = error instanceof Error ? error.message : String(error);
+      return this.settingsPage(c, "", "", `Could not start checkout: ${message}`, 502);
+    }
+  }
+
   /** The Settings page's Billing card (empty for a self-hosted, Stripe-less book). */
   private billingSection(billingError: string): string {
     const state = readBillingState(this.sql);
@@ -2929,6 +3001,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
 <p class="muted">No Stripe subscription is linked to this book.</p></section>`;
     }
     let summary: string;
+    let resubscribe = "";
     if (!subscriptionGrantsAccess(state.status)) {
       const ended =
         state.status === "canceled" || state.status === "incomplete_expired";
@@ -2937,6 +3010,13 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
           ? "Your subscription has ended."
           : `Your subscription isn't active (${escapeHtml(billingStatusLabel(state.status))}).`
       } The hosted app is paused, but nothing has been deleted: you can still <a href="/app/export/xml">download a full .gnucash file</a> of each company any time.</p>`;
+      if (stripeConfigured) {
+        resubscribe = `<form method="post" action="/app/settings/billing/resubscribe">
+<label for="resubscribe-plan">Plan</label>
+<select id="resubscribe-plan" name="plan"><option value="yearly">$50/year — 2 months free</option><option value="monthly">$5/month</option></select>
+<button type="submit">Resubscribe</button>
+</form>`;
+      }
     } else if (state.status === "past_due") {
       summary = `<p class="error">Your last payment failed. Stripe will retry it; update your card under Manage billing to keep using Saldima.</p>`;
     } else if (state.cancelAt !== null) {
@@ -2951,7 +3031,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         ? `<form method="post" action="/app/settings/billing/portal"><button type="submit" class="secondary">Manage billing</button></form>
 <p class="muted">Opens Stripe's secure billing page, where you can update your card, see invoices, or cancel. Cancelling pauses the hosted app once the subscription ends; your data is never deleted and stays exportable.</p>`
         : "";
-    return `<section class="card form-card"><h2>Billing</h2>${error}${summary}${manage}</section>`;
+    return `<section class="card form-card"><h2>Billing</h2>${error}${summary}${resubscribe}${manage}</section>`;
   }
 
   /** A one-line, app-wide notice while billing needs the owner's attention. */
@@ -9062,7 +9142,7 @@ ${BOOK_CURRENCIES.map((code) => `<option value="${code}">${code}</option>`).join
     passwordError = "",
     passwordNotice = "",
     billingError = "",
-    status: 200 | 409 | 502 = 200,
+    status: 200 | 409 | 502 | 503 = 200,
   ): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");

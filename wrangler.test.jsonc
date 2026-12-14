@@ -10,6 +10,8 @@
     "SETUP_TOKEN": "local-setup-token",
     "PROVISION_SECRET": "test-provision-secret",
     "STRIPE_SECRET_KEY": "sk_test_runtime_fake",
+    "STRIPE_PRICE_MONTHLY": "price_test_runtime_monthly",
+    "STRIPE_PRICE_YEARLY": "price_test_runtime_yearly",
     "MASTER_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
   },
   "kv_namespaces": [{ "binding": "KV", "id": "saldima-test-kv" }],
