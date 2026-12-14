@@ -892,4 +892,68 @@ describe("Book responses refuse to be framed (workerd)", () => {
     expect(login.status).toBe(200);
     expectUnframeable(login, "/app/login");
   });
+
+  // Security audit finding: #178/#185 gave book.ts's pages anti-framing
+  // headers and gave app.ts's own public pages a real `default-src 'none'`
+  // CSP plus `X-Content-Type-Options: nosniff`, but book.ts's own
+  // signed-in/consent/login pages were left with only a frame-ancestors-only
+  // CSP and no nosniff at all. This brings book.ts up to the same bar.
+  function expectSecureHeaders(response: Response, label: string): void {
+    expectUnframeable(response, label);
+    expect(response.headers.get("x-content-type-options"), label).toBe("nosniff");
+    const csp = response.headers.get("content-security-policy") ?? "";
+    expect(csp, label).toContain("default-src 'none'");
+    // script-src 'self' for the self-hosted /htmx.min.js and /vault.js
+    // <script> tags; 'unsafe-inline' only for the two
+    // onclick="window.print()" buttons (reportPrintPage/printCheckPage) --
+    // there is no nonce/hash infrastructure in this app, same tradeoff
+    // app.ts already made for its own inline <style> blocks.
+    expect(csp, label).toContain("script-src 'self' 'unsafe-inline'");
+    expect(csp, label).toContain("style-src 'unsafe-inline'");
+    // img-src 'self' for the same-origin receipt thumbnails
+    // (/app/receipts/image/<guid>).
+    expect(csp, label).toContain("img-src 'self'");
+    // connect-src 'self' for the Backfill page's htmx AJAX calls and the
+    // zero-knowledge vault client's own fetch() calls (both same-origin).
+    expect(csp, label).toContain("connect-src 'self'");
+    expect(csp, label).toContain("base-uri 'none'");
+    // No form-action: `/oauth/authorize`'s own POST "Approve" handler
+    // deliberately 302s to the MCP client's cross-origin redirect_uri, the
+    // exact kind of real redirect that broke `form-action 'self'` for
+    // app.ts's /signin/go in #185 -- Chrome enforces that directive against
+    // a form's post-redirect destination, not just its `action` URL.
+    expect(csp, label).not.toContain("form-action");
+  }
+
+  it("also sends nosniff and a real (not just frame-ancestors) CSP on the consent, signed-in and login pages", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-secure-headers"));
+    const cookie = await setUpVerifiedOwner(stub, "secure@example.test", Date.now());
+    const redirectUri = "https://mcp-client.example/callback";
+    const clientId = await registerClient(stub, redirectUri);
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      scope: "mcp",
+      state: "s",
+      code_challenge: await sha256Base64Url(
+        "secure-headers-verifier-0123456789abcdefghij",
+      ),
+      code_challenge_method: "S256",
+    }).toString();
+
+    const consent = await request(stub, `/oauth/authorize?${query}`, {
+      headers: { cookie },
+    });
+    expect(consent.status).toBe(200);
+    expectSecureHeaders(consent, "consent page");
+
+    const signedIn = await request(stub, "/app/accounts", { headers: { cookie } });
+    expect(signedIn.status).toBe(200);
+    expectSecureHeaders(signedIn, "/app/accounts");
+
+    const login = await request(stub, "/app/login");
+    expect(login.status).toBe(200);
+    expectSecureHeaders(login, "/app/login");
+  });
 });

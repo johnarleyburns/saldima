@@ -1523,6 +1523,47 @@ const RECEIPT_EXPENSE_ACCOUNT_COOKIE = "receipt_expense_account";
 const RECEIPT_PAYMENT_ACCOUNT_COOKIE = "receipt_payment_account";
 const RECEIPT_PREFERENCE_COOKIE_SECONDS = 365 * 24 * 60 * 60;
 
+// A real policy for every page this DO renders itself -- the signed-in app,
+// the OAuth consent/login/setup pages, everything under `/app`, `/oauth`
+// and `/mcp`. #178 gave these pages only `frame-ancestors 'none'` (plus
+// `X-Frame-Options: DENY`); #185 then gave app.ts's own public pages a real
+// `default-src 'none'` CSP and `X-Content-Type-Options: nosniff`, but never
+// touched book.ts. This brings book.ts up to the same bar, tuned for what
+// this app's signed-in pages actually load (see the inventory below) rather
+// than copied from app.ts verbatim, since book.ts -- unlike app.ts -- really
+// does load scripts and make same-origin XHR/fetch calls:
+//   - script-src 'self': the self-hosted `/htmx.min.js` (every `page()`
+//     call with `{htmx: true}`, currently only the Backfill progress page)
+//     and `/vault.js` (`type="module"`, the zero-knowledge vault's
+//     client-side JS, see `TECHNICAL-DESIGN.md` Sec8) -- both same-origin,
+//     bundled by `pnpm build:client` and served by Workers Assets, never a
+//     CDN.
+//   - script-src 'unsafe-inline': only for the two
+//     `onclick="window.print()"` buttons (`reportPrintPage`,
+//     `printCheckPage`) -- there is no nonce/hash infrastructure anywhere in
+//     this app, the same tradeoff `style-src 'unsafe-inline'` below already
+//     makes.
+//   - style-src 'unsafe-inline': every page's shared `designCss` `<style>`
+//     block, plus the print pages' own `<style>` blocks and the many inline
+//     `style="..."` attributes (card layout, dynamic check-print
+//     positioning). No external stylesheets or fonts anywhere.
+//   - img-src 'self': the same-origin receipt thumbnails
+//     (`/app/receipts/image/<guid>`), the only `<img>` tags in the app.
+//   - connect-src 'self': the Backfill page's own `hx-post`/`hx-get`
+//     requests and `vault.js`'s `fetch()` calls (`/app/vault/keys`, etc.) --
+//     `connect-src` governs fetch/XHR targets and defaults to `default-src`,
+//     which is `'none'` here.
+//   - base-uri 'none': no page needs a `<base>` tag.
+// Deliberately no `form-action`: `/oauth/authorize`'s own POST "Approve"
+// handler 302-redirects to the MCP client's cross-origin `redirect_uri` by
+// design -- exactly the kind of real post-redirect destination that broke
+// `form-action 'self'` for app.ts's own `/signin/go` in #185 (Chrome
+// enforces that directive against a form submission's final destination,
+// not just its `action` URL). `default-src 'none'` already blocks the
+// script injection `form-action` would otherwise guard against.
+const BOOK_TS_CSP =
+  "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'";
+
 export class Book {
   private readonly app: BookApp;
   private readonly store: BookXmlStore;
@@ -2011,10 +2052,13 @@ export class Book {
       // read/write access to the book, and every other signed-in page has
       // its own one-click actions. SameSite=Lax keeps the session cookie
       // out of a cross-site iframe but not out of a same-site one, and
-      // every tenant subdomain is same-site with every other. Only
-      // `frame-ancestors` is set here -- this is not the app's script CSP.
+      // every tenant subdomain is same-site with every other.
       c.header("X-Frame-Options", "DENY");
-      c.header("Content-Security-Policy", "frame-ancestors 'none'");
+      // A browser that sniffs content-type on a response this app never
+      // intended to be interpreted as something else (e.g. a receipt
+      // upload reflected somewhere) must not be given the chance to.
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header("Content-Security-Policy", BOOK_TS_CSP);
     });
 
     app.onError((error, c) => this.handleUnhandledError(error, c));
