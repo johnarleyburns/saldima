@@ -336,7 +336,8 @@ describe("MCP read-only tools (workerd)", () => {
         price_id: prices[0].price_id,
         commodity: "CURRENCY:EUR",
         currency: "CURRENCY:USD",
-        time: "2026-01-01 00:00:00 +0000",
+        // 10:59:00, not literal midnight: see packages/gnucash/src/gnc-date.ts.
+        time: "2026-01-01 10:59:00 +0000",
         source: "user:price-editor",
         type: "last",
         value: "1.08",

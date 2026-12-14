@@ -191,6 +191,39 @@ describe("toolCreateTransaction", () => {
     expect(document.transactions()).toHaveLength(before + 1);
   });
 
+  // Regression test for a real cross-program bug found by actually opening
+  // a Saldima-exported .gnucash file in real desktop GnuCash 5.5 (via
+  // Xephyr) on a UTC-5 machine: a transaction entered here for 2026-01-05
+  // displayed as 01/04/2026 in GnuCash's own register and every
+  // date-filtered report, because `datePosted`/`dateEntered` were built as
+  // literal midnight UTC (`00:00:00 +0000`), which real GnuCash (like any
+  // reader converting a UTC instant to local time to recover a calendar
+  // date) rolls back to the previous day in any negative-UTC-offset
+  // timezone. Real GnuCash's own file writer avoids exactly this by
+  // anchoring at 10:59:00 UTC instead (confirmed against the committed
+  // `fixtures/books/oracle-mini.gnucash`, built by real GnuCash 5.14).
+  it("posts a transaction with a date-posted that survives being opened in a negative-UTC-offset timezone, not literal midnight", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const result = toolCreateTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        date: "2026-01-05",
+        description: "Water bill",
+        splits: [
+          { account_id: rentGuid, amount: "40.00" },
+          { account_id: bankGuid, amount: "-40.00" },
+        ],
+      },
+      false,
+    );
+    if (!("transaction_id" in result)) throw new Error("expected a posted transaction");
+    const tx = document.transactions().find((t) => t.guid === result.transaction_id);
+    expect(tx?.datePosted).toBe("2026-01-05 10:59:00 +0000");
+    expect(tx?.dateEntered).toBe("2026-01-05 10:59:00 +0000");
+  });
+
   it("dry_run returns a preview and never mutates the document", () => {
     const { document, bankGuid, rentGuid } = buildFixture();
     const before = document.transactions().length;

@@ -39,6 +39,7 @@ import {
   formatMoney,
   type GncXmlDocument,
   GncXmlError,
+  gncTimestamp,
   type Money,
   money,
   newGuid,
@@ -177,8 +178,8 @@ function postBuiltSplits(
   return document.postTransaction(
     {
       currency: { space: "CURRENCY", id: input.currency },
-      datePosted: `${input.date} 00:00:00 +0000`,
-      dateEntered: `${input.date} 00:00:00 +0000`,
+      datePosted: gncTimestamp(input.date),
+      dateEntered: gncTimestamp(input.date),
       description: input.description,
       ...(input.num !== undefined ? { num: input.num } : {}),
       splits: built.map((split) => ({
@@ -543,7 +544,7 @@ export function toolCreatePrice(
   }
   const value = parseAmount("value", args.value);
   const time = /^\d{4}-\d{2}-\d{2}$/.test(args.time)
-    ? `${args.time} 00:00:00 +0000`
+    ? gncTimestamp(args.time)
     : args.time;
   const price = document.createPrice(
     {

@@ -15,6 +15,7 @@ import {
   formatMoney,
   GncXmlDocument,
   GncXmlError,
+  gncTimestamp,
   isZeroMoney,
   type Money,
   money,
@@ -5571,7 +5572,7 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
           `Not balanced yet: cleared total is ${formatMoney(clearedTotal, 100n)}, statement balance is ${formatMoney(statementBalance, 100n)}. Check off transactions until they match.`,
         );
       }
-      const reconcileTimestamp = `${statementDate} 00:00:00 +0000`;
+      const reconcileTimestamp = gncTimestamp(statementDate);
       for (const row of rows) {
         if (body[`cleared_${row.split.guid}`] === "on") {
           document.setSplitReconcileState(
@@ -5974,8 +5975,8 @@ ${
       document.postTransaction(
         {
           currency: { space: "CURRENCY", id: currency },
-          datePosted: `${transaction.date} 00:00:00 +0000`,
-          dateEntered: `${transaction.date} 00:00:00 +0000`,
+          datePosted: gncTimestamp(transaction.date),
+          dateEntered: gncTimestamp(transaction.date),
           description: transaction.description,
           splits: transaction.splits.map((split) => ({
             accountGuid: split.accountGuid,
@@ -7061,8 +7062,8 @@ ${rows}
     const posted = document.postTransaction(
       {
         currency: { space: "CURRENCY", id: currency },
-        datePosted: `${date} 00:00:00 +0000`,
-        dateEntered: `${date} 00:00:00 +0000`,
+        datePosted: gncTimestamp(date),
+        dateEntered: gncTimestamp(date),
         description,
         splits: splits.map((split) => ({
           accountGuid: split.account,
@@ -7992,7 +7993,7 @@ ${this.priceFormFields(undefined, defaultCurrency)}
       {
         commodity: { space: commoditySpace, id: commodityId },
         currency: { space: currencySpace, id: currencyId },
-        time: `${date} 00:00:00 +0000`,
+        time: gncTimestamp(date),
         ...(type ? { type } : {}),
         value,
       },
@@ -8070,7 +8071,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       return this.editPricePage(c, guid, "Enter a valid value like 1.08.");
     }
     document.updatePrice(guid, {
-      time: `${date} 00:00:00 +0000`,
+      time: gncTimestamp(date),
       type: formValue(body, "type"),
       value,
     });
@@ -11132,8 +11133,8 @@ ${actions}
     document.postTransaction(
       {
         currency: { space: "CURRENCY", id: currency },
-        datePosted: `${postedDate} 00:00:00 +0000`,
-        dateEntered: `${postedDate} 00:00:00 +0000`,
+        datePosted: gncTimestamp(postedDate),
+        dateEntered: gncTimestamp(postedDate),
         description: `Invoice ${invoice.invoiceNumber}`,
         splits,
       },
@@ -11735,8 +11736,8 @@ ${actions}
     document.postTransaction(
       {
         currency: { space: "CURRENCY", id: currency },
-        datePosted: `${postedDate} 00:00:00 +0000`,
-        dateEntered: `${postedDate} 00:00:00 +0000`,
+        datePosted: gncTimestamp(postedDate),
+        dateEntered: gncTimestamp(postedDate),
         description: `Bill ${bill.billNumber}`,
         splits,
       },
@@ -11956,8 +11957,8 @@ ${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
     document.postTransaction(
       {
         currency: { space: "CURRENCY", id: currency },
-        datePosted: `${date} 00:00:00 +0000`,
-        dateEntered: `${date} 00:00:00 +0000`,
+        datePosted: gncTimestamp(date),
+        dateEntered: gncTimestamp(date),
         description,
         splits: [
           { accountGuid: expenseAccount, value: amount },
