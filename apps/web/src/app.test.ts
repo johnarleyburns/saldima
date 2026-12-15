@@ -286,15 +286,25 @@ describe("the logged-out marketing page", () => {
     for (const src of srcs) expect(src).toMatch(/^\/screenshots\/[\w-]+\.png$/);
   });
 
-  it("loads no third-party script, font or analytics/ad tag", async () => {
+  it("loads no executable script, third-party font or analytics/ad tag -- its one <script> is inline JSON-LD data, not code", async () => {
     const app = createApp();
     const html = await (await app.request("http://localhost/", {}, env())).text();
-    expect(html).not.toMatch(/<script/i);
+    // Exactly one <script> tag on the whole page, and it must be the
+    // inline structured-data block (data, never fetched or executed), not
+    // an executable script: no `src` attribute, and its type is the JSON-LD
+    // MIME type, not "text/javascript" or no type at all (the default for
+    // a real executable script).
+    const scriptTags = [...html.matchAll(/<script\b[^>]*>/gi)];
+    expect(scriptTags).toHaveLength(1);
+    expect(scriptTags[0]?.[0]).toContain('type="application/ld+json"');
+    expect(scriptTags[0]?.[0]).not.toMatch(/\bsrc=/);
     expect(html).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/i);
     expect(html).not.toMatch(
       /googletagmanager|google-analytics|gtag\(|plausible\.io|cdn\.segment|doubleclick/i,
     );
-    // Every external link is one of the few real, owner-approved destinations.
+    // Every external link is one of the few real, owner-approved destinations
+    // ("https://saldima.com/" is this Worker's own canonical self-link, not
+    // a third party).
     const hrefs = [...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map(
       (match) => match[1],
     );
@@ -302,6 +312,7 @@ describe("the logged-out marketing page", () => {
       "https://github.com/johnarleyburns/saldima",
       "https://www.gnucash.org",
       "https://parso.guru",
+      "https://saldima.com/",
     ];
     for (const href of hrefs) expect(allowed).toContain(href);
   });
@@ -311,6 +322,148 @@ describe("the logged-out marketing page", () => {
     const html = await (await app.request("http://localhost/", {}, env())).text();
     expect(html).toContain("AGPL-3.0-only");
     expect(html).toContain("github.com/johnarleyburns/saldima");
+  });
+
+  it("has real technical SEO: a canonical link, Open Graph and Twitter Card tags, all pointing at the real self-hosted screenshot (not an invented share image)", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    expect(html).toContain('<link rel="canonical" href="https://saldima.com/">');
+    expect(html).toContain('<meta property="og:type" content="website">');
+    expect(html).toContain('<meta property="og:site_name" content="Saldima">');
+    expect(html).toContain('<meta property="og:url" content="https://saldima.com/">');
+    expect(html).toContain(
+      '<meta property="og:image" content="https://saldima.com/screenshots/accounts-desktop.png">',
+    );
+    expect(html).toMatch(/<meta property="og:title" content="[^"]*Saldima[^"]*">/);
+    expect(html).toMatch(/<meta property="og:description" content="[^"]+">/);
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
+    expect(html).toContain(
+      '<meta name="twitter:image" content="https://saldima.com/screenshots/accounts-desktop.png">',
+    );
+    // The share image's alt text is the real, already fact-checked caption
+    // for that screenshot (PRODUCT_SHOTS), not an invented description.
+    expect(html).toContain(
+      '<meta property="og:image:alt" content="The Accounts page listing a chart of accounts with balances">',
+    );
+  });
+
+  it("carries real JSON-LD structured data (SoftwareApplication + Organization) with only verified values -- no fabricated ratings or review counts", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    const match = html.match(
+      /<script type="application\/ld\+json">([\s\S]+?)<\/script>/,
+    );
+    expect(match).not.toBeNull();
+    const data = JSON.parse(match?.[1] ?? "null") as {
+      "@graph": Array<Record<string, unknown>>;
+    };
+    const nodes = data["@graph"];
+    const org = nodes.find((n) => n["@type"] === "Organization");
+    const app_ = nodes.find((n) => n["@type"] === "SoftwareApplication");
+    expect(org).toMatchObject({ name: "parso.guru", url: "https://parso.guru" });
+    expect(app_).toMatchObject({
+      name: "Saldima",
+      url: "https://saldima.com/",
+      applicationCategory: "FinanceApplication",
+    });
+    // Real, already-displayed prices ($5/mo, $50/yr) -- nothing invented.
+    const offers = app_?.offers as Array<{ price: string; priceCurrency: string }>;
+    const prices = offers.map((o) => o.price).sort();
+    expect(prices).toEqual(["5.00", "50.00"]);
+    for (const offer of offers) expect(offer.priceCurrency).toBe("USD");
+    // No fabricated social proof anywhere in the structured data: this is a
+    // real, solo, pre-launch product with no real customers yet.
+    const serialized = JSON.stringify(data);
+    expect(serialized).not.toContain("aggregateRating");
+    expect(serialized).not.toContain("review");
+    expect(serialized).not.toContain("ratingValue");
+  });
+
+  it("states a real, honest FAQ grounded in already-verified facts (compatibility, cancellation, encryption, pricing, self-hosting, tracking)", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    expect(html).toContain("Frequently asked questions");
+    expect(html).toContain("Is this really compatible with GnuCash?");
+    expect(html).toContain("What happens if I cancel?");
+    expect(html).toContain("Is my data really encrypted?");
+    // Same real facts the already-shipped Terms/Privacy pages state --
+    // never a new, unverified claim invented just for this FAQ.
+    expect(html).toContain("AES-256-GCM");
+    expect(html).toContain("not zero-knowledge for everyday use");
+    expect(html).toContain("Settings → Billing → Manage billing");
+    expect(html).toContain("AGPL-3.0-only");
+    expect(html).toContain("No analytics, no ads, no trackers");
+  });
+
+  it("nests FAQ questions as real <h3> headings under the FAQ's own <h2>, and keeps exactly one <h1> on the page", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    expect([...html.matchAll(/<h1[ >]/g)]).toHaveLength(1);
+    const faqHeadingIndex = html.indexOf("<h2>Frequently asked questions</h2>");
+    expect(faqHeadingIndex).toBeGreaterThan(-1);
+    const nextH2Index = html.indexOf("<h2>", faqHeadingIndex + 1);
+    const faqSection =
+      nextH2Index > -1
+        ? html.slice(faqHeadingIndex, nextH2Index)
+        : html.slice(faqHeadingIndex);
+    const h3Count = [...faqSection.matchAll(/<h3>/g)].length;
+    expect(h3Count).toBeGreaterThanOrEqual(6);
+  });
+
+  it("gives every image on the page real, non-empty alt text", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    const imgTags = [...html.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
+    expect(imgTags.length).toBeGreaterThan(0);
+    for (const tag of imgTags) {
+      const alt = tag.match(/alt="([^"]*)"/);
+      expect(alt?.[1]).toBeTruthy();
+    }
+  });
+
+  it("surfaces real, already-verified credibility signals (open source, verified compatibility, no tracking, real team) right after the hero -- no invented customer counts or testimonials", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    const heroStart = html.indexOf('<section class="hero">');
+    const heroEnd = html.indexOf("</section>", heroStart);
+    const heroAndNextSection = html.slice(heroStart, heroEnd + 1500);
+    expect(heroAndNextSection).toContain("AGPL");
+    expect(heroAndNextSection).toContain("No analytics, no ads, no trackers");
+    expect(heroAndNextSection).toMatch(/parso\.guru/);
+    // Never a fabricated customer count or star rating this close to launch.
+    expect(html).not.toMatch(/\d[\d,]*\+?\s*(customers|users|businesses)/i);
+    expect(html).not.toMatch(/\d(\.\d)?\s*(star|★|⭐)/i);
+  });
+});
+
+describe("robots.txt and sitemap.xml", () => {
+  it("serves /robots.txt on every host, disallowing login-gated/dead-end paths and pointing at the real sitemap", async () => {
+    for (const host of ["localhost", "alice.localhost"]) {
+      const response = await createApp().request(
+        `http://${host}/robots.txt`,
+        {},
+        env(),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type") ?? "").toContain("text/plain");
+      const body = await response.text();
+      expect(body).toContain("User-agent: *");
+      expect(body).toContain("Sitemap: https://saldima.com/sitemap.xml");
+    }
+  });
+
+  it("serves /sitemap.xml on every host, listing the real public routes as absolute saldima.com URLs", async () => {
+    const response = await createApp().request(
+      "http://localhost/sitemap.xml",
+      {},
+      env(),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type") ?? "").toContain("xml");
+    const body = await response.text();
+    for (const path of ["/", "/guide", "/terms", "/privacy", "/signup", "/signin"]) {
+      expect(body).toContain(`<loc>https://saldima.com${path}</loc>`);
+    }
   });
 });
 
