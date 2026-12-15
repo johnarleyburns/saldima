@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { addMoney, type Money, money, negateMoney } from "@saldima/gnucash";
+import {
+  addMoney,
+  defaultTaxLineForAccount,
+  type Money,
+  money,
+  negateMoney,
+  splitForQjv,
+  type TaxSchedule,
+  taxLineByCode,
+  taxLinesForSchedule,
+} from "@saldima/gnucash";
 
 export interface ReportAccount {
   readonly guid: string;
@@ -16,6 +26,13 @@ export interface ReportAccount {
    * existing callers that don't carry this flag need not change.
    */
   readonly placeholder?: boolean;
+  /**
+   * The account's own explicit tax-line mapping (the real GnuCash
+   * `tax-US/code` slot -- see `@saldima/gnucash`'s `tax-lines.ts`), when
+   * the user has set one. Optional, defaulting to "not mapped", so existing
+   * callers that don't carry this need not change.
+   */
+  readonly taxLineCode?: string | null;
 }
 
 export interface ReportSplit {
@@ -535,4 +552,186 @@ export function transactionReport(
     });
   }
   return { rows, totalDebits, totalCredits };
+}
+
+export interface ScheduleLineAccountRow {
+  readonly guid: string;
+  readonly name: string;
+  readonly placeholder: boolean;
+  readonly amount: Money;
+  /**
+   * True when this account carries no explicit tax-line mapping and this
+   * row is only the smart default suggestion -- the report/page rendering
+   * this must show that plainly (never a silent substitute for the real
+   * per-account slot) so the user can open the account and confirm it.
+   */
+  readonly suggested: boolean;
+}
+
+export interface ScheduleLineRow {
+  readonly code: string;
+  readonly label: string;
+  readonly kind: "income" | "expense";
+  /** Sum of every mapped account's amount on this line, both filers combined. */
+  readonly amount: Money;
+  readonly accounts: readonly ScheduleLineAccountRow[];
+  /** Present only when the report was generated with a Qualified Joint Venture split. */
+  readonly filerA?: Money;
+  readonly filerB?: Money;
+}
+
+export interface ScheduleUnmappedRow {
+  readonly guid: string;
+  readonly name: string;
+  readonly accountType: "INCOME" | "EXPENSE";
+  readonly amount: Money;
+}
+
+export interface ScheduleReport {
+  readonly schedule: TaxSchedule;
+  /** One row per real schedule line with mapped, nonzero activity, in the schedule's own line order. */
+  readonly rows: readonly ScheduleLineRow[];
+  /** Income/expense accounts with activity in the period but no tax-line mapping at all (explicit or default) -- never silently dropped. */
+  readonly unmapped: readonly ScheduleUnmappedRow[];
+  readonly totalIncome: Money;
+  readonly totalExpenses: Money;
+  /** Net profit (Schedule C) or net rental/royalty income (Schedule E). */
+  readonly netAmount: Money;
+}
+
+export interface ScheduleReportOptions {
+  readonly period?: ReportPeriod;
+  /** The book's own template id (`gcw_books.template_id`), used only for the smart default suggestion -- see `@saldima/gnucash`'s `defaultTaxLineForAccount`. */
+  readonly templateId?: string | null;
+  /** When set, every line (and the unmapped rows are left alone) is split via `splitForQjv` using this as Filer A's percentage. Omit for no split. */
+  readonly qjvFilerAPercent?: Money;
+}
+
+function byAccountName(a: { name: string }, b: { name: string }): number {
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
+/**
+ * Reshapes a book's income/expense activity into one real IRS schedule's
+ * line items -- see the Schedule C/E report pages for the disclaimer this
+ * always ships with. An account's tax line comes from its own explicit
+ * `taxLineCode` when set, falling back to the smart per-template default
+ * (visible via each row's `suggested` flag, never applied silently); an
+ * account with neither is reported under `unmapped` rather than guessed
+ * into a line. Lines belonging to the *other* schedule are simply excluded
+ * from this report (that account is just out of scope here, not unmapped).
+ */
+function scheduleReport(
+  schedule: TaxSchedule,
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  options?: ScheduleReportOptions,
+): ScheduleReport {
+  const totals = balances(splits, options?.period);
+  const accountsByLine = new Map<string, ScheduleLineAccountRow[]>();
+  const unmapped: ScheduleUnmappedRow[] = [];
+  let totalIncome = money(0n);
+  let totalExpenses = money(0n);
+
+  for (const account of accounts) {
+    if (account.account_type !== "INCOME" && account.account_type !== "EXPENSE")
+      continue;
+    const rawBalance = totals.get(account.guid) ?? money(0n);
+    if (rawBalance.num === 0n) continue;
+    // Same sign convention as `incomeStatement`: revenue's credit-normal
+    // balance is flipped positive, expenses stay as their debit-normal balance.
+    const amount =
+      account.account_type === "INCOME" ? negateMoney(rawBalance) : rawBalance;
+
+    let code = account.taxLineCode ?? null;
+    let suggested = false;
+    if (!code) {
+      const defaultLine = defaultTaxLineForAccount(options?.templateId, account.name);
+      if (defaultLine) {
+        code = defaultLine.code;
+        suggested = true;
+      }
+    }
+    const line = taxLineByCode(code);
+    if (!line) {
+      unmapped.push({
+        guid: account.guid,
+        name: account.name,
+        accountType: account.account_type,
+        amount,
+      });
+      continue;
+    }
+    if (line.schedule !== schedule) continue; // in scope for the other schedule, not this one
+
+    if (account.account_type === "INCOME") totalIncome = addMoney(totalIncome, amount);
+    else totalExpenses = addMoney(totalExpenses, amount);
+    const rows = accountsByLine.get(line.code) ?? [];
+    rows.push({
+      guid: account.guid,
+      name: account.name,
+      placeholder: Boolean(account.placeholder),
+      amount,
+      suggested,
+    });
+    accountsByLine.set(line.code, rows);
+  }
+
+  const rows: ScheduleLineRow[] = [];
+  for (const line of taxLinesForSchedule(schedule)) {
+    const accountRows = accountsByLine.get(line.code);
+    if (!accountRows || accountRows.length === 0) continue;
+    const amount = accountRows.reduce(
+      (sum, row) => addMoney(sum, row.amount),
+      money(0n),
+    );
+    const split = options?.qjvFilerAPercent
+      ? splitForQjv(amount, options.qjvFilerAPercent)
+      : undefined;
+    rows.push({
+      code: line.code,
+      label: line.label,
+      kind: line.kind,
+      amount,
+      accounts: [...accountRows].sort(byAccountName),
+      ...(split ? { filerA: split.filerA, filerB: split.filerB } : {}),
+    });
+  }
+
+  return {
+    schedule,
+    rows,
+    unmapped: [...unmapped].sort(byAccountName),
+    totalIncome,
+    totalExpenses,
+    netAmount: addMoney(totalIncome, negateMoney(totalExpenses)),
+  };
+}
+
+/**
+ * Schedule C (Profit or Loss From Business -- sole proprietor/single-member
+ * LLC), with an optional Qualified Joint Venture split via
+ * `options.qjvFilerAPercent`. See {@linkcode scheduleReport} for the
+ * mapping rules and disclaimer context.
+ */
+export function scheduleCReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  options?: ScheduleReportOptions,
+): ScheduleReport {
+  return scheduleReport("C", accounts, splits, options);
+}
+
+/**
+ * Schedule E (Supplemental Income and Loss -- rental real estate and
+ * royalties), available on any book regardless of which starter template it
+ * used. See {@linkcode scheduleReport} for the mapping rules and disclaimer
+ * context.
+ */
+export function scheduleEReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  options?: ScheduleReportOptions,
+): ScheduleReport {
+  return scheduleReport("E", accounts, splits, options);
 }

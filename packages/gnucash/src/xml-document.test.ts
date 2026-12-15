@@ -102,6 +102,60 @@ describe("GncXmlDocument", () => {
     expect(() => doc.updateAccount(guid, { name: "x" })).toThrow(GncXmlError);
   });
 
+  it("sets, round-trips through a real export/import, and clears a tax-line mapping", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    expect(doc.account(SALARY)).toMatchObject({ taxRelated: false, taxUsCode: null });
+
+    const updated = doc.updateAccount(SALARY, { taxUsCode: "N293" });
+    expect(updated.taxRelated).toBe(true);
+    expect(updated.taxUsCode).toBe("N293");
+
+    // Real GnuCash's own slot shape: a flat `tax-related` boolean slot plus
+    // a `tax-US` KVP frame holding a `code` string entry -- see
+    // `tax-lines.ts`'s module doc for where this is confirmed from GnuCash's
+    // own source.
+    const serialized = doc.serialize();
+    expect(serialized).toContain("<slot:key>tax-related</slot:key>");
+    expect(serialized).toContain("<slot:key>tax-US</slot:key>");
+    expect(serialized).toContain("<slot:key>code</slot:key>");
+    expect(serialized).toContain('<slot:value type="string">N293</slot:value>');
+
+    // The real round-trip: export to a fresh `.gnucash`-shaped document,
+    // re-import it, and confirm the mapping survived untouched.
+    const reimported = GncXmlDocument.parse(serialized);
+    expect(reimported.account(SALARY)).toMatchObject({
+      taxRelated: true,
+      taxUsCode: "N293",
+    });
+
+    // Changing the code in place rewrites only the leaf, not the frame.
+    const changed = reimported.updateAccount(SALARY, { taxUsCode: "N334" });
+    expect(changed.taxUsCode).toBe("N334");
+    expect(reimported.serialize().match(/<slot:key>tax-US<\/slot:key>/g)).toHaveLength(
+      1,
+    );
+
+    // Clearing removes both the flag and the frame entirely, leaving no
+    // trace for a book that stops using this feature.
+    const cleared = reimported.updateAccount(SALARY, { taxUsCode: null });
+    expect(cleared).toMatchObject({ taxRelated: false, taxUsCode: null });
+    const clearedXml = reimported.serialize();
+    expect(clearedXml).not.toContain("<slot:key>tax-related</slot:key>");
+    expect(clearedXml).not.toContain("<slot:key>tax-US</slot:key>");
+  });
+
+  it("leaves an unrelated account's own slots untouched when setting a tax line", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    doc.updateAccount(BANK, { hidden: true });
+    doc.updateAccount(SALARY, { taxUsCode: "N293" });
+    expect(doc.account(BANK)).toMatchObject({
+      hidden: true,
+      taxRelated: false,
+      taxUsCode: null,
+    });
+    expect(doc.account(SALARY)).toMatchObject({ taxRelated: true, taxUsCode: "N293" });
+  });
+
   it("rejects a duplicate account guid", async () => {
     const doc = GncXmlDocument.parse(await loadFixtureXml());
     expect(() =>

@@ -70,6 +70,21 @@ export interface XmlAccount {
   readonly description: string;
   readonly hidden: boolean;
   readonly placeholder: boolean;
+  /**
+   * Real desktop GnuCash's own "Income Tax Info" flag (`tax-related`, a
+   * flat KVP slot -- confirmed against `libgnucash/engine/Account.cpp`'s
+   * `xaccAccountGetTaxRelated`/`SetTaxRelated`; see `tax-lines.ts`'s module
+   * doc for the full research trail). True whenever {@linkcode taxUsCode}
+   * is set; exposed separately because real GnuCash tracks it separately
+   * (a tax-related account can in principle carry no code yet).
+   */
+  readonly taxRelated: boolean;
+  /**
+   * The real `tax-US` KVP frame's `code` entry, e.g. `"N293"` -- see
+   * `tax-lines.ts` for the Schedule C/E subset of codes this app
+   * understands. `null` when the account has no tax-line mapping set.
+   */
+  readonly taxUsCode: string | null;
 }
 
 export interface XmlSplit {
@@ -512,6 +527,14 @@ export interface UpdateAccountInput {
   readonly description?: string;
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
+  /**
+   * Sets (a real TXF code string, e.g. `"N293"`) or clears (`null`) this
+   * account's tax-line mapping -- see {@linkcode XmlAccount.taxUsCode}.
+   * Setting a code also sets the real `tax-related` flag to `true`;
+   * clearing it (`null`) clears both, removing the `tax-US` frame entirely
+   * so a book that never uses this feature never gains the slot.
+   */
+  readonly taxUsCode?: string | null;
 }
 
 export interface PostSplitInput {
@@ -1043,6 +1066,8 @@ export class GncXmlDocument {
       description: decoded(first(accountNode, "description")),
       hidden: readBooleanSlot(accountNode, "hidden"),
       placeholder: readBooleanSlot(accountNode, "placeholder"),
+      taxRelated: readBooleanSlot(accountNode, "tax-related"),
+      taxUsCode: readFrameSlotEntries(accountNode, "tax-US").get("code") ?? null,
     };
   }
 
@@ -1099,14 +1124,46 @@ export class GncXmlDocument {
         accountNode.children.push(guidNode("act:parent", patch.parentGuid));
       }
     }
-    if (patch.hidden !== undefined || patch.placeholder !== undefined) {
+    if (
+      patch.hidden !== undefined ||
+      patch.placeholder !== undefined ||
+      patch.taxUsCode !== undefined
+    ) {
       const slots = findOrCreateSlots(accountNode, "act");
       if (patch.hidden !== undefined) setBooleanSlot(slots, "hidden", patch.hidden);
       if (patch.placeholder !== undefined)
         setBooleanSlot(slots, "placeholder", patch.placeholder);
+      if (patch.taxUsCode !== undefined) this.setTaxUsCode(slots, patch.taxUsCode);
       if (slots.children.length === 0) removeChild(accountNode, slots);
     }
     return this.readAccount(accountNode);
+  }
+
+  /**
+   * Writes the real `tax-related` flat slot plus the `tax-US` frame's
+   * `code` entry -- see {@linkcode XmlAccount.taxUsCode} and `tax-lines.ts`
+   * for the schema this mirrors. `null` clears both, matching desktop
+   * GnuCash's own `xaccAccountSetTaxUSCode(account, NULL)` behaviour.
+   */
+  private setTaxUsCode(slots: XmlNode, taxUsCode: string | null): void {
+    setBooleanSlot(slots, "tax-related", taxUsCode !== null);
+    const frameSlot = findSlot(slots, "tax-US");
+    if (taxUsCode === null) {
+      if (frameSlot) removeChild(slots, frameSlot);
+      return;
+    }
+    const frameValue = frameSlot ? first(frameSlot, "value") : undefined;
+    if (frameSlot && frameValue) {
+      setFrameEntry(frameValue, "code", "string", taxUsCode);
+      return;
+    }
+    if (frameSlot) removeChild(slots, frameSlot); // malformed existing frame; rebuild cleanly
+    slots.children.push(
+      node("slot", {}, [
+        leaf("slot:key", "tax-US"),
+        frameSlotValue([{ key: "code", type: "string", text: taxUsCode }]),
+      ]),
+    );
   }
 
   deleteAccount(guid: string): void {
