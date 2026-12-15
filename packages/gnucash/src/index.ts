@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 export * from "./book-file.ts";
+export * from "./general-ledger-export.ts";
 export * from "./gnc-date.ts";
 export * from "./guid.ts";
 export * from "./ledger.ts";
