@@ -15,6 +15,7 @@ import { legalFooter, privacyPage, termsPage } from "./legal.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { type ProvisionEmail, provisionTenant } from "./provision.ts";
+import { robotsTxt, SITE_ORIGIN, sitemapXml } from "./seo.ts";
 import {
   createStripeCheckout,
   extractBookAddress,
@@ -327,12 +328,187 @@ function mobileShotFigures(): string {
   ).join("\n");
 }
 
+// Page-scoped CSS for the two additions below (a scannable credibility
+// strip right under the hero, and a native, JS-free FAQ accordion) --
+// same convention as guide.ts's own GUIDE_CSS, appended after the shared
+// designCss rather than touching it, since both are specific to this one
+// page.
+const LANDING_CSS = `
+.trust-strip { display: flex; flex-wrap: wrap; gap: .6rem 1.4rem; margin-top: 1.4rem; }
+.trust-badge { display: inline-flex; align-items: center; gap: .4rem; font-size: .88rem; color: var(--muted); }
+.trust-badge::before { content: "✓"; color: var(--accent-strong); font-weight: 700; }
+.trust-badge a { color: var(--accent-strong); font-weight: 600; }
+.faq { margin-top: 1.5rem; max-width: 46rem; }
+.faq details { border-bottom: 1px solid var(--border); padding: 1rem 0; }
+.faq details:first-of-type { border-top: 1px solid var(--border); }
+.faq summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary h3 { margin: 0; font-size: 1rem; }
+.faq summary::after { content: "+"; color: var(--accent-strong); font-size: 1.3rem; flex-shrink: 0; }
+.faq details[open] summary::after { content: "\\2212"; }
+.faq .answer { margin: .75rem 0 0; color: var(--muted); }
+`;
+
+// One real, already fact-checked sentence, reused verbatim for the
+// <meta name="description">, og:description and twitter:description so
+// the three can never drift apart into three different claims about the
+// same product.
+const LANDING_DESCRIPTION =
+  "Saldima is a hosted, GnuCash-compatible accounting app. Upload your .gnucash file, work from any browser or phone, and export a 100% compatible .gnucash file any time. $5 a month.";
+const LANDING_TITLE = "Saldima — GnuCash-compatible accounting, in any browser";
+
+// The real screenshot used as the social-share image (Open Graph/Twitter
+// Card) and in the SoftwareApplication structured data below -- the first,
+// self-hosted product shot already captured and displayed further down
+// this same page (PRODUCT_SHOTS), never a separate invented image.
+function shareShot(): (typeof PRODUCT_SHOTS)[number] {
+  const shot = PRODUCT_SHOTS[0];
+  if (!shot) throw new Error("PRODUCT_SHOTS must not be empty");
+  return shot;
+}
+const SHARE_SHOT = shareShot();
+
+// JSON-LD structured data: a real Organization (parso.guru, already named
+// and linked as Saldima's creator further down this page) and a real
+// SoftwareApplication (Saldima itself), both built only from facts already
+// fact-checked elsewhere on this page -- the real monthly/yearly prices
+// shown in the pricing section below, the real screenshot above, and the
+// real feature list this page already claims. Deliberately no
+// `aggregateRating` or `review`: this is a real, solo, pre-launch product
+// with no real customers yet, and schema.org's own guidance is that those
+// properties "can't be invented or estimated."
+const LANDING_STRUCTURED_DATA = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://parso.guru/#organization",
+      name: "parso.guru",
+      url: "https://parso.guru",
+      description:
+        "Creator and operator of Saldima, bringing over 30 years of financial-software experience to it.",
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": `${SITE_ORIGIN}/#software`,
+      name: "Saldima",
+      url: `${SITE_ORIGIN}/`,
+      applicationCategory: "FinanceApplication",
+      operatingSystem: "Web",
+      description: LANDING_DESCRIPTION,
+      screenshot: `${SITE_ORIGIN}/screenshots/${SHARE_SHOT.file}-desktop.png`,
+      offers: [
+        { "@type": "Offer", price: "5.00", priceCurrency: "USD", name: "Monthly" },
+        {
+          "@type": "Offer",
+          price: "50.00",
+          priceCurrency: "USD",
+          name: "Yearly (2 months free)",
+        },
+      ],
+      creator: { "@id": "https://parso.guru/#organization" },
+      publisher: { "@id": "https://parso.guru/#organization" },
+      featureList:
+        "Chart of accounts, general journal, financial reports, invoicing, bank-statement import, receipt capture, lossless GnuCash XML import/export, free AI connector for Claude and ChatGPT",
+    },
+  ],
+} as const;
+
+// `<` is escaped so a value can never accidentally close the surrounding
+// <script> tag early (none of the literal strings above contain "</", but
+// this keeps that true even if a future edit adds one, the standard safe
+// way to inline JSON inside HTML).
+function landingStructuredDataScript(): string {
+  return JSON.stringify(LANDING_STRUCTURED_DATA).replaceAll("<", "\\u003c");
+}
+
+function trustStrip(): string {
+  return `<div class="trust-strip">
+<span class="trust-badge">AGPL-3.0-only — <a href="https://github.com/johnarleyburns/saldima">source on GitHub</a></span>
+<span class="trust-badge">Real, verified GnuCash compatibility</span>
+<span class="trust-badge">No analytics, no ads, no trackers</span>
+<span class="trust-badge">Built by <a href="https://parso.guru">parso.guru</a></span>
+</div>`;
+}
+
+// Six genuine objections a real prospect would actually ask, each answered
+// with a fact already stated (and fact-checked) elsewhere on this page or
+// in /terms and /privacy -- never a new, unverified claim invented just
+// for this FAQ. Matches the researched pattern of a short FAQ accordion
+// placed just before the closing call to action (seen on Wave's and
+// QuickBooks' own marketing pages).
+const FAQ_ITEMS: ReadonlyArray<{ question: string; answer: string }> = [
+  {
+    question: "Is this really compatible with GnuCash?",
+    answer:
+      "Yes. Saldima's canonical storage is real GnuCash XML, not a private format. Accounts → Import accepts a real .gnucash file (SQLite or gzip XML, the two formats desktop GnuCash itself saves), and Accounts → Export always gives you back a real, 100% compatible gzip-XML .gnucash file — the same thing desktop GnuCash opens directly.",
+  },
+  {
+    question: "What happens if I cancel?",
+    answer:
+      "Nothing is deleted. Cancel any time from Settings → Billing → Manage billing; you can still sign in and download a complete .gnucash file of each book (plus per-account QIF and CSV exports), subscribed or not. Everything else, including the AI connector, pauses until you resubscribe, then comes back exactly as you left it.",
+  },
+  {
+    question: "Is my data really encrypted?",
+    answer:
+      "Every saved version of your book is encrypted at rest with AES-256-GCM. To show and let you edit it, the server decrypts your book in memory while you're using it — so today it's not zero-knowledge for everyday use, the same as most hosted accounting software. The optional Backup vault is different: it's encrypted in your own browser with your own passphrase and recovery code, and we genuinely can't read it.",
+  },
+  {
+    question: "What does $5 a month actually include?",
+    answer:
+      "One plan, every feature included: accounts, the general journal, reports, invoicing, bank-statement import and the free AI connector. No hidden fees, no tiers to upgrade into, no contracts.",
+  },
+  {
+    question: "Can I just self-host instead of paying?",
+    answer:
+      "Yes. Saldima is AGPL-3.0-only and the entire source is public on GitHub — you're always free to run it yourself for nothing. The hosted plan is just the convenience option for not running your own server.",
+  },
+  {
+    question: "Do you track me with analytics or ads?",
+    answer:
+      "No. Saldima loads no analytics, advertising, tracking pixels, third-party scripts or third-party fonts — in the app or on this website. Every page loads only from Saldima's own address.",
+  },
+];
+
+function faqSection(): string {
+  const items = FAQ_ITEMS.map(
+    (item) => `<details>
+<summary><h3>${escapeHtml(item.question)}</h3></summary>
+<p class="answer">${item.answer}</p>
+</details>`,
+  ).join("\n");
+  return `<section class="marketing" id="faq">
+<h2>Frequently asked questions</h2>
+<div class="faq">
+${items}
+</div>
+</section>`;
+}
+
 function landingPage(): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Saldima — the web companion for your GnuCash books</title>
-<meta name="description" content="Saldima is a hosted, GnuCash-compatible accounting app. Upload your .gnucash file, work from any browser or phone, and export a 100% compatible .gnucash file any time. $5 a month.">
-<style>${designCss}</style></head>
+<title>${LANDING_TITLE}</title>
+<meta name="description" content="${LANDING_DESCRIPTION}">
+<link rel="canonical" href="${SITE_ORIGIN}/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Saldima">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="${LANDING_TITLE}">
+<meta property="og:description" content="${LANDING_DESCRIPTION}">
+<meta property="og:url" content="${SITE_ORIGIN}/">
+<meta property="og:image" content="${SITE_ORIGIN}/screenshots/${SHARE_SHOT.file}-desktop.png">
+<meta property="og:image:width" content="${SHARE_SHOT.desktop[0]}">
+<meta property="og:image:height" content="${SHARE_SHOT.desktop[1]}">
+<meta property="og:image:alt" content="${escapeHtml(SHARE_SHOT.alt)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${LANDING_TITLE}">
+<meta name="twitter:description" content="${LANDING_DESCRIPTION}">
+<meta name="twitter:image" content="${SITE_ORIGIN}/screenshots/${SHARE_SHOT.file}-desktop.png">
+<meta name="twitter:image:alt" content="${escapeHtml(SHARE_SHOT.alt)}">
+<style>${designCss}${LANDING_CSS}</style>
+<script type="application/ld+json">${landingStructuredDataScript()}</script>
+</head>
 <body>
 <header class="appbar"><a class="brand" href="/">Saldima</a><nav><a href="/guide">Guide</a><a href="/signin">Sign in</a><a href="/signup">Start</a><a href="https://github.com/johnarleyburns/saldima">Source</a></nav></header>
 <main>
@@ -345,6 +521,17 @@ function landingPage(): string {
 <a class="cta secondary" href="/signin">Sign in</a>
 <p class="muted">$5 a month or $50 a year (2 months free). Cancel any time from Settings, no hidden fees.</p>
 <p class="muted">New here? <a href="/guide">Read the real, step-by-step getting-started guide</a> — every screen is a real screenshot of the actual app.</p>
+${trustStrip()}
+</section>
+
+<section class="marketing">
+<h2>Built on Cloudflare, by a team that's done this before</h2>
+<p class="section-lede">Saldima runs entirely on Cloudflare — Workers, Durable Objects and R2 — often called the backbone of the internet. Saldima is created and run by the team at <a href="https://parso.guru">parso.guru</a>, who bring over 30 years of financial-software experience to it.</p>
+</section>
+
+<section class="marketing">
+<h2>Giving back to GnuCash</h2>
+<p class="section-lede"><a href="https://www.gnucash.org">GnuCash</a> is free, community-built software, and Saldima exists only because of it. A portion of every subscription fee goes back into the GnuCash project.</p>
 </section>
 
 <section class="marketing">
@@ -384,15 +571,7 @@ ${mobileShotFigures()}
 <p class="section-lede">Every Saldima book includes a built-in AI connector at no extra charge. Once you're signed in, open <strong>Connect AI</strong> in the menu, add Saldima as a custom connector in Claude or ChatGPT (or any other MCP-compatible assistant), and ask questions about your real numbers over a secure, sign-in-protected connection you approve and control. Help has a step-by-step setup guide for each.</p>
 </section>
 
-<section class="marketing">
-<h2>Built on Cloudflare, by a team that's done this before</h2>
-<p class="section-lede">Saldima runs entirely on Cloudflare — Workers, Durable Objects and R2 — often called the backbone of the internet. Saldima is created and run by the team at <a href="https://parso.guru">parso.guru</a>, who bring over 30 years of financial-software experience to it.</p>
-</section>
-
-<section class="marketing">
-<h2>Giving back to GnuCash</h2>
-<p class="section-lede"><a href="https://www.gnucash.org">GnuCash</a> is free, community-built software, and Saldima exists only because of it. A portion of every subscription fee goes back into the GnuCash project.</p>
-</section>
+${faqSection()}
 
 <section class="marketing">
 <h2>Ready when you are</h2>
@@ -564,6 +743,14 @@ export function createApp(): Hono<AppEnv> {
   // marketing page below, and a signed-in owner reaches the identical page
   // from Help (`book.ts`'s `helpPage`) without leaving their own book's host.
   app.get("/guide", (c) => c.html(guidePage(), 200));
+
+  // Static, self-hosted SEO files -- same every-host convention as /terms,
+  // /privacy and /guide above (harmless on a tenant host: no real crawler
+  // ever reaches one, since every real page there requires sign-in).
+  app.get("/robots.txt", (c) => c.text(robotsTxt(), 200));
+  app.get("/sitemap.xml", (c) =>
+    c.body(sitemapXml(), 200, { "content-type": "application/xml; charset=utf-8" }),
+  );
 
   app.get("/signup", (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);

@@ -135,20 +135,72 @@ test.describe("the logged-out marketing page", () => {
     }
   });
 
-  test("loads nothing from a third party: no script tags and no cross-origin requests", async ({
+  test("loads nothing from a third party: its one <script> is inline JSON-LD data (not executable), and there are no cross-origin requests", async ({
     page,
   }) => {
     const requestUrls: string[] = [];
     page.on("request", (req) => requestUrls.push(req.url()));
 
     await page.goto("/");
-    await expect(page.locator("script")).toHaveCount(0);
+    // Exactly one <script> tag on the page, and it's the structured-data
+    // block: data for a crawler, never executed by the browser, and never
+    // fetched from anywhere (no `src`).
+    const scripts = page.locator("script");
+    await expect(scripts).toHaveCount(1);
+    await expect(scripts.first()).toHaveAttribute("type", "application/ld+json");
+    await expect(scripts.first()).not.toHaveAttribute("src", /.+/);
+    const ldJson = await scripts.first().textContent();
+    expect(() => JSON.parse(ldJson ?? "")).not.toThrow();
     await expect(page.locator('link[href*="fonts.googleapis.com"]')).toHaveCount(0);
     await expect(page.locator('link[href*="fonts.gstatic.com"]')).toHaveCount(0);
 
     const origin = new URL(page.url()).origin;
     const thirdParty = requestUrls.filter((url) => !url.startsWith(origin));
     expect(thirdParty).toEqual([]);
+  });
+
+  test("has real technical SEO: canonical link, Open Graph/Twitter Card tags, and a real sitemap/robots.txt", async ({
+    page,
+    request,
+  }) => {
+    await page.goto("/");
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+      "href",
+      "https://saldima.com/",
+    );
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
+      "content",
+      "https://saldima.com/screenshots/accounts-desktop.png",
+    );
+    await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute(
+      "content",
+      "summary_large_image",
+    );
+
+    const robots = await request.get("/robots.txt");
+    expect(robots.status()).toBe(200);
+    expect(await robots.text()).toContain("Sitemap: https://saldima.com/sitemap.xml");
+
+    const sitemap = await request.get("/sitemap.xml");
+    expect(sitemap.status()).toBe(200);
+    const sitemapBody = await sitemap.text();
+    for (const path of ["/", "/guide", "/terms", "/privacy", "/signup", "/signin"]) {
+      expect(sitemapBody).toContain(`<loc>https://saldima.com${path}</loc>`);
+    }
+  });
+
+  test("has a real FAQ accordion a visitor can actually open and close, with no JavaScript", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const firstQuestion = page.getByRole("heading", {
+      name: "Is this really compatible with GnuCash?",
+    });
+    await expect(firstQuestion).toBeVisible();
+    const details = page.locator("details", { has: firstQuestion });
+    await expect(details).not.toHaveJSProperty("open", true);
+    await firstQuestion.click();
+    await expect(details).toHaveJSProperty("open", true);
   });
 
   test("links Terms and Privacy from the footer; both are real, finalized pages with no draft banner", async ({
