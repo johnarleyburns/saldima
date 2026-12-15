@@ -73,8 +73,11 @@ importers:
 
   packages/gnucash:
     dependencies:
+      '@e965/xlsx':
+        specifier: 0.20.3
+        version: 0.20.3
       json-as-xlsx:
-        specifier: ^2.5.22
+        specifier: 2.7.0
         version: 2.7.0
 
   packages/importers:

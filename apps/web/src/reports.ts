@@ -48,6 +48,13 @@ export interface ReportSplit {
   readonly transactionGuid?: string | undefined;
   /** The owning transaction's description. Used by {@linkcode transactionReport}. */
   readonly description?: string | undefined;
+  /**
+   * The split's own memo (distinct from the transaction-level description
+   * above). Optional, defaulting to absent, so existing callers that don't
+   * carry this need not change; used by {@linkcode transactionReport} for
+   * the general-ledger CSV/XLSX export's Memo column.
+   */
+  readonly memo?: string | undefined;
 }
 
 export interface ReportPeriod {
@@ -476,6 +483,8 @@ export interface TransactionReportRow {
   readonly placeholder?: boolean;
   readonly debit: Money;
   readonly credit: Money;
+  /** The split's own memo, when the input split carried one. Optional, for the same reason as {@linkcode ReportSplit.memo}. */
+  readonly memo?: string | undefined;
   /**
    * Set only when `options.accountGuid` is given: the cumulative balance of
    * that one account through this row, in date order (the classic
@@ -538,6 +547,7 @@ export function transactionReport(
       placeholder: Boolean(byGuid.get(split.accountGuid)?.placeholder),
       debit,
       credit,
+      ...(split.memo ? { memo: split.memo } : {}),
       ...(options?.accountGuid ? { runningBalance: running } : {}),
     });
   }

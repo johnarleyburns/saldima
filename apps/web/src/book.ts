@@ -14,6 +14,8 @@ import {
   equalsMoney,
   flattenTemplate,
   formatMoney,
+  type GeneralLedgerAccount,
+  type GeneralLedgerReport,
   GncXmlDocument,
   GncXmlError,
   gncTimestamp,
@@ -30,6 +32,8 @@ import {
   type Recurrence,
   readBookSnapshot,
   type ScheduleExportRow,
+  serializeGeneralLedgerCsv,
+  serializeGeneralLedgerXlsx,
   serializeScheduleCsv,
   serializeScheduleXlsx,
   TEMPLATE_IDS,
@@ -131,6 +135,10 @@ import {
   buildAuditLogQuery,
   insertAuditLogEntry,
 } from "./data-access/audit-log.ts";
+import {
+  AUDIT_LOG_EXPORT_LIMIT,
+  serializeAuditLogCsv,
+} from "./data-access/audit-log-export.ts";
 import {
   deleteAllSessionsForUser,
   deleteLoginAttempts,
@@ -2279,6 +2287,8 @@ export class Book {
     app.get("/app/reports/transaction/print", (c) =>
       this.transactionReportPage(c, true),
     );
+    app.get("/app/reports/transaction/csv", (c) => this.generalLedgerCsv(c));
+    app.get("/app/reports/transaction/xlsx", (c) => this.generalLedgerXlsx(c));
     app.get("/app/reports/schedule-c", (c) => this.scheduleTaxPage(c, "C"));
     app.get("/app/reports/schedule-c/print", (c) => this.scheduleTaxPage(c, "C", true));
     app.get("/app/reports/schedule-e", (c) => this.scheduleTaxPage(c, "E"));
@@ -2292,6 +2302,7 @@ export class Book {
     app.get("/app/help", (c) => this.helpPage(c));
     app.get("/app/help/connect-ai", (c) => this.connectAiGuidePage(c));
     app.get("/app/audit", (c) => this.auditPage(c));
+    app.get("/app/audit/export/csv", (c) => this.auditExportCsv(c));
     app.get("/app/journal", (c) => this.journalPage(c));
     app.get("/app/journal/new", (c) => this.newTransactionPage(c));
     app.post("/app/journal", (c) => this.createTransaction(c));
@@ -5387,6 +5398,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         date: transaction.datePosted,
         transactionGuid: transaction.guid,
         description: transaction.description,
+        ...(split.memo ? { memo: split.memo } : {}),
       })),
     );
   }
@@ -7113,7 +7125,11 @@ ${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
 <p class="muted" style="margin-top:0">${periodLabel}</p>
 ${body}
 </div>
-<p><a href="/app/reports/transaction/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}&account=${encodeURIComponent(accountGuid)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+<p><a href="/app/reports/transaction/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}&account=${encodeURIComponent(accountGuid)}">Print / Save as PDF</a>${
+          showAccountColumn
+            ? ` · <a href="/app/reports/transaction/csv?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}">Export general ledger (CSV)</a> · <a href="/app/reports/transaction/xlsx?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}">Export general ledger (Excel)</a>`
+            : ""
+        } · <a href="/app/reports">Back to Reports</a></p>`,
       ),
       200,
     );
@@ -7315,6 +7331,69 @@ ${body}
     );
   }
 
+  /**
+   * Shared by {@linkcode generalLedgerCsv} and {@linkcode generalLedgerXlsx}:
+   * runs the exact same `transactionReport()` call `transactionReportPage`
+   * makes for its own general-ledger (no-account-filter) HTML view, over
+   * the same period query params, so the two downloads are always a plain
+   * re-export of what that page is showing -- never a second, diverging
+   * read path. `accounts` doubles as both the full-path lookup for every
+   * row and the complete account list for `serializeGeneralLedgerCsv`/
+   * `serializeGeneralLedgerXlsx`'s own path resolution.
+   */
+  private async generalLedgerExportData(
+    c: BookContext,
+  ): Promise<{ report: GeneralLedgerReport; accounts: GeneralLedgerAccount[] }> {
+    const bookId = c.get("bookId");
+    const accounts = await this.reportAccountRows(bookId);
+    const splits = await this.splitRows(bookId);
+    const today = nowIso().slice(0, 10);
+    const { from: fromRaw, to: toRaw } = resolveDateRange(
+      c.req.query("from"),
+      c.req.query("to"),
+      today,
+    );
+    const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
+    // Deliberately no `accountGuid` filter, even if `?account=` is present
+    // on the query string -- this download is the general-ledger export
+    // specifically (every account's activity); a single account's own
+    // register already has its own export at
+    // `/app/accounts/:guid/export/{csv,qif}`.
+    const report = transactionReport(accounts, splits, { period });
+    return { report, accounts };
+  }
+
+  private async generalLedgerCsv(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const { report, accounts } = await this.generalLedgerExportData(c);
+    const body = serializeGeneralLedgerCsv(report, accounts);
+    return new Response(body, {
+      headers: {
+        "content-type": "text/csv",
+        "content-disposition": `attachment; filename="general-ledger.csv"`,
+      },
+    });
+  }
+
+  private async generalLedgerXlsx(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const { report, accounts } = await this.generalLedgerExportData(c);
+    const bytes = serializeGeneralLedgerXlsx(report, accounts);
+    const body = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(body).set(bytes);
+    return new Response(body, {
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "content-disposition": `attachment; filename="general-ledger.xlsx"`,
+      },
+    });
+  }
+
   private async helpPage(c: BookContext): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
@@ -7452,10 +7531,44 @@ ${actor || action || text ? `<a class="button secondary" href="/app/audit">Clear
 </div>
 </form>
 <table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Description</th></tr></thead><tbody>${resultRows || `<tr><td colspan="4"><span class="muted">No matching entries.</span></td></tr>`}</tbody></table>
-${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching entries.</p>` : ""}`,
+${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching entries.</p>` : ""}
+<p><a href="/app/audit/export/csv?actor=${encodeURIComponent(actor)}&action=${encodeURIComponent(action)}&text=${encodeURIComponent(text)}">Export CSV</a> (every matching entry, not just the ones shown above)</p>`,
       ),
       200,
     );
+  }
+
+  /**
+   * The `/app/audit` page's download: every row matching the same actor/
+   * action/text filters that page's own form already supports, not just
+   * the 200 most recent it shows on screen -- see `AUDIT_LOG_EXPORT_LIMIT`'s
+   * own doc comment for why a `LIMIT` this large is still the right call
+   * here rather than no limit at all. Read-only, like `auditPage` itself:
+   * `auditLogEntries` is the same sole read path, so this can never be the
+   * route that turns into a write against `gcw_audit_log`.
+   */
+  private async auditExportCsv(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const actor = (c.req.query("actor") ?? "").trim();
+    const action = (c.req.query("action") ?? "").trim();
+    const text = (c.req.query("text") ?? "").trim();
+    const rows = this.auditLogEntries({
+      bookId,
+      ...(actor ? { actor } : {}),
+      ...(action ? { action } : {}),
+      ...(text ? { text } : {}),
+      limit: AUDIT_LOG_EXPORT_LIMIT,
+    });
+    const body = serializeAuditLogCsv(rows);
+    return new Response(body, {
+      headers: {
+        "content-type": "text/csv",
+        "content-disposition": `attachment; filename="audit-log.csv"`,
+      },
+    });
   }
 
   /**

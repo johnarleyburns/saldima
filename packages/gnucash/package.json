@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "json-as-xlsx": "^2.5.22"
+    "@e965/xlsx": "0.20.3",
+    "json-as-xlsx": "2.7.0"
   }
 }
