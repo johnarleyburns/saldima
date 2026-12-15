@@ -336,6 +336,76 @@ describe("links to the Terms and Privacy pages", () => {
   });
 });
 
+describe("the public getting-started guide", () => {
+  it("serves /guide on every host (the apex and a book's own) with real, current instructions grounded in the real routes", async () => {
+    for (const url of ["http://localhost/guide", "http://alice.localhost/guide"]) {
+      const response = await createApp().request(url, {}, env());
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).toContain("<h1>Using Saldima: a real walkthrough</h1>");
+      expect(html).toContain("Create your first book");
+      expect(html).toContain("The Accounts page, and adding your own account");
+      expect(html).toContain("Post a transaction in the Journal");
+      expect(html).toContain("Run a report");
+      expect(html).toContain("Already use GnuCash? Import your file");
+      expect(html).toContain("Link a bank account (optional)");
+      // Real facts about the actual pages, not generic SaaS copy.
+      expect(html).toContain("No parent (top level)");
+      expect(html).toContain("splits used must sum to zero");
+      expect(html).toContain("SimpleFIN");
+      expect(html).toContain("https://bridge.simplefin.org");
+    }
+  });
+
+  it("serves every guide screenshot self-hosted under /screenshots/, never hotlinked", async () => {
+    const html = await (
+      await createApp().request("http://localhost/guide", {}, env())
+    ).text();
+    const srcs = [...html.matchAll(/<img[^>]+src="([^"]+)"/g)].map((match) => match[1]);
+    expect(srcs.length).toBeGreaterThanOrEqual(11); // 6 real screens, 3 with a mobile pair too
+    for (const src of srcs) expect(src).toMatch(/^\/screenshots\/guide-[\w-]+\.png$/);
+  });
+
+  it("loads no third-party script, font or analytics/ad tag, and only owner-approved external links", async () => {
+    const html = await (
+      await createApp().request("http://localhost/guide", {}, env())
+    ).text();
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/i);
+    expect(html).not.toMatch(
+      /googletagmanager|google-analytics|gtag\(|plausible\.io|cdn\.segment|doubleclick/i,
+    );
+    const hrefs = [...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map(
+      (match) => match[1],
+    );
+    const allowed = [
+      "https://github.com/johnarleyburns/saldima",
+      "https://www.gnucash.org",
+      "https://parso.guru",
+      "https://bridge.simplefin.org",
+    ];
+    for (const href of hrefs) expect(allowed).toContain(href);
+  });
+
+  it("does not duplicate the Connect AI setup guide's content, only mentions it in prose (that page needs sign-in, so a bare link from here would 404 for a logged-out visitor)", async () => {
+    const html = await (
+      await createApp().request("http://localhost/guide", {}, env())
+    ).text();
+    expect(html).not.toContain("/app/help/connect-ai");
+    expect(html).toContain("Connect AI");
+  });
+
+  it("is linked prominently from the marketing page's header nav and hero", async () => {
+    const html = await (
+      await createApp().request("http://localhost/", {}, env())
+    ).text();
+    expect(html).toContain('<a href="/guide">Guide</a>');
+    expect(html).toContain(
+      'New here? <a href="/guide">Read the real, step-by-step getting-started guide</a>',
+    );
+  });
+});
+
 describe("sign in to your own book's address", () => {
   it("explains book addresses and redirects a valid name to its tenant host", async () => {
     const app = createApp();

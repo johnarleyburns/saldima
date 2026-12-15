@@ -10,6 +10,7 @@ import { designCss } from "./design.ts";
 import { tryConsumeRateLimit } from "./edge-rate-limit.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
 import { bookAddressEmailText, hostsForEmail } from "./email-lookup.ts";
+import { guidePage } from "./guide.ts";
 import { legalFooter, privacyPage, termsPage } from "./legal.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
@@ -333,7 +334,7 @@ function landingPage(): string {
 <meta name="description" content="Saldima is a hosted, GnuCash-compatible accounting app. Upload your .gnucash file, work from any browser or phone, and export a 100% compatible .gnucash file any time. $5 a month.">
 <style>${designCss}</style></head>
 <body>
-<header class="appbar"><a class="brand" href="/">Saldima</a><nav><a href="/signin">Sign in</a><a href="/signup">Start</a><a href="https://github.com/johnarleyburns/saldima">Source</a></nav></header>
+<header class="appbar"><a class="brand" href="/">Saldima</a><nav><a href="/guide">Guide</a><a href="/signin">Sign in</a><a href="/signup">Start</a><a href="https://github.com/johnarleyburns/saldima">Source</a></nav></header>
 <main>
 
 <section class="hero">
@@ -343,6 +344,7 @@ function landingPage(): string {
 <a class="cta" href="/signup">Start your book — $5/month</a>
 <a class="cta secondary" href="/signin">Sign in</a>
 <p class="muted">$5 a month or $50 a year (2 months free). Cancel any time from Settings, no hidden fees.</p>
+<p class="muted">New here? <a href="/guide">Read the real, step-by-step getting-started guide</a> — every screen is a real screenshot of the actual app.</p>
 </section>
 
 <section class="marketing">
@@ -558,6 +560,10 @@ export function createApp(): Hono<AppEnv> {
   // signed-in app's footer can link to them without leaving the book.
   app.get("/terms", (c) => c.html(termsPage(), 200));
   app.get("/privacy", (c) => c.html(privacyPage(), 200));
+  // Same every-host convention: a logged-out visitor reaches it from the
+  // marketing page below, and a signed-in owner reaches the identical page
+  // from Help (`book.ts`'s `helpPage`) without leaving their own book's host.
+  app.get("/guide", (c) => c.html(guidePage(), 200));
 
   app.get("/signup", (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);
