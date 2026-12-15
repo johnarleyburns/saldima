@@ -2,12 +2,6 @@
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
-# ⚠️ DEPRECATED
-
-**This track (web) is deprecated as of 2026-12-02.** The hosted web app and
-`saldima.com` are being taken offline while development focuses on the iOS
-track. See `johnarleyburns/saldima-ios` for current, active development.
-
 Saldima is a hosted, GnuCash-compatible accounting app: TypeScript end to end on
 Cloudflare, mobile-first, with lossless `.gnucash` upload and download.
 
@@ -16,12 +10,53 @@ with or endorsed by the GnuCash project.
 
 ## Status
 
-Phase **P0 (Foundations)**. The web track lives here; the iPhone track lives in
-[`johnarleyburns/saldima-ios`](https://github.com/johnarleyburns/saldima-ios).
+Saldima is a real, substantially complete hosted accounting product, not an
+early-stage foundation. As of this writing, the app has:
+
+- **Lossless GnuCash XML import/export**, round-trip verified by opening a
+  real Saldima export in actual desktop GnuCash (not just a unit test) — that
+  check is what caught and fixed a real date-off-by-one bug (`#193`).
+- **Real double-entry accounting**: accounts, transactions and splits, plus
+  manual reconciliation (GnuCash's Reconcile window), void/unvoid, scheduled
+  transactions and a multi-currency price database.
+- **Invoicing, bills, customers and vendors** as real GnuCash business
+  objects, plus receipts.
+- **Six financial reports** — trial balance, balance sheet, income statement,
+  cash flow statement, account summary and a transaction report — with
+  GAAP-informed formatting, year-to-date defaults, and drill-down from a
+  report line straight into the account register.
+- A **built-in remote MCP connector** at `/mcp` (OAuth 2.1 with dynamic
+  client registration) that Claude, ChatGPT or Gemini can connect to
+  directly, with its own read and write tool sets and its own book
+  management (`list_books`/`create_book`/`switch_book`).
+- **SimpleFIN bank-linking** with a chunked, month-by-month historical
+  backfill.
+- A **security pass** covering login/TOTP brute-force throttling, OAuth/DCR
+  hardening, an SSRF closure in the SimpleFIN link flow, CSP and nosniff
+  headers, and self-service password-change, forgot-password and
+  MCP-connection management — plus a follow-up pass that closed a gap
+  (missing headers on signed-in book pages) the first one missed.
+- **Real Stripe billing** with a webhook-driven cancellation/resubscription
+  lifecycle that never deletes a book's data: access pauses, but sign-in,
+  export and billing stay available, and resubscribing restores the same
+  book.
+- Draft Terms of Service and Privacy Policy pages (`/terms`, `/privacy`),
+  filled in with the owner's real business decisions but still pending an
+  actual attorney review.
+
+The iPhone track, `johnarleyburns/saldima-ios`, existed and reached its own
+early milestones, but it was deprecated on 2026-12-05; development is web and
+MCP only now (see that repo's own README for the exact wording). Don't confuse
+it with `johnarleyburns/saldima-mcp`, a separate, file-based MCP server over
+local `.gnucash` files — the MCP connector described above is this repo's own
+`/mcp` endpoint, not that project.
 
 - Checked-in spec, design and go-to-market: [`docs/spec/`](docs/spec/)
 - Agent contract and stack: [`CLAUDE.md`](CLAUDE.md)
-- P0 checklist and exit criteria: [`docs/plans/P0.md`](docs/plans/P0.md)
+- Phase plans: [`docs/plans/`](docs/plans/) — `P0.md`'s checklist and exit
+  criteria, `P1.md` (signup/accounts), `P2.md` (book formats, templates,
+  localisation). `docs/plans/STATUS.md` is a cross-repo snapshot dated
+  2026-11-28; it predates most of what's listed above and is due a refresh.
 - Contributions: [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CLA.md`](CLA.md)
 
 ## Development
