@@ -59,6 +59,61 @@ promos and tiers change.
   Xero and Manager.io, both already named in `GO-TO-MARKET.md` but not
   re-verified in this round of research.
 
+## Wave, in depth
+
+Wave is the one competitor worth a dedicated page on the marketing site
+(see "Fast follows" below), because the real differentiator against it
+isn't price or features — it's structural. Facts below fetched live on
+2026-12-15 from Wave's own About/Press pages and Trustpilot; the two
+company pages disagree with each other, which is noted rather than
+resolved in Wave's favor.
+
+**Background**: Canadian, founded 2010, "backed by H&R Block" (Wave's own
+About page states this relationship directly; the acquisition itself —
+H&R Block buying Wave in 2019 for roughly $405M — is widely reported but
+wasn't re-confirmed live against a primary source this round). Wave's
+About page claims 5.9 million small business owners in the US/Canada have
+used the product and $21B+ has moved through its payments/payroll since
+2012; its own Press page instead says 350,000 small businesses use the
+platform. That's too large a gap to be the same metric — treat the
+smaller number as closer to real active scale.
+
+**Business model**: the accounting and invoicing core is free because the
+real revenue is payment processing (2.9–3.4% + $0.60/transaction) and
+payroll ($25–40/mo add-on). Wave's free tier is a loss-leader for
+take-rate revenue, not a product given away out of generosity — worth
+saying plainly rather than implying anything sinister about it.
+
+**What Trustpilot reviewers actually report** (3.0/5 TrustScore, 586
+reviews, 49% 1-star / 34% 5-star, as of 2026-12-15 — link this page
+directly wherever it's cited on the marketing site so a reader can check
+it themselves rather than taking Saldima's word for it):
+
+- Customer support is the single most frequent complaint — chatbots, no
+  phone line, and Wave itself replies to only about 22% of negative
+  reviews, typically more than a month later.
+- Multiple reviewers report payouts or payments held for weeks with no
+  explanation.
+- Multiple reviewers report payment processing disabled or accounts
+  restricted by a risk team with little notice and no clear appeal path.
+- A smaller number report paid-upgrade or cancellation billing not taking
+  effect as expected, 2FA/login failures, and at least one report of
+  free-plan bank/card import being discontinued without notice.
+- Positive reviews consistently praise the interface, invoicing, and
+  receipt scanning — the product itself isn't the common complaint, the
+  account/payment relationship is.
+
+**The honest comparison to make from this**: Saldima never processes a
+payment and never holds anyone's money, so there is no risk team, no
+payout hold, and no account-freeze path to begin with — that's an
+architectural fact, not a promise. It should be stated that way (what
+Saldima structurally can't do) rather than as a claim about what happens
+to any individual Wave customer. Any reference to the Trustpilot numbers
+above should link straight to Trustpilot and attribute them to "reviewers
+report," never flattened into an unqualified claim about Wave as a
+company — this is a factual, sourced comparison, not an attack ad, and it
+needs to stay defensible if anyone at Wave ever reads it.
+
 ## Design / conversion benchmarks (not competitors)
 
 | | What it does well | Where it doesn't apply to Saldima |
@@ -74,9 +129,14 @@ page pattern, not a cross-industry benchmark.
 
 ## Fast follows this analysis surfaces
 
-- A real "GnuCash vs Wave" / "GnuCash vs QuickBooks" comparison/import
-  guide — already planned in `GO-TO-MARKET.md`'s content calendar but not
-  yet written; this doc gives it real, current competitor pricing to cite.
+- **In progress**: a dedicated, prominent `/compare/wave` page (owner asked
+  for this to be prominent on the site, not just in this doc), built from
+  the "Wave, in depth" section above — every Trustpilot figure linked to
+  its source, every claim about Saldima something already shipped, no
+  absolute claims about what happens to any individual Wave customer.
+- A real "GnuCash vs QuickBooks" comparison/import guide — already planned
+  in `GO-TO-MARKET.md`'s content calendar but not yet written; this doc
+  gives it real, current competitor pricing to cite.
 - Revisit the Linear-style testimonial-next-to-claim pattern once Saldima
   has its first real customer willing to be quoted — not before.
 - Re-fetch Xero and Manager.io pricing/features to round out the
