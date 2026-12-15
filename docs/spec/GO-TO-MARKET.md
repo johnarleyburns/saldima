@@ -72,6 +72,6 @@ The domain is **`saldima.com`**: unregistered and with no matching USPTO marks w
 | No "-flare" or "cash-" names in accounting | Flare Accounting already sells accounting software; finance classes are full of "Cashflow" marks |
 | Avoid `.cash` | Renewals run about $35–80 a year against about $10 for a .com |
 
-Layout once registered: marketing site at the root; tenants at `<name>.<domain>`; staging at `*.stage.<domain>`; customer domains point by CNAME to `customers.<domain>`. Run a USPTO search and get a trademark attorney's clearance before buying.
+Layout once registered: marketing site at the root; tenants at `<name>.<domain>`; customer domains point by CNAME to `customers.<domain>`. Run a USPTO search and get a trademark attorney's clearance before buying.
 
 Sources: [Cloudflare Registrar](https://developers.cloudflare.com/registrar/llms-full.txt) · [.cash pricing (OVH)](https://www.ovhcloud.com/en/domains/tld/cash/) · [.cash pricing (IONOS)](https://www.ionos.com/domains/cash-domain).

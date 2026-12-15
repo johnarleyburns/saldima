@@ -1,4 +1,4 @@
-# Launch runbook: staging, production and real releases
+# Launch runbook: production and real releases
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
@@ -9,27 +9,38 @@ dashboard access the owner holds and an agent does not; per `CLAUDE.md`'s
 rulesets, branch protection, deploy keys or Actions secrets, touch DNS, or
 deploy/tag anything. This doc only describes what to click and run.
 
+As of 2026-12-14 the owner simplified the deployment model from three hosted
+tiers (dev/staging/production) down to two: **local** (`wrangler dev` plus the
+full local Playwright e2e suite — the real pre-production gate) and the one
+**hosted production environment**. The `dev.saldima.com` and `stage.saldima.com`
+tiers, their `deploy-dev.yml`/`deploy-staging.yml` workflows and their
+`wrangler.jsonc` `env.dev`/`env.staging` blocks are removed from the repo.
+Local `wrangler dev` + the full local e2e suite is now the only pre-production
+gate; the first time code runs on real hosted infrastructure is production
+itself, right after a release deploy. This runbook now only ever talks about
+turning on **production**.
+
 ## What already exists (verified, not assumed)
 
-- `.github/workflows/deploy-staging.yml` and `.github/workflows/release.yml`
-  are real and correctly fail-closed: each requires
-  `github.triggering_actor == 'johnarleyburns'`, a repo variable
-  (`DEPLOY_STAGING` / `DEPLOY_PRODUCTION`) set to `true`, **and** a named
-  GitHub `environment:` (`staging` / `production`) that doesn't exist yet.
+- `.github/workflows/release.yml` is real and correctly fail-closed: it
+  requires `github.triggering_actor == 'johnarleyburns'`, a repo variable
+  (`DEPLOY_PRODUCTION`) set to `true`, **and** a named GitHub
+  `environment: production` that doesn't exist yet.
 - `release.yml` triggers on pushing a `v*` tag, smoke-tests the deploy, and
   runs `wrangler rollback --env production` automatically on any failure
-  (deploy or smoke). It now also publishes a GitHub Release with
-  auto-generated notes on success (added in this change — see below).
+  (deploy or smoke). It also publishes a GitHub Release with auto-generated
+  notes on success.
 - `./scripts/smoke.sh` is real: it polls `$SMOKE_URL/health` up to 12 times
   (5 s apart) for a JSON body containing `"ok"`, not a stub.
 - As of this audit (2026-12-14), checked directly against GitHub and
   Cloudflare, **none of the following exist yet**:
-  - Only one GitHub Environment exists (`dev`); `staging` and `production` do
-    not.
-  - Zero repository Actions variables are set (`DEPLOY_STAGING`,
-    `DEPLOY_PRODUCTION`, `STAGING_URL`, `PRODUCTION_URL` are all unset) —
-    this is why the gates above currently can't pass for anyone, which is
-    the intended fail-closed state.
+  - No GitHub Environment named `production` exists yet (the `dev` and
+    `staging` Environments that previously existed are no longer referenced
+    by any workflow and are candidates for manual cleanup — see the note at
+    the end of this doc).
+  - Zero repository Actions variables are set (`DEPLOY_PRODUCTION`,
+    `PRODUCTION_URL` are unset) — this is why the gate above currently can't
+    pass for anyone, which is the intended fail-closed state.
   - Zero GitHub Releases or git tags exist in the repo yet — this will be
     the first one.
   - DNS: `www.saldima.com` resolves (to Cloudflare's proxy network), but the
@@ -40,11 +51,10 @@ deploy/tag anything. This doc only describes what to click and run.
     Cloudflare dashboard, not a registrar change.
   - `wrangler.jsonc`'s `env.production` block is a real stub: `kv_namespaces`
     still has the literal placeholder id `REPLACE_WITH_PRODUCTION_KV_ID`,
-    there is **no `routes` array at all** (unlike `dev`/`staging`, which both
-    have one), and there are no `STRIPE_*` or `SMTP_*` vars (unlike `dev`,
-    which has all of them, in test mode). This means today, even with a
-    successful `wrangler deploy --env production`, the Worker would have
-    nowhere to route traffic from and no Stripe/email config.
+    there is **no `routes` array at all**, and there are no `STRIPE_*` or
+    `SMTP_*` vars. This means today, even with a successful
+    `wrangler deploy --env production`, the Worker would have nowhere to
+    route traffic from and no Stripe/email config.
   - `package.json`'s `"version": "0.0.0"` is not read by any tooling and not
     bumped anywhere — tags are already the only version signal in this repo,
     which is fine for a solo-owner project; see **Versioning** at the end.
@@ -57,8 +67,8 @@ resource that doesn't exist yet:
 1. Create the real Cloudflare resources (KV, R2, custom domain routes).
 2. Fix DNS for the bare apex.
 3. Switch Stripe to live mode and get the new keys/price IDs.
-4. Create the GitHub Environments and fill in their secrets/variables (these
-   reference the resources from steps 1–3).
+4. Create the GitHub `production` Environment and fill in its
+   secrets/variables (these reference the resources from steps 1–3).
 5. Tag and release.
 
 ---
@@ -97,7 +107,7 @@ it.
 ### 1c. Add the production custom domain routes
 
 `wrangler.jsonc`'s `env.production` block currently has no `routes` key at
-all. Add one, mirroring the shape already used by `dev`/`staging`:
+all. Add one:
 
 ```jsonc
 "production": {
@@ -110,14 +120,14 @@ all. Add one, mirroring the shape already used by `dev`/`staging`:
   ...
 ```
 
-Both `dev.saldima.com` and `stage.saldima.com` already resolve correctly
-today precisely because their env blocks have this same `routes` +
-`custom_domain: true` shape — Cloudflare auto-provisions and manages the
-underlying DNS record for a Workers "Custom Domain" the first time
-`wrangler deploy` runs with that route present, including at a bare apex.
-This is the mechanism that will also fix the missing `saldima.com` DNS record
-(see §2) — no separate manual DNS step should be needed for `www`, and
-likely none for the apex either, once this deploy runs.
+A `routes` + `custom_domain: true` block in a `wrangler.jsonc` `env` is what
+makes Cloudflare auto-provision and manage the underlying DNS record for a
+Workers "Custom Domain" the first time `wrangler deploy` runs with that route
+present, including at a bare apex (this is how the now-removed `dev`/`staging`
+tiers' custom domains used to resolve). This is the mechanism that will also
+fix the missing `saldima.com` DNS record (see §2) — no separate manual DNS
+step should be needed for `www`, and likely none for the apex either, once
+this deploy runs.
 
 Commit this `wrangler.jsonc` change (plus the real KV id from 1a) in a small
 PR through the normal flow — editing config is within an agent's authority;
@@ -164,8 +174,8 @@ Cloudflare dashboard fix, not a registrar change.
 
 ## 3. Stripe: live-mode keys
 
-Confirmed in use today: `wrangler.jsonc`'s `dev` env has test-mode keys
-(`pk_test_...`) and test price IDs, matching `docs/integrations/
+Local development uses test-mode keys (`pk_test_...`) and test price IDs, via
+`.dev.vars` (never committed), matching `docs/integrations/
 stripe-and-email.md`'s documented test-mode setup. Production needs the live
 equivalents.
 
@@ -192,10 +202,10 @@ equivalents.
 
 ### Where these actually go — important correction
 
-The secret key and webhook secret are **not** GitHub Actions secrets. Neither
-`release.yml` nor `deploy-staging.yml` ever reads a `STRIPE_*` env var — the
-only secrets those workflows pass through are `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID`, used to authenticate the `wrangler` CLI itself. A
+The secret key and webhook secret are **not** GitHub Actions secrets.
+`release.yml` never reads a `STRIPE_*` env var — the only secrets it passes
+through are `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, used to
+authenticate the `wrangler` CLI itself. A
 `STRIPE_SECRET_KEY` GitHub Actions secret would simply never be read by
 anything. The repo's own established pattern
 (`docs/integrations/stripe-and-email.md`) is instead a **Cloudflare Worker
@@ -207,18 +217,17 @@ printf '%s' 'whsec_...'     | pnpm exec wrangler secret put STRIPE_WEBHOOK_SECRE
 ```
 
 The non-secret values (`STRIPE_PUBLISHABLE_KEY`, `STRIPE_PRICE_MONTHLY`,
-`STRIPE_PRICE_YEARLY`) go directly into `wrangler.jsonc`'s `env.production.vars`,
-the same way `dev`'s already do — this is plain config, not a secret, and is
-fine to commit.
+`STRIPE_PRICE_YEARLY`) go directly into `wrangler.jsonc`'s `env.production.vars`
+— this is plain config, not a secret, and is fine to commit.
 
 ### Also found, same gap: email (SMTP)
 
-`wrangler.jsonc`'s `production` block has no `SMTP_*` vars either, unlike
-`dev`. The welcome/sign-in email won't send in production until these are
-added the same way as Stripe above: `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/
-`FROM_EMAIL` as plain `vars` in `wrangler.jsonc`'s production block (same
-values as `dev` if reusing the Zoho sender, or a `@saldima.com` mailbox once
-verified), and `SMTP_PASS` as a Worker secret:
+`wrangler.jsonc`'s `production` block has no `SMTP_*` vars either. The
+welcome/sign-in email won't send in production until these are added the
+same way as Stripe above: `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`FROM_EMAIL` as
+plain `vars` in `wrangler.jsonc`'s production block (reusing the Zoho sender,
+or a `@saldima.com` mailbox once verified), and `SMTP_PASS` as a Worker
+secret:
 
 ```sh
 printf '%s' "$(tr -d ' \t\r\n' < ~/.zoho-app-password)" | pnpm exec wrangler secret put SMTP_PASS --env production
@@ -228,46 +237,25 @@ printf '%s' "$(tr -d ' \t\r\n' < ~/.zoho-app-password)" | pnpm exec wrangler sec
 
 ## 4. GitHub Environments
 
-Today only the `dev` Environment exists; `staging` and `production` don't,
-which is why both deploy workflows currently fail closed. **Settings →
-Environments → New environment**, twice:
-
-### `staging`
-
-- **Required reviewers**: add `johnarleyburns`. This is the real
-  manual-approval gate `deploy-staging.yml`'s `environment: staging` is
-  waiting on.
-- **Environment secrets**: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
-  (exact names `deploy-staging.yml` reads via `secrets.CLOUDFLARE_API_TOKEN`
-  / `secrets.CLOUDFLARE_ACCOUNT_ID`). The account ID is not itself sensitive
-  — it's already committed in `scripts/deploy.sh`'s default
-  (`c589b687de910faa1e453b0c1afb4f8c`) — but the workflow reads it as a
-  secret here, so set it as one to match.
-- **Environment variables**: `STAGING_URL` = `https://stage.saldima.com`
-  (used both as the workflow's `environment.url` display and as
-  `scripts/smoke.sh`'s `SMOKE_URL`).
-- **Repository variable** (not environment-scoped — this gate is checked
-  before the environment is even selected): `DEPLOY_STAGING` = `true`, under
-  **Settings → Secrets and variables → Actions → Variables** at the repo
-  level.
+No `production` Environment exists yet, which is why `release.yml` currently
+fails closed. **Settings → Environments → New environment**:
 
 ### `production`
 
-- **Required reviewers**: add `johnarleyburns`, same as staging — this is
-  the real gate on `release.yml`'s `environment: production`.
+- **Required reviewers**: add `johnarleyburns` — this is the real gate on
+  `release.yml`'s `environment: production`.
 - **Environment secrets**: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
-  (same two names, `release.yml` reads them identically). Do **not** put
-  Stripe keys here — see §3's correction above; they're Worker secrets, set
-  via `wrangler secret put --env production` instead, independent of this
+  (exact names `release.yml` reads via `secrets.CLOUDFLARE_API_TOKEN` /
+  `secrets.CLOUDFLARE_ACCOUNT_ID`). Do **not** put Stripe keys here — see
+  §3's correction above; they're Worker secrets, set via
+  `wrangler secret put --env production` instead, independent of this
   Environment.
 - **Environment variables**: `PRODUCTION_URL` = `https://saldima.com`.
 - **Repository variable**: `DEPLOY_PRODUCTION` = `true`.
 
-A minor existing inconsistency worth knowing about rather than "fixing": in
-`deploy-dev.yml` only, `CLOUDFLARE_ACCOUNT_ID` is read as `vars.CLOUDFLARE_ACCOUNT_ID`
-(a variable, not a secret) — `dev`'s Environment already works today, so this
-is just a naming quirk, not a gap to close; staging/production genuinely need
-it as a **secret**, per the names above.
+If a `dev` or `staging` GitHub Environment still exists from before this
+simplification, it is no longer referenced by any workflow — see the
+Cloudflare/GitHub cleanup note at the end of this doc.
 
 ---
 
@@ -296,9 +284,11 @@ Pushing the tag triggers `release.yml`, which:
 5. On any failure in steps 2–3, automatically runs
    `wrangler rollback --env production` before the job ends.
 
-Staging works the same way but on every push to `main` instead of a tag (also
-gated behind its own required-reviewer approval and `DEPLOY_STAGING`), so a
-release candidate is just approving that run before cutting the tag.
+There is no separate release-candidate tier anymore: local `wrangler dev`
+plus the full local e2e suite (`pnpm e2e`) is the pre-production gate, and
+`ci.yml` (typecheck, lint, gates, unit/coverage, workerd runtime) runs on
+every push and PR. Tagging is the first time code reaches real hosted
+infrastructure.
 
 ### Versioning
 
@@ -310,3 +300,33 @@ release), bump `MINOR` for user-visible features, `PATCH` for fixes-only,
 `MAJOR` only for a breaking API/export-format change relevant to
 `saldima-ios` or self-hosters. No automation needed for a solo-owner project
 — just pick the next number by hand when tagging.
+
+## Cleanup after the dev/staging simplification (owner, manual)
+
+Removing the `dev`/`staging` tiers from this repo (`wrangler.jsonc`'s
+`env.dev`/`env.staging` blocks and the `deploy-dev.yml`/`deploy-staging.yml`
+workflows) does not touch anything already provisioned on Cloudflare or
+GitHub — an agent never runs a deploy or destructive command against live
+infrastructure. If the real `dev.saldima.com`/`stage.saldima.com` Workers,
+KV namespaces, R2 buckets, and custom-domain routes still exist, they are now
+orphaned (nothing will ever deploy to them again from this repo). Only the
+owner should decide whether and when to decommission them, from the
+Cloudflare dashboard directly:
+
+- **Workers**: `saldima-dev` and `saldima-staging` (Workers & Pages).
+- **KV namespaces**: the `dev` env's `354373cf643b456c8a58a8e69460bb2b` and
+  the `staging` env's `673d280b3ced423f90282134a619e6f5` (both former literal
+  ids in `wrangler.jsonc`, now gone from the repo but not deleted on
+  Cloudflare).
+- **R2 buckets**: `saldima-dev-snapshots`, `saldima-staging-snapshots` — back
+  these up first if any real data was ever written to them.
+- **Custom domain routes / DNS**: `dev.saldima.com`, `alice-dev.saldima.com`,
+  `bob-dev.saldima.com`, `stage.saldima.com`, `alice-stage.saldima.com`,
+  `bob-stage.saldima.com`.
+- **GitHub**: the `dev` and `staging` Environments (if created) and the
+  `DEPLOY_STAGING`/`STAGING_URL` repository variables are no longer read by
+  any workflow and can be deleted under Settings → Environments / Settings →
+  Secrets and variables → Actions.
+
+None of this was changed by this PR; it is listed here only so the owner
+knows what is safe to tear down and what to check for real data first.
