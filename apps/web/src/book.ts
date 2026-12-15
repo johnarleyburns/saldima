@@ -7097,6 +7097,7 @@ ${body}
         "Help",
         `<h1>Help</h1>
 <p class="muted">The same chapter structure as the desktop manual, written for this app.</p>
+<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">New here?</h2><p class="muted">The <a href="/guide">getting-started guide</a> walks through the same real screens below -- creating a book, Accounts, the Journal, a report, importing a GnuCash file and linking a bank -- with a real screenshot of each one.</p></div>
 ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">${escapeHtml(title)}</h2><p class="muted">${body}</p></div>`).join("")}
 <div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">About</h2><p class="muted">Saldima is AGPL-3.0-only and compatible with GnuCash. Read how books are encrypted, what that does and does not protect against, in the <a href="https://github.com/johnarleyburns/saldima#encryption">Encryption</a> section of the project README.</p></div>`,
       ),
