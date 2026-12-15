@@ -19,7 +19,11 @@ code copied from, the projects below.
   desktop application this product is compatible with. GnuCash is licensed
   under GPL-2.0-or-later. Used as a behavioural reference and, separately, as a
   test oracle through python3-gnucash inside a CI container. No GnuCash code is
-  linked into Saldima or shipped to users.
+  linked into Saldima or shipped to users. The Schedule C/E tax-line mapping
+  (the `tax-related`/`tax-US` account slots, and the TXF line codes such as
+  "N293") reuses GnuCash's own documented "Income Tax Info" KVP schema and its
+  `libgnucash/tax/us/txf.scm` code table, read directly from GnuCash's public
+  source for the schema and codes only; no GnuCash source was copied.
 - gnucash-web (https://github.com/joshuabach/gnucash-web) — a GPLv3 reference
   for screens and scope. Used as a behavioural reference only; no code copied.
 - piecash (https://pypi.org/project/piecash) — a GPLv3 Python library. Used as a

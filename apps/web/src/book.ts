@@ -10,6 +10,7 @@ import {
   type BookTemplate,
   type DueScheduledInstance,
   daysBetween,
+  defaultTaxLineForAccount,
   equalsMoney,
   flattenTemplate,
   formatMoney,
@@ -24,11 +25,17 @@ import {
   newGuid,
   nextInstance,
   type PeriodType,
+  parseDecimal,
   parseMoneyHalfUp,
   type Recurrence,
   readBookSnapshot,
+  type ScheduleExportRow,
+  serializeScheduleCsv,
+  serializeScheduleXlsx,
   TEMPLATE_IDS,
   type TemplateId,
+  taxLineByCode,
+  taxLinesForSchedule,
   templateById,
   templateLabel,
   type WeekendAdjust,
@@ -237,6 +244,9 @@ import {
   incomeStatement,
   type ReportAccount,
   type ReportSplit,
+  type ScheduleReport,
+  scheduleCReport,
+  scheduleEReport,
   transactionReport,
   trialBalance,
 } from "./reports.ts";
@@ -889,6 +899,8 @@ interface AccountRow {
   code: string;
   hidden: boolean;
   placeholder: boolean;
+  /** The real `tax-US/code` slot -- see `@saldima/gnucash`'s `tax-lines.ts`. `null` when unset. */
+  taxLineCode: string | null;
 }
 
 interface AccountNode extends AccountRow {
@@ -904,6 +916,7 @@ function toAccountRow(account: XmlAccount): AccountRow {
     code: account.code,
     hidden: account.hidden,
     placeholder: account.placeholder,
+    taxLineCode: account.taxUsCode,
   };
 }
 
@@ -2266,6 +2279,10 @@ export class Book {
     app.get("/app/reports/transaction/print", (c) =>
       this.transactionReportPage(c, true),
     );
+    app.get("/app/reports/schedule-c", (c) => this.scheduleTaxPage(c, "C"));
+    app.get("/app/reports/schedule-c/print", (c) => this.scheduleTaxPage(c, "C", true));
+    app.get("/app/reports/schedule-e", (c) => this.scheduleTaxPage(c, "E"));
+    app.get("/app/reports/schedule-e/print", (c) => this.scheduleTaxPage(c, "E", true));
     app.get("/app/vault/setup", (c) => this.vaultSetupPage(c));
     app.get("/app/vault/keys", (c) => this.vaultGetKeys(c));
     app.put("/app/vault/keys", (c) => this.vaultPutKeys(c));
@@ -5356,6 +5373,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       account_type: row.account_type,
       parent_guid: row.parent_guid,
       placeholder: row.placeholder,
+      taxLineCode: row.taxLineCode,
     }));
   }
 
@@ -5705,6 +5723,34 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
       .join("");
   }
 
+  /** Grouped `<optgroup>` options for every Schedule C/E line this app understands -- see `@saldima/gnucash`'s `tax-lines.ts`. */
+  private taxLineSelectOptions(selected: string): string {
+    const groups: ReadonlyArray<{
+      label: string;
+      schedule: "C" | "E";
+      kind: "income" | "expense";
+    }> = [
+      { label: "Schedule C -- Income", schedule: "C", kind: "income" },
+      { label: "Schedule C -- Expenses", schedule: "C", kind: "expense" },
+      { label: "Schedule E -- Income", schedule: "E", kind: "income" },
+      { label: "Schedule E -- Expenses", schedule: "E", kind: "expense" },
+    ];
+    return groups
+      .map((group) => {
+        const lines = taxLinesForSchedule(group.schedule).filter(
+          (line) => line.kind === group.kind,
+        );
+        const options = lines
+          .map(
+            (line) =>
+              `<option value="${escapeHtml(line.code)}"${line.code === selected ? " selected" : ""}>${escapeHtml(line.label)}</option>`,
+          )
+          .join("");
+        return `<optgroup label="${escapeHtml(group.label)}">${options}</optgroup>`;
+      })
+      .join("");
+  }
+
   private async editAccountPage(
     c: BookContext,
     guid: string,
@@ -5722,6 +5768,26 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
       excluded,
       account.parent_guid ?? "",
     );
+    const taxEligible =
+      account.account_type === "INCOME" || account.account_type === "EXPENSE";
+    const book = taxEligible ? this.bookById(bookId) : null;
+    const taxSuggestion =
+      taxEligible && !account.taxLineCode
+        ? defaultTaxLineForAccount(book?.template_id ?? null, account.name)
+        : null;
+    const selectedTaxCode = account.taxLineCode ?? taxSuggestion?.code ?? "";
+    const taxLineSection = taxEligible
+      ? `<label for="tax_line">Tax line (Schedule C/E)</label>
+<select id="tax_line" name="tax_line">
+<option value="">Not tax-related</option>
+${this.taxLineSelectOptions(selectedTaxCode)}
+</select>
+<p class="muted" style="margin-top:0.25rem">${
+          taxSuggestion
+            ? `Suggested from this book's starter template: "${escapeHtml(taxSuggestion.label)}" (${escapeHtml(taxSuggestion.code)}). Not yet saved -- review it, then Save to confirm or pick a different line.`
+            : "Optional. Maps this account to a line on the Schedule C or Schedule E tax report -- never applied without you confirming it here first."
+        }</p>`
+      : "";
     const existingBankLink = SIMPLEFIN_TARGET_TYPES.has(account.account_type)
       ? this.bankLinksForBook(bookId).find((link) => link.targetAccountGuid === guid)
       : undefined;
@@ -5756,6 +5822,7 @@ ${bankLinkSection}
 <textarea id="description" name="description" rows="3"></textarea>
 <label><input type="checkbox" name="hidden"${account.hidden ? " checked" : ""}> Hidden</label>
 <label><input type="checkbox" name="placeholder"${account.placeholder ? " checked" : ""}> Placeholder</label>
+${taxLineSection}
 <button type="submit">Save account</button>
 </form>
 <form method="post" action="/app/accounts/${escapeHtml(guid)}/delete" class="form-card">
@@ -5813,6 +5880,14 @@ ${bankLinkSection}
         `An account named "${name}" already exists under that parent.`,
       );
     }
+    const taxLineRaw = formValue(body, "tax_line");
+    if (taxLineRaw && !taxLineByCode(taxLineRaw)) {
+      return this.editAccountPage(
+        c,
+        guid,
+        'Choose a valid tax line, or "Not tax-related".',
+      );
+    }
     document.updateAccount(guid, {
       name,
       type,
@@ -5821,6 +5896,7 @@ ${bankLinkSection}
       description: formValue(body, "description") || "",
       hidden: body.hidden === "on",
       placeholder: body.placeholder === "on",
+      taxUsCode: taxLineRaw || null,
     });
     await this.store.save(bookId, document, nowIso());
     this.logAudit(
@@ -6583,8 +6659,9 @@ ${
 <div class="card"><h3 style="margin-top:0">Assets &amp; Liabilities</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/balance-sheet">Balance Sheet</a></li><li><a href="/app/reports/trial-balance">Trial Balance</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">Income &amp; Expense</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/income-statement">Income Statement</a></li><li><a href="/app/reports/cash-flow">Cash Flow Statement</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">More reports</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/account-summary">Account Summary</a></li><li><a href="/app/reports/transaction">Transaction Report</a></li></ul></div>
+<div class="card"><h3 style="margin-top:0">Tax schedules</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/schedule-c">Schedule C</a></li><li><a href="/app/reports/schedule-e">Schedule E</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Reshapes your own numbers into these schedules' line items -- not tax advice. See each report for the full disclaimer.</p></div>
 </div>
-<p class="muted">Not yet built, because this app doesn't model the data they need or it isn't a priority yet: Budget reports (Budgets already has its own page), Business reports (customers/vendors/jobs aren't modelled), Reconciliation Report, Tax Schedule Report &amp; TXF Export, Future Scheduled Transactions Summary, Saved Report Configurations, Multicolumn reports.</p>`,
+<p class="muted">Not yet built, because this app doesn't model the data they need or it isn't a priority yet: Budget reports (Budgets already has its own page), Business reports (customers/vendors/jobs aren't modelled), Reconciliation Report, TXF file export (Schedule C/E are covered as a CSV/Excel report instead -- see Tax schedules above), Future Scheduled Transactions Summary, Saved Report Configurations, Multicolumn reports.</p>`,
       ),
       200,
     );
@@ -7037,6 +7114,202 @@ ${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
 ${body}
 </div>
 <p><a href="/app/reports/transaction/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}&account=${encodeURIComponent(accountGuid)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private scheduleExportFilename(title: string, extension: string): string {
+    return this.registerExportFilename(title, extension);
+  }
+
+  /** The disclaimer every Schedule C/E page and export carries -- see the PR description for why this is prominent, not a footnote. */
+  private static readonly TAX_SCHEDULE_DISCLAIMER =
+    "This report reshapes your own real numbers into this IRS schedule's line items. It is not tax advice, and Saldima is not a tax preparer. Have your tax professional confirm every line before you file.";
+
+  private renderScheduleRow(row: ScheduleReport["rows"][number], qjv: boolean): string {
+    const accountsHtml = row.accounts
+      .map((account) => {
+        const flag = account.suggested
+          ? ` <span class="chip">suggested -- <a href="/app/accounts/${escapeHtml(account.guid)}/edit">confirm</a></span>`
+          : "";
+        return `<li>${accountRegisterLink(account.name, account.guid, account.placeholder)}${flag}</li>`;
+      })
+      .join("");
+    const totalCell = `<td class="amount">${formatReportMoney(row.amount)}</td>`;
+    const splitCells =
+      qjv && row.filerA && row.filerB
+        ? `<td class="amount">${formatReportMoney(row.filerA)}</td><td class="amount">${formatReportMoney(row.filerB)}</td>`
+        : qjv
+          ? `<td class="amount"></td><td class="amount"></td>`
+          : "";
+    return `<tr><td>${escapeHtml(row.code)} -- ${escapeHtml(row.label)}<ul style="margin:0.25rem 0 0;padding-left:1.1rem">${accountsHtml}</ul></td>${totalCell}${splitCells}</tr>`;
+  }
+
+  private async scheduleTaxPage(
+    c: BookContext,
+    schedule: "C" | "E",
+    print = false,
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const accounts = await this.reportAccountRows(bookId);
+    const splits = await this.splitRows(bookId);
+    const book = this.bookById(bookId);
+    const today = nowIso().slice(0, 10);
+    const { from: fromRaw, to: toRaw } = resolveDateRange(
+      c.req.query("from"),
+      c.req.query("to"),
+      today,
+    );
+    const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
+
+    // The Qualified Joint Venture election is a Schedule C mechanism for a
+    // co-owning married couple electing out of partnership treatment; this
+    // page only offers the toggle for Schedule C, matching that real scope.
+    const qjv = schedule === "C" && c.req.query("qjv") === "on";
+    const filerAPercentRaw = (c.req.query("filer_a_percent") ?? "50").trim() || "50";
+    let filerAPercent = money(50n);
+    try {
+      const parsed = parseDecimal(filerAPercentRaw);
+      if (parsed.num >= 0n && parsed.num <= parsed.denom * 100n) filerAPercent = parsed;
+    } catch {
+      // Keep the 50/50 default on anything unparsable rather than erroring the page.
+    }
+    const filerALabel = (c.req.query("filer_a") ?? "Filer A").trim() || "Filer A";
+    const filerBLabel = (c.req.query("filer_b") ?? "Filer B").trim() || "Filer B";
+
+    const title = schedule === "C" ? "Schedule C" : "Schedule E";
+    const report =
+      schedule === "C"
+        ? scheduleCReport(accounts, splits, {
+            period,
+            templateId: book?.template_id ?? null,
+            ...(qjv ? { qjvFilerAPercent: filerAPercent } : {}),
+          })
+        : scheduleEReport(accounts, splits, {
+            period,
+            templateId: book?.template_id ?? null,
+          });
+    const periodLabel =
+      fromRaw || toRaw ? `${fromRaw || "the start"} to ${toRaw || "now"}` : "all time";
+
+    const format = c.req.query("format");
+    if (format === "csv" || format === "xlsx") {
+      const exportRows: ScheduleExportRow[] = report.rows.map((row) => ({
+        code: row.code,
+        label: row.label,
+        kind: row.kind,
+        amount: row.amount,
+        ...(row.filerA && row.filerB ? { filerA: row.filerA, filerB: row.filerB } : {}),
+      }));
+      const exportOptions = {
+        scheduleLabel: title,
+        periodLabel,
+        qjv,
+        filerALabel,
+        filerBLabel,
+      };
+      if (format === "csv") {
+        return new Response(serializeScheduleCsv(exportRows, exportOptions), {
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": `attachment; filename="${this.scheduleExportFilename(title, "csv")}"`,
+          },
+        });
+      }
+      return new Response(
+        serializeScheduleXlsx(exportRows, exportOptions) as unknown as BodyInit,
+        {
+          headers: {
+            "content-type":
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "content-disposition": `attachment; filename="${this.scheduleExportFilename(title, "xlsx")}"`,
+          },
+        },
+      );
+    }
+
+    const incomeRows = report.rows.filter((row) => row.kind === "income");
+    const expenseRows = report.rows.filter((row) => row.kind === "expense");
+    const splitHeaders = qjv
+      ? `<th class="amount">${escapeHtml(filerALabel)}</th><th class="amount">${escapeHtml(filerBLabel)}</th>`
+      : "";
+    const unmappedHtml = report.unmapped
+      .map(
+        (row) =>
+          `<li>${accountRegisterLink(row.name, row.guid, false)} (${row.accountType === "INCOME" ? "income" : "expense"}, ${formatReportMoney(row.amount)}) -- <a href="/app/accounts/${escapeHtml(row.guid)}/edit">set its tax line</a></li>`,
+      )
+      .join("");
+
+    const body = `<p class="notice"><strong>Not tax advice.</strong> ${escapeHtml(
+      Book.TAX_SCHEDULE_DISCLAIMER,
+    )}</p>
+<table>
+<thead><tr><th>Line</th><th class="amount">Amount</th>${splitHeaders}</tr></thead>
+<tbody>
+<tr><td><strong>Income</strong></td><td class="amount"></td>${qjv ? "<td></td><td></td>" : ""}</tr>
+${incomeRows.map((row) => this.renderScheduleRow(row, qjv)).join("") || `<tr><td class="indent-1">No mapped income in this period.</td><td class="amount"></td>${qjv ? "<td></td><td></td>" : ""}</tr>`}
+<tr class="total"><td>Total income</td><td class="amount">${formatReportMoney(report.totalIncome)}</td>${qjv ? "<td></td><td></td>" : ""}</tr>
+<tr><td><strong>Expenses</strong></td><td class="amount"></td>${qjv ? "<td></td><td></td>" : ""}</tr>
+${expenseRows.map((row) => this.renderScheduleRow(row, qjv)).join("") || `<tr><td class="indent-1">No mapped expenses in this period.</td><td class="amount"></td>${qjv ? "<td></td><td></td>" : ""}</tr>`}
+<tr class="total"><td>Total expenses</td><td class="amount">${formatReportMoney(report.totalExpenses)}</td>${qjv ? "<td></td><td></td>" : ""}</tr>
+<tr class="total grand-total"><td>${schedule === "C" ? "Net profit or loss" : "Net rental/royalty income or loss"}</td><td class="amount">${formatReportMoney(report.netAmount)}</td>${qjv ? "<td></td><td></td>" : ""}</tr>
+</tbody>
+</table>
+${
+  report.unmapped.length > 0
+    ? `<div class="card" style="margin-top:1rem"><h3 style="margin-top:0">Not shown above</h3><p class="muted">These accounts had activity in this period but have no ${title} line mapped yet, so they're left out of the totals above rather than guessed in:</p><ul>${unmappedHtml}</ul></div>`
+    : ""
+}`;
+
+    if (print) {
+      return c.html(reportPrintPage(title, periodLabel, body), 200);
+    }
+    const qjvForm =
+      schedule === "C"
+        ? `<form method="get" action="/app/reports/schedule-c" class="card form-card" style="margin-top:1rem">
+<input type="hidden" name="from" value="${escapeHtml(fromRaw)}">
+<input type="hidden" name="to" value="${escapeHtml(toRaw)}">
+<label><input type="checkbox" name="qjv" ${qjv ? "checked" : ""} onchange="this.form.submit()"> Split as a Qualified Joint Venture (co-owning spouses electing out of partnership treatment)</label>
+${
+  qjv
+    ? `<label for="filer_a">Filer A name</label>
+<input id="filer_a" name="filer_a" type="text" maxlength="60" value="${escapeHtml(filerALabel)}">
+<label for="filer_a_percent">Filer A's share (%)</label>
+<input id="filer_a_percent" name="filer_a_percent" type="number" min="0" max="100" step="0.01" value="${escapeHtml(filerAPercentRaw === "50" ? "50" : filerAPercentRaw)}">
+<label for="filer_b">Filer B name</label>
+<input id="filer_b" name="filer_b" type="text" maxlength="60" value="${escapeHtml(filerBLabel)}">
+<button type="submit">Apply split</button>`
+    : `<button type="submit">Apply</button>`
+}
+</form>`
+        : "";
+    return c.html(
+      this.appPage(
+        c,
+        title,
+        `<h1>${escapeHtml(title)}</h1>
+<p class="muted">${schedule === "C" ? "Profit or Loss From Business -- a sole proprietor or single-member LLC's own income and expenses, reshaped into Schedule C's line items." : "Supplemental Income and Loss -- rental real estate and royalty income and expenses, reshaped into Schedule E's line items. Available on any book, not just one created from a rental template."}</p>
+<form method="get" action="/app/reports/schedule-${schedule === "C" ? "c" : "e"}" class="card form-card">
+<label for="from">From</label>
+<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
+<label for="to">To</label>
+<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
+<button type="submit">Apply</button>
+<p class="muted" style="margin-top:0.75rem">${periodPresetLinks(`/app/reports/schedule-${schedule === "C" ? "c" : "e"}`, today, fromRaw, toRaw)}</p>
+</form>
+${qjvForm}
+<div class="card" style="margin-top:1rem">
+<p class="muted" style="margin-top:0">${escapeHtml(periodLabel)}</p>
+${body}
+</div>
+<p><a href="/app/reports/schedule-${schedule === "C" ? "c" : "e"}/print?${new URLSearchParams({ from: fromRaw, to: toRaw, ...(qjv ? { qjv: "on", filer_a_percent: filerAPercentRaw, filer_a: filerALabel, filer_b: filerBLabel } : {}) }).toString()}">Print / Save as PDF</a>
+&middot; <a href="/app/reports/schedule-${schedule === "C" ? "c" : "e"}?${new URLSearchParams({ from: fromRaw, to: toRaw, format: "csv", ...(qjv ? { qjv: "on", filer_a_percent: filerAPercentRaw, filer_a: filerALabel, filer_b: filerBLabel } : {}) }).toString()}">Export CSV</a>
+&middot; <a href="/app/reports/schedule-${schedule === "C" ? "c" : "e"}?${new URLSearchParams({ from: fromRaw, to: toRaw, format: "xlsx", ...(qjv ? { qjv: "on", filer_a_percent: filerAPercentRaw, filer_a: filerALabel, filer_b: filerBLabel } : {}) }).toString()}">Export Excel</a>
+&middot; <a href="/app/reports">Back to Reports</a></p>`,
       ),
       200,
     );

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
-import { equalsMoney, GncXmlDocument, money } from "@saldima/gnucash";
+import { addMoney, equalsMoney, GncXmlDocument, money } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import {
   accountSummary,
@@ -13,6 +13,8 @@ import {
   incomeStatement,
   type ReportAccount,
   type ReportSplit,
+  scheduleCReport,
+  scheduleEReport,
   transactionReport,
   trialBalance,
 } from "./reports";
@@ -502,5 +504,154 @@ describe("reports against the real Gronewald fixture", () => {
     const report = transactionReport(accounts, splits);
     expect(report.rows).toHaveLength(splits.length);
     expect(equalsMoney(report.totalDebits, report.totalCredits)).toBe(true);
+  });
+
+  it("schedule C/E totals tie out to the income statement once every account is explicitly mapped", async () => {
+    const { accounts: baseAccounts, splits } = await loadGronewald();
+    // Map every INCOME account to one Schedule C income line and every
+    // EXPENSE account to one Schedule C expense line -- not a realistic
+    // mapping, just enough to exercise the real engine end to end over
+    // real-world account types, multi-currency splits and deep hierarchy,
+    // mirroring PR #135's own regression style for the other reports.
+    const accounts: ReportAccount[] = baseAccounts.map((account) => ({
+      ...account,
+      taxLineCode:
+        account.account_type === "INCOME"
+          ? "N293"
+          : account.account_type === "EXPENSE"
+            ? "N304"
+            : null,
+    }));
+    const pnl = incomeStatement(accounts, splits);
+    const scheduleC = scheduleCReport(accounts, splits);
+    expect(equalsMoney(scheduleC.totalIncome, pnl.revenue)).toBe(true);
+    expect(equalsMoney(scheduleC.totalExpenses, pnl.expenses)).toBe(true);
+    expect(equalsMoney(scheduleC.netAmount, pnl.netIncome)).toBe(true);
+    expect(scheduleC.unmapped).toHaveLength(0);
+    // Everything was mapped to Schedule C, so Schedule E sees no activity.
+    const scheduleE = scheduleEReport(accounts, splits);
+    expect(scheduleE.rows).toHaveLength(0);
+  });
+
+  it("every real income/expense account with activity is mapped or reported as unmapped, never dropped", async () => {
+    const { accounts, splits } = await loadGronewald();
+    const scheduleC = scheduleCReport(accounts, splits);
+    const mappedGuids = new Set(
+      scheduleC.rows.flatMap((row) => row.accounts.map((a) => a.guid)),
+    );
+    const unmappedGuids = new Set(scheduleC.unmapped.map((row) => row.guid));
+    const pnl = incomeStatement(accounts, splits);
+    for (const row of pnl.rows) {
+      const account = accounts.find((a) => a.name === row.name);
+      expect(
+        (account && mappedGuids.has(account.guid)) ||
+          (account && unmappedGuids.has(account.guid)),
+      ).toBe(true);
+    }
+  });
+});
+
+describe("scheduleCReport / scheduleEReport", () => {
+  const freelancerAccounts: ReportAccount[] = [
+    { guid: "consulting", name: "Consulting Income", account_type: "INCOME" },
+    { guid: "travel", name: "Travel", account_type: "EXPENSE" },
+    { guid: "office", name: "Office Supplies", account_type: "EXPENSE" },
+    // No clean real-world Schedule C line (self-employed health insurance is
+    // a Schedule 1 adjustment, not a Schedule C expense) -- must stay unmapped.
+    { guid: "health", name: "Health Insurance", account_type: "EXPENSE" },
+  ];
+  const freelancerSplits: ReportSplit[] = [
+    { accountGuid: "consulting", value: money(-500_000n, 100n), date: "2026-03-01" },
+    { accountGuid: "travel", value: money(12_000n, 100n), date: "2026-03-05" },
+    { accountGuid: "office", value: money(3_000n, 100n), date: "2026-03-06" },
+    { accountGuid: "health", value: money(40_000n, 100n), date: "2026-03-07" },
+  ];
+
+  it("applies the freelancer template's default mapping, flagging each row as suggested", () => {
+    const report = scheduleCReport(freelancerAccounts, freelancerSplits, {
+      templateId: "freelancer",
+    });
+    const byCode = new Map(report.rows.map((row) => [row.code, row]));
+    expect(
+      equalsMoney(byCode.get("N293")?.amount ?? money(-1n), money(500_000n, 100n)),
+    ).toBe(true);
+    expect(byCode.get("N293")?.accounts[0]?.suggested).toBe(true);
+    expect(
+      equalsMoney(byCode.get("N317")?.amount ?? money(-1n), money(12_000n, 100n)),
+    ).toBe(true);
+    expect(
+      equalsMoney(byCode.get("N301")?.amount ?? money(-1n), money(3_000n, 100n)),
+    ).toBe(true);
+    // Health Insurance has no clean Schedule C line even under the
+    // freelancer template's defaults -- it must show up as unmapped, never
+    // silently folded into some other line.
+    expect(report.unmapped).toHaveLength(1);
+    expect(report.unmapped[0]).toMatchObject({
+      guid: "health",
+      name: "Health Insurance",
+      accountType: "EXPENSE",
+    });
+    expect(
+      equalsMoney(report.unmapped[0]?.amount ?? money(-1n), money(40_000n, 100n)),
+    ).toBe(true);
+    expect(equalsMoney(report.totalIncome, money(500_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.totalExpenses, money(15_000n, 100n))).toBe(true);
+  });
+
+  it("an explicit per-account mapping always wins over the template default", () => {
+    const accounts: ReportAccount[] = freelancerAccounts.map((account) =>
+      account.guid === "travel" ? { ...account, taxLineCode: "N304" } : account,
+    );
+    const report = scheduleCReport(accounts, freelancerSplits, {
+      templateId: "freelancer",
+    });
+    const advertisingRow = report.rows.find((row) => row.code === "N304");
+    expect(advertisingRow?.accounts[0]?.name).toBe("Travel");
+    expect(advertisingRow?.accounts[0]?.suggested).toBe(false);
+    // The default-mapped "Travel" -> N317 row must not also exist.
+    expect(report.rows.some((row) => row.code === "N317")).toBe(false);
+  });
+
+  it("never applies a template's default mapping to a different template's book", () => {
+    // "Rental Income" only means Schedule E rents under the rental
+    // templates; a freelancer book with an account of that name must not
+    // be auto-mapped.
+    const accounts: ReportAccount[] = [
+      { guid: "rental", name: "Rental Income", account_type: "INCOME" },
+    ];
+    const splits: ReportSplit[] = [
+      { accountGuid: "rental", value: money(-1_000n, 100n), date: "2026-01-01" },
+    ];
+    const report = scheduleEReport(accounts, splits, { templateId: "freelancer" });
+    expect(report.rows).toHaveLength(0);
+    expect(report.unmapped).toHaveLength(1);
+  });
+
+  it("Schedule E applies the property-rental template's defaults and splits by QJV with exact rounding", () => {
+    const accounts: ReportAccount[] = [
+      { guid: "rent", name: "Rental Income", account_type: "INCOME" },
+      { guid: "mortgage", name: "Mortgage Interest", account_type: "EXPENSE" },
+      // No clean Schedule E line -- depreciation needs Form 4562 detail.
+      { guid: "depreciation", name: "Depreciation", account_type: "EXPENSE" },
+    ];
+    const splits: ReportSplit[] = [
+      { accountGuid: "rent", value: money(-100_001n, 100n), date: "2026-01-01" },
+      { accountGuid: "mortgage", value: money(40_000n, 100n), date: "2026-01-02" },
+      { accountGuid: "depreciation", value: money(10_000n, 100n), date: "2026-01-03" },
+    ];
+    const report = scheduleEReport(accounts, splits, {
+      templateId: "property-rental",
+      qjvFilerAPercent: money(50n),
+    });
+    const rentRow = report.rows.find((row) => row.code === "N326");
+    expect(rentRow?.filerA && rentRow?.filerB).toBeTruthy();
+    if (rentRow?.filerA && rentRow?.filerB) {
+      // $1,000.01 split 50/50 doesn't divide evenly -- the two halves must
+      // still sum exactly back to the real total, to the cent.
+      expect(
+        equalsMoney(addMoney(rentRow.filerA, rentRow.filerB), rentRow.amount),
+      ).toBe(true);
+    }
+    expect(report.unmapped.map((row) => row.name)).toEqual(["Depreciation"]);
   });
 });

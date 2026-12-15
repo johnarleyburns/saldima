@@ -9,6 +9,8 @@ export * from "./money-words.ts";
 export * from "./new-guid.ts";
 export * from "./recurrence.ts";
 export * from "./sqlite.ts";
+export * from "./tax-lines.ts";
+export * from "./tax-report-export.ts";
 export * from "./templates.ts";
 export * from "./versions.ts";
 export * from "./xml-document.ts";
