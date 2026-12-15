@@ -39,10 +39,11 @@ describe("sitemap.xml", () => {
     expect(xml).not.toContain("<priority>");
   });
 
-  it("matches PUBLIC_ROUTES exactly -- six real routes, nothing invented", () => {
+  it("matches PUBLIC_ROUTES exactly -- seven real routes, nothing invented", () => {
     expect(PUBLIC_ROUTES).toEqual([
       "/",
       "/guide",
+      "/compare/wave",
       "/terms",
       "/privacy",
       "/signup",

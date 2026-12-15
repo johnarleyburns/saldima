@@ -6,6 +6,7 @@ import {
   isSubscriptionEventType,
   parseSubscriptionEvent,
 } from "./billing.ts";
+import { compareWavePage } from "./compare-wave.ts";
 import { designCss } from "./design.ts";
 import { tryConsumeRateLimit } from "./edge-rate-limit.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
@@ -468,6 +469,11 @@ const FAQ_ITEMS: ReadonlyArray<{ question: string; answer: string }> = [
     answer:
       "No. Saldima loads no analytics, advertising, tracking pixels, third-party scripts or third-party fonts — in the app or on this website. Every page loads only from Saldima's own address.",
   },
+  {
+    question: "Is there real customer support?",
+    answer:
+      "Yes. Email support at contact@parso.guru — a real person reads it, not a chatbot or ticket queue.",
+  },
 ];
 
 function faqSection(): string {
@@ -564,6 +570,12 @@ ${mobileShotFigures()}
 <div class="card pricebox"><div class="price">$50<small> /year</small></div><p class="save">2 months free</p></div>
 </div>
 <p style="margin-top:1.25rem"><a class="cta" href="/signup">Start your book</a></p>
+</section>
+
+<section class="marketing">
+<h2>Thinking about Wave instead?</h2>
+<p class="section-lede">Wave's accounting and invoicing are free -- a real strength, worth naming directly rather than pretending it isn't. See the honest, sourced comparison: price and business model side by side, what Trustpilot reviewers actually report, and the architectural difference in who holds your money.</p>
+<a class="cta secondary" href="/compare/wave">See how Saldima compares to Wave</a>
 </section>
 
 <section class="marketing">
@@ -743,6 +755,10 @@ export function createApp(): Hono<AppEnv> {
   // marketing page below, and a signed-in owner reaches the identical page
   // from Help (`book.ts`'s `helpPage`) without leaving their own book's host.
   app.get("/guide", (c) => c.html(guidePage(), 200));
+  // Same every-host convention: a real, sourced comparison page linked
+  // prominently from the marketing homepage (see landingPage()'s "Thinking
+  // about Wave instead?" section) as well as reachable directly.
+  app.get("/compare/wave", (c) => c.html(compareWavePage(), 200));
 
   // Static, self-hosted SEO files -- same every-host convention as /terms,
   // /privacy and /guide above (harmless on a tenant host: no real crawler
