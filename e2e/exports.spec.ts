@@ -224,6 +224,143 @@ test("export: QuickBooks IIF download is a real, structurally valid .iif file re
   expect(lines[trnsIndex + 2]).toBe("ENDTRNS");
 });
 
+test("export: QuickBooks Online Chart of Accounts CSV download is reachable from Reports and uses the real SaasAnt-shaped columns", async ({
+  page,
+}, testInfo) => {
+  const book = "quasar";
+  const email = `quasar-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await addAccount(page, testInfo, book, "QBO CoA Checking", "BANK");
+  await addAccount(page, testInfo, book, "QBO CoA Sales", "INCOME");
+
+  await page.goto(bookUrl(book, testInfo, "/app/reports"));
+  await expect(
+    page.getByText('not a one-click "import into QuickBooks Online" button', {
+      exact: false,
+    }),
+  ).toBeVisible();
+  const downloadPromise = page.waitForEvent("download");
+  await page
+    .getByRole("link", { name: "QuickBooks Online: Chart of Accounts (CSV)" })
+    .click();
+  const download = await downloadPromise;
+
+  expect(download.suggestedFilename()).toBe("quickbooks-chart-of-accounts.csv");
+  const path = await download.path();
+  if (!path) throw new Error("download produced no local path");
+  const csv = await readFile(path, "utf8");
+
+  expect(csv.split("\n")[0]).toBe(
+    "Name,Account Type,Account Subtype,Account Number,Parent Account,Description,Opening Balance,Opening Balance Date,Currency Code",
+  );
+  expect(csv).toContain("QBO CoA Checking,Bank,Checking");
+  expect(csv).toContain("QBO CoA Sales,Income,OtherPrimaryIncome");
+});
+
+test("export: QuickBooks Online Chart of Accounts Excel download is a real, Excel-openable .xlsx", async ({
+  page,
+}, testInfo) => {
+  const book = "quill2";
+  const email = `quill2-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await addAccount(page, testInfo, book, "QBO CoA XL Checking", "BANK");
+
+  await page.goto(bookUrl(book, testInfo, "/app/reports"));
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Excel", exact: true }).first().click();
+  const download = await downloadPromise;
+
+  expect(download.suggestedFilename()).toBe("quickbooks-chart-of-accounts.xlsx");
+  const path = await download.path();
+  if (!path) throw new Error("download produced no local path");
+  const bytes = await readFile(path);
+  expect(bytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  expect(bytes.byteLength).toBeGreaterThan(512);
+});
+
+test("export: QuickBooks Online Journal Entries CSV download groups a journal entry's splits under one shared Journal No", async ({
+  page,
+}, testInfo) => {
+  const book = "quorum";
+  const email = `quorum-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await addAccount(page, testInfo, book, "QBO JE Checking", "BANK");
+  await addAccount(page, testInfo, book, "QBO JE Sales", "INCOME");
+  await postJournalEntry(
+    page,
+    testInfo,
+    book,
+    "QBO journal export sale",
+    "2026-05-05",
+    "QBO JE Checking",
+    "QBO JE Sales",
+    "88.00",
+  );
+
+  await page.goto(bookUrl(book, testInfo, "/app/reports"));
+  const downloadPromise = page.waitForEvent("download");
+  await page
+    .getByRole("link", { name: "QuickBooks Online: Journal Entries (CSV)" })
+    .click();
+  const download = await downloadPromise;
+
+  expect(download.suggestedFilename()).toBe("quickbooks-journal-entries.csv");
+  const path = await download.path();
+  if (!path) throw new Error("download produced no local path");
+  const csv = await readFile(path, "utf8");
+
+  const lines = csv.trimEnd().split("\n");
+  expect(lines[0]).toBe(
+    "Journal No,Journal Date,Memo,Account,Amount,Description,Name,Location,Class,Currency Code,Exchange Rate,Is Adjustment",
+  );
+  const debitLineIndex = lines.findIndex(
+    (line) => line.includes("QBO JE Checking") && line.includes("88.00"),
+  );
+  expect(debitLineIndex).toBeGreaterThan(0);
+  const debitLine = lines[debitLineIndex]?.split(",") ?? [];
+  const journalNo = debitLine[0];
+  expect(debitLine[1]).toBe("5/5/2026");
+  expect(debitLine[2]).toContain("QBO journal export sale");
+
+  const creditLine = lines[debitLineIndex + 1]?.split(",") ?? [];
+  expect(creditLine[0]).toBe(journalNo);
+  expect(creditLine[1]).toBe(""); // date blank on the group's further rows
+  expect(creditLine[3]).toContain("QBO JE Sales");
+  expect(creditLine[4]).toBe("-88.00");
+});
+
+test("export: QuickBooks Online Journal Entries Excel download is a real, Excel-openable .xlsx", async ({
+  page,
+}, testInfo) => {
+  const book = "quill3";
+  const email = `quill3-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await addAccount(page, testInfo, book, "QBO JE XL Checking", "BANK");
+  await addAccount(page, testInfo, book, "QBO JE XL Sales", "INCOME");
+  await postJournalEntry(
+    page,
+    testInfo,
+    book,
+    "QBO XL journal export sale",
+    "2026-05-06",
+    "QBO JE XL Checking",
+    "QBO JE XL Sales",
+    "61.00",
+  );
+
+  await page.goto(bookUrl(book, testInfo, "/app/reports"));
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Excel", exact: true }).last().click();
+  const download = await downloadPromise;
+
+  expect(download.suggestedFilename()).toBe("quickbooks-journal-entries.xlsx");
+  const path = await download.path();
+  if (!path) throw new Error("download produced no local path");
+  const bytes = await readFile(path);
+  expect(bytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  expect(bytes.byteLength).toBeGreaterThan(512);
+});
+
 test("export: audit log CSV download includes every matching mutation, not just the 200 shown on screen", async ({
   page,
 }, testInfo) => {
