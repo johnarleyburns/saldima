@@ -6,5 +6,9 @@
   "license": "AGPL-3.0-only",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@e965/xlsx": "0.20.3",
+    "json-as-xlsx": "2.7.0"
   }
 }
