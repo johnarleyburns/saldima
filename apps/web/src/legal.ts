@@ -59,6 +59,7 @@ ${legalFooter()}
 export function legalFooter(): string {
   return `<footer class="appfoot">
 <span>AGPL-3.0-only. Compatible with GnuCash; not affiliated with the GnuCash project.</span>
+<span>Need help? Real email support: ${CONTACT} — a real person reads it, not a chatbot.</span>
 <a href="https://github.com/johnarleyburns/saldima">Source code</a>
 <a href="/terms">Terms</a>
 <a href="/privacy">Privacy</a>

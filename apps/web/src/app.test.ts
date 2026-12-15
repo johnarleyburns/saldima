@@ -393,6 +393,23 @@ describe("the logged-out marketing page", () => {
     expect(html).toContain("Settings → Billing → Manage billing");
     expect(html).toContain("AGPL-3.0-only");
     expect(html).toContain("No analytics, no ads, no trackers");
+    // The honest, direct counter-positioning to support complaints about
+    // competitors (Wave specifically is named only on the dedicated
+    // /compare/wave page, not here): a real support channel exists, and
+    // the FAQ says so plainly, without naming Wave in the general FAQ.
+    expect(html).toContain("Is there real customer support?");
+    expect(html).toContain("contact@parso.guru");
+    expect(html).toMatch(/[Ee]mail support/);
+    const supportAnswerIndex = html.indexOf("Is there real customer support?");
+    const supportAnswer = html.slice(supportAnswerIndex, supportAnswerIndex + 300);
+    expect(supportAnswer).not.toContain("Wave");
+  });
+
+  it("links prominently to the sourced Wave comparison page, without burying it", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    expect(html).toContain('<a class="cta secondary" href="/compare/wave">');
+    expect(html).toContain("Thinking about Wave instead?");
   });
 
   it("nests FAQ questions as real <h3> headings under the FAQ's own <h2>, and keeps exactly one <h1> on the page", async () => {
@@ -436,6 +453,144 @@ describe("the logged-out marketing page", () => {
   });
 });
 
+describe("real email support is prominent sitewide, in the shared footer", () => {
+  it.each([
+    "http://localhost/",
+    "http://localhost/guide",
+    "http://localhost/compare/wave",
+    "http://localhost/terms",
+    "http://localhost/privacy",
+  ])(
+    "states contact@parso.guru and real email-support wording in the footer of %s",
+    async (url) => {
+      const html = await (await createApp().request(url, {}, env())).text();
+      const footer = html.slice(html.indexOf('<footer class="appfoot">'));
+      expect(footer).toContain("contact@parso.guru");
+      expect(footer).toContain('href="mailto:contact@parso.guru"');
+      expect(footer).toMatch(/[Ee]mail support/);
+      // Not just a bare mailto link -- the footer actually says Saldima does
+      // email support, matching the owner's explicit ask.
+      expect(footer).toContain("Real email support");
+    },
+  );
+});
+
+describe("the sourced Wave comparison page (/compare/wave)", () => {
+  const FORBIDDEN_ABSOLUTE_CLAIMS = [
+    "Wave is unreliable",
+    "Wave is a scam",
+    "Wave steals",
+    "Wave scams",
+    "Wave holds your money hostage",
+    "Wave will freeze your account",
+    "Wave never responds",
+    "Wave doesn't care about its customers",
+    "Wave is bad",
+    "avoid Wave",
+  ];
+
+  it("is reachable logged out, on every host, with its own title and description", async () => {
+    for (const url of [
+      "http://localhost/compare/wave",
+      "http://alice.localhost/compare/wave",
+    ]) {
+      const response = await createApp().request(url, {}, env());
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).toContain("<h1>Saldima vs. Wave</h1>");
+      expect(html).toContain("Saldima vs. Wave: a sourced comparison — Saldima");
+      expect(html).toContain('<meta name="description"');
+    }
+  });
+
+  it("cites the real, exact Trustpilot and Wave source URLs so a reader can verify every figure", async () => {
+    const html = await (
+      await createApp().request("http://localhost/compare/wave", {}, env())
+    ).text();
+    expect(html).toContain('href="https://www.trustpilot.com/review/waveapps.com"');
+    expect(html).toContain('href="https://www.waveapps.com/about"');
+    expect(html).toContain('href="https://www.waveapps.com/press"');
+    expect(html).toContain('href="https://github.com/waveapps"');
+    expect(html).toContain(
+      'href="https://github.com/intuit/quickbooks-online-mcp-server"',
+    );
+  });
+
+  it("states the real Trustpilot figures and hedges every complaint theme as reviewer-reported, never a flat claim about Wave", async () => {
+    const html = await (
+      await createApp().request("http://localhost/compare/wave", {}, env())
+    ).text();
+    expect(html).toContain("3.0 out of 5 TrustScore");
+    expect(html).toContain("586 reviews");
+    expect(html).toContain("49% 1-star");
+    expect(html).toContain("34% 5-star");
+    expect(html).toMatch(/reviewers (report|describe)/);
+    expect(html).toContain("Multiple reviewers report");
+    expect(html).toContain("5.9 million");
+    expect(html).toContain("350,000");
+  });
+
+  it("states the architectural fact about Saldima's own design, not a prediction about any individual Wave customer", async () => {
+    const html = await (
+      await createApp().request("http://localhost/compare/wave", {}, env())
+    ).text();
+    expect(html).toContain(
+      "never processes a payment and never holds a customer's money",
+    );
+    expect(html).toContain(
+      "no risk team, no payout hold, and no account-freeze mechanism",
+    );
+    expect(html).toContain(
+      "not a promise about what might happen to any individual Wave customer",
+    );
+  });
+
+  it("states Wave has no AI connector of its own and that Saldima's is real, hosted and already shipped", async () => {
+    const html = await (
+      await createApp().request("http://localhost/compare/wave", {}, env())
+    ).text();
+    expect(html).toContain("Wave has no AI connector of its own");
+    expect(html).toContain("zero public repositories");
+    expect(html).toContain("Connect AI");
+  });
+
+  it("never states an unqualified absolute negative claim about Wave as a company", async () => {
+    const html = await (
+      await createApp().request("http://localhost/compare/wave", {}, env())
+    ).text();
+    for (const forbidden of FORBIDDEN_ABSOLUTE_CLAIMS) {
+      expect(html).not.toContain(forbidden);
+    }
+  });
+
+  it("never calls GnuCash Saldima's own product, and closes with a CTA to /signup", async () => {
+    const html = await (
+      await createApp().request("http://localhost/compare/wave", {}, env())
+    ).text();
+    expect(html).toContain("compatible with GnuCash");
+    expect(html).not.toMatch(/Saldima is GnuCash\b/);
+    expect(html).toContain('<a class="cta" href="/signup">');
+  });
+
+  it("states only already-true, already-shipped facts about Saldima -- email support, export, self-host, no payment processing -- with no invented SLA or team size", async () => {
+    const html = await (
+      await createApp().request("http://localhost/compare/wave", {}, env())
+    ).text();
+    expect(html).toContain("contact@parso.guru");
+    expect(html).toContain("AGPL-3.0-only self-host option");
+    expect(html).toContain("No payment processing, period");
+    expect(html).not.toMatch(/within \d+ (hours?|minutes?)/i);
+    expect(html).not.toMatch(/\d+[+]?\s*(person|people|engineers?)\s*(support|team)/i);
+  });
+
+  it("is listed in sitemap.xml", async () => {
+    const body = await (
+      await createApp().request("http://localhost/sitemap.xml", {}, env())
+    ).text();
+    expect(body).toContain("<loc>https://saldima.com/compare/wave</loc>");
+  });
+});
+
 describe("robots.txt and sitemap.xml", () => {
   it("serves /robots.txt on every host, disallowing login-gated/dead-end paths and pointing at the real sitemap", async () => {
     for (const host of ["localhost", "alice.localhost"]) {
@@ -461,7 +616,15 @@ describe("robots.txt and sitemap.xml", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type") ?? "").toContain("xml");
     const body = await response.text();
-    for (const path of ["/", "/guide", "/terms", "/privacy", "/signup", "/signin"]) {
+    for (const path of [
+      "/",
+      "/guide",
+      "/compare/wave",
+      "/terms",
+      "/privacy",
+      "/signup",
+      "/signin",
+    ]) {
       expect(body).toContain(`<loc>https://saldima.com${path}</loc>`);
     }
   });

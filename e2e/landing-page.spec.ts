@@ -184,7 +184,15 @@ test.describe("the logged-out marketing page", () => {
     const sitemap = await request.get("/sitemap.xml");
     expect(sitemap.status()).toBe(200);
     const sitemapBody = await sitemap.text();
-    for (const path of ["/", "/guide", "/terms", "/privacy", "/signup", "/signin"]) {
+    for (const path of [
+      "/",
+      "/guide",
+      "/compare/wave",
+      "/terms",
+      "/privacy",
+      "/signup",
+      "/signin",
+    ]) {
       expect(sitemapBody).toContain(`<loc>https://saldima.com${path}</loc>`);
     }
   });
@@ -238,5 +246,47 @@ test.describe("the logged-out marketing page", () => {
       "href",
       "https://github.com/johnarleyburns/saldima",
     );
+  });
+
+  test("states real email support with the real contact@parso.guru address in the footer", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const footer = page.locator("footer.appfoot");
+    await expect(footer).toContainText("Real email support");
+    await expect(
+      footer.getByRole("link", { name: "contact@parso.guru" }),
+    ).toHaveAttribute("href", "mailto:contact@parso.guru");
+  });
+
+  test("links to the sourced /compare/wave page from the homepage", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByRole("link", { name: "See how Saldima compares to Wave" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Saldima vs. Wave" }),
+    ).toBeVisible();
+  });
+});
+
+test.describe("the sourced Wave comparison page (/compare/wave)", () => {
+  test("is reachable logged out and links its real sources", async ({ page }) => {
+    await page.goto("/compare/wave");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Saldima vs. Wave" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "trustpilot.com/review/waveapps.com" }),
+    ).toHaveAttribute("href", "https://www.trustpilot.com/review/waveapps.com");
+    await expect(
+      page.getByRole("link", { name: "github.com/waveapps" }),
+    ).toHaveAttribute("href", "https://github.com/waveapps");
+  });
+
+  test("closes with a working CTA back to /signup", async ({ page }) => {
+    await page.goto("/compare/wave");
+    await page.getByRole("link", { name: "Start your book — $5/month" }).click();
+    await expect(page.getByRole("heading", { name: "Start your book" })).toBeVisible();
   });
 });

@@ -31,6 +31,7 @@ export const SITE_ORIGIN = "https://saldima.com";
 export const PUBLIC_ROUTES: readonly string[] = [
   "/",
   "/guide",
+  "/compare/wave",
   "/terms",
   "/privacy",
   "/signup",
