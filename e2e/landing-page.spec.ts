@@ -151,7 +151,7 @@ test.describe("the logged-out marketing page", () => {
     expect(thirdParty).toEqual([]);
   });
 
-  test("links Terms and Privacy from the footer; both are real pages flagged as drafts pending legal review", async ({
+  test("links Terms and Privacy from the footer; both are real, finalized pages with no draft banner", async ({
     page,
   }) => {
     const requestUrls: string[] = [];
@@ -168,9 +168,10 @@ test.describe("the logged-out marketing page", () => {
       await expect(
         page.getByRole("heading", { level: 1, name: heading }),
       ).toBeVisible();
-      const notice = page.getByRole("note");
-      await expect(notice).toContainText("Draft — pending legal review.");
-      await expect(notice).toContainText("has not yet been reviewed by a lawyer");
+      // The owner removed the draft banner directly, on the real facts
+      // they supplied -- not on the basis of an actual attorney review.
+      await expect(page.getByRole("note")).toHaveCount(0);
+      await expect(page.getByText("pending legal review")).toHaveCount(0);
       await expect(page.locator("script")).toHaveCount(0);
     }
     const origin = new URL(page.url()).origin;

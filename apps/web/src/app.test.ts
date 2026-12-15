@@ -179,36 +179,36 @@ describe("Terms of Service and Privacy Policy", () => {
     // Also served on every book's own host, for the signed-in app's footer.
     ["http://alice.localhost/terms", "Terms of Service"],
     ["http://alice.localhost/privacy", "Privacy Policy"],
-  ])(
-    "serves %s as a real page carrying the not-yet-reviewed draft notice",
-    async (url, title) => {
-      const response = await createApp().request(url, {}, env());
-      expect(response.status).toBe(200);
-      expect(response.headers.get("content-security-policy")).toContain(
-        "default-src 'none'",
-      );
-      const html = await response.text();
-      expect(html).toContain(`<h1>${title}</h1>`);
-      expect(html).toContain("Draft &mdash; pending legal review.");
-      expect(html).toContain("has not yet been reviewed by a lawyer");
-      // The notice sits above the page's own content.
-      expect(html.indexOf("draft-banner")).toBeLessThan(
-        html.indexOf(`<h1>${title}</h1>`),
-      );
-      expect(html).not.toContain("<script");
-      expect(html).toContain('href="https://github.com/johnarleyburns/saldima"');
-    },
-  );
+  ])("serves %s as a real, finalized page with no draft banner", async (url, title) => {
+    const response = await createApp().request(url, {}, env());
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-security-policy")).toContain(
+      "default-src 'none'",
+    );
+    const html = await response.text();
+    expect(html).toContain(`<h1>${title}</h1>`);
+    // The owner removed the draft banner directly, on the basis of the
+    // real facts they supplied (not an actual attorney review).
+    expect(html).not.toContain("Draft &mdash; pending legal review.");
+    expect(html).not.toContain("draft-banner");
+    expect(html).not.toContain("<script");
+    expect(html).toContain('href="https://github.com/johnarleyburns/saldima"');
+  });
 
-  it("states the real operating entity and governing law, and still marks unresolved business decisions as owner input instead of inventing them", async () => {
+  it("states the real operating entity, governing law/venue, refund policy and minimum age; still marks the handful of decisions needing the owner's own account facts or real legal analysis as owner input instead of inventing them", async () => {
     const terms = await (
       await createApp().request("http://localhost/terms", {}, env())
     ).text();
     expect(terms).toContain("ArleyXu Financial Services LLC");
     expect(terms).toContain("5606 Hazen St, Houston, TX 77081");
     expect(terms).toContain("laws of the State of Texas");
-    expect(terms).toContain("[owner and lawyer to confirm venue");
-    expect(terms).toContain("owner to specify the refund policy");
+    expect(terms).toContain("Harris County, Texas");
+    expect(terms).toContain("Southern District of Texas, Houston Division");
+    expect(terms).toContain("All payments are final");
+    expect(terms).toContain("at least 18 years old");
+    expect(terms).toContain(
+      "[owner and lawyer to finalize. Typical wording: the service is provided",
+    );
     expect(terms).toContain("Settings &rarr; Billing &rarr; Manage billing");
     expect(terms).toContain("Nothing is deleted when a subscription ends");
   });
@@ -233,6 +233,11 @@ describe("Terms of Service and Privacy Policy", () => {
       "There's no self-service way to delete a whole account yet.",
       "an EU-only storage option is planned but not available yet",
       "AGPL-3.0-only",
+      "we'll complete a deletion request within 30 days",
+      "We keep your data for seven years after your account becomes inactive",
+      "Zoho Mail",
+      "contact@parso.guru",
+      "[owner and lawyer to complete: the rights available under the laws that apply",
     ]) {
       expect(privacy, fact).toContain(fact);
     }
