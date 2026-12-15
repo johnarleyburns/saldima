@@ -39,11 +39,11 @@ pnpm test:unit
 `pnpm dev` starts the local Workers runtime at `http://alice.localhost:8787`
 and `http://bob.localhost:8787`.
 
-Deployments use the same script:
+Deployments use the same script. Local development plus the full local e2e
+suite is the real pre-production gate; production is the only hosted
+environment, and only the owner deploys it:
 
 ```sh
-pnpm deploy:dev         # dev.saldima.com (also auto-deployed on main)
-pnpm deploy:staging     # stage.saldima.com
 pnpm deploy:production  # owner approval required: -- --yes
 pnpm e2e                # Playwright setup/login journey on an isolated local state
 ```

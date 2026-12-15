@@ -74,8 +74,9 @@ relevant plan.
   boundary already matches the target architecture — keep it as-is.
 - **Tooling:** pnpm workspace, Vitest (Node + `@cloudflare/vitest-pool-workers`),
   Playwright, Biome, fast-check, Stryker weekly on money/sync packages.
-- **Payments:** Stripe Checkout + webhook (test mode locally and on staging);
-  the webhook also handles `customer.subscription.updated`/`.deleted`, which
+- **Payments:** Stripe Checkout + webhook (test mode locally; production uses
+  live-mode keys, owner-configured); the webhook also handles
+  `customer.subscription.updated`/`.deleted`, which
   gate the hosted app (never delete data) via the Book DO's `gcw_billing`
   row, and Settings → Manage billing opens a Stripe Customer Portal session
   (`apps/web/src/billing.ts`).
@@ -128,13 +129,14 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
 
 ## Environments
 
-- **dev** — the working environment. Every merge to `main` deploys it through
-  `deploy-dev.yml` after unit, workerd and Playwright guards. Use it for daily
-  development and demos.
-- **staging** — release candidates only. It mirrors production and is deployed
-  deliberately before a production release.
-- **production** — owner-approved only; never deployed by an agent without an
-  explicit release approval.
+- **local** — the only working environment. `wrangler dev` (`pnpm dev`/
+  `pnpm deploy:local`) plus the full local Playwright e2e suite (`pnpm e2e`)
+  is the real pre-production gate: develop, demo and verify entirely on your
+  laptop before anything touches hosted infrastructure.
+- **production** — the one hosted, live environment. Owner-approved only;
+  never deployed by an agent without an explicit release approval
+  (`release.yml`, triggered by a `v*` tag). The first time code runs on real
+  hosted infrastructure is production itself, right after a release deploy.
 
 ## Product and launch constraints (Go-to-market)
 
@@ -157,7 +159,6 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
 | `pnpm install`           | install the workspace (Node 22+, pnpm 11+)                                                                                                                  |
 | `pnpm dev`               | `scripts/dev.sh`; `http://alice.localhost:8787`, `http://bob.localhost:8787`                                                                                |
 | `pnpm deploy:local`      | same as `pnpm dev`                                                                                                                                          |
-| `pnpm deploy:staging`    | deploy `saldima-staging`, seed demo tenants, smoke `stage.saldima.com`                                                                                      |
 | `pnpm deploy:production` | owner-only; requires `-- --yes` or `CONFIRM_PRODUCTION=DEPLOY`                                                                                              |
 | `pnpm reset`             | wipe `.wrangler/state`, seed two demo tenants from fixtures                                                                                                 |
 | `pnpm typecheck`         | `tsc --noEmit` across the workspace                                                                                                                         |
@@ -258,7 +259,7 @@ protected GitHub Environments.
 ## Hard limits for agents
 
 1. **Never deploy, tag, upload, or touch secrets, environments or rulesets.**
-   Open PRs only. The owner approves every release and every staging run.
+   Open PRs only. The owner approves every release.
 2. Never create or modify GitHub Environments, repository rulesets, branch
    protection, deploy keys, or Actions secrets.
 3. Never add a GPL/AGPL dependency or copy GPL code.
@@ -283,5 +284,5 @@ protected GitHub Environments.
 ## P0 status
 
 See `docs/plans/P0.md`. P0 exit for this track requires the spike checks on a
-real 20 MB book, CI green, and a hello-world staging deploy that only the owner
-can approve.
+real 20 MB book, CI green, and a hello-world production deploy that only the
+owner can approve.

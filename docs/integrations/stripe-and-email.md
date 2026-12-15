@@ -54,27 +54,28 @@ Do **not** use `billing.stripe.com` as the redirect. That host is Stripe's
 hosted page; Checkout sends the customer back to **our** URL after payment.
 No Stripe custom domain is needed.
 
-In the Checkout Session request set:
+In the Checkout Session request set, for local development:
 
 ```text
-success_url = https://dev.saldima.com/billing/success?session_id={CHECKOUT_SESSION_ID}
-cancel_url  = https://dev.saldima.com/billing/cancel
+success_url = http://localhost:8787/billing/success?session_id={CHECKOUT_SESSION_ID}
+cancel_url  = http://localhost:8787/billing/cancel
 ```
 
-`{CHECKOUT_SESSION_ID}` is a literal Stripe placeholder (do not URL-encode the
-braces). For local development use `http://localhost:8787/...`. The URLs must
+or, in production, the same paths on `https://saldima.com`. `{CHECKOUT_SESSION_ID}`
+is a literal Stripe placeholder (do not URL-encode the braces). The URLs must
 be absolute; HTTPS is required outside localhost.
 
 The Worker call looks like this (the exact Stripe SDK/HTTP shape is an
-implementation detail; the URLs are the contract):
+implementation detail; the URLs are the contract — the app builds them from
+the request's own origin, so this is the same code path locally and in
+production):
 
 ```ts
 const session = await stripe.checkout.sessions.create({
   mode: "subscription",
   line_items: [{ price: env.STRIPE_PRICE_YEARLY, quantity: 1 }],
-  success_url:
-    "https://dev.saldima.com/billing/success?session_id={CHECKOUT_SESSION_ID}",
-  cancel_url: "https://dev.saldima.com/billing/cancel",
+  success_url: `${origin}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
+  cancel_url: `${origin}/billing/cancel`,
   customer_email: email,
 });
 // redirect the browser to session.url
@@ -84,7 +85,9 @@ const session = await stripe.checkout.sessions.create({
 
 Developers → **Webhooks** → **Add endpoint**:
 
-- Endpoint: `https://dev.saldima.com/stripe/webhook`
+- Endpoint: `https://saldima.com/stripe/webhook` in production (use
+  `stripe listen --forward-to localhost:8787/stripe/webhook` for local
+  development instead — see §6).
 - Events:
   - `checkout.session.completed` — provisions the book and links the Stripe
     customer to it (`stripe:customer:<id>` in KV, `gcw_billing` in the book).
@@ -102,8 +105,7 @@ and `past_due` (Stripe's retry window) keep the hosted app usable; anything
 else pauses it, never deleting data, with sign-in, Settings → Billing and
 every export still available.
 
-Copy the endpoint signing secret (`whsec_...`). Add a second endpoint for
-`https://stage.saldima.com/stripe/webhook` when staging is cut.
+Copy the endpoint signing secret (`whsec_...`).
 
 ### 4a. Customer portal (Settings → Manage billing)
 
@@ -140,15 +142,21 @@ delivery is handled by the exact same webhook code path as a fresh signup's
 
 ### 5. Store values
 
-Never commit them. Worker secrets per environment:
+Never commit them. Locally, secrets go in `.dev.vars` (never committed); in
+production, they are Worker secrets:
 
 ```sh
-printf '%s' 'sk_test_...' | pnpm exec wrangler secret put STRIPE_SECRET_KEY --env dev
-printf '%s' 'whsec_...'   | pnpm exec wrangler secret put STRIPE_WEBHOOK_SECRET --env dev
-# repeat with --env staging for a release candidate
+# local: add to .dev.vars
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+
+# production (live-mode keys; see docs/ops/LAUNCH-RUNBOOK.md §3)
+printf '%s' 'sk_live_...' | pnpm exec wrangler secret put STRIPE_SECRET_KEY --env production
+printf '%s' 'whsec_...'   | pnpm exec wrangler secret put STRIPE_WEBHOOK_SECRET --env production
 ```
 
-Non-secret values in that environment’s `vars` in `wrangler.jsonc`:
+Non-secret values go in `wrangler.jsonc`'s `env.production.vars` for
+production (test-mode equivalents go in `.dev.vars` locally, not committed):
 
 | Variable                 | Value         |
 | ------------------------ | ------------- |
@@ -193,7 +201,8 @@ verify its SPF/DKIM first; do not spoof it.
 
 ### Values and secrets
 
-Non-secret vars (dev environment):
+Non-secret vars (production `env.production.vars`; same values work locally
+via `.dev.vars`):
 
 | Variable     | Value                                                            |
 | ------------ | ---------------------------------------------------------------- |
@@ -204,11 +213,11 @@ Non-secret vars (dev environment):
 | `TO_EMAIL`   | `arley@arleyxu.com`                                              |
 | `CC_EMAIL`   | `audrey@arleyxu.com`                                             |
 
-Secret:
+Secret (production; add `SMTP_PASS=...` to `.dev.vars` for local instead):
 
 ```sh
 printf '%s' "$(tr -d ' \t\r\n' < ~/.zoho-app-password)" \
-  | pnpm exec wrangler secret put SMTP_PASS --env dev
+  | pnpm exec wrangler secret put SMTP_PASS --env production
 ```
 
 The existing app password in `~/.zoho-app-password` is the Zoho app password
