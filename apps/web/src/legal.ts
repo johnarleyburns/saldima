@@ -72,9 +72,9 @@ export function legalFooter(): string {
 export function termsPage(): string {
   return legalPage(
     "Terms of Service",
-    "Draft Terms of Service for the hosted Saldima service, pending legal review.",
+    "Terms of Service for the hosted Saldima service.",
     `<h1>Terms of Service</h1>
-<p class="muted">Effective ${EFFECTIVE}. Draft &mdash; see the notice above.</p>
+<p class="muted">Effective ${EFFECTIVE}.</p>
 
 <p>These terms cover the <strong>hosted</strong> Saldima service: the website at saldima.com and every book's own address (like <code style="display:inline;padding:.1rem .3rem">acme.saldima.com</code>). The service is operated by ${OPERATOR} ("we", "us"). Saldima's software itself is free, open-source software under the GNU Affero General Public License v3.0 only (AGPL-3.0-only); these terms don't change or limit anything that license gives you &mdash; see <a href="#open-source">Open source and self-hosting</a>.</p>
 
@@ -152,9 +152,9 @@ export function termsPage(): string {
 export function privacyPage(): string {
   return legalPage(
     "Privacy Policy",
-    "Draft Privacy Policy for the hosted Saldima service, pending legal review.",
+    "Privacy Policy for the hosted Saldima service.",
     `<h1>Privacy Policy</h1>
-<p class="muted">Effective ${EFFECTIVE}. Draft &mdash; see the notice above.</p>
+<p class="muted">Effective ${EFFECTIVE}.</p>
 
 <p>This policy covers the hosted Saldima service at saldima.com and every book's own address, operated by ${OPERATOR} ("we", "us"). It describes what the service actually stores, how it's protected, who else sees it, and what you control. Saldima's source code is public, so every statement here can be checked against the code itself.</p>
 
