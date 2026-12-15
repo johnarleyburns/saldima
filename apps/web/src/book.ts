@@ -34,6 +34,7 @@ import {
   type ScheduleExportRow,
   serializeGeneralLedgerCsv,
   serializeGeneralLedgerXlsx,
+  serializeIif,
   serializeScheduleCsv,
   serializeScheduleXlsx,
   TEMPLATE_IDS,
@@ -2257,6 +2258,7 @@ export class Book {
       this.receiptDetailPage(c, c.req.param("txGuid") ?? ""),
     );
     app.get("/app/export/xml", (c) => this.exportXml(c));
+    app.get("/app/export/quickbooks.iif", (c) => this.exportQuickbooksIif(c));
     app.get("/app/import", (c) => this.importPage(c));
     app.post("/app/import", (c) => this.importBook(c));
     app.get("/app/import/transactions", (c) => this.importTransactionsPage(c));
@@ -6564,6 +6566,32 @@ ${
   }
 
   /**
+   * "Export to QuickBooks for your accountant/tax professional/auditor"
+   * (Phase 2 of the plan): the full chart of accounts and every posted
+   * transaction as a real QuickBooks Desktop `.iif` file -- see
+   * `packages/gnucash/src/iif.ts`'s own doc comment for the real IIF
+   * format research this follows. `text/iif` is the real, long-standing
+   * MIME type associated with `.iif` files (confirmed via several
+   * independent real-world IIF-serving tools during that research), the
+   * same way `exportAccountQif` already uses `text/qif` for QIF.
+   */
+  private async exportQuickbooksIif(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const body = serializeIif(document);
+    return new Response(body, {
+      headers: {
+        "content-type": "text/iif",
+        "content-disposition": `attachment; filename="quickbooks.iif"`,
+      },
+    });
+  }
+
+  /**
    * One account's register as `parseQif`/`parseCsv` rows: the other side of
    * a two-split transaction becomes the QIF/CSV "category", matching how
    * desktop GnuCash's own QIF export treats a simple transfer.
@@ -6672,6 +6700,7 @@ ${
 <div class="card"><h3 style="margin-top:0">Income &amp; Expense</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/income-statement">Income Statement</a></li><li><a href="/app/reports/cash-flow">Cash Flow Statement</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">More reports</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/account-summary">Account Summary</a></li><li><a href="/app/reports/transaction">Transaction Report</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">Tax schedules</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/schedule-c">Schedule C</a></li><li><a href="/app/reports/schedule-e">Schedule E</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Reshapes your own numbers into these schedules' line items -- not tax advice. See each report for the full disclaimer.</p></div>
+<div class="card"><h3 style="margin-top:0">Export</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/export/quickbooks.iif">Export to QuickBooks (.IIF)</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Your full chart of accounts and every transaction, in the file format QuickBooks Desktop imports.</p></div>
 </div>
 <p class="muted">Not yet built, because this app doesn't model the data they need or it isn't a priority yet: Budget reports (Budgets already has its own page), Business reports (customers/vendors/jobs aren't modelled), Reconciliation Report, TXF file export (Schedule C/E are covered as a CSV/Excel report instead -- see Tax schedules above), Future Scheduled Transactions Summary, Saved Report Configurations, Multicolumn reports.</p>`,
       ),
