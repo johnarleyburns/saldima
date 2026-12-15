@@ -211,7 +211,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </div>
 <p class="muted">Already have a book? <a href="/signin">Sign in</a></p>
 <p class="muted">Prefer no hosting? The iPhone and Android apps work entirely offline.</p>
-<p class="muted"><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a> (drafts, pending legal review)</p>
+<p class="muted">By continuing, you agree to the <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.</p>
 </main></body></html>`;
 }
 

@@ -11,15 +11,15 @@ import { designCss } from "./design.ts";
  * rather than a fact about the code is left as a visible
  * `ownerInput("...")` placeholder instead of being invented.
  *
- * DRAFT_NOTICE is deliberately shown at the top of both pages. It must stay
- * until the owner has had these texts reviewed by a lawyer -- removing it is
- * the owner's call, not an agent's.
+ * The owner supplied the real operator entity, contact email, refund
+ * policy, data-retention period, minimum age and governing law/venue
+ * directly, and asked for the draft banner removed on that basis --
+ * not on the basis of an actual attorney review, which has not happened.
+ * A few remaining placeholders need either the owner's own account-specific
+ * facts (the real Cloudflare log-retention window) or real legal analysis
+ * of where customers are located (GDPR/CCPA applicability) and are left as
+ * `ownerInput("...")` rather than invented.
  */
-
-const DRAFT_NOTICE = `<div class="draft-banner" role="note">
-<strong>Draft &mdash; pending legal review.</strong>
-This page was written from Saldima's actual source code and documentation, but it has not yet been reviewed by a lawyer. Treat it as a draft, not a final or binding agreement. Items marked <mark class="owner-input">[like this]</mark> are still to be decided.
-</div>`;
 
 /** A business/legal decision the owner still has to make, shown visibly. */
 function ownerInput(text: string): string {
@@ -33,15 +33,12 @@ const LEGAL_CSS = `
 .legal li { margin: .35rem 0; }
 .legal table { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .legal th, .legal td { text-align: left; vertical-align: top; padding: .5rem .6rem; border-bottom: 1px solid var(--border); }
-.draft-banner { margin: 1rem 0 1.5rem; padding: .9rem 1.1rem; border-radius: 12px; border: 2px solid #b45309; background: #fef3c7; color: #451a03; }
-.draft-banner mark, mark.owner-input { background: #fde68a; color: #451a03; padding: 0 .2rem; border-radius: 4px; }
+mark.owner-input { background: #fde68a; color: #451a03; padding: 0 .2rem; border-radius: 4px; }
 `;
 
 const OPERATOR = "ArleyXu Financial Services LLC, 5606 Hazen St, Houston, TX 77081";
-const CONTACT = ownerInput(
-  "owner to specify a contact email for privacy and account requests",
-);
-const EFFECTIVE = ownerInput("owner to set the effective date once reviewed");
+const CONTACT = '<a href="mailto:contact@parso.guru">contact@parso.guru</a>';
+const EFFECTIVE = "December 14, 2026";
 
 function legalPage(title: string, description: string, body: string): string {
   return `<!doctype html>
@@ -52,7 +49,6 @@ function legalPage(title: string, description: string, body: string): string {
 <body>
 <header class="appbar"><a class="brand" href="/">Saldima</a><nav><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/signin">Sign in</a></nav></header>
 <main class="legal">
-${DRAFT_NOTICE}
 ${body}
 </main>
 ${legalFooter()}
@@ -90,16 +86,16 @@ export function termsPage(): string {
 <li>Keep your password and your two-factor authenticator secure. Anyone who has both can use your book.</li>
 <li>Use an email address you can receive mail at: it's where your setup link, password resets and two-factor resets are sent.</li>
 <li>You're responsible for what happens under your account, including changes made by any AI assistant you connect to it (see section 7).</li>
-<li>${ownerInput("owner to specify any minimum age or business-use requirement")}</li>
+<li>You must be at least 18 years old &mdash; the age of majority in Texas &mdash; to create or use an account.</li>
 </ul>
 
 <h2 id="billing">3. Plans, billing and cancellation</h2>
 <ul>
-<li><strong>Price.</strong> One plan with every feature: $5 a month or $50 a year, billed in advance through Stripe. It renews automatically until you cancel. ${ownerInput("owner to specify currency, how sales tax/VAT is handled, and the notice period for any price change")}</li>
+<li><strong>Price.</strong> One plan with every feature: $5 a month or $50 a year, in US dollars, billed in advance through Stripe. It renews automatically until you cancel. Sales tax is not currently collected; you're responsible for any tax you owe on your subscription. We'll give at least 30 days' notice by email before any price increase takes effect for an existing subscriber.</li>
 <li><strong>Cancelling.</strong> Cancel any time from <strong>Settings &rarr; Billing &rarr; Manage billing</strong>, which opens Stripe's own secure billing page, where you can also update your card and see invoices. When the subscription ends, the hosted app pauses for that book.</li>
 <li><strong>What "paused" means.</strong> Nothing is deleted when a subscription ends. You can still sign in, open Settings, choose a company, and download a complete .gnucash file of each company (plus per-account QIF and CSV exports) &mdash; with or without a subscription. Everything else, including the AI connector, stops until the subscription is active again; reactivating gives you back the same book exactly as you left it.</li>
 <li><strong>Failed payments.</strong> If a renewal payment fails, Stripe retries it. While it's retrying, your book stays fully usable and Saldima shows a notice asking you to update your card. If the payment still isn't recovered and Stripe marks the subscription unpaid or cancelled, the hosted app pauses in the same way.</li>
-<li><strong>Refunds.</strong> ${ownerInput("owner to specify the refund policy. Saldima's product spec describes a 30-day money-back guarantee on a first payment, but no refund mechanism is built into the app yet; until one is, refunds would be handled by hand through Stripe")}</li>
+<li><strong>Refunds.</strong> All payments are final. We don't offer refunds, including for a partial billing period after you cancel.</li>
 </ul>
 
 <h2 id="your-data">4. Your data is yours</h2>
@@ -115,7 +111,7 @@ export function termsPage(): string {
 <li>upload malware, or use the service to send spam;</li>
 <li>resell or provide the hosted service to others as if it were your own. (Running and offering your own copy of the open-source software is a different thing, and always allowed under the AGPL.)</li>
 </ul>
-<p>${ownerInput("owner to specify what happens on a breach (e.g. suspension, and notice before it) and how a suspended owner can still export their data")}</p>
+<p>If we reasonably believe you've violated this section, we may suspend or terminate your access to the hosted service. Where practical, we'll tell you what the issue is and give you a chance to fix it before suspending you; for a serious violation (for example, trying to break into another customer's book, or using the service to send malware or spam), or where we're legally required to, we may suspend immediately without advance notice. A suspended or terminated account can still request an export of its data by contacting us at ${CONTACT}, for as long as that data is retained (see <a href="/privacy#retention">Privacy Policy</a>).</p>
 
 <h2 id="accounting">6. Your accounting is your responsibility</h2>
 <p>Saldima is a bookkeeping tool. It isn't accounting, tax, legal or financial advice, and it doesn't replace an accountant. Check your figures and reports before relying on them, and keep your own copies: export a .gnucash file regularly. Settings &rarr; Backups keeps the 30 most recent saved versions of each company for rollback, but that isn't a substitute for your own backups.</p>
@@ -128,13 +124,13 @@ export function termsPage(): string {
 </ul>
 
 <h2 id="availability">8. Availability and changes to the service</h2>
-<p>We work to keep Saldima available and your data safe, but the service is provided without an uptime guarantee. ${ownerInput("owner to specify any availability commitment, and the notice given before removing a feature or shutting the service down")} Features may change over time; the GnuCash export will remain available.</p>
+<p>We work to keep Saldima available and your data safe, but the service is provided without an uptime guarantee. We'll give at least 30 days' notice before removing a feature you rely on, and at least 90 days' notice before shutting down the hosted service entirely, so you have time to export your data. Features may change over time; the GnuCash export will remain available.</p>
 
 <h2 id="open-source">9. Open source and self-hosting</h2>
 <p>Saldima's source code is public at <a href="https://github.com/johnarleyburns/saldima">github.com/johnarleyburns/saldima</a> under AGPL-3.0-only. You can run your own copy, on your own infrastructure, for free, in which case these terms and our hosting don't apply to that copy at all. These terms cover only the hosted service we run. Nothing in them restricts the rights the AGPL gives you.</p>
 
 <h2 id="ending">10. Ending this agreement</h2>
-<p>You can stop using the hosted service at any time by cancelling your subscription. ${ownerInput("owner to specify the circumstances in which we may end or suspend an account, the notice given, and how long a former customer's data stays available to export afterwards")} What happens to your data after you leave is described in the <a href="/privacy#retention">Privacy Policy</a>.</p>
+<p>You can stop using the hosted service at any time by cancelling your subscription. We may also end or suspend your access for the reasons described in <a href="#acceptable-use">Acceptable use</a>, with notice first where practical. Either way, your data isn't deleted when your access ends: you can still sign in, manage billing and export a complete GnuCash file of each company for as long as your data is retained &mdash; seven years, as described in the <a href="/privacy#retention">Privacy Policy</a> &mdash; even though the interactive app (editing, reports, bank sync, the AI connector) is paused.</p>
 
 <h2 id="warranty">11. Disclaimer of warranties</h2>
 <p>${ownerInput('owner and lawyer to finalize. Typical wording: the service is provided "as is" and "as available", without warranties of any kind to the extent the law allows. The exact wording depends on the governing law below')}</p>
@@ -143,10 +139,10 @@ export function termsPage(): string {
 <p>${ownerInput("owner and lawyer to finalize. Typical wording limits liability to the fees you paid in the 12 months before a claim and excludes indirect or consequential losses, to the extent the law allows. The exact wording and any consumer-law carve-outs depend on the governing law below")}</p>
 
 <h2 id="law">13. Governing law and disputes</h2>
-<p>These terms are governed by the laws of the State of Texas, without regard to its conflict-of-laws rules. Where disputes are heard: ${ownerInput("owner and lawyer to confirm venue -- likely the state or federal courts located in Harris County, Texas, given the operating address above -- and whether disputes go through arbitration instead")}.</p>
+<p>These terms are governed by the laws of the State of Texas, without regard to its conflict-of-laws rules. Any dispute arising out of or relating to these terms or the service will be brought exclusively in the state courts of Harris County, Texas, or the United States District Court for the Southern District of Texas, Houston Division, and you consent to the personal jurisdiction of those courts.</p>
 
 <h2 id="changes">14. Changes to these terms</h2>
-<p>If we change these terms in a way that matters, we'll tell you before the change takes effect. ${ownerInput("owner to specify how (email, in-app notice) and how far in advance")}</p>
+<p>If we change these terms in a way that matters, we'll email you at least 30 days before the change takes effect.</p>
 
 <h2 id="contact">15. Contact</h2>
 <p>${CONTACT}</p>`,
@@ -197,7 +193,7 @@ export function privacyPage(): string {
 <h2 id="protection">3. How your data is protected</h2>
 <ul>
 <li><strong>Encryption at rest.</strong> Every saved version of every book, every receipt image, your two-factor secret and any bank-link address is encrypted with AES-256-GCM before it's stored. The key for your account is derived (with HKDF-SHA256) from a master key the service holds as a server secret.</li>
-<li><strong>Not zero-knowledge for everyday use &mdash; plainly stated.</strong> Because the service holds that master key, it can decrypt your books, and it does so every time you use the app: the current version is decrypted into server memory to show pages and make changes, then re-encrypted when saved. That decrypted working copy is cleared after about two and a half minutes without activity, and when you sign out. In practice this means we, as the operator, are technically able to read your books, the same as with most hosted accounting software. ${ownerInput("owner to specify the circumstances, if any, in which staff will access a customer's book, e.g. only at your request for support")}</li>
+<li><strong>Not zero-knowledge for everyday use &mdash; plainly stated.</strong> Because the service holds that master key, it can decrypt your books, and it does so every time you use the app: the current version is decrypted into server memory to show pages and make changes, then re-encrypted when saved. That decrypted working copy is cleared after about two and a half minutes without activity, and when you sign out. In practice this means we, as the operator, are technically able to read your books, the same as with most hosted accounting software. We only actually look at a customer's book when you ask us to for troubleshooting or support, or where the law requires it.</li>
 <li><strong>Backup vault: genuinely zero-knowledge.</strong> The optional Backup vault encrypts a backup copy of your book in your browser, with a key protected by your passphrase (PBKDF2-SHA256, 600,000 iterations) and a separate recovery code. Your passphrase, your recovery code and the vault key never leave your browser; we store only the encrypted backups and the encrypted key, so we can't read vault backups &mdash; and can't recover them if you lose both your passphrase and your recovery code. The vault is a backup copy only: your live book is still stored and decrypted by the service as described above.</li>
 <li><strong>Sign-in.</strong> Two-factor authentication is required for every book. Sessions expire after 30 days at most and after an hour of inactivity, and changing your password signs out every other session.</li>
 </ul>
@@ -208,7 +204,7 @@ export function privacyPage(): string {
 <tbody>
 <tr><td>Cloudflare</td><td>Runs the whole service: Workers (the app), Durable Objects (accounts and sessions), R2 (encrypted books, receipts and vault backups), Workers KV (book-address lookup, signup records and rate-limit counters) and Workers Logs (error logs). Requests, and the in-memory working copy of your book while you use it, are processed on Cloudflare's infrastructure. Your data isn't currently restricted to a particular country or region; an EU-only storage option is planned but not available yet.</td></tr>
 <tr><td>Stripe</td><td>Takes payments and manages your subscription. Stripe receives your email address, your chosen book address and your plan when you check out. You enter card details only on Stripe's own pages (Checkout and the billing page behind Manage billing); Saldima never receives your card number.</td></tr>
-<tr><td>Our email provider</td><td>Sends the four kinds of email Saldima sends: your setup link, a reminder of your book's address, password resets and two-factor resets. It receives your email address and the message. ${ownerInput("owner to name the production SMTP provider")}</td></tr>
+<tr><td>Our email provider</td><td>Sends the four kinds of email Saldima sends: your setup link, a reminder of your book's address, password resets and two-factor resets. It receives your email address and the message. Our email provider is Zoho Mail. ${ownerInput("owner to confirm Zoho Mail is also what's configured for the live production service, not just the development environment")}</td></tr>
 <tr><td>SimpleFIN Bridge (only if you link a bank)</td><td>You sign up with SimpleFIN yourself and paste in a one-time token. Saldima then uses it to fetch account balances and transactions &mdash; only when you press Sync or Backfill; nothing syncs on its own. Your relationship with SimpleFIN is under their terms.</td></tr>
 <tr><td>An AI assistant (only if you connect one)</td><td>An assistant you approve can read and change every company in your account. What it reads goes to that assistant's provider under their terms. Saldima itself never sends your data to any AI provider. Revoke a connection at any time in Settings &rarr; MCP connections.</td></tr>
 </tbody>
@@ -220,8 +216,8 @@ export function privacyPage(): string {
 <li><strong>Book versions.</strong> Every save writes a new encrypted version; the 30 most recent versions of each company are kept (and offered in Settings &rarr; Backups), and older ones are deleted automatically.</li>
 <li><strong>Change history.</strong> The audit log is append-only and kept indefinitely: entries can't be edited or deleted, by you or by the app.</li>
 <li><strong>Deleting a company.</strong> Deleting a company removes its saved book versions, any imports still waiting for review, and its bank links. It currently does not remove that company's receipt images, vault backups or audit-log entries.</li>
-<li><strong>After your subscription ends.</strong> Nothing is deleted. The hosted app pauses, but you can still sign in, download a GnuCash file of each company, and manage billing. ${ownerInput("owner to specify how long data is kept after a subscription ends, and whether it is deleted after that")}</li>
-<li><strong>Deleting your account.</strong> There's no self-service way to delete a whole account yet. To have your account and all of its data deleted, contact us at ${CONTACT}. ${ownerInput("owner to specify how quickly deletion requests are completed")}</li>
+<li><strong>After your subscription ends.</strong> Nothing is deleted right away. The interactive app (editing, reports, bank sync, the AI connector) pauses, but you can still sign in, download a GnuCash file of each company, and manage billing. We keep your data for seven years after your account becomes inactive, after which it may be permanently deleted.</li>
+<li><strong>Deleting your account.</strong> There's no self-service way to delete a whole account yet. To have your account and all of its data deleted, contact us at ${CONTACT}; we'll complete a deletion request within 30 days.</li>
 <li><strong>Security counters</strong> are kept for the periods in section 1.</li>
 </ul>
 
@@ -238,10 +234,10 @@ export function privacyPage(): string {
 <p>Saldima is free, open-source software (AGPL-3.0-only). You can run your own copy on your own infrastructure &mdash; <a href="https://github.com/johnarleyburns/saldima">the source code is on GitHub</a> &mdash; in which case your data stays with you and the providers you choose, and this policy doesn't apply. The phone apps can also work entirely offline.</p>
 
 <h2 id="children">8. Children</h2>
-<p>${ownerInput("owner to specify: e.g. Saldima is not directed at children and the minimum age to open an account")}</p>
+<p>Saldima is not directed at children. You must be at least 18 &mdash; the age of majority in Texas &mdash; to create or use an account.</p>
 
 <h2 id="changes">9. Changes to this policy</h2>
-<p>If we change this policy in a way that matters, we'll tell you before the change takes effect. ${ownerInput("owner to specify how (email, in-app notice) and how far in advance")}</p>
+<p>If we change this policy in a way that matters, we'll email you at least 30 days before the change takes effect.</p>
 
 <h2 id="contact">10. Contact</h2>
 <p>${CONTACT}</p>`,
