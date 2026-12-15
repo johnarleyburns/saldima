@@ -9,6 +9,7 @@ export * from "./ledger.ts";
 export * from "./money.ts";
 export * from "./money-words.ts";
 export * from "./new-guid.ts";
+export * from "./quickbooks-online-export.ts";
 export * from "./recurrence.ts";
 export * from "./sqlite.ts";
 export * from "./tax-lines.ts";
