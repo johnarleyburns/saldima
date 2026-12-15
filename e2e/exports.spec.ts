@@ -125,6 +125,105 @@ test("export: an account filter on the Transaction Report hides the general-ledg
   ).toHaveCount(0);
 });
 
+test("export: QuickBooks IIF download is a real, structurally valid .iif file reachable from Reports", async ({
+  page,
+}, testInfo) => {
+  const book = "quincy";
+  const email = `quincy-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await addAccount(page, testInfo, book, "IIF Checking", "BANK");
+  await addAccount(page, testInfo, book, "IIF Sales", "INCOME");
+  await postJournalEntry(
+    page,
+    testInfo,
+    book,
+    "IIF export sale",
+    "2026-05-04",
+    "IIF Checking",
+    "IIF Sales",
+    "99.00",
+  );
+
+  await page.goto(bookUrl(book, testInfo, "/app/reports"));
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Export to QuickBooks (.IIF)" }).click();
+  const download = await downloadPromise;
+
+  expect(download.suggestedFilename()).toBe("quickbooks.iif");
+  const path = await download.path();
+  if (!path) throw new Error("download produced no local path");
+  const iif = await readFile(path, "utf8");
+
+  // Real structural spot-check, not just "the file exists": parse out the
+  // header rows that define each record's column order and confirm the
+  // expected real IIF columns are present (see `packages/gnucash/src/
+  // iif.ts`'s own doc comment for where these are researched from), then
+  // confirm the accounts and transaction this test created round-tripped
+  // into real ACCNT/TRNS/SPL rows with the right values.
+  const lines = iif.split("\r\n").filter((line) => line.length > 0);
+  const accntHeader = lines.find((line) => line.startsWith("!ACCNT\t"));
+  const trnsHeader = lines.find((line) => line.startsWith("!TRNS\t"));
+  const splHeader = lines.find((line) => line.startsWith("!SPL\t"));
+  expect(accntHeader?.split("\t")).toEqual([
+    "!ACCNT",
+    "NAME",
+    "ACCNTTYPE",
+    "DESC",
+    "ACCNUM",
+  ]);
+  expect(trnsHeader?.split("\t")).toEqual([
+    "!TRNS",
+    "TRNSID",
+    "TRNSTYPE",
+    "DATE",
+    "ACCNT",
+    "AMOUNT",
+    "DOCNUM",
+    "MEMO",
+    "CLEAR",
+  ]);
+  expect(splHeader?.split("\t")).toEqual([
+    "!SPL",
+    "SPLID",
+    "TRNSTYPE",
+    "DATE",
+    "ACCNT",
+    "AMOUNT",
+    "DOCNUM",
+    "MEMO",
+    "CLEAR",
+  ]);
+  expect(lines).toContain("!ENDTRNS");
+
+  const accountRows = lines.filter((line) => line.startsWith("ACCNT\t"));
+  expect(accountRows.some((line) => line.split("\t")[1] === "IIF Checking")).toBe(true);
+  expect(accountRows.some((line) => line.split("\t")[1] === "IIF Sales")).toBe(true);
+  expect(
+    accountRows.find((line) => line.split("\t")[1] === "IIF Checking")?.split("\t")[2],
+  ).toBe("BANK");
+  expect(
+    accountRows.find((line) => line.split("\t")[1] === "IIF Sales")?.split("\t")[2],
+  ).toBe("INC");
+
+  const trnsRow = lines.find(
+    (line) => line.startsWith("TRNS\t") && line.includes("IIF export sale"),
+  );
+  expect(trnsRow).toBeDefined();
+  const trnsCells = trnsRow?.split("\t") ?? [];
+  expect(trnsCells[2]).toBe("GENERAL JOURNAL");
+  expect(trnsCells[3]).toBe("5/4/2026");
+  expect(trnsCells[4]).toBe("IIF Checking");
+  expect(trnsCells[5]).toBe("99.00");
+
+  const trnsIndex = lines.indexOf(trnsRow ?? "");
+  const splRow = lines[trnsIndex + 1];
+  expect(splRow?.startsWith("SPL\t")).toBe(true);
+  const splCells = splRow?.split("\t") ?? [];
+  expect(splCells[4]).toBe("IIF Sales");
+  expect(splCells[5]).toBe("-99.00");
+  expect(lines[trnsIndex + 2]).toBe("ENDTRNS");
+});
+
 test("export: audit log CSV download includes every matching mutation, not just the 200 shown on screen", async ({
   page,
 }, testInfo) => {
