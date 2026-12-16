@@ -315,6 +315,31 @@ button.danger, .danger { background: #b91c1c; box-shadow: none; }
   .filter-group { flex-direction: row; flex-wrap: wrap; gap: .4rem; margin-top: 0; }
   .filter-group > .button { width: auto; min-height: 2.25rem; padding: 0 .9rem; font-size: .9rem; }
 }
+/*
+ * A journal-entry form (New transaction): Date + Description, then one
+ * .split-row (Account + Amount) per split. Mobile (base) is the same stacked
+ * shape as a .form-card. On desktop it reads like a real register entry
+ * instead of twelve stacked Account/Amount fields in a 30rem column:
+ * Date and Description share the first row, each split is one
+ * Account | Amount row, and the first split's labels act as the column
+ * headers -- later rows' labels stay in the DOM (each field keeps its own
+ * accessible name, "Account (optional)" etc.) but are visually hidden.
+ */
+.entry-form { max-width: 30rem; }
+@media (min-width: 48rem) {
+  .entry-form { max-width: 52rem; }
+  .entry-head { display: grid; grid-template-columns: 12rem 1fr; gap: 1rem; }
+  .split-rows { margin-top: 1.25rem; }
+  .split-row { display: grid; grid-template-columns: 1fr 11rem; gap: 1rem; margin-top: .5rem; }
+  .split-row label { margin-top: 0; }
+  .split-row + .split-row label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+  }
+  .split-row + .split-row input, .split-row + .split-row select { margin-top: 0; }
+  .split-amount input { text-align: right; font-variant-numeric: tabular-nums; }
+  .entry-form > button { width: auto; padding: 0 1.6rem; }
+}
 .error { padding: .8rem 1rem; border-radius: 12px; background: #7f1d1d; color: white; }
 .notice { padding: .8rem 1rem; border-radius: 12px; background: #78350f; color: white; }
 code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(--accent-soft); border-radius: 10px; }

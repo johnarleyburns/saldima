@@ -315,6 +315,50 @@ test("desktop: Clients/Vendors/Receipts' lone 'Add' action sits inline, not stre
 });
 
 /**
+ * Desktop/mobile layout audit: New transaction stacked Date, Description and
+ * twelve Account/Amount fields in one 30rem column on every viewport (about
+ * 1,100px tall at 1280x720). On desktop each split is now one Account |
+ * Amount row, with Date beside Description; on mobile it still stacks.
+ */
+test("desktop: New transaction lays out each split as one Account | Amount row, with Date beside Description", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(DESKTOP);
+  const book = `wrenentry${Date.now()}`;
+  const email = `wrenentry-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await page.goto(bookUrl(book, testInfo, "/app/journal/new"));
+
+  expect(await visualRowsOf(page.locator("#date, #description"))).toBe(1);
+  const accounts = page.locator('select[id^="split-account-"]');
+  const amounts = page.locator('input[id^="split-amount-"]');
+  const splits = await accounts.count();
+  expect(splits).toBeGreaterThanOrEqual(2);
+  expect(
+    await visualRowsOf(page.locator('[id^="split-account-"], [id^="split-amount-"]')),
+  ).toBe(splits);
+  // Every field keeps its own accessible label even where it's visually a
+  // column below the first row's headers.
+  await expect(page.getByLabel("Account (optional)").first()).toBeVisible();
+  await expect(amounts.last()).toBeVisible();
+});
+
+test("mobile: New transaction still stacks every field full width", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(MOBILE);
+  const book = `wrenentrym${Date.now()}`;
+  const email = `wrenentrym-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+  await page.goto(bookUrl(book, testInfo, "/app/journal/new"));
+
+  const fields = page.locator(
+    '#date, #description, [id^="split-account-"], [id^="split-amount-"]',
+  );
+  expect(await visualRowsOf(fields)).toBe(await fields.count());
+});
+
+/**
  * Owner report: "/app/reports/income-statement's date-range selection
  * section is obviously mobile not desktop even when I'm on the desktop."
  * Root cause: every report's filter form was a `.form-card` -- a 30rem
