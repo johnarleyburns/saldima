@@ -271,6 +271,10 @@ protected GitHub Environments.
    `/api/v1` contract from a pinned web commit.
 7. Web golden vectors and the API contract merge before iOS code that needs
    them.
+8. Never run `rm -rf *` or any other wildcard/recursive delete that isn't
+   scoped to a specific, named path. Target exact files or directories
+   instead, and never delete inside a shared or ambiguous working directory
+   without first confirming via `pwd`/`git status` that it's the intended one.
 
 ## Definition of done (every PR)
 
