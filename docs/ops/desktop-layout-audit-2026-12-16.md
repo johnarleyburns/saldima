@@ -41,7 +41,7 @@ CSS class name.
   not visible next to rows 2+ on desktop — the intro sentence above the
   grid still states splits beyond the first two are optional.
 
-## Outstanding at time of first report (being fixed next)
+## Outstanding at time of first report (all fixed since, see below)
 
 1. **New scheduled transaction** — ~20 fields stacked in a 30rem column;
    needs a grouped 2-column layout.
@@ -56,6 +56,20 @@ CSS class name.
    they still show the pre-#227/#230 filter and Reports-hub layouts. Need
    a re-run of `scripts/capture-guide-screenshots.mjs` against a live
    `pnpm dev` once the fixes above land.
+
+### Follow-up fixes (shipped, CI green, merged)
+
+| Item | PR | Merge SHA | Fix |
+| --- | --- | --- | --- |
+| 1 | #232 | `de88fbff8aee11d7662e6e9fc1969b574719615a` | New scheduled transaction: `<fieldset>` groups (Transaction, Schedule, Posting, Splits) with a `.form-row` grid -- related fields share a row on desktop, splits are Account \| Amount rows. |
+| 2 | #234 | `2f3aecb4e8e17036c036f66ab1a463df182fdb6f` | Bank-import mapping table (and the QuickBooks review's New accounts table, same shape) span the Preview's width; only the default-account picker and Import button stay a 30rem column. |
+| 3 | #236 | `3f8a3929bcda980e8d23ed82153865aafe49238a` | Reconcile's two statement fields reuse #227's `.filter-fields` row at a fixed width; Update/Finish stay under the checklist. |
+| 4 | #239 | `6cd3fca92a864c68f3c5c4164aa6f0340b484000` | Root cause was app-wide: `button, .button` never reset `text-decoration`, so every `<a class="button">` (~30 call sites) was underlined. |
+| 5 | this PR | -- | Re-ran `capture-guide-screenshots.mjs` and `capture-marketing-screenshots.mjs` (the latter needed its "Company name"/"Create company" selectors updated to "Book name"/"Create book"); committed only the shots whose content changed. |
+
+Noticed while fixing, not yet fixed: on mobile, `.journal` list amounts
+wrap mid-number ("-42.1 / 7") beside a long payee line (e.g. the bank
+import Preview).
 
 ## Left as-is (judged acceptable on desktop)
 

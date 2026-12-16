@@ -120,9 +120,9 @@ async function main() {
   // every screenshot shows a book that actually looks used, not a
   // hand-built toy with three rows.
   await clickNavLink(page, "Books");
-  await page.getByLabel("Company name").fill("Gronewald Supply Co.");
+  await page.getByLabel("Book name").fill("Gronewald Supply Co.");
   await page.getByLabel("Chart of accounts").selectOption("personal");
-  await page.getByRole("button", { name: "Create company" }).click();
+  await page.getByRole("button", { name: "Create book" }).click();
   await page.getByRole("heading", { name: "Accounts" }).waitFor();
 
   await page.goto(bookUrl("/app/import"));
