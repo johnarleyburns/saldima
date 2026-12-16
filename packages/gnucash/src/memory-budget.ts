@@ -9,6 +9,12 @@
  * WebAssembly heap, all in that same 128 MB. Over the limit the DO is
  * killed mid-request, so these caps refuse an upload up front instead.
  *
+ * TEMPORARY: these caps are an interim safety net, not the intended
+ * product limit. They exist only because today's importer parses the
+ * whole book into memory at once; the owner has chosen a streaming
+ * importer as the real fix, and these caps are expected to be loosened or
+ * removed once it lands (re-derive them from fresh measurements then).
+ *
  * Every ratio below was measured, not estimated (method and raw numbers in
  * `memory-budget.test.ts`'s header and in the PR that set them):
  *
