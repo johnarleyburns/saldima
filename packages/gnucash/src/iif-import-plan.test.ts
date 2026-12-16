@@ -198,7 +198,9 @@ describe("buildIifImportPlan", () => {
     const [expenses, officeSupplies] = plan.newAccounts;
     expect(expenses?.parentPath).toBeNull();
     expect(expenses?.placeholder).toBe(true); // undeclared -> placeholder
-    expect(expenses?.inferredType).toBe("ASSET");
+    // Undeclared, so inferred from its declared child (an expense account),
+    // never confidently -- the user still confirms it.
+    expect(expenses?.inferredType).toBe("EXPENSE");
     expect(expenses?.typeConfident).toBe(false);
 
     expect(officeSupplies?.parentPath).toBe("Expenses");
@@ -270,8 +272,84 @@ describe("buildIifImportPlan", () => {
     );
     expect(undeclared).toBeDefined();
     expect(undeclared?.typeConfident).toBe(false);
-    expect(undeclared?.placeholder).toBe(true); // no ACCNT row of its own
+    // No ACCNT row of its own, but a split posts to it directly, so it
+    // must stay postable -- a placeholder can never receive a posting.
+    expect(undeclared?.placeholder).toBe(false);
     expect(plan.transactions).toHaveLength(1);
+  });
+
+  it("never stages an account a split posts to directly as a placeholder, even when undeclared", async () => {
+    const doc = await loadFixtureDocument();
+    const parsed = emptyParsed({
+      transactions: [
+        transaction("2026-01-01", [
+          { accountPath: "Assets:Bank", amount: "10.00" },
+          // Posts straight to "Expenses" *and* to a child of it: the parent
+          // is undeclared, but it really receives a posting, so it can't
+          // be a placeholder (placeholders never receive postings).
+          { accountPath: "Expenses", amount: "-4.00" },
+          { accountPath: "Expenses:Undeclared", amount: "-6.00" },
+        ]),
+      ],
+    });
+    const plan = buildIifImportPlan(parsed, doc);
+    const byPath = new Map(plan.newAccounts.map((account) => [account.path, account]));
+    expect(byPath.get("Expenses")?.placeholder).toBe(false);
+    expect(byPath.get("Expenses:Undeclared")?.placeholder).toBe(false);
+    expect(plan.transactions).toHaveLength(1);
+  });
+
+  it("infers an undeclared parent-only account's type from its declared children, still flagged for review", async () => {
+    const doc = await loadFixtureDocument();
+    const parsed = emptyParsed({
+      accounts: [
+        accountRow("Liabilities:Loans:Car", "LTLIAB"),
+        accountRow("Liabilities:Loans:House", "OCLIAB"),
+      ],
+    });
+    const plan = buildIifImportPlan(parsed, doc);
+    const byPath = new Map(plan.newAccounts.map((account) => [account.path, account]));
+    for (const parent of ["Liabilities", "Liabilities:Loans"]) {
+      expect(byPath.get(parent)).toMatchObject({
+        inferredType: "LIABILITY",
+        typeConfident: false,
+        placeholder: true,
+      });
+    }
+  });
+
+  it("rejects a transaction that posts to an existing placeholder account, but still imports the rest", async () => {
+    const doc = await loadFixtureDocument();
+    const assets = doc.accounts().find((account) => account.name === "Assets");
+    if (!assets) throw new Error("fixture is missing Assets");
+    doc.updateAccount(assets.guid, { placeholder: true });
+    const parsed = emptyParsed({
+      transactions: [
+        transaction(
+          "2026-01-01",
+          [
+            { accountPath: "assets", amount: "10.00", memo: "Into a placeholder" },
+            { accountPath: "Income:Salary", amount: "-10.00" },
+          ],
+          { line: 7 },
+        ),
+        transaction("2026-01-02", [
+          { accountPath: "Assets:Bank", amount: "5.00", memo: "Fine" },
+          { accountPath: "Income:Salary", amount: "-5.00" },
+        ]),
+      ],
+    });
+    const plan = buildIifImportPlan(parsed, doc);
+    expect(plan.transactions.map((planned) => planned.description)).toEqual(["Fine"]);
+    expect(plan.rejectedTransactions).toEqual([
+      {
+        line: 7,
+        date: "2026-01-01",
+        description: "Into a placeholder",
+        reason:
+          'posts to "Assets", a placeholder account -- placeholder accounts only group other accounts and cannot receive postings',
+      },
+    ]);
   });
 
   it("resolves a planned transaction's split account paths to the file's own declared casing", async () => {

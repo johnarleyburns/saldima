@@ -801,6 +801,37 @@ describe("parseIif", () => {
       expect(() => parseIif(text)).toThrow(/four-digit year/);
     });
 
+    it("rejects a date that isn't a real calendar day rather than writing it into the book", () => {
+      for (const bad of [
+        "2/30/2026",
+        "13/01/2026",
+        "0/10/2026",
+        "4/31/2026",
+        "2/29/2025",
+      ]) {
+        const text = VALID_IIF.replace("3/14/2026", bad);
+        expect(() => parseIif(text)).toThrow(/line 7.*not a real calendar date/);
+      }
+      // A real leap day still parses.
+      const leap = parseIif(VALID_IIF.replace("3/14/2026", "2/29/2028"));
+      expect(leap.transactions[0]?.date).toBe("2028-02-29");
+    });
+
+    it("rejects an account path with an empty segment rather than creating a nameless account", () => {
+      for (const bad of ["Assets::Bank", "Assets:", ":Assets", "Assets: :Bank"]) {
+        const accountText = VALID_IIF.replace(
+          "ACCNT\tAssets:Bank\t",
+          `ACCNT\t${bad}\t`,
+        );
+        expect(() => parseIif(accountText)).toThrow(/line 2.*empty account name/);
+        const splitText = VALID_IIF.replace(
+          "3/14/2026\tIncome:Salary",
+          `3/14/2026\t${bad}`,
+        );
+        expect(() => parseIif(splitText)).toThrow(/line 8.*empty account name/);
+      }
+    });
+
     it("rejects a data row before any header at all (not an IIF file)", () => {
       expect(() => parseIif("just,some,csv,text\nmore,data,here")).toThrow(
         /does not look like an IIF file/,

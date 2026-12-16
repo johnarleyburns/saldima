@@ -209,9 +209,9 @@ export interface PlannedNewIifAccount {
   readonly typeConfident: boolean;
   /**
    * `true` only when this path has no `ACCNT` row of its own in the file
-   * -- it exists purely to complete the tree down to a deeper account
-   * that *is* declared (e.g. the file declares "Assets:Bank:Checking" but
-   * never "Assets" on its own). An explicitly declared account is never
+   * *and* no split posts to it directly -- it exists purely to complete
+   * the tree down to a deeper account (e.g. the file declares
+   * "Assets:Bank:Checking" but never "Assets" on its own). An explicitly declared account is never
    * assumed to be a non-posting placeholder: a real QuickBooks chart of
    * accounts routinely posts directly to a "parent" account as well as
    * having sub-accounts under it, and this app has no signal from IIF
@@ -280,6 +280,65 @@ function balanceIssue(transaction: ParsedIifTransaction): string | null {
 }
 
 /**
+ * An undeclared account (one with no `ACCNT` row of its own) has no
+ * `ACCNTTYPE` to infer from. When the file declares at least one account
+ * *under* it, that descendant's type is the best available evidence --
+ * GnuCash keeps a parent and its children in the same broad category
+ * (an "Expenses" parent of an expense account is itself an expense
+ * account), so proposing the generic `ASSET` fallback there would only
+ * hand the user a wrong default to fix. Always `confident: false`: the
+ * type is still a suggestion for review, never a real declaration.
+ */
+function undeclaredAccountTypeInference(
+  key: string,
+  declaredAccounts: readonly ParsedIifAccountRow[],
+): { readonly type: AccountType; readonly confident: boolean } {
+  const prefix = `${key}:`;
+  const descendant = declaredAccounts.find((row) =>
+    normalizeIifAccountPathKey(row.name).startsWith(prefix),
+  );
+  if (!descendant) return FALLBACK_ACCOUNT_TYPE_INFERENCE;
+  return { type: inferGnucashAccountType(descendant.type).type, confident: false };
+}
+
+/** Every existing placeholder account in this book, by normalised path -> its own display path. */
+function existingPlaceholderDisplayPaths(
+  document: GncXmlDocument,
+): Map<string, string> {
+  const accounts = document.accounts().filter((account) => account.type !== "ROOT");
+  const pathsByGuid = buildAccountPaths(accounts);
+  const byKey = new Map<string, string>();
+  for (const account of accounts) {
+    if (!account.placeholder) continue;
+    const path = pathsByGuid.get(account.guid) as string;
+    byKey.set(normalizeIifAccountPathKey(path), path);
+  }
+  return byKey;
+}
+
+/**
+ * `null` unless a split posts to an account that already exists in this
+ * book as a placeholder -- this app never lets a posting land in a
+ * placeholder anywhere else (the journal and bank import only ever offer
+ * postable accounts), so an imported one is rejected with a clear reason
+ * too, rather than quietly breaking that invariant.
+ */
+function placeholderIssue(
+  transaction: ParsedIifTransaction,
+  existingPlaceholders: ReadonlyMap<string, string>,
+): string | null {
+  for (const split of transaction.splits) {
+    const path = existingPlaceholders.get(
+      normalizeIifAccountPathKey(split.accountPath),
+    );
+    if (path) {
+      return `posts to "${path}", a placeholder account -- placeholder accounts only group other accounts and cannot receive postings`;
+    }
+  }
+  return null;
+}
+
+/**
  * Builds the reviewable import plan: every IIF account matched against
  * this book's existing accounts by full path (never a second account at
  * a path that already exists -- PR #198's invariant), every unmatched one
@@ -316,8 +375,15 @@ export function buildIifImportPlan(
     const key = normalizeIifAccountPathKey(row.name);
     if (!declaredByKey.has(key)) declaredByKey.set(key, row);
   }
+  // Every account a split posts to directly -- such an account can never
+  // be staged as a placeholder, declared or not, since a placeholder
+  // account only groups other accounts and never receives a posting.
+  const postedToKeys = new Set<string>();
   for (const transaction of parsed.transactions) {
-    for (const split of transaction.splits) notePath(split.accountPath);
+    for (const split of transaction.splits) {
+      notePath(split.accountPath);
+      postedToKeys.add(normalizeIifAccountPathKey(split.accountPath));
+    }
   }
 
   // Shallowest paths first, so every parent is already resolved (either
@@ -337,13 +403,13 @@ export function buildIifImportPlan(
     const parentPath = segments.length > 1 ? segments.slice(0, -1).join(":") : null;
     const inference = declared
       ? inferGnucashAccountType(declared.type)
-      : FALLBACK_ACCOUNT_TYPE_INFERENCE;
+      : undeclaredAccountTypeInference(key, parsed.accounts);
     newAccounts.push({
       path,
       parentPath,
       inferredType: inference.type,
       typeConfident: inference.confident,
-      placeholder: declared === undefined,
+      placeholder: declared === undefined && !postedToKeys.has(key),
       description: declared?.description ?? "",
       code: declared?.code ?? "",
     });
@@ -351,8 +417,10 @@ export function buildIifImportPlan(
 
   const transactions: PlannedIifTransaction[] = [];
   const rejectedTransactions: RejectedIifTransaction[] = [];
+  const existingPlaceholders = existingPlaceholderDisplayPaths(document);
   for (const transaction of parsed.transactions) {
-    const reason = balanceIssue(transaction);
+    const reason =
+      balanceIssue(transaction) ?? placeholderIssue(transaction, existingPlaceholders);
     if (reason) {
       rejectedTransactions.push({
         line: transaction.line,
