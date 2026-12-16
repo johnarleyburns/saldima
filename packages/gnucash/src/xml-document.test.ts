@@ -144,6 +144,37 @@ describe("GncXmlDocument", () => {
     expect(clearedXml).not.toContain("<slot:key>tax-US</slot:key>");
   });
 
+  it("clearing a tax-line code keeps the rest of desktop GnuCash's tax-US frame (payer-name-source, copy-number)", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    doc.updateAccount(SALARY, { taxUsCode: "N293" });
+    // Desktop GnuCash's Income Tax Info dialog also stores a payer-name
+    // source and a copy number in the same `tax-US` frame; this app never
+    // models them, so it must never delete them either.
+    const withExtras = doc
+      .serialize()
+      .replace(
+        "<slot:key>code</slot:key>",
+        '<slot:key>payer-name-source</slot:key>\n<slot:value type="string">parent</slot:value>\n</slot>\n<slot>\n<slot:key>copy-number</slot:key>\n<slot:value type="integer">2</slot:value>\n</slot>\n<slot>\n<slot:key>code</slot:key>',
+      );
+    const reparsed = GncXmlDocument.parse(withExtras);
+    expect(reparsed.account(SALARY)?.taxUsCode).toBe("N293");
+
+    const cleared = reparsed.updateAccount(SALARY, { taxUsCode: null });
+    expect(cleared).toMatchObject({ taxRelated: false, taxUsCode: null });
+    const clearedXml = reparsed.serialize();
+    expect(clearedXml).toContain("<slot:key>tax-US</slot:key>");
+    expect(clearedXml).toContain("<slot:key>payer-name-source</slot:key>");
+    expect(clearedXml).toContain("<slot:key>copy-number</slot:key>");
+    expect(clearedXml).not.toContain('<slot:value type="string">N293</slot:value>');
+
+    // Setting a code again rewrites only the `code` leaf alongside them.
+    reparsed.updateAccount(SALARY, { taxUsCode: "N303" });
+    const resetXml = reparsed.serialize();
+    expect(resetXml).toContain("<slot:key>payer-name-source</slot:key>");
+    expect(resetXml.match(/<slot:key>tax-US<\/slot:key>/g)).toHaveLength(1);
+    expect(GncXmlDocument.parse(resetXml).account(SALARY)?.taxUsCode).toBe("N303");
+  });
+
   it("leaves an unrelated account's own slots untouched when setting a tax line", async () => {
     const doc = GncXmlDocument.parse(await loadFixtureXml());
     doc.updateAccount(BANK, { hidden: true });

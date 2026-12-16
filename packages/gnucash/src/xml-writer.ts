@@ -45,6 +45,18 @@ function accountXml(
   const slots: string[] = [];
   if (account.placeholder) slots.push(slot("placeholder"));
   if (account.hidden) slots.push(slot("hidden"));
+  if (account.taxRelated) slots.push(slot("tax-related"));
+  if (account.taxUs && account.taxUs.length > 0) {
+    const entries = account.taxUs
+      .map(
+        (entry) =>
+          `<slot><slot:key>${escapeXml(entry.key)}</slot:key><slot:value type="${escapeXml(entry.type)}">${escapeXml(entry.text)}</slot:value></slot>`,
+      )
+      .join("");
+    slots.push(
+      `<slot><slot:key>tax-US</slot:key><slot:value type="frame">${entries}</slot:value></slot>`,
+    );
+  }
   const slotBlock =
     slots.length > 0 ? `\n  <act:slots>${slots.join("")}</act:slots>` : "";
   return `<gnc:account version="2.0.0">

@@ -14,6 +14,21 @@ export interface SnapshotAccount {
   readonly description: string;
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
+  /**
+   * Desktop GnuCash's "Income Tax Info": the flat `tax-related` flag and
+   * every entry of the `tax-US` KVP frame (`code`, `payer-name-source`,
+   * `copy-number`), carried through as-is so importing a book never drops
+   * a tax-line mapping -- see `tax-lines.ts` for the schema.
+   */
+  readonly taxRelated?: boolean;
+  readonly taxUs?: readonly SnapshotSlotEntry[];
+}
+
+/** One plain (non-frame) KVP entry, kept verbatim: key, `type` attribute and text. */
+export interface SnapshotSlotEntry {
+  readonly key: string;
+  readonly type: string;
+  readonly text: string;
 }
 
 export interface SnapshotSplit {
@@ -237,13 +252,28 @@ export function parseGnuCashXml(xml: string): BookSnapshot {
 
   const accounts: SnapshotAccount[] = children(book, "account").map((account) => {
     const commodity = first(account, "commodity");
-    const flags = { hidden: false, placeholder: false };
+    const flags = { hidden: false, placeholder: false, taxRelated: false };
+    const taxUs: SnapshotSlotEntry[] = [];
     const slots = first(account, "slots");
     for (const slot of slots ? children(slots, "slot") : []) {
       const key = text(first(slot, "key"));
-      const value = text(first(slot, "value"));
+      const valueNode = first(slot, "value");
+      const value = text(valueNode);
       if (key === "hidden") flags.hidden = value === "true";
       else if (key === "placeholder") flags.placeholder = value === "true";
+      // Older GnuCash releases stored this flag as an integer 1.
+      else if (key === "tax-related")
+        flags.taxRelated = value === "true" || value === "1";
+      else if (key === "tax-US" && valueNode) {
+        for (const entry of children(valueNode, "slot")) {
+          const entryValue = first(entry, "value");
+          const entryKey = text(first(entry, "key"));
+          const entryType = entryValue?.attributes.type ?? "string";
+          if (entryKey && entryValue && entryType !== "frame") {
+            taxUs.push({ key: entryKey, type: entryType, text: text(entryValue) });
+          }
+        }
+      }
     }
     return {
       guid: text(first(account, "id")),
@@ -255,6 +285,8 @@ export function parseGnuCashXml(xml: string): BookSnapshot {
       description: text(first(account, "description")),
       hidden: flags.hidden,
       placeholder: flags.placeholder,
+      ...(flags.taxRelated ? { taxRelated: true } : {}),
+      ...(taxUs.length > 0 ? { taxUs } : {}),
     };
   });
   if (accounts.length === 0) throw new BookFormatError("book has no accounts");

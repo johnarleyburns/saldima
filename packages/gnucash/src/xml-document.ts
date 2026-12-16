@@ -531,8 +531,10 @@ export interface UpdateAccountInput {
    * Sets (a real TXF code string, e.g. `"N293"`) or clears (`null`) this
    * account's tax-line mapping -- see {@linkcode XmlAccount.taxUsCode}.
    * Setting a code also sets the real `tax-related` flag to `true`;
-   * clearing it (`null`) clears both, removing the `tax-US` frame entirely
-   * so a book that never uses this feature never gains the slot.
+   * clearing it (`null`) clears both, removing the `tax-US` frame once
+   * nothing else is left in it -- so a book that never uses this feature
+   * never gains the slot, and desktop GnuCash's own other `tax-US`
+   * entries (`payer-name-source`, `copy-number`) are never deleted.
    */
   readonly taxUsCode?: string | null;
 }
@@ -1142,14 +1144,25 @@ export class GncXmlDocument {
   /**
    * Writes the real `tax-related` flat slot plus the `tax-US` frame's
    * `code` entry -- see {@linkcode XmlAccount.taxUsCode} and `tax-lines.ts`
-   * for the schema this mirrors. `null` clears both, matching desktop
-   * GnuCash's own `xaccAccountSetTaxUSCode(account, NULL)` behaviour.
+   * for the schema this mirrors. `null` clears the flag and the `code`
+   * leaf, matching desktop GnuCash's own `xaccAccountSetTaxUSCode(account,
+   * NULL)` behaviour, while keeping any other `tax-US` entries it holds.
    */
   private setTaxUsCode(slots: XmlNode, taxUsCode: string | null): void {
     setBooleanSlot(slots, "tax-related", taxUsCode !== null);
     const frameSlot = findSlot(slots, "tax-US");
     if (taxUsCode === null) {
-      if (frameSlot) removeChild(slots, frameSlot);
+      // Only the `code` leaf is this app's to clear. Desktop GnuCash's
+      // own Income Tax Info dialog also keeps `payer-name-source` and
+      // `copy-number` in this same frame -- slots this app doesn't model
+      // and so must never delete (CLAUDE.md: keep what we do not model).
+      // The frame itself goes only once nothing else is left in it.
+      if (!frameSlot) return;
+      const frameValue = first(frameSlot, "value");
+      if (frameValue) removeFrameEntry(frameValue, "code");
+      if (!frameValue || children(frameValue, "slot").length === 0) {
+        removeChild(slots, frameSlot);
+      }
       return;
     }
     const frameValue = frameSlot ? first(frameSlot, "value") : undefined;

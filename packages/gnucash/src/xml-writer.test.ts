@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseGnuCashXml } from "./book-file";
 import { money } from "./money";
+import { GncXmlDocument } from "./xml-document";
 import { writeGnuCashXml } from "./xml-writer";
 
 const fixture = fileURLToPath(
@@ -15,6 +16,44 @@ const fixture = fileURLToPath(
 );
 
 describe("XML writer", () => {
+  it("carries desktop GnuCash's Income Tax Info slots through a .gnucash import (snapshot) round trip", async () => {
+    // What /app/import does with an uploaded file: parse it to a snapshot,
+    // then write a fresh book from that snapshot. A tax-line mapping set in
+    // desktop GnuCash (or by this app, then exported) must survive that,
+    // including the tax-US entries this app doesn't itself model.
+    const source = GncXmlDocument.parse(
+      gunzipSync(await readFile(fixture)).toString("utf8"),
+    );
+    const salary = source.accounts().find((account) => account.name === "Salary");
+    if (!salary) throw new Error("fixture is missing Salary");
+    source.updateAccount(salary.guid, { taxUsCode: "N293" });
+    const desktopXml = source
+      .serialize()
+      .replace(
+        "<slot:key>code</slot:key>",
+        '<slot:key>payer-name-source</slot:key>\n<slot:value type="string">parent</slot:value>\n</slot>\n<slot>\n<slot:key>copy-number</slot:key>\n<slot:value type="integer">2</slot:value>\n</slot>\n<slot>\n<slot:key>code</slot:key>',
+      );
+
+    const snapshot = parseGnuCashXml(desktopXml);
+    const imported = GncXmlDocument.parse(writeGnuCashXml(snapshot));
+    expect(imported.account(salary.guid)).toMatchObject({
+      taxRelated: true,
+      taxUsCode: "N293",
+    });
+    const importedXml = imported.serialize();
+    expect(importedXml).toContain("<slot:key>payer-name-source</slot:key>");
+    expect(importedXml).toContain('<slot:value type="integer">2</slot:value>');
+
+    // An account with no tax info gains no tax slots at all.
+    const bank = source.accounts().find((account) => account.name === "Bank");
+    if (!bank) throw new Error("fixture is missing Bank");
+    expect(imported.account(bank.guid)).toMatchObject({
+      taxRelated: false,
+      taxUsCode: null,
+    });
+    expect(importedXml.match(/<slot:key>tax-US<\/slot:key>/g)).toHaveLength(1);
+  });
+
   it("round-trips the oracle fixture", async () => {
     const original = parseGnuCashXml(
       gunzipSync(await readFile(fixture)).toString("utf8"),
