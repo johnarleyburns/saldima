@@ -8323,15 +8323,17 @@ ${items || `<p class="muted">${query ? "No matching transactions." : "No transac
       .join("");
     const rows = Array.from(
       { length: Book.SPLIT_ROWS },
-      (_, index) => `<label for="split-account-${index}">${
+      (_, index) => `<div class="split-row">
+<div class="split-account"><label for="split-account-${index}">${
         index < 2 ? "Account" : "Account (optional)"
       }</label>
 <select id="split-account-${index}" name="split-account-${index}"${index < 2 ? " required" : ""}>
 <option value=""></option>
 ${options}
-</select>
-<label for="split-amount-${index}">Amount${index >= 2 ? " (optional)" : ""}</label>
-<input id="split-amount-${index}" name="split-amount-${index}" inputmode="decimal"${index < 2 ? " required" : ""} placeholder="12.34 or -12.34">`,
+</select></div>
+<div class="split-amount"><label for="split-amount-${index}">Amount${index >= 2 ? " (optional)" : ""}</label>
+<input id="split-amount-${index}" name="split-amount-${index}" inputmode="decimal"${index < 2 ? " required" : ""} placeholder="12.34 or -12.34"></div>
+</div>`,
     ).join("\n");
     return c.html(
       this.appPage(
@@ -8340,12 +8342,16 @@ ${options}
         `<h1>New transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">Each split takes a signed amount; the splits used must sum to zero. Leave an optional split blank to skip it.</p>
-<form method="post" action="/app/journal" class="form-card">
-<label for="date">Date</label>
-<input id="date" name="date" type="date" required value="${nowIso().slice(0, 10)}">
-<label for="description">Description</label>
-<input id="description" name="description" type="text" required maxlength="200">
+<form method="post" action="/app/journal" class="entry-form">
+<div class="entry-head">
+<div><label for="date">Date</label>
+<input id="date" name="date" type="date" required value="${nowIso().slice(0, 10)}"></div>
+<div><label for="description">Description</label>
+<input id="description" name="description" type="text" required maxlength="200"></div>
+</div>
+<div class="split-rows">
 ${rows}
+</div>
 <button type="submit">Post transaction</button>
 </form>
 <p><a href="/app/journal">Cancel</a></p>`,
@@ -8504,15 +8510,17 @@ ${rows || `<p class="muted">No scheduled transactions yet.</p>`}`,
       .join("");
     const rows = Array.from(
       { length: Book.SPLIT_ROWS },
-      (_, index) => `<label for="split-account-${index}">${
+      (_, index) => `<div class="split-row">
+<div class="split-account"><label for="split-account-${index}">${
         index < 2 ? "Account" : "Account (optional)"
       }</label>
 <select id="split-account-${index}" name="split-account-${index}"${index < 2 ? " required" : ""}>
 <option value=""></option>
 ${options}
-</select>
-<label for="split-amount-${index}">Amount${index >= 2 ? " (optional)" : ""}</label>
-<input id="split-amount-${index}" name="split-amount-${index}" inputmode="decimal"${index < 2 ? " required" : ""} placeholder="12.34 or -12.34">`,
+</select></div>
+<div class="split-amount"><label for="split-amount-${index}">Amount${index >= 2 ? " (optional)" : ""}</label>
+<input id="split-amount-${index}" name="split-amount-${index}" inputmode="decimal"${index < 2 ? " required" : ""} placeholder="12.34 or -12.34"></div>
+</div>`,
     ).join("\n");
     const periodOptions = Object.entries(Book.PERIOD_TYPE_LABELS)
       .filter(([type]) => type !== "once")
