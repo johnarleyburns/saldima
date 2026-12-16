@@ -19,6 +19,7 @@ import {
   local,
   parseXml,
   rational,
+  readBookXmlText,
   text,
   type XmlNode,
 } from "./book-file.ts";
@@ -3060,6 +3061,23 @@ export class GncXmlDocument {
       .map((child) => serializeNode(child))
       .join("\n")}\n`;
   }
+}
+
+/**
+ * Reads a whole uploaded XML book file (plain or gzip) as a live
+ * {@linkcode GncXmlDocument}, keeping every element exactly as desktop
+ * GnuCash wrote it -- scheduled transactions, budgets, prices, commodities,
+ * business objects, lots and every KVP slot, modelled or not -- rather than
+ * rebuilding a new book from the narrow `BookSnapshot` projection.
+ * Every account and transaction is read once up front, so a malformed book
+ * is rejected here with a {@linkcode BookFormatError} instead of failing
+ * later on some page that happens to read the bad element.
+ */
+export async function readBookDocument(bytes: Uint8Array): Promise<GncXmlDocument> {
+  const document = GncXmlDocument.parse(await readBookXmlText(bytes));
+  document.accounts();
+  document.transactions();
+  return document;
 }
 
 function attributesOf(nodeToRender: XmlNode): string {

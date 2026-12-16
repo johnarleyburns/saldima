@@ -6,7 +6,6 @@ import {
   addDays,
   addMoney,
   amountInWords,
-  type BookSnapshot,
   type BookTemplate,
   buildIifImportPlan,
   type DueScheduledInstance,
@@ -40,7 +39,7 @@ import {
   parseIif,
   parseMoneyHalfUp,
   type Recurrence,
-  readBookSnapshot,
+  readBookDocument,
   type ScheduleExportRow,
   serializeGeneralLedgerCsv,
   serializeGeneralLedgerXlsx,
@@ -6267,7 +6266,7 @@ ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
         "Import a book",
         `<h1>Import a GnuCash book</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<p class="muted">Accepts a .gnucash book in SQLite or gzip XML. Importing replaces the accounts and transactions in <strong>${escapeHtml(this.activeBook(c).name)}</strong> only.</p>
+<p class="muted">Accepts a .gnucash book in SQLite or gzip XML. Importing replaces everything in <strong>${escapeHtml(this.activeBook(c).name)}</strong> only -- accounts, transactions, scheduled transactions, budgets and prices -- with the uploaded book, exactly as GnuCash saved it.</p>
 <form method="post" action="/app/import" enctype="multipart/form-data" class="form-card">
 <label for="file">Book file</label>
 <input id="file" name="file" type="file" required accept=".gnucash,.sqlite,application/gzip,application/xml">
@@ -6294,22 +6293,30 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const file = body.file;
     if (!(file instanceof File)) return this.importPage(c, "Choose a book file.");
     const bytes = new Uint8Array(await file.arrayBuffer());
-    let snapshot: BookSnapshot;
+    // The uploaded document itself becomes the book -- never a rebuild from
+    // the fields this app models -- so everything desktop GnuCash wrote
+    // (memos, quantities, reconcile state, numbers, scheduled transactions,
+    // budgets, prices, commodities, unmodelled KVP slots) survives intact.
+    let document: GncXmlDocument;
     try {
-      snapshot = await readBookSnapshot(bytes);
+      document = await readBookDocument(bytes);
     } catch {
       return this.importPage(c, "That file is not a GnuCash SQLite or XML book.");
     }
-    if (snapshot.accounts.length === 0) {
+    const accountCount = document.accounts().length;
+    if (accountCount === 0) {
       return this.importPage(c, "The book has no accounts.");
     }
     const bookId = c.get("bookId");
-    await this.store.replace(bookId, snapshot, nowIso());
+    await this.store.save(bookId, document, nowIso());
     this.sql.exec("UPDATE gcw_books SET template_id = 'imported' WHERE id = ?", bookId);
-    if (snapshot.currencyCode) {
+    const currencyCode = document
+      .commodities()
+      .find((commodity) => commodity.space === "CURRENCY")?.id;
+    if (currencyCode) {
       this.sql.exec(
         "UPDATE gcw_books SET currency = ? WHERE id = ?",
-        snapshot.currencyCode,
+        currencyCode,
         bookId,
       );
     }
@@ -6317,7 +6324,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       bookId,
       this.actorForSession(session),
       "import_book",
-      `Imported book "${file.name}" (${snapshot.accounts.length} accounts)`,
+      `Imported book "${file.name}" (${accountCount} accounts)`,
       null,
     );
     return c.redirect("/app/accounts");

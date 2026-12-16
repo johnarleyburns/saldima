@@ -114,10 +114,26 @@ export async function readBookSnapshot(
     }
     return readSqlite(bytes);
   }
-  const xml = isGzip(bytes)
+  return parseGnuCashXml(await decodeXmlBook(bytes));
+}
+
+async function decodeXmlBook(bytes: Uint8Array): Promise<string> {
+  return isGzip(bytes)
     ? new TextDecoder().decode(await gunzip(bytes))
     : new TextDecoder().decode(bytes);
-  return parseGnuCashXml(xml);
+}
+
+/**
+ * The full XML text of an XML book file (plain or gzip-compressed), with
+ * nothing dropped -- for callers that keep the whole document rather than
+ * a {@linkcode BookSnapshot} projection. Rejects SQLite books, which have
+ * no XML text to return.
+ */
+export async function readBookXmlText(bytes: Uint8Array): Promise<string> {
+  if ((await detectBookFormat(bytes)) === "sqlite") {
+    throw new BookFormatError("SQLite books have no XML text");
+  }
+  return decodeXmlBook(bytes);
 }
 
 export interface XmlNode {

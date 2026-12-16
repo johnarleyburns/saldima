@@ -112,3 +112,34 @@ and re-save during oracle validation -- noticeably slower than the small
 fixtures above. Prefer a single `YYYY-MM` month for a fast unit/e2e test
 and reach for `full` specifically when the test needs more than one
 month's data.
+
+## `import-fidelity.gnucash`
+
+A small synthetic book carrying every kind of data a whole-book import must
+keep even when the app has no screen for it, used by
+`packages/testkit/src/runtime/import-fidelity.runtime.test.ts` and
+`packages/gnucash/src/xml-document.test.ts` to prove `/app/import` is
+lossless:
+
+- Split memos and an action (`Buy`), reconcile states `y` (with a reconcile
+  date), `c` and `n`, and check numbers (`DEP-77`, `1001`, `1002`).
+- A `NASDAQ:ACME` stock account (SCU 10000) whose split quantity (10 shares)
+  differs from its value ($1,512.34).
+- KVP slots this app does not model: the book's `options/Business/Company
+  Name`, an account's `color` and `notes`, a transaction's `notes`.
+- A monthly scheduled transaction ("Monthly rent"), a 12-period budget with
+  one budgeted amount (Groceries, period 2, $450.00), and one price
+  (ACME = 151.234 USD).
+
+Built with `GncXmlDocument`'s own create methods plus the hand-added slots
+above, then opened, edited (an account description changed and changed back
+to mark the book dirty) and re-saved by the real GnuCash 5.5 engine
+(`python3-gnucash`), so the committed file is GnuCash's own output. The
+importer's round-trip was checked the same way: the exported book (with an
+in-app edit applied) was opened by GnuCash 5.5, which read back every memo,
+quantity, reconcile state, number, slot, price, the scheduled transaction
+and the budget amount, and re-saved them.
+
+```
+c1e8f0c65a860927ed19309fe15c4811ef4528c2c194331ebced4605d88b5233  import-fidelity.gnucash
+```
