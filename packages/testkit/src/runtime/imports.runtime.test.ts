@@ -174,7 +174,7 @@ describe("bank statement import", () => {
     // the default account (see e2e/bank-import-mapping.spec.ts).
     const commitForm = mappingHtml.match(
       new RegExp(
-        `<form method="post" action="/app/import/transactions/${firstId}" [^>]*>([\\s\\S]*?)</form>`,
+        `<form method="post" action="/app/import/transactions/${firstId}"[^>]*>([\\s\\S]*?)</form>`,
       ),
     );
     expect(commitForm).not.toBeNull();
