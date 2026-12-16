@@ -31,8 +31,11 @@ async function postJournalEntry(
 test("export: general ledger CSV download lists every account's activity with full account paths", async ({
   page,
 }, testInfo) => {
-  const book = "nadia";
-  const email = `nadia-${testInfo.project.name}@example.test`;
+  // Every e2e spec shares one wrangler dev server, and a book name is a
+  // tenant host -- so each name must be unique across the whole suite
+  // ("nadia"/"petra" were already mobile-nav's/nav-layout's own tenants).
+  const book = "ledgerly";
+  const email = `ledgerly-${testInfo.project.name}@example.test`;
   await setUpOwnerAndSignIn(page, testInfo, book, email);
   await addAccount(page, testInfo, book, "GL Checking", "BANK");
   await addAccount(page, testInfo, book, "GL Sales", "INCOME");
@@ -105,8 +108,8 @@ test("export: general ledger Excel download is a real, Excel-openable .xlsx, not
 test("export: an account filter on the Transaction Report hides the general-ledger download links (that's the per-account register's own export)", async ({
   page,
 }, testInfo) => {
-  const book = "petra";
-  const email = `petra-${testInfo.project.name}@example.test`;
+  const book = "ledgerfilter";
+  const email = `ledgerfilter-${testInfo.project.name}@example.test`;
   await setUpOwnerAndSignIn(page, testInfo, book, email);
   await addAccount(page, testInfo, book, "Filtered Checking", "BANK");
 

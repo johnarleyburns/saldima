@@ -44,8 +44,10 @@ async function setUpOwnerWithTemplate(
 test("schedule C: an explicit tax-line mapping shows up on the report, with the disclaimer and unmapped accounts both visible", async ({
   page,
 }, testInfo) => {
-  const book = "priya";
-  const email = `priya-${testInfo.project.name}@example.test`;
+  // Unique across the whole e2e suite: "priya" was already
+  // bank-link-sync's own tenant on the shared dev server.
+  const book = "taxonia";
+  const email = `taxonia-${testInfo.project.name}@example.test`;
   await setUpOwnerWithTemplate(page, testInfo, book, email, "personal");
 
   await addAccount(page, testInfo, book, "E2E Consulting Income", "INCOME");
