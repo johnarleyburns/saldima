@@ -9,6 +9,7 @@
     "@saldima/gnucash": "workspace:*",
     "@saldima/importers": "workspace:*",
     "htmx.org": "^2.0.11",
-    "qrcode-generator": "2.0.4"
+    "qrcode-generator": "2.0.4",
+    "sql.js": "1.17.0"
   }
 }

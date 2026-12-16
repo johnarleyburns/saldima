@@ -170,6 +170,41 @@ test("gronewald: bulk-imports a complex German SME ledger and the numbers tie ou
   ).toBeVisible();
 });
 
+test("sqlite: imports a desktop GnuCash SQLite book and gives it back as XML", async ({
+  page,
+}, testInfo) => {
+  const email = `sqlite-${testInfo.project.name}@example.test`;
+  await setUpOwner(page, testInfo, "sqlite", email);
+
+  // The same wrangler bundle production runs, so this also proves sql.js's
+  // `.wasm` engine is bundled and instantiated by the real build.
+  await page.goto(bookUrl("sqlite", testInfo, "/app/import"));
+  await page.getByLabel("Book file").setInputFiles({
+    name: "sqlite-fidelity.sqlite.gnucash",
+    mimeType: "application/vnd.sqlite3",
+    buffer: readFileSync("fixtures/books/sqlite-fidelity.sqlite.gnucash"),
+  });
+  await page.getByRole("button", { name: "Import" }).click();
+
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
+  await expect(page.getByText("Checking éè & <co>")).toBeVisible();
+  await expect(page.getByText("Euro Savings")).toBeVisible();
+
+  await page.goto(bookUrl("sqlite", testInfo, "/app/reports/trial-balance"));
+  await expect(page.getByRole("heading", { name: "Trial Balance" })).toBeVisible();
+  await expect(page.getByText("Debits equal credits.")).toBeVisible();
+
+  await page.goto(bookUrl("sqlite", testInfo, "/app/scheduled"));
+  await expect(page.getByText("Monthly rent & fees").first()).toBeVisible();
+
+  const exported = await page.request.get(
+    bookUrl("sqlite", testInfo, "/app/export/xml"),
+  );
+  expect(exported.status()).toBe(200);
+  const body = await exported.body();
+  expect([body[0], body[1]]).toEqual([0x1f, 0x8b]);
+});
+
 test("journal: a simple two-leg payment posts through the UI", async ({
   page,
 }, testInfo) => {

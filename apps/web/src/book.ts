@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import {
   ACCOUNT_TYPES,
   type AccountType,
@@ -7,6 +8,7 @@ import {
   addMoney,
   amountInWords,
   type BookFormat,
+  BookFormatError,
   type BookTemplate,
   buildIifImportPlan,
   type DueScheduledInstance,
@@ -42,6 +44,7 @@ import {
   parseMoneyHalfUp,
   type Recurrence,
   readBookDocument,
+  readSqliteBookDocument,
   type ScheduleExportRow,
   serializeGeneralLedgerCsv,
   serializeGeneralLedgerXlsx,
@@ -90,6 +93,7 @@ import {
   splitIntoCalendarMonths,
 } from "@saldima/importers";
 import { type Context, Hono } from "hono";
+import sqliteWasm from "sql.js/dist/sql-wasm.wasm";
 import {
   accountPath,
   accountRowPaths,
@@ -993,23 +997,24 @@ const MAX_IIF_IMPORT_BYTES = 25 * 1024 * 1024;
  * large-but-under-the-cap upload can still use well more memory once
  * expanded than its own byte count suggests. Bounding that properly needs
  * a streaming reader instead of today's read-it-all-into-memory parse --
- * later work, in the same bucket as the SQLite-to-XML converter this
- * import still can't do.
+ * later work. A SQLite upload is held three ways at once for a moment --
+ * the file in sql.js's WebAssembly heap, the XML text converted from it,
+ * and the parsed document -- but SQLite stores a book in roughly ten times
+ * the bytes gzip XML does, so a SQLite book at the cap holds about a tenth
+ * of the data an XML book at the cap can.
  */
 const MAX_BOOK_IMPORT_BYTES = 20 * 1024 * 1024;
 /**
  * Desktop GnuCash's own "Save As..." dialog has a "Data Format" list with
  * `xml` and `sqlite3` entries (see the GnuCash guide's "Saving Files"
  * section); switching it to `xml` writes a new copy of the same book in
- * the format this import actually reads. Shown both on the import page and
- * when an upload is detected as SQLite, so the message is the same either
- * way. The SQLite→XML conversion this app could do itself instead (the
- * `python3-gnucash` Cloudflare Container `CLAUDE.md` describes under
- * "Converter") is a separate, pending infrastructure decision, not this
- * stopgap.
+ * XML. SQLite books are read in the Worker itself (`readSqliteBookDocument`),
+ * but one this import refuses -- a schema outside the tested GnuCash
+ * releases, or data GnuCash's own XML could not hold -- can still come in
+ * that way, so the refusal says how.
  */
-const SQLITE_IMPORT_GUIDANCE =
-  "Saldima only supports the XML format right now, not SQLite. In desktop GnuCash, open the file, use File → Save As…, choose xml from the Data Format list, then upload the resulting file here.";
+const SQLITE_IMPORT_FALLBACK =
+  "In desktop GnuCash, open the file, use File → Save As…, choose xml from the Data Format list, then upload the resulting file here.";
 const IMPORT_TARGET_TYPES = new Set([
   "ASSET",
   "BANK",
@@ -6304,10 +6309,10 @@ ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
         "Import a book",
         `<h1>Import a GnuCash book</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<p class="muted">Accepts a .gnucash book, plain or gzip-compressed XML only (desktop GnuCash's default format). ${SQLITE_IMPORT_GUIDANCE} Importing replaces everything in <strong>${escapeHtml(this.activeBook(c).name)}</strong> only -- accounts, transactions, scheduled transactions, budgets and prices -- with the uploaded book, exactly as GnuCash saved it.</p>
+<p class="muted">Accepts a .gnucash book saved by desktop GnuCash 4.14 or 5.x, in either of its formats: XML (plain or gzip-compressed, GnuCash's default) or SQLite. Importing replaces everything in <strong>${escapeHtml(this.activeBook(c).name)}</strong> only -- accounts, transactions, scheduled transactions, budgets and prices -- with the uploaded book, exactly as GnuCash saved it.</p>
 <form method="post" action="/app/import" enctype="multipart/form-data" class="form-card">
 <label for="file">Book file</label>
-<input id="file" name="file" type="file" required accept=".gnucash,application/gzip,application/xml">
+<input id="file" name="file" type="file" required accept=".gnucash,.sqlite,.sqlite3,.db,application/gzip,application/xml,application/vnd.sqlite3,application/x-sqlite3">
 <button type="submit">Import</button>
 </form>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Bank transactions</h2>
@@ -6334,31 +6339,38 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       return this.importPage(c, "That file is larger than 20 MB.");
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
-    // Sniffed up front, before even trying to parse this as XML, so a
-    // SQLite-format upload gets a specific, honest message -- "not
-    // supported yet, here's how to convert it" -- instead of the same
-    // generic rejection a genuinely unrecognisable file gets below.
+    // Sniffed up front from the magic bytes, so a SQLite book goes to the
+    // SQLite reader and a refusal from it names the format it was in.
     let format: BookFormat;
     try {
       format = await detectBookFormat(bytes);
     } catch {
-      return this.importPage(c, "That file is not a GnuCash XML book.");
-    }
-    if (format === "sqlite") {
-      return this.importPage(
-        c,
-        `That file is a GnuCash SQLite book. ${SQLITE_IMPORT_GUIDANCE}`,
-      );
+      return this.importPage(c, "That file is not a GnuCash book.");
     }
     // The uploaded document itself becomes the book -- never a rebuild from
     // the fields this app models -- so everything desktop GnuCash wrote
     // (memos, quantities, reconcile state, numbers, scheduled transactions,
     // budgets, prices, commodities, unmodelled KVP slots) survives intact.
+    // A SQLite book is mapped into the same document model, row for row,
+    // so it lands exactly as GnuCash's own Save As XML would have written it.
     let document: GncXmlDocument;
-    try {
-      document = await readBookDocument(bytes);
-    } catch {
-      return this.importPage(c, "That file is not a GnuCash XML book.");
+    if (format === "sqlite") {
+      try {
+        document = await readSqliteBookDocument(bytes, sqliteWasm);
+      } catch (error) {
+        const reason =
+          error instanceof BookFormatError ? error.message : "it could not be read";
+        return this.importPage(
+          c,
+          `That file is a GnuCash SQLite book Saldima could not import: ${reason}. ${SQLITE_IMPORT_FALLBACK}`,
+        );
+      }
+    } else {
+      try {
+        document = await readBookDocument(bytes);
+      } catch {
+        return this.importPage(c, "That file is not a GnuCash XML book.");
+      }
     }
     const accountCount = document.accounts().length;
     if (accountCount === 0) {
