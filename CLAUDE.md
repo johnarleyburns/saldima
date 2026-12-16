@@ -84,7 +84,9 @@ relevant plan.
   `GncXmlDocument` holds ~6-8x its XML text. Every import cap
   (`packages/gnucash/src/memory-budget.ts`) is derived from measured ratios
   and checked by `memory-budget.test.ts`; never raise one without
-  re-measuring.
+  re-measuring. These caps are a temporary safety net pending a streaming
+  importer (the owner's chosen fix), expected to be loosened or removed
+  once it lands — not a permanent product limit.
 - **Tooling:** pnpm workspace, Vitest (Node + `@cloudflare/vitest-pool-workers`),
   Playwright, Biome, fast-check, Stryker weekly on money/sync packages.
 - **Payments:** Stripe Checkout + webhook (test mode locally; production uses
