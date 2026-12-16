@@ -17,6 +17,7 @@ test.describe("the public getting-started guide", () => {
       "The Accounts page, and adding your own account",
       "Post a transaction in the Journal",
       "Run a report",
+      "Export for your accountant: QuickBooks, Excel, and tax schedules",
       "Already use GnuCash? Import your file",
       "Link a bank account (optional)",
     ]) {
@@ -45,7 +46,7 @@ test.describe("the public getting-started guide", () => {
       .evaluateAll((imgs) =>
         imgs.map((img) => (img as HTMLImageElement).getAttribute("src")),
       );
-    expect(sources.length).toBeGreaterThanOrEqual(11);
+    expect(sources.length).toBeGreaterThanOrEqual(13);
     for (const src of sources) {
       expect(src).toMatch(/^\/screenshots\/guide-[\w-]+\.png$/);
       const response = await request.get(String(src));

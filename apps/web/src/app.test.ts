@@ -412,6 +412,30 @@ describe("the logged-out marketing page", () => {
     expect(html).toContain("Thinking about Wave instead?");
   });
 
+  it("states the real QuickBooks/Excel export and Schedule C/E facts, with the honest QuickBooks Online caveat and the tax-advice disclaimer", async () => {
+    const app = createApp();
+    const html = await (await app.request("http://localhost/", {}, env())).text();
+    expect(html).toContain(
+      "Can I export to QuickBooks, or to Excel, for my accountant, tax professional or auditor?",
+    );
+    // The real, honest product gap this repo's research confirmed: QBO has
+    // no native bulk general-journal import, so the Online-shaped CSV/Excel
+    // downloads target third-party importer tools, never a one-click QBO
+    // feature.
+    expect(html).toContain(
+      "QuickBooks Online itself has no native bulk general-journal import",
+    );
+    expect(html).toMatch(/SaasAnt Transactions/);
+    expect(html).toMatch(/Rightworks Transaction Pro/);
+    expect(html).toContain('not a one-click "import into QuickBooks Online" button');
+    expect(html).toContain(
+      "Does Saldima help with my taxes, like Schedule C or Schedule E?",
+    );
+    expect(html).toContain("Qualified Joint Venture");
+    expect(html).toContain("it is not tax advice and Saldima is not a tax preparer");
+    expect(html).toContain("FreeTaxUSA");
+  });
+
   it("nests FAQ questions as real <h3> headings under the FAQ's own <h2>, and keeps exactly one <h1> on the page", async () => {
     const app = createApp();
     const html = await (await app.request("http://localhost/", {}, env())).text();
@@ -663,6 +687,9 @@ describe("the public getting-started guide", () => {
       expect(html).toContain("The Accounts page, and adding your own account");
       expect(html).toContain("Post a transaction in the Journal");
       expect(html).toContain("Run a report");
+      expect(html).toContain(
+        "Export for your accountant: QuickBooks, Excel, and tax schedules",
+      );
       expect(html).toContain("Already use GnuCash? Import your file");
       expect(html).toContain("Link a bank account (optional)");
       // Real facts about the actual pages, not generic SaaS copy.
@@ -670,6 +697,12 @@ describe("the public getting-started guide", () => {
       expect(html).toContain("splits used must sum to zero");
       expect(html).toContain("SimpleFIN");
       expect(html).toContain("https://bridge.simplefin.org");
+      // The new QuickBooks/tax-schedule step: real routes and the honest
+      // QuickBooks Online caveat, not an invented one-click feature.
+      expect(html).toContain(
+        "QuickBooks Online itself has no built-in bulk import of its own",
+      );
+      expect(html).toContain("not tax advice");
     }
   });
 
@@ -678,7 +711,7 @@ describe("the public getting-started guide", () => {
       await createApp().request("http://localhost/guide", {}, env())
     ).text();
     const srcs = [...html.matchAll(/<img[^>]+src="([^"]+)"/g)].map((match) => match[1]);
-    expect(srcs.length).toBeGreaterThanOrEqual(11); // 6 real screens, 3 with a mobile pair too
+    expect(srcs.length).toBeGreaterThanOrEqual(13); // 7 real screens, 3 with a mobile pair too
     for (const src of srcs) expect(src).toMatch(/^\/screenshots\/guide-[\w-]+\.png$/);
   });
 

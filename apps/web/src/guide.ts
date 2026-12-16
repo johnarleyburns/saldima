@@ -20,7 +20,8 @@ import { legalFooter } from "./legal.ts";
  * checked against the actual route handlers in `apps/web/src/book.ts`
  * (`setupPage`/`setup`, `booksPage`, `accountsPage`/`newAccountPage`,
  * `journalPage`/`newTransactionPage`, `reportsPage`/`incomeStatementPage`,
- * `importPage`, `bankAccountsPage`) rather than generic SaaS boilerplate.
+ * `importPage`, `importQuickbooksIifPage`, `bankAccountsPage`) rather than
+ * generic SaaS boilerplate.
  * AI connectors are deliberately *not* re-explained here: `landingPage()`
  * already mentions them to logged-out visitors in prose only, with no
  * hyperlink, because `/app/help/connect-ai` lives behind sign-in and a
@@ -139,6 +140,28 @@ const STEPS: readonly GuideStep[] = [
         caption:
           "Income Statement -- one of six built-in reports, reading real posted splits.",
         desktop: [1440, 900],
+      },
+    ],
+  },
+  {
+    id: "quickbooks-and-tax-exports",
+    heading: "Export for your accountant: QuickBooks, Excel, and tax schedules",
+    body: `<p class="section-lede">Reports has two more cards beyond the six reports above. Export gives you a real QuickBooks Desktop <code>.IIF</code> file -- the full chart of accounts and every transaction, in the format desktop QuickBooks imports -- plus a chart-of-accounts and journal-entries CSV/Excel pair shaped for QuickBooks Online's common third-party importer tools (SaasAnt Transactions, Rightworks Transaction Pro). QuickBooks Online itself has no built-in bulk import of its own for either of these, so that's the realistic path, not a one-click "import into QuickBooks Online" button. Tax schedules reshapes the same numbers into Schedule C or Schedule E line items instead -- not tax advice, and every report says so plainly; have your tax professional confirm every line before you file. The Transaction Report (under "More reports") also has its own general-ledger CSV and Excel export, a plain listing for an auditor.</p>
+<p>Import works the other way too: Accounts &rarr; Import now has a QuickBooks Desktop card alongside the existing bank-transaction one. Upload a real <code>.IIF</code> export and you get a full preview -- new accounts, transactions, and anything that doesn't balance -- before anything is posted, the same preview-then-confirm shape as importing a bank statement.</p>`,
+    shots: [
+      {
+        file: "guide-reports-export",
+        alt: "The Reports page showing the Export card (QuickBooks IIF/CSV/Excel) and the Tax schedules card (Schedule C/E)",
+        caption:
+          "Reports -- Export (QuickBooks IIF/CSV/Excel) and Tax schedules (Schedule C/E), alongside the six reports above.",
+        desktop: [1440, 1450],
+      },
+      {
+        file: "guide-quickbooks-import",
+        alt: "The Import a GnuCash book page showing the QuickBooks Desktop import card",
+        caption:
+          "Import a GnuCash book -- now with a QuickBooks Desktop (.IIF) card too.",
+        desktop: [1440, 1009],
       },
     ],
   },
