@@ -225,10 +225,17 @@ label > input:where([type="checkbox"], [type="radio"]) { margin-top: .2rem; }
 input:focus, select:focus, textarea:focus {
   outline: 3px solid var(--accent-soft); border-color: var(--accent);
 }
+/*
+ * text-decoration: none -- .button is applied to plenty of <a> elements
+ * (report period presets and Summary/Detailed toggles, the Accounts
+ * toolbar, Add client/vendor/receipt, New invoice/bill, Reconcile, Clear,
+ * Cancel), which otherwise kept the browser's default link underline and
+ * read as underlined link text inside a button rather than a button.
+ */
 button, .button {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 2.9rem; padding: 0 1.1rem; margin-top: 1.2rem; width: 100%;
-  font: inherit; font-weight: 650; color: white; cursor: pointer;
+  font: inherit; font-weight: 650; color: white; cursor: pointer; text-decoration: none;
   background: linear-gradient(135deg, var(--accent), var(--accent-strong));
   border: 0; border-radius: 12px;
   box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 30%, transparent);
