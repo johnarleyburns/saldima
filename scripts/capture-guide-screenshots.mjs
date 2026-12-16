@@ -8,9 +8,11 @@
 // that the screenshots go stale): drives a real running dev server
 // (pnpm dev, default http://localhost:8787) with Playwright/Chromium,
 // walks the real first-run journey -- owner setup, a new book, adding an
-// account, posting a transaction, running a report, importing a real
-// anonymised .gnucash fixture, and the bank-link setup-token screen -- and
-// saves PNGs at a real desktop width and a real mobile width into
+// account, posting a transaction, running a report, the Reports hub's
+// QuickBooks/tax-schedule export cards and the Import page's QuickBooks
+// Desktop card, importing a real anonymised .gnucash fixture, and the
+// bank-link setup-token screen -- and saves PNGs at a real desktop width
+// and a real mobile width into
 // apps/web/static/screenshots/ (tracked in git; see .gitignore's exception
 // for that one subdirectory).
 //
@@ -82,11 +84,22 @@ function totp(secret) {
   return String(binary % 1_000_000).padStart(6, "0");
 }
 
-async function shoot(page, scratchDir, file, { mobile = false } = {}) {
-  await page.screenshot({ path: path.join(scratchDir, `${file}-desktop.png`) });
+async function shoot(
+  page,
+  scratchDir,
+  file,
+  { mobile = false, fullPage = false } = {},
+) {
+  await page.screenshot({
+    path: path.join(scratchDir, `${file}-desktop.png`),
+    fullPage,
+  });
   if (mobile) {
     await page.setViewportSize(MOBILE);
-    await page.screenshot({ path: path.join(scratchDir, `${file}-mobile.png`) });
+    await page.screenshot({
+      path: path.join(scratchDir, `${file}-mobile.png`),
+      fullPage,
+    });
     await page.setViewportSize(DESKTOP);
   }
 }
@@ -178,6 +191,22 @@ async function main() {
   await page.getByRole("heading", { name: "Income Statement" }).waitFor();
   await page.getByText("Total revenue").scrollIntoViewIfNeeded();
   await shoot(page, scratchDir, "guide-report");
+
+  // 7b. The Reports hub's own Export and Tax schedules cards (Phases 1b/2/3:
+  // QuickBooks IIF/CSV/Excel export and the Schedule C/E tax report), and
+  // the Import page's QuickBooks Desktop card (Phase 4) -- both full-page
+  // captures, since each page's relevant card sits below the fold at this
+  // viewport height and `getByRole("heading", { name: "Reports" })` alone
+  // strict-mode-matches both the page's own <h1> and the "More reports"
+  // card's <h3>, so this skips a scroll-to-element call in favour of
+  // capturing the whole page.
+  await page.goto(bookUrl("/app/reports"));
+  await page.getByRole("heading", { name: "Reports", exact: true, level: 1 }).waitFor();
+  await shoot(page, scratchDir, "guide-reports-export", { fullPage: true });
+
+  await page.goto(bookUrl("/app/import"));
+  await page.getByRole("heading", { name: "Import a GnuCash book" }).waitFor();
+  await shoot(page, scratchDir, "guide-quickbooks-import", { fullPage: true });
 
   // 8. Linking a bank account: the real, blank Setup Token screen. Left
   // unfilled deliberately -- it's a real credential field, and this

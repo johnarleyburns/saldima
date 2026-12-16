@@ -465,6 +465,17 @@ const FAQ_ITEMS: ReadonlyArray<{ question: string; answer: string }> = [
       "Yes. Saldima is AGPL-3.0-only and the entire source is public on GitHub — you're always free to run it yourself for nothing. The hosted plan is just the convenience option for not running your own server.",
   },
   {
+    question:
+      "Can I export to QuickBooks, or to Excel, for my accountant, tax professional or auditor?",
+    answer:
+      'Yes, a few real ways depending on who\'s receiving it. Reports → Transaction Report exports your full general ledger to CSV or Excel — a plain, complete listing any auditor or tax professional can open directly. Reports → Export also gives you a real QuickBooks Desktop .IIF file (the classic chart-of-accounts-plus-transactions format desktop QuickBooks imports), plus a chart-of-accounts and journal-entries CSV/Excel pair shaped for QuickBooks Online. One honest caveat: QuickBooks Online itself has no native bulk general-journal import, so those two Online-shaped downloads are built for the column layout common third-party importer apps your accountant or bookkeeper may already use (SaasAnt Transactions, Rightworks Transaction Pro) — not a one-click "import into QuickBooks Online" button. And Audit has its own CSV export of every change anyone has made to the book, for an auditor who wants the full trail, not just the numbers.',
+  },
+  {
+    question: "Does Saldima help with my taxes, like Schedule C or Schedule E?",
+    answer:
+      "It helps you get your real numbers into the right shape — it doesn't file anything or give tax advice. Reports → Tax schedules reshapes your own posted transactions into Schedule C (profit or loss from a sole proprietorship or single-member LLC, with an optional Qualified Joint Venture split for a co-owning married couple) or Schedule E (rental income and expenses) line items, exportable as CSV or Excel. That's genuinely useful whether you file it yourself on software like FreeTaxUSA or hand the numbers to a tax professional, but it is not tax advice and Saldima is not a tax preparer — have your tax professional confirm every line before you file.",
+  },
+  {
     question: "Do you track me with analytics or ads?",
     answer:
       "No. Saldima loads no analytics, advertising, tracking pixels, third-party scripts or third-party fonts — in the app or on this website. Every page loads only from Saldima's own address.",
@@ -550,6 +561,7 @@ ${desktopShotFigures()}
 <div class="shotgrid-mobile">
 ${mobileShotFigures()}
 </div>
+<p class="muted" style="margin-top:1.5rem">Every report also exports to CSV and Excel. The chart of accounts and general ledger export to QuickBooks too — a real .IIF file for QuickBooks Desktop, plus CSV/Excel shaped for QuickBooks Online's common import tools — and a Schedule C/Schedule E report reshapes your numbers into those tax schedules' line items (not tax advice). See the FAQ below for the honest details.</p>
 </section>
 
 <section class="marketing">

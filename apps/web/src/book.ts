@@ -7925,12 +7925,24 @@ ${body}
         "Trial balance, balance sheet and income statement all read the same posted splits. Each report page has its own date range and a Print / Save as PDF link.",
       ],
       [
+        "General ledger and tax schedule exports",
+        'The Transaction Report doubles as a general ledger: leave the account filter as "All accounts" for every posting in a period, then use the CSV or Excel export link at the bottom of the page -- a plain listing an auditor or tax professional can open directly. <a href="/app/reports/schedule-c">Schedule C</a> and <a href="/app/reports/schedule-e">Schedule E</a> reshape the same numbers into those IRS schedules\' line items instead, with an optional Qualified Joint Venture split on Schedule C, each exportable as CSV or Excel too. Not tax advice -- have your tax professional confirm every line before you file.',
+      ],
+      [
         "Connect an AI assistant",
         'Add this book to Claude or ChatGPT as a custom connector, then ask about your real numbers or have it record transactions. <a href="/app/help/connect-ai">Step-by-step setup guide</a>.',
       ],
       [
         "Exporting your book",
         'Your book is always yours. <a href="/app/export/xml">Download it as a .gnucash file</a> any time; desktop GnuCash opens it directly. Accounts also offers QIF and CSV exports.',
+      ],
+      [
+        "Exporting and importing QuickBooks",
+        'Reports → Export has a real QuickBooks Desktop <a href="/app/export/quickbooks.iif">.IIF file</a> (your full chart of accounts and every transaction), plus a chart-of-accounts and journal-entries CSV/Excel pair shaped for QuickBooks Online\'s common third-party importer tools, since QuickBooks Online itself has no native bulk general-journal import. Going the other way, <a href="/app/import/quickbooks">Accounts → Import → Import QuickBooks (.IIF)</a> parses a QuickBooks Desktop export and shows a full preview -- new accounts, transactions, and anything that doesn\'t balance -- before anything is posted.',
+      ],
+      [
+        "Audit trail",
+        'Audit lists every change any user or MCP client has made to this book, newest first, filterable by actor, action or description text. <a href="/app/audit/export/csv">Export CSV</a> downloads every matching entry, not just the 200 shown on screen.',
       ],
       [
         "Compatible with GnuCash",

@@ -958,6 +958,33 @@ describe("Book help page", () => {
     // There is no appearance/preferences setting in Settings.
     expect(html).not.toContain("Preferences and appearance");
   });
+
+  it("covers the real QuickBooks export/import, general-ledger/tax-schedule exports and audit CSV export, with real routes and the honest QuickBooks Online caveat", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-help-topics-quickbooks"));
+    const { cookie } = await setUpOwnerAndSignIn(
+      stub,
+      "help-topics-quickbooks@example.test",
+    );
+
+    const html = await (
+      await request(stub, "/app/help", { headers: { cookie } })
+    ).text();
+
+    expect(html).toContain("General ledger and tax schedule exports");
+    expect(html).toContain('href="/app/reports/schedule-c"');
+    expect(html).toContain('href="/app/reports/schedule-e"');
+    expect(html).toContain("Not tax advice");
+
+    expect(html).toContain("Exporting and importing QuickBooks");
+    expect(html).toContain('href="/app/export/quickbooks.iif"');
+    expect(html).toContain('href="/app/import/quickbooks"');
+    expect(html).toContain(
+      "QuickBooks Online itself has no native bulk general-journal import",
+    );
+
+    expect(html).toContain("Audit trail");
+    expect(html).toContain('href="/app/audit/export/csv"');
+  });
 });
 
 describe("Book Connect AI setup guide", () => {
