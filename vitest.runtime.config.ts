@@ -8,6 +8,7 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.test.jsonc" },
     }),
   ],
+  assetsInclude: ["**/*.gnucash"],
   test: {
     include: ["packages/**/*.runtime.test.ts"],
   },

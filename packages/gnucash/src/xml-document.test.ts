@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
-
+import { BookFormatError } from "./book-file.ts";
 import { guidFrom } from "./guid.ts";
 import { money } from "./money.ts";
-import { GncXmlDocument, GncXmlError } from "./xml-document.ts";
+import { GncXmlDocument, GncXmlError, readBookDocument } from "./xml-document.ts";
 
 const fixturePath = fileURLToPath(
   new URL("../../../fixtures/books/oracle-mini.gnucash", import.meta.url),
@@ -3343,5 +3343,54 @@ describe("GncXmlDocument", () => {
       sameDayLater.guid,
       second.guid,
     ]);
+  });
+});
+
+describe("readBookDocument", () => {
+  const fidelityPath = fileURLToPath(
+    new URL("../../../fixtures/books/import-fidelity.gnucash", import.meta.url),
+  );
+  const sqlitePath = fileURLToPath(
+    new URL("../../../fixtures/books/oracle-mini.sqlite.gnucash", import.meta.url),
+  );
+
+  it("keeps a desktop GnuCash book whole, from gzip or plain XML bytes", async () => {
+    const gzipped = new Uint8Array(await readFile(fidelityPath));
+    const xml = gunzipSync(gzipped).toString("utf8");
+    const fromGzip = await readBookDocument(gzipped);
+    const fromPlain = await readBookDocument(new TextEncoder().encode(xml));
+    expect(fromGzip.serialize()).toBe(GncXmlDocument.parse(xml).serialize());
+    expect(fromPlain.serialize()).toBe(fromGzip.serialize());
+
+    const buy = fromGzip.transaction("d".repeat(32));
+    expect(buy?.num).toBe("1001");
+    expect(buy?.splits[0]).toMatchObject({
+      memo: "10 sh @ 151.234",
+      action: "Buy",
+      reconcileState: "c",
+      quantity: { num: 100000n, denom: 10000n },
+    });
+    expect(fromGzip.scheduledTransactions().map((sx) => sx.name)).toEqual([
+      "Monthly rent",
+    ]);
+    expect(fromGzip.budgets().map((budget) => budget.name)).toEqual(["2025 household"]);
+    expect(fromGzip.prices()).toHaveLength(1);
+    expect(fromGzip.serialize()).toContain("Fidelity Test Co");
+  });
+
+  it("rejects a SQLite book, which has no XML to keep", async () => {
+    await expect(
+      readBookDocument(new Uint8Array(await readFile(sqlitePath))),
+    ).rejects.toBeInstanceOf(BookFormatError);
+  });
+
+  it("rejects a book whose transactions cannot be read, up front", async () => {
+    const xml = (await loadFixtureXml()).replace(
+      /<split:value>[^<]*<\/split:value>/,
+      "<split:value>oops</split:value>",
+    );
+    await expect(
+      readBookDocument(new TextEncoder().encode(xml)),
+    ).rejects.toBeInstanceOf(BookFormatError);
   });
 });
