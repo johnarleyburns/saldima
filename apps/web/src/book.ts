@@ -6790,7 +6790,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${skippedNote}
 ${
   plan.rejectedTransactions.length > 0
-    ? `<div class="card"><h2 style="margin-top:0">Rejected transactions</h2><p class="muted">These splits don't sum to zero and will not be imported. Every other transaction below will still be imported.</p><ul class="journal">${rejectedRows}</ul></div>`
+    ? `<div class="card"><h2 style="margin-top:0">Rejected transactions</h2><p class="muted">These can't be posted as they are (the reason is shown for each) and will not be imported. Every other transaction below will still be imported.</p><ul class="journal">${rejectedRows}</ul></div>`
     : ""
 }
 <form method="post" action="/app/import/quickbooks/${escapeHtml(batch.id)}" class="form-card">

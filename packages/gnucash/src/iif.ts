@@ -496,7 +496,39 @@ function parseIifDate(value: string, line: number): string {
   const month = (match[1] as string).padStart(2, "0");
   const day = (match[2] as string).padStart(2, "0");
   const year = match[3] as string;
+  if (!isRealCalendarDate(Number(year), Number(month), Number(day))) {
+    throw new IifParseError(
+      line,
+      `DATE "${value}" is not a real calendar date (month ${Number(month)}, day ${Number(day)})`,
+    );
+  }
   return `${year}-${month}-${day}`;
+}
+
+/** Proleptic Gregorian leap-year rule, the same calendar GnuCash itself uses. */
+function isRealCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= (daysInMonth[month - 1] as number);
+}
+
+/**
+ * An IIF account path is a colon-separated list of account names (see
+ * this module's own doc comment); an empty segment -- `"Assets::Bank"`, a
+ * leading or trailing colon, or a whitespace-only name -- would otherwise
+ * become a real, nameless account in the book. Rejected with a line
+ * reference instead, the same no-silent-coercion rule as every other
+ * malformed field here.
+ */
+function requireAccountPath(path: string, line: number, row: string): string {
+  if (path.split(":").some((segment) => segment.trim() === "")) {
+    throw new IifParseError(
+      line,
+      `${row} account "${path}" has an empty account name in its colon-separated path`,
+    );
+  }
+  return path;
 }
 
 function parseIifAmount(value: string, line: number, column: string): Money {
@@ -585,6 +617,7 @@ export function parseIif(text: string): ParsedIif {
       const record = iifRecord(columns, cells);
       const name = record.get("NAME") ?? "";
       if (!name) throw new IifParseError(line, "an ACCNT row has no NAME");
+      requireAccountPath(name, line, "an ACCNT row's");
       accounts.push({
         line,
         name,
@@ -612,6 +645,7 @@ export function parseIif(text: string): ParsedIif {
       const record = iifRecord(columns, cells);
       const accountPath = record.get("ACCNT") ?? "";
       if (!accountPath) throw new IifParseError(line, "a TRNS row has no ACCNT");
+      requireAccountPath(accountPath, line, "a TRNS row's");
       const dateText = record.get("DATE") ?? "";
       if (!dateText) throw new IifParseError(line, "a TRNS row has no DATE");
       const date = parseIifDate(dateText, line);
@@ -644,6 +678,7 @@ export function parseIif(text: string): ParsedIif {
       const record = iifRecord(columns, cells);
       const accountPath = record.get("ACCNT") ?? "";
       if (!accountPath) throw new IifParseError(line, "an SPL row has no ACCNT");
+      requireAccountPath(accountPath, line, "an SPL row's");
       const amount = parseIifAmount(record.get("AMOUNT") ?? "", line, "AMOUNT");
       const memo = record.get("MEMO") ?? "";
       openBlock.splits.push({
