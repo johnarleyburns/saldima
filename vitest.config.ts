@@ -2,7 +2,24 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+/**
+ * workerd (and wrangler's bundler) import a `.wasm` file as a compiled
+ * `WebAssembly.Module`; Node has no such loader, so the unit run compiles
+ * the same bytes the same way for modules that import one (`book.ts`
+ * imports sql.js's SQLite engine).
+ */
+const compiledWasm = {
+  name: "saldima-compiled-wasm",
+  enforce: "pre" as const,
+  load(id: string) {
+    if (!id.endsWith(".wasm")) return null;
+    return `import { readFileSync } from "node:fs";
+export default new WebAssembly.Module(readFileSync(${JSON.stringify(id)}));`;
+  },
+};
+
 export default defineConfig({
+  plugins: [compiledWasm],
   resolve: {
     alias: {
       "cloudflare:sockets": fileURLToPath(
@@ -17,6 +34,9 @@ export default defineConfig({
     include: ["apps/**/*.test.ts", "packages/**/*.test.ts", "scripts/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/*.runtime.test.ts"],
     environment: "node",
+    // Run sql.js's `.wasm` through `compiledWasm` above instead of handing
+    // it to Node's own loader as an external dependency.
+    server: { deps: { inline: [/sql\.js/] } },
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov"],

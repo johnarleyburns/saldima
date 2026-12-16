@@ -68,6 +68,9 @@ importers:
       qrcode-generator:
         specifier: 2.0.4
         version: 2.0.4
+      sql.js:
+        specifier: 1.17.0
+        version: 1.17.0
 
   packages/crypto: {}
 

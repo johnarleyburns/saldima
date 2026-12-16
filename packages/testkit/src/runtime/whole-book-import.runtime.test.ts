@@ -121,8 +121,8 @@ const MINIMAL_XML = writeGnuCashXml({
   transactions: [],
 });
 
-describe("/app/import rejects SQLite and oversized uploads with a clear message", () => {
-  it("tells a SQLite upload it isn't supported yet, instead of a generic error", async () => {
+describe("/app/import rejects unreadable SQLite and oversized uploads with a clear message", () => {
+  it("tells a SQLite upload it cannot read why, instead of a generic error", async () => {
     const { stub, cookie } = await setup("tenant-whole-book-sqlite");
     const response = await uploadBook(
       stub,
@@ -133,7 +133,9 @@ describe("/app/import rejects SQLite and oversized uploads with a clear message"
     expect(response.status).toBe(200);
     const html = await response.text();
     expect(html).toContain("GnuCash SQLite book");
-    expect(html).toContain("Saldima only supports the XML format right now");
+    expect(html).toContain(
+      "That file is a GnuCash SQLite book Saldima could not import",
+    );
     expect(html).toContain("Save As");
     expect(html).not.toContain("That file is not a GnuCash SQLite or XML book.");
   });
