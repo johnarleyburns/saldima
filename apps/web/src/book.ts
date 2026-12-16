@@ -5872,11 +5872,19 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
         ? defaultTaxLineForAccount(book?.template_id ?? null, account.name)
         : null;
     const selectedTaxCode = account.taxLineCode ?? taxSuggestion?.code ?? "";
+    // A code desktop GnuCash's Income Tax Info dialog set that isn't one of
+    // this app's Schedule C/E lines (e.g. a Schedule A or 1099 code) is kept
+    // as the selected choice, so saving this form for any other reason
+    // never silently clears it.
+    const foreignTaxCode =
+      account.taxLineCode && !taxLineByCode(account.taxLineCode)
+        ? `<option value="${escapeHtml(account.taxLineCode)}" selected>Keep current GnuCash tax code (${escapeHtml(account.taxLineCode)})</option>`
+        : "";
     const taxLineSection = taxEligible
       ? `<label for="tax_line">Tax line (Schedule C/E)</label>
 <select id="tax_line" name="tax_line">
 <option value="">Not tax-related</option>
-${this.taxLineSelectOptions(selectedTaxCode)}
+${foreignTaxCode}${this.taxLineSelectOptions(selectedTaxCode)}
 </select>
 <p class="muted" style="margin-top:0.25rem">${
           taxSuggestion
@@ -5976,8 +5984,16 @@ ${taxLineSection}
         `An account named "${name}" already exists under that parent.`,
       );
     }
+    // Only an income/expense account's form carries a tax-line field; an
+    // absent field means "not edited here", never "clear it" -- otherwise
+    // saving any other account would wipe a tax code desktop GnuCash set.
+    const taxLineSubmitted = "tax_line" in body;
     const taxLineRaw = formValue(body, "tax_line");
-    if (taxLineRaw && !taxLineByCode(taxLineRaw)) {
+    if (
+      taxLineRaw &&
+      !taxLineByCode(taxLineRaw) &&
+      taxLineRaw !== account.taxLineCode
+    ) {
       return this.editAccountPage(
         c,
         guid,
@@ -5992,7 +6008,7 @@ ${taxLineSection}
       description: formValue(body, "description") || "",
       hidden: body.hidden === "on",
       placeholder: body.placeholder === "on",
-      taxUsCode: taxLineRaw || null,
+      ...(taxLineSubmitted ? { taxUsCode: taxLineRaw || null } : {}),
     });
     await this.store.save(bookId, document, nowIso());
     this.logAudit(
