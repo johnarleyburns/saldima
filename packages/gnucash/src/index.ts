@@ -5,6 +5,7 @@ export * from "./general-ledger-export.ts";
 export * from "./gnc-date.ts";
 export * from "./guid.ts";
 export * from "./iif.ts";
+export * from "./iif-import-plan.ts";
 export * from "./ledger.ts";
 export * from "./money.ts";
 export * from "./money-words.ts";
