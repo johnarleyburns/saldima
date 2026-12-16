@@ -627,6 +627,65 @@ describe("scheduleCReport / scheduleEReport", () => {
     expect(report.unmapped).toHaveLength(1);
   });
 
+  it("a QJV split also gives each filer their own income, expense and net totals that tie out exactly", () => {
+    // Each spouse files their own Schedule C under a QJV election, so each
+    // needs their own totals and net profit -- not just per-line shares.
+    const accounts: ReportAccount[] = [
+      { guid: "sales", name: "Sales", account_type: "INCOME", taxLineCode: "N293" },
+      { guid: "other", name: "Other", account_type: "INCOME", taxLineCode: "N303" },
+      { guid: "ads", name: "Ads", account_type: "EXPENSE", taxLineCode: "N304" },
+      { guid: "travel", name: "Travel", account_type: "EXPENSE", taxLineCode: "N317" },
+    ];
+    const splits: ReportSplit[] = [
+      { accountGuid: "sales", value: money(-10_001n, 100n), date: "2026-01-01" },
+      { accountGuid: "other", value: money(-3n, 100n), date: "2026-01-02" },
+      { accountGuid: "ads", value: money(1_001n, 100n), date: "2026-01-03" },
+      { accountGuid: "travel", value: money(7n, 100n), date: "2026-01-04" },
+    ];
+    const report = scheduleCReport(accounts, splits, {
+      qjvFilerAPercent: money(3333n, 100n),
+    });
+    const totals = report.filerTotals;
+    if (!totals) throw new Error("expected per-filer totals on a QJV report");
+    const sumOf = (kind: "income" | "expense", filer: "filerA" | "filerB") =>
+      report.rows
+        .filter((row) => row.kind === kind)
+        .reduce((sum, row) => addMoney(sum, row[filer] ?? money(0n)), money(0n));
+    // Each filer's total is exactly the sum of their own line shares...
+    expect(equalsMoney(totals.income.filerA, sumOf("income", "filerA"))).toBe(true);
+    expect(equalsMoney(totals.income.filerB, sumOf("income", "filerB"))).toBe(true);
+    expect(equalsMoney(totals.expenses.filerA, sumOf("expense", "filerA"))).toBe(true);
+    expect(equalsMoney(totals.expenses.filerB, sumOf("expense", "filerB"))).toBe(true);
+    // ...the two filers' totals sum exactly to the combined totals...
+    expect(
+      equalsMoney(
+        addMoney(totals.income.filerA, totals.income.filerB),
+        report.totalIncome,
+      ),
+    ).toBe(true);
+    expect(
+      equalsMoney(
+        addMoney(totals.expenses.filerA, totals.expenses.filerB),
+        report.totalExpenses,
+      ),
+    ).toBe(true);
+    expect(
+      equalsMoney(addMoney(totals.net.filerA, totals.net.filerB), report.netAmount),
+    ).toBe(true);
+    // ...and each filer's net is their own income less their own expenses.
+    expect(
+      equalsMoney(
+        totals.net.filerA,
+        addMoney(
+          totals.income.filerA,
+          money(-totals.expenses.filerA.num, totals.expenses.filerA.denom),
+        ),
+      ),
+    ).toBe(true);
+    // No split, no per-filer totals.
+    expect(scheduleCReport(accounts, splits).filerTotals).toBeUndefined();
+  });
+
   it("Schedule E applies the property-rental template's defaults and splits by QJV with exact rounding", () => {
     const accounts: ReportAccount[] = [
       { guid: "rent", name: "Rental Income", account_type: "INCOME" },
