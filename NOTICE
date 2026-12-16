@@ -28,6 +28,13 @@ code copied from, the projects below.
   for screens and scope. Used as a behavioural reference only; no code copied.
 - piecash (https://pypi.org/project/piecash) — a GPLv3 Python library. Used as a
   behavioural reference only; no code copied.
+- GnuCash's SQLite schema (table and column definitions, and how its SQL
+  backend loads them) was read from GnuCash's public source
+  (`libgnucash/backend/sql`) to import SQLite books; no GnuCash source was
+  copied.
+- sql.js (https://github.com/sql-js/sql.js) — MIT. SQLite compiled to
+  WebAssembly, used to read SQLite-format books in the Worker. SQLite
+  itself (https://sqlite.org) is in the public domain.
 - python3-gnucash — GPL bindings that run only in the isolated converter
   container and CI oracle, never linked into the application.
 - `fixtures/books/gronewald-gl-2023-01.gnucash` is derived from the synthetic
