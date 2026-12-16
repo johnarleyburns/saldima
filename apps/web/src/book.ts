@@ -926,6 +926,7 @@ interface AccountRow {
   account_type: string;
   parent_guid: string | null;
   code: string;
+  description: string;
   hidden: boolean;
   placeholder: boolean;
   /** The real `tax-US/code` slot -- see `@saldima/gnucash`'s `tax-lines.ts`. `null` when unset. */
@@ -943,6 +944,7 @@ function toAccountRow(account: XmlAccount): AccountRow {
     account_type: account.type,
     parent_guid: account.parentGuid,
     code: account.code,
+    description: account.description,
     hidden: account.hidden,
     placeholder: account.placeholder,
     taxLineCode: account.taxUsCode,
@@ -5923,7 +5925,7 @@ ${bankLinkSection}
 <label for="code">Code</label>
 <input id="code" name="code" type="text" maxlength="40" value="${escapeHtml(account.code ?? "")}">
 <label for="description">Description</label>
-<textarea id="description" name="description" rows="3"></textarea>
+<textarea id="description" name="description" rows="3">${escapeHtml(account.description)}</textarea>
 <label><input type="checkbox" name="hidden"${account.hidden ? " checked" : ""}> Hidden</label>
 <label><input type="checkbox" name="placeholder"${account.placeholder ? " checked" : ""}> Placeholder</label>
 ${taxLineSection}
