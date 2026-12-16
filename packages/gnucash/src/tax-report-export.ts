@@ -16,9 +16,11 @@ import xlsx from "json-as-xlsx";
 import { formatMoney, type Money } from "./money.ts";
 
 export interface ScheduleExportRow {
+  /** The TXF line code; blank on a `"total"` row. */
   readonly code: string;
   readonly label: string;
-  readonly kind: "income" | "expense";
+  /** `"total"` marks a summary row (total income, total expenses, net profit or loss). */
+  readonly kind: "income" | "expense" | "total";
   /** Total across both filers (or the only filer, outside a QJV split). */
   readonly amount: Money;
   /** Present only when the report was generated with the QJV split toggled on. */

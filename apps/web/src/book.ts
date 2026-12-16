@@ -7723,14 +7723,21 @@ ${body}
     // co-owning married couple electing out of partnership treatment; this
     // page only offers the toggle for Schedule C, matching that real scope.
     const qjv = schedule === "C" && c.req.query("qjv") === "on";
-    const filerAPercentRaw = (c.req.query("filer_a_percent") ?? "50").trim() || "50";
-    let filerAPercent = money(50n);
+    const filerAPercentRequested =
+      (c.req.query("filer_a_percent") ?? "50").trim() || "50";
+    let filerAPercent: Money | null = null;
     try {
-      const parsed = parseDecimal(filerAPercentRaw);
+      const parsed = parseDecimal(filerAPercentRequested);
       if (parsed.num >= 0n && parsed.num <= parsed.denom * 100n) filerAPercent = parsed;
     } catch {
-      // Keep the 50/50 default on anything unparsable rather than erroring the page.
+      // Handled below: fall back to 50/50 and say so.
     }
+    // An out-of-range or unparsable share falls back to 50/50 -- and the
+    // page, form and export links all say and use 50, never a share the
+    // columns weren't actually computed with.
+    const filerAPercentInvalid = qjv && filerAPercent === null;
+    const filerAPercentRaw = filerAPercent === null ? "50" : filerAPercentRequested;
+    filerAPercent ??= money(50n);
     const filerALabel = (c.req.query("filer_a") ?? "Filer A").trim() || "Filer A";
     const filerBLabel = (c.req.query("filer_b") ?? "Filer B").trim() || "Filer B";
 
@@ -7751,13 +7758,35 @@ ${body}
 
     const format = c.req.query("format");
     if (format === "csv" || format === "xlsx") {
-      const exportRows: ScheduleExportRow[] = report.rows.map((row) => ({
-        code: row.code,
-        label: row.label,
-        kind: row.kind,
-        amount: row.amount,
-        ...(row.filerA && row.filerB ? { filerA: row.filerA, filerB: row.filerB } : {}),
-      }));
+      const totalRow = (
+        label: string,
+        amount: Money,
+        split: { filerA: Money; filerB: Money } | undefined,
+      ): ScheduleExportRow => ({
+        code: "",
+        label,
+        kind: "total",
+        amount,
+        ...(split ? { filerA: split.filerA, filerB: split.filerB } : {}),
+      });
+      const exportRows: ScheduleExportRow[] = [
+        ...report.rows.map((row) => ({
+          code: row.code,
+          label: row.label,
+          kind: row.kind,
+          amount: row.amount,
+          ...(row.filerA && row.filerB
+            ? { filerA: row.filerA, filerB: row.filerB }
+            : {}),
+        })),
+        totalRow("Total income", report.totalIncome, report.filerTotals?.income),
+        totalRow("Total expenses", report.totalExpenses, report.filerTotals?.expenses),
+        totalRow(
+          schedule === "C" ? "Net profit or loss" : "Net rental/royalty income or loss",
+          report.netAmount,
+          report.filerTotals?.net,
+        ),
+      ];
       const exportOptions = {
         scheduleLabel: title,
         periodLabel,
@@ -7797,19 +7826,29 @@ ${body}
       )
       .join("");
 
+    const filerCells = (split: { filerA: Money; filerB: Money } | undefined): string =>
+      !qjv
+        ? ""
+        : split
+          ? `<td class="amount">${formatReportMoney(split.filerA)}</td><td class="amount">${formatReportMoney(split.filerB)}</td>`
+          : "<td></td><td></td>";
     const body = `<p class="notice"><strong>Not tax advice.</strong> ${escapeHtml(
       Book.TAX_SCHEDULE_DISCLAIMER,
-    )}</p>
+    )}</p>${
+      filerAPercentInvalid
+        ? `<p class="error">Filer A's share must be a number from 0 to 100 -- "${escapeHtml(filerAPercentRequested)}" isn't, so this split uses 50%.</p>`
+        : ""
+    }
 <table>
 <thead><tr><th>Line</th><th class="amount">Amount</th>${splitHeaders}</tr></thead>
 <tbody>
 <tr><td><strong>Income</strong></td><td class="amount"></td>${qjv ? "<td></td><td></td>" : ""}</tr>
 ${incomeRows.map((row) => this.renderScheduleRow(row, qjv)).join("") || `<tr><td class="indent-1">No mapped income in this period.</td><td class="amount"></td>${qjv ? "<td></td><td></td>" : ""}</tr>`}
-<tr class="total"><td>Total income</td><td class="amount">${formatReportMoney(report.totalIncome)}</td>${qjv ? "<td></td><td></td>" : ""}</tr>
+<tr class="total"><td>Total income</td><td class="amount">${formatReportMoney(report.totalIncome)}</td>${filerCells(report.filerTotals?.income)}</tr>
 <tr><td><strong>Expenses</strong></td><td class="amount"></td>${qjv ? "<td></td><td></td>" : ""}</tr>
 ${expenseRows.map((row) => this.renderScheduleRow(row, qjv)).join("") || `<tr><td class="indent-1">No mapped expenses in this period.</td><td class="amount"></td>${qjv ? "<td></td><td></td>" : ""}</tr>`}
-<tr class="total"><td>Total expenses</td><td class="amount">${formatReportMoney(report.totalExpenses)}</td>${qjv ? "<td></td><td></td>" : ""}</tr>
-<tr class="total grand-total"><td>${schedule === "C" ? "Net profit or loss" : "Net rental/royalty income or loss"}</td><td class="amount">${formatReportMoney(report.netAmount)}</td>${qjv ? "<td></td><td></td>" : ""}</tr>
+<tr class="total"><td>Total expenses</td><td class="amount">${formatReportMoney(report.totalExpenses)}</td>${filerCells(report.filerTotals?.expenses)}</tr>
+<tr class="total grand-total"><td>${schedule === "C" ? "Net profit or loss" : "Net rental/royalty income or loss"}</td><td class="amount">${formatReportMoney(report.netAmount)}</td>${filerCells(report.filerTotals?.net)}</tr>
 </tbody>
 </table>
 ${
@@ -7832,7 +7871,7 @@ ${
     ? `<label for="filer_a">Filer A name</label>
 <input id="filer_a" name="filer_a" type="text" maxlength="60" value="${escapeHtml(filerALabel)}">
 <label for="filer_a_percent">Filer A's share (%)</label>
-<input id="filer_a_percent" name="filer_a_percent" type="number" min="0" max="100" step="0.01" value="${escapeHtml(filerAPercentRaw === "50" ? "50" : filerAPercentRaw)}">
+<input id="filer_a_percent" name="filer_a_percent" type="number" min="0" max="100" step="0.01" value="${escapeHtml(filerAPercentRaw)}">
 <label for="filer_b">Filer B name</label>
 <input id="filer_b" name="filer_b" type="text" maxlength="60" value="${escapeHtml(filerBLabel)}">
 <button type="submit">Apply split</button>`

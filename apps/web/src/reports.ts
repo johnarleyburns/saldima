@@ -6,6 +6,7 @@ import {
   type Money,
   money,
   negateMoney,
+  type QjvSplit,
   splitForQjv,
   type TaxSchedule,
   taxLineByCode,
@@ -597,6 +598,19 @@ export interface ScheduleReport {
   readonly totalExpenses: Money;
   /** Net profit (Schedule C) or net rental/royalty income (Schedule E). */
   readonly netAmount: Money;
+  /**
+   * Present only with a Qualified Joint Venture split: each filer's own
+   * total income, total expenses and net, since each spouse files their own
+   * Schedule C. Every filer total is the plain sum of that filer's own
+   * per-line shares (never a second, separately rounded split of the
+   * grand total), so a filer's column always adds up on its own and the
+   * two filers' figures always sum exactly to the combined totals above.
+   */
+  readonly filerTotals?: {
+    readonly income: QjvSplit;
+    readonly expenses: QjvSplit;
+    readonly net: QjvSplit;
+  };
 }
 
 export interface ScheduleReportOptions {
@@ -705,6 +719,33 @@ function scheduleReport(
     totalIncome,
     totalExpenses,
     netAmount: addMoney(totalIncome, negateMoney(totalExpenses)),
+    ...(options?.qjvFilerAPercent ? { filerTotals: filerTotalsFor(rows) } : {}),
+  };
+}
+
+function filerTotalsFor(
+  rows: readonly ScheduleLineRow[],
+): NonNullable<ScheduleReport["filerTotals"]> {
+  const zero = money(0n);
+  const sum = (kind: "income" | "expense"): QjvSplit =>
+    rows
+      .filter((row) => row.kind === kind)
+      .reduce<QjvSplit>(
+        (total, row) => ({
+          filerA: addMoney(total.filerA, row.filerA ?? zero),
+          filerB: addMoney(total.filerB, row.filerB ?? zero),
+        }),
+        { filerA: zero, filerB: zero },
+      );
+  const income = sum("income");
+  const expenses = sum("expense");
+  return {
+    income,
+    expenses,
+    net: {
+      filerA: addMoney(income.filerA, negateMoney(expenses.filerA)),
+      filerB: addMoney(income.filerB, negateMoney(expenses.filerB)),
+    },
   };
 }
 

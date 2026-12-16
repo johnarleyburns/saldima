@@ -204,6 +204,38 @@ test("schedule C: the Qualified Joint Venture split shows two filer columns summ
   const row = page.locator("tr", { hasText: "Gross receipts or sales" });
   await expect(row.locator(".amount").nth(1)).toHaveText("50.01");
   await expect(row.locator(".amount").nth(2)).toHaveText("50.00");
+
+  // Each spouse files their own Schedule C, so each needs their own totals
+  // and net profit, not just per-line shares.
+  const netRow = page.locator("tr", { hasText: "Net profit or loss" });
+  await expect(netRow.locator(".amount").nth(0)).toHaveText("100.01");
+  await expect(netRow.locator(".amount").nth(1)).toHaveText("50.01");
+  await expect(netRow.locator(".amount").nth(2)).toHaveText("50.00");
+
+  // ...and the CSV a tax professional receives carries the same totals.
+  const csvDownloadPromise = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Export CSV" }).click();
+  const csvPath = await (await csvDownloadPromise).path();
+  if (!csvPath) throw new Error("CSV download produced no local path");
+  const csvText = await import("node:fs").then((fs) =>
+    fs.promises.readFile(csvPath, "utf8"),
+  );
+  expect(csvText).toContain("Code,Line,Type,Total,Alex,Sam");
+  expect(csvText).toContain(",Total income,total,100.01,50.01,50.00");
+  expect(csvText).toContain(",Net profit or loss,total,100.01,50.01,50.00");
+
+  // An out-of-range share is never silently shown as if it were applied.
+  const params = new URLSearchParams({
+    from: "2026-01-01",
+    to: "2026-12-31",
+    qjv: "on",
+    filer_a_percent: "150",
+  });
+  await page.goto(bookUrl(book, testInfo, `/app/reports/schedule-c?${params}`));
+  await expect(
+    page.getByText(/Filer A's share must be a number from 0 to 100/),
+  ).toBeVisible();
+  await expect(page.getByLabel("Filer A's share (%)")).toHaveValue("50");
 });
 
 test("schedule E: the property-rental template's default mapping shows a suggested (unconfirmed) line", async ({

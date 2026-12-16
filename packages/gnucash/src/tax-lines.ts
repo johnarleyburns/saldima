@@ -306,9 +306,9 @@ export interface QjvSplit {
  * package's own posting-rounding convention); Filer B's share is always
  * computed as `total - filerA`, never rounded a second time -- so the two
  * halves sum back to the real total exactly, to the cent, even when the
- * total isn't evenly divisible by the percentage. Any single leftover cent
- * from an odd total therefore always lands with Filer B, since Filer A's
- * share is fixed first.
+ * total isn't evenly divisible by the percentage. Because Filer A's share
+ * rounds half-up, an exactly-half cent goes to Filer A (a $0.01 total split
+ * 50/50 is $0.01 / $0.00); Filer B always takes whatever remains.
  */
 export function splitForQjv(
   total: Money,
