@@ -6,12 +6,14 @@ import {
   addDays,
   addMoney,
   amountInWords,
+  type BookFormat,
   type BookTemplate,
   buildIifImportPlan,
   type DueScheduledInstance,
   daysBetween,
   decodeParsedIif,
   defaultTaxLineForAccount,
+  detectBookFormat,
   encodeParsedIif,
   equalsMoney,
   existingIifAccountPaths,
@@ -972,6 +974,42 @@ const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
  * than `MAX_IMPORT_BYTES` on purpose.
  */
 const MAX_IIF_IMPORT_BYTES = 25 * 1024 * 1024;
+/**
+ * `/app/import` had no cap at all until now. Real whole-book fixtures in
+ * `fixtures/books/README.md` run from ~230 KB on disk for one real-world
+ * year of general-ledger activity (the Gronewald fixture's own 2,429
+ * transactions, `gronewald-gl-2024-12.gnucash`) up to the full two-year,
+ * 102,429-transaction dataset, which that README calls out as unusually
+ * large even for real desktop GnuCash: ~10 MB on disk but ~119 MB once
+ * decompressed, taking the real engine about 2.5 minutes to open and
+ * re-save. 20 MB gives a real customer book roughly 85x the headroom of
+ * the realistic single-year reference above -- and still about 2x the
+ * size of that one deliberately extreme stress fixture -- while bounding
+ * the request instead of leaving it open-ended.
+ *
+ * This only bounds what a per-request check can see: the bytes accepted
+ * over the wire, before this upload is gzip-decompressed and parsed into
+ * a live `GncXmlDocument`. GnuCash XML commonly compresses 10-15x, so a
+ * large-but-under-the-cap upload can still use well more memory once
+ * expanded than its own byte count suggests. Bounding that properly needs
+ * a streaming reader instead of today's read-it-all-into-memory parse --
+ * later work, in the same bucket as the SQLite-to-XML converter this
+ * import still can't do.
+ */
+const MAX_BOOK_IMPORT_BYTES = 20 * 1024 * 1024;
+/**
+ * Desktop GnuCash's own "Save As..." dialog has a "Data Format" list with
+ * `xml` and `sqlite3` entries (see the GnuCash guide's "Saving Files"
+ * section); switching it to `xml` writes a new copy of the same book in
+ * the format this import actually reads. Shown both on the import page and
+ * when an upload is detected as SQLite, so the message is the same either
+ * way. The SQLite→XML conversion this app could do itself instead (the
+ * `python3-gnucash` Cloudflare Container `CLAUDE.md` describes under
+ * "Converter") is a separate, pending infrastructure decision, not this
+ * stopgap.
+ */
+const SQLITE_IMPORT_GUIDANCE =
+  "Saldima only supports the XML format right now, not SQLite. In desktop GnuCash, open the file, use File → Save As…, choose xml from the Data Format list, then upload the resulting file here.";
 const IMPORT_TARGET_TYPES = new Set([
   "ASSET",
   "BANK",
@@ -6266,10 +6304,10 @@ ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
         "Import a book",
         `<h1>Import a GnuCash book</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<p class="muted">Accepts a .gnucash book in SQLite or gzip XML. Importing replaces everything in <strong>${escapeHtml(this.activeBook(c).name)}</strong> only -- accounts, transactions, scheduled transactions, budgets and prices -- with the uploaded book, exactly as GnuCash saved it.</p>
+<p class="muted">Accepts a .gnucash book, plain or gzip-compressed XML only (desktop GnuCash's default format). ${SQLITE_IMPORT_GUIDANCE} Importing replaces everything in <strong>${escapeHtml(this.activeBook(c).name)}</strong> only -- accounts, transactions, scheduled transactions, budgets and prices -- with the uploaded book, exactly as GnuCash saved it.</p>
 <form method="post" action="/app/import" enctype="multipart/form-data" class="form-card">
 <label for="file">Book file</label>
-<input id="file" name="file" type="file" required accept=".gnucash,.sqlite,application/gzip,application/xml">
+<input id="file" name="file" type="file" required accept=".gnucash,application/gzip,application/xml">
 <button type="submit">Import</button>
 </form>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Bank transactions</h2>
@@ -6292,7 +6330,26 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const body = await c.req.parseBody();
     const file = body.file;
     if (!(file instanceof File)) return this.importPage(c, "Choose a book file.");
+    if (file.size > MAX_BOOK_IMPORT_BYTES) {
+      return this.importPage(c, "That file is larger than 20 MB.");
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
+    // Sniffed up front, before even trying to parse this as XML, so a
+    // SQLite-format upload gets a specific, honest message -- "not
+    // supported yet, here's how to convert it" -- instead of the same
+    // generic rejection a genuinely unrecognisable file gets below.
+    let format: BookFormat;
+    try {
+      format = await detectBookFormat(bytes);
+    } catch {
+      return this.importPage(c, "That file is not a GnuCash XML book.");
+    }
+    if (format === "sqlite") {
+      return this.importPage(
+        c,
+        `That file is a GnuCash SQLite book. ${SQLITE_IMPORT_GUIDANCE}`,
+      );
+    }
     // The uploaded document itself becomes the book -- never a rebuild from
     // the fields this app models -- so everything desktop GnuCash wrote
     // (memos, quantities, reconcile state, numbers, scheduled transactions,
@@ -6301,7 +6358,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     try {
       document = await readBookDocument(bytes);
     } catch {
-      return this.importPage(c, "That file is not a GnuCash SQLite or XML book.");
+      return this.importPage(c, "That file is not a GnuCash XML book.");
     }
     const accountCount = document.accounts().length;
     if (accountCount === 0) {
