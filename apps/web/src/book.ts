@@ -6106,10 +6106,12 @@ ${taxLineSection}
 <p class="muted">Check off every transaction that appears on your statement. The cleared total must match the statement's ending balance before you can finish.</p>
 ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
 <form method="post" action="/app/accounts/${escapeHtml(guid)}/reconcile">
-<label for="statement-date">Statement date</label>
-<input id="statement-date" name="statement_date" type="date" value="${nowIso().slice(0, 10)}">
-<label for="statement-balance">Statement ending balance</label>
-<input id="statement-balance" name="statement_balance" inputmode="decimal" placeholder="1234.56">
+<div class="filter-fields">
+<div class="filter-field"><label for="statement-date">Statement date</label>
+<input id="statement-date" name="statement_date" type="date" value="${nowIso().slice(0, 10)}"></div>
+<div class="filter-field"><label for="statement-balance">Statement ending balance</label>
+<input id="statement-balance" name="statement_balance" inputmode="decimal" placeholder="1234.56"></div>
+</div>
 <p class="muted">Cleared total so far: <strong>${formatMoney(clearedTotal, 100n)}</strong></p>
 <ul class="journal">${itemRows || `<li><span class="muted">Nothing left to reconcile.</span></li>`}</ul>
 <div class="actions">

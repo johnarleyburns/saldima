@@ -301,6 +301,11 @@ button.danger, .danger { background: #b91c1c; box-shadow: none; }
  * parameter, then the submit button (or an .actions group); .filter-presets
  * holds one .filter-group of preset/toggle links per kind.
  *
+ * Reconcile's Statement date / Statement ending balance pair reuses
+ * .filter-fields on its own (no submit button in that row -- Update and
+ * Finish sit under the checklist): two short inputs that otherwise
+ * stretched across the full 64rem content width on desktop.
+ *
  * Mobile (base): unchanged shape -- every field, the submit button and
  * every preset stacked full width, easy to tap. Desktop (>= 48rem, the same
  * breakpoint .actions uses): the fields sit side by side on one row at a
