@@ -6851,8 +6851,16 @@ ${
       overrides.push(chosen);
     }
 
-    const document = await this.store.get(bookId);
-    if (!document) return c.text("Book not found", 404);
+    const live = await this.store.get(bookId);
+    if (!live) return c.text("Book not found", 404);
+    // Apply the whole import to a private copy and only make it the live
+    // book by saving it once every account and transaction is in. The
+    // store's cached document is the live working copy every later
+    // request (and every later save) uses, so mutating it directly would
+    // leave a half-applied import behind on any failure below -- making
+    // "Nothing was imported" untrue and letting the next unrelated save
+    // persist it.
+    const document = GncXmlDocument.parse(live.serialize());
     const currency = this.bookById(bookId)?.currency ?? "USD";
     const pathToGuid = existingIifAccountPaths(document);
 
