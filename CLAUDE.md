@@ -69,9 +69,22 @@ relevant plan.
   case). A real S3-compatible EU/Swiss provider (Exoscale, Infomaniak) could
   be added later behind the same `R2BucketLike`-shaped interface if a tenant
   needs non-Cloudflare EU storage specifically.
-- **Converter:** Cloudflare Container running `python3-gnucash` for XML ↔ SQLite
-  and the real-GnuCash oracle. Never linked into the app. This import/export
-  boundary already matches the target architecture — keep it as-is.
+- **Converter:** SQLite `.gnucash` import is real and runs entirely in the
+  Worker: `packages/gnucash/src/sqlite-book.ts` reads the file with sql.js
+  (WASM SQLite, MIT) and maps its schema into the same canonical
+  `GncXmlDocument` every other import path produces — no container, no GPL
+  code in the request path. Still aspirational, not built: a Cloudflare
+  Container running `python3-gnucash` as the real-GnuCash round-trip oracle
+  (and for any future XML → SQLite export). No container exists in this repo
+  today; `python3-gnucash` is used only dev-time to generate fixtures
+  (`fixtures/books/generate-sqlite-fidelity.py`), and the `Converter` port
+  in `packages/testkit` has only a fake. If built, it stays a separate
+  process, never linked into the app.
+- **Memory:** a Durable Object has a hard 128 MB limit, and a parsed
+  `GncXmlDocument` holds ~6-8x its XML text. Every import cap
+  (`packages/gnucash/src/memory-budget.ts`) is derived from measured ratios
+  and checked by `memory-budget.test.ts`; never raise one without
+  re-measuring.
 - **Tooling:** pnpm workspace, Vitest (Node + `@cloudflare/vitest-pool-workers`),
   Playwright, Biome, fast-check, Stryker weekly on money/sync packages.
 - **Payments:** Stripe Checkout + webhook (test mode locally; production uses

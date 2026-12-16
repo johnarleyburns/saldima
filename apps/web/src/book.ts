@@ -10,6 +10,7 @@ import {
   type BookFormat,
   BookFormatError,
   type BookTemplate,
+  BookTooLargeError,
   buildIifImportPlan,
   type DueScheduledInstance,
   daysBetween,
@@ -30,6 +31,10 @@ import {
   IifParseError,
   isCreatableAccountType,
   isZeroMoney,
+  MAX_BOOK_IMPORT_BYTES,
+  MAX_BOOK_XML_BYTES,
+  MAX_IMPORTED_TRANSACTIONS,
+  MAX_STATEMENT_IMPORT_BYTES,
   type Money,
   money,
   multiplyMoney,
@@ -970,40 +975,26 @@ const INACTIVITY_SECONDS = 60 * 60;
  * doesn't turn every single request into a SQLite write.
  */
 const LAST_ACTIVE_TOUCH_THROTTLE_SECONDS = 60;
-const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 /**
- * A QuickBooks `.iif` export can describe a whole real-world general
- * ledger (the real Gronewald fixture's own 2,429 transactions, for
- * example), not just one bank statement's worth of rows -- a larger cap
- * than `MAX_IMPORT_BYTES` on purpose.
+ * Import size caps (`MAX_BOOK_IMPORT_BYTES`, `MAX_BOOK_XML_BYTES`,
+ * `MAX_STATEMENT_IMPORT_BYTES`, `MAX_IMPORTED_TRANSACTIONS`) live in
+ * `packages/gnucash/src/memory-budget.ts`, derived from measured memory use
+ * against the Durable Object's 128 MB limit. Shown to people in MB.
  */
-const MAX_IIF_IMPORT_BYTES = 25 * 1024 * 1024;
+function megabytes(bytes: number): string {
+  return `${bytes / (1024 * 1024)} MB`;
+}
+
+/** The refusal for a statement or IIF upload with more rows than one import may add. */
+function tooManyTransactions(count: number, source: string): string {
+  return `That file has ${count.toLocaleString("en-US")} transactions; Saldima can import at most ${MAX_IMPORTED_TRANSACTIONS.toLocaleString("en-US")} at once. Export a shorter date range from ${source} and import it in parts.`;
+}
 /**
- * `/app/import` had no cap at all until now. Real whole-book fixtures in
- * `fixtures/books/README.md` run from ~230 KB on disk for one real-world
- * year of general-ledger activity (the Gronewald fixture's own 2,429
- * transactions, `gronewald-gl-2024-12.gnucash`) up to the full two-year,
- * 102,429-transaction dataset, which that README calls out as unusually
- * large even for real desktop GnuCash: ~10 MB on disk but ~119 MB once
- * decompressed, taking the real engine about 2.5 minutes to open and
- * re-save. 20 MB gives a real customer book roughly 85x the headroom of
- * the realistic single-year reference above -- and still about 2x the
- * size of that one deliberately extreme stress fixture -- while bounding
- * the request instead of leaving it open-ended.
- *
- * This only bounds what a per-request check can see: the bytes accepted
- * over the wire, before this upload is gzip-decompressed and parsed into
- * a live `GncXmlDocument`. GnuCash XML commonly compresses 10-15x, so a
- * large-but-under-the-cap upload can still use well more memory once
- * expanded than its own byte count suggests. Bounding that properly needs
- * a streaming reader instead of today's read-it-all-into-memory parse --
- * later work. A SQLite upload is held three ways at once for a moment --
- * the file in sql.js's WebAssembly heap, the XML text converted from it,
- * and the parsed document -- but SQLite stores a book in roughly ten times
- * the bytes gzip XML does, so a SQLite book at the cap holds about a tenth
- * of the data an XML book at the cap can.
+ * Why there is a size limit at all, said plainly: the limit is Saldima's
+ * for now (see `memory-budget.ts`), not something wrong with the book.
  */
-const MAX_BOOK_IMPORT_BYTES = 20 * 1024 * 1024;
+const BOOK_TOO_LARGE_DETAIL = `Saldima can import books of up to about 3,000 transactions (${megabytes(MAX_BOOK_XML_BYTES)} of GnuCash XML) for now; larger books are not supported yet, and nothing in your current book was changed.`;
+const BOOK_XML_TOO_LARGE = `That book is too large to import: its GnuCash XML is over ${megabytes(MAX_BOOK_XML_BYTES)} once decompressed (a compressed file can be much smaller than the book inside it). ${BOOK_TOO_LARGE_DETAIL}`;
 /**
  * Desktop GnuCash's own "Save As..." dialog has a "Data Format" list with
  * `xml` and `sqlite3` entries (see the GnuCash guide's "Saving Files"
@@ -6310,6 +6301,7 @@ ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
         `<h1>Import a GnuCash book</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">Accepts a .gnucash book saved by desktop GnuCash 4.14 or 5.x, in either of its formats: XML (plain or gzip-compressed, GnuCash's default) or SQLite. Importing replaces everything in <strong>${escapeHtml(this.activeBook(c).name)}</strong> only -- accounts, transactions, scheduled transactions, budgets and prices -- with the uploaded book, exactly as GnuCash saved it.</p>
+<p class="muted">For now, Saldima can import books of up to about 3,000 transactions (${megabytes(MAX_BOOK_XML_BYTES)} of GnuCash XML).</p>
 <form method="post" action="/app/import" enctype="multipart/form-data" class="form-card">
 <label for="file">Book file</label>
 <input id="file" name="file" type="file" required accept=".gnucash,.sqlite,.sqlite3,.db,application/gzip,application/xml,application/vnd.sqlite3,application/x-sqlite3">
@@ -6336,7 +6328,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const file = body.file;
     if (!(file instanceof File)) return this.importPage(c, "Choose a book file.");
     if (file.size > MAX_BOOK_IMPORT_BYTES) {
-      return this.importPage(c, "That file is larger than 20 MB.");
+      return this.importPage(
+        c,
+        `That file is larger than ${megabytes(MAX_BOOK_IMPORT_BYTES)}. ${BOOK_TOO_LARGE_DETAIL}`,
+      );
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
     // Sniffed up front from the magic bytes, so a SQLite book goes to the
@@ -6353,11 +6348,21 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     // budgets, prices, commodities, unmodelled KVP slots) survives intact.
     // A SQLite book is mapped into the same document model, row for row,
     // so it lands exactly as GnuCash's own Save As XML would have written it.
+    //
+    // The parsed document needs several times the book's XML size in memory
+    // (see memory-budget.ts), so every cached book is dropped first rather
+    // than held alongside it: they are all saved in R2 already, and the next
+    // request that needs one reloads it.
+    this.store.clearAll();
+    const limits = { maxXmlBytes: MAX_BOOK_XML_BYTES };
     let document: GncXmlDocument;
     if (format === "sqlite") {
       try {
-        document = await readSqliteBookDocument(bytes, sqliteWasm);
+        document = await readSqliteBookDocument(bytes, sqliteWasm, limits);
       } catch (error) {
+        if (error instanceof BookTooLargeError) {
+          return this.importPage(c, BOOK_XML_TOO_LARGE);
+        }
         const reason =
           error instanceof BookFormatError ? error.message : "it could not be read";
         return this.importPage(
@@ -6367,8 +6372,11 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       }
     } else {
       try {
-        document = await readBookDocument(bytes);
-      } catch {
+        document = await readBookDocument(bytes, limits);
+      } catch (error) {
+        if (error instanceof BookTooLargeError) {
+          return this.importPage(c, BOOK_XML_TOO_LARGE);
+        }
         return this.importPage(c, "That file is not a GnuCash XML book.");
       }
     }
@@ -6454,8 +6462,11 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
     if (!(file instanceof File)) {
       return this.importTransactionsPage(c, "Choose a QIF, CSV or OFX file.");
     }
-    if (file.size > MAX_IMPORT_BYTES) {
-      return this.importTransactionsPage(c, "That file is larger than 10 MB.");
+    if (file.size > MAX_STATEMENT_IMPORT_BYTES) {
+      return this.importTransactionsPage(
+        c,
+        `That file is larger than ${megabytes(MAX_STATEMENT_IMPORT_BYTES)}, the most Saldima can import at once. Export a shorter date range from your bank and import it in parts.`,
+      );
     }
     let text: string;
     try {
@@ -6474,6 +6485,12 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
         return this.importTransactionsPage(c, error.message);
       }
       return this.importTransactionsPage(c, "That statement could not be read.");
+    }
+    if (parsed.rows.length > MAX_IMPORTED_TRANSACTIONS) {
+      return this.importTransactionsPage(
+        c,
+        tooManyTransactions(parsed.rows.length, "your bank"),
+      );
     }
     const id = newGuid();
     const createdAt = nowIso();
@@ -6766,8 +6783,11 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!(file instanceof File)) {
       return this.importQuickbooksIifPage(c, "Choose a .iif file.");
     }
-    if (file.size > MAX_IIF_IMPORT_BYTES) {
-      return this.importQuickbooksIifPage(c, "That file is larger than 25 MB.");
+    if (file.size > MAX_STATEMENT_IMPORT_BYTES) {
+      return this.importQuickbooksIifPage(
+        c,
+        `That file is larger than ${megabytes(MAX_STATEMENT_IMPORT_BYTES)}, the most Saldima can import at once. Export a shorter date range from QuickBooks and import it in parts.`,
+      );
     }
     let text: string;
     try {
@@ -6786,6 +6806,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         return this.importQuickbooksIifPage(c, error.message);
       }
       return this.importQuickbooksIifPage(c, "That file could not be read as IIF.");
+    }
+    if (parsed.transactions.length > MAX_IMPORTED_TRANSACTIONS) {
+      return this.importQuickbooksIifPage(
+        c,
+        tooManyTransactions(parsed.transactions.length, "QuickBooks"),
+      );
     }
     const bookId = c.get("bookId");
     const id = newGuid();

@@ -442,7 +442,7 @@ const FAQ_ITEMS: ReadonlyArray<{ question: string; answer: string }> = [
   {
     question: "Is this really compatible with GnuCash?",
     answer:
-      "Yes. Saldima's canonical storage is real GnuCash XML, not a private format. Accounts → Import accepts a real .gnucash file in either of desktop GnuCash's formats — XML (plain or gzip-compressed) or SQLite — and Accounts → Export always gives you back a real, 100% compatible gzip-XML .gnucash file — the same thing desktop GnuCash opens directly.",
+      "Yes. Saldima's canonical storage is real GnuCash XML, not a private format. Accounts → Import accepts a real .gnucash file in either of desktop GnuCash's formats — XML (plain or gzip-compressed) or SQLite, for books of up to about 3,000 transactions for now — and Accounts → Export always gives you back a real, 100% compatible gzip-XML .gnucash file — the same thing desktop GnuCash opens directly.",
   },
   {
     question: "What happens if I cancel?",
