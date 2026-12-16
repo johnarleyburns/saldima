@@ -8,10 +8,14 @@ import {
   amountInWords,
   type BookSnapshot,
   type BookTemplate,
+  buildIifImportPlan,
   type DueScheduledInstance,
   daysBetween,
+  decodeParsedIif,
   defaultTaxLineForAccount,
+  encodeParsedIif,
   equalsMoney,
+  existingIifAccountPaths,
   flattenTemplate,
   formatMoney,
   type GeneralLedgerAccount,
@@ -19,6 +23,9 @@ import {
   GncXmlDocument,
   GncXmlError,
   gncTimestamp,
+  type IifImportPlan,
+  IifParseError,
+  isCreatableAccountType,
   isZeroMoney,
   type Money,
   money,
@@ -26,8 +33,11 @@ import {
   negateMoney,
   newGuid,
   nextInstance,
+  normalizeIifAccountPathKey,
   type PeriodType,
+  type PlannedNewIifAccount,
   parseDecimal,
+  parseIif,
   parseMoneyHalfUp,
   type Recurrence,
   readBookSnapshot,
@@ -178,6 +188,12 @@ import {
   writeBillingState,
 } from "./data-access/billing.ts";
 import { deleteBook } from "./data-access/books.ts";
+import {
+  deleteIifImportBatch,
+  deleteStaleIifImportBatches,
+  insertIifImportBatch,
+  type StagedIifImport,
+} from "./data-access/iif-imports.ts";
 import {
   deleteImportBatch,
   deleteStaleImportBatches,
@@ -948,6 +964,13 @@ const INACTIVITY_SECONDS = 60 * 60;
  */
 const LAST_ACTIVE_TOUCH_THROTTLE_SECONDS = 60;
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+/**
+ * A QuickBooks `.iif` export can describe a whole real-world general
+ * ledger (the real Gronewald fixture's own 2,429 transactions, for
+ * example), not just one bank statement's worth of rows -- a larger cap
+ * than `MAX_IMPORT_BYTES` on purpose.
+ */
+const MAX_IIF_IMPORT_BYTES = 25 * 1024 * 1024;
 const IMPORT_TARGET_TYPES = new Set([
   "ASSET",
   "BANK",
@@ -1826,6 +1849,21 @@ export class Book {
       "CREATE INDEX IF NOT EXISTS import_batches_book_idx ON gcw_import_batches(book_id)",
     );
     this.sql.exec(
+      // A QuickBooks Desktop `.iif` upload staged between the upload and
+      // preview/confirm screens (`/app/import/quickbooks`) -- see
+      // `data-access/iif-imports.ts`'s own doc comment for why this isn't
+      // just another `gcw_import_batches` row.
+      `CREATE TABLE IF NOT EXISTS gcw_iif_imports (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS iif_imports_book_idx ON gcw_iif_imports(book_id)",
+    );
+    this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_simplefin_connections (
         id TEXT PRIMARY KEY,
         encrypted_access_url TEXT NOT NULL,
@@ -2281,6 +2319,15 @@ export class Book {
     app.post("/app/import/transactions/:id", (c) => this.commitTransactions(c));
     app.post("/app/import/transactions/:id/cancel", (c) =>
       this.cancelTransactionImport(c),
+    );
+    app.get("/app/import/quickbooks", (c) => this.importQuickbooksIifPage(c));
+    app.post("/app/import/quickbooks", (c) => this.uploadQuickbooksIif(c));
+    app.get("/app/import/quickbooks/:id", (c) =>
+      this.importQuickbooksIifPreviewPage(c),
+    );
+    app.post("/app/import/quickbooks/:id", (c) => this.commitQuickbooksIifImport(c));
+    app.post("/app/import/quickbooks/:id/cancel", (c) =>
+      this.cancelQuickbooksIifImport(c),
     );
     app.get("/app/reports", (c) => this.reportsPage(c));
     app.get("/app/reports/balance-sheet", (c) => this.balanceSheetPage(c));
@@ -5699,6 +5746,29 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
       : null;
   }
 
+  private stagedIifImport(id: string, bookId: string): StagedIifImport | null {
+    const row =
+      this.rows<{
+        id: string;
+        book_id: string;
+        payload: string;
+        created_at: string;
+      }>(
+        `SELECT id, book_id, payload, created_at
+         FROM gcw_iif_imports WHERE id = ? AND book_id = ? LIMIT 1`,
+        id,
+        bookId,
+      )[0] ?? null;
+    return row
+      ? {
+          id: row.id,
+          bookId: row.book_id,
+          payload: row.payload,
+          createdAt: row.created_at,
+        }
+      : null;
+  }
+
   private async splitHistory(
     bookId: string,
     accountGuid: string,
@@ -6186,6 +6256,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Bank transactions</h2>
 <p class="muted">QIF, CSV and OFX/QFX statements are matched to your accounts with duplicate detection before anything is posted.</p>
 <p><a class="cta" href="/app/import/transactions">Import transactions</a></p></div>
+<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">QuickBooks Desktop</h2>
+<p class="muted">Import a QuickBooks Desktop .IIF export (chart of accounts and general ledger). You'll see a full preview -- new accounts, transactions, and anything that doesn't balance -- before anything is posted.</p>
+<p><a class="cta" href="/app/import/quickbooks">Import QuickBooks (.IIF)</a></p></div>
 <p><a href="/app/accounts">Cancel</a></p>`,
       ),
       200,
@@ -6549,6 +6622,310 @@ ${
       );
     }
     return c.redirect("/app/import/transactions");
+  }
+
+  // MARK: - QuickBooks Desktop (.IIF) import (Phase 4 of the plan)
+  //
+  // Mirrors the QIF/CSV/OFX bank-transaction import flow immediately above
+  // (stage -> preview/map -> confirm -> commit, `gcw_iif_imports` instead
+  // of `gcw_import_batches`), but for a whole chart of accounts plus
+  // multi-split general-journal transactions rather than one statement
+  // against one account -- see `packages/gnucash/src/iif-import-plan.ts`'s
+  // own doc comment for why that needs its own plan shape. The preview
+  // screen is rebuilt from the *same* staged, parsed file on both the GET
+  // (review) and the POST (commit) so nothing the user reviewed can drift
+  // from what actually gets written -- never a blind parse-and-post.
+
+  private async importQuickbooksIifPage(c: BookContext, error = ""): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    return c.html(
+      this.appPage(
+        c,
+        "Import from QuickBooks",
+        `<h1>Import from QuickBooks (.IIF)</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p class="muted">Upload a QuickBooks Desktop <code>.iif</code> export. Saldima reads its chart of accounts and general-journal transactions only -- not customers, vendors, items or classes. You'll see a full preview, with every new account and every transaction listed, before anything is created or posted.</p>
+<form method="post" action="/app/import/quickbooks" enctype="multipart/form-data" class="form-card">
+<label for="file">IIF file</label>
+<input id="file" name="file" type="file" required accept=".iif,text/iif,text/plain">
+<button type="submit">Continue to preview</button>
+</form>
+<p><a href="/app/import">Back to import</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async uploadQuickbooksIif(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const body = await c.req.parseBody();
+    const file = body.file;
+    if (!(file instanceof File)) {
+      return this.importQuickbooksIifPage(c, "Choose a .iif file.");
+    }
+    if (file.size > MAX_IIF_IMPORT_BYTES) {
+      return this.importQuickbooksIifPage(c, "That file is larger than 25 MB.");
+    }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      return this.importQuickbooksIifPage(c, "That file could not be read as text.");
+    }
+    if (text.includes("\u0000")) {
+      return this.importQuickbooksIifPage(c, "That file is not a text IIF export.");
+    }
+    let parsed: ReturnType<typeof parseIif>;
+    try {
+      parsed = parseIif(text);
+    } catch (error) {
+      if (error instanceof IifParseError) {
+        return this.importQuickbooksIifPage(c, error.message);
+      }
+      return this.importQuickbooksIifPage(c, "That file could not be read as IIF.");
+    }
+    const bookId = c.get("bookId");
+    const id = newGuid();
+    const createdAt = nowIso();
+    deleteStaleIifImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
+    insertIifImportBatch(this.sql, {
+      id,
+      bookId,
+      payload: encodeParsedIif(parsed),
+      createdAt,
+    });
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "create_iif_import",
+      `Staged a QuickBooks IIF upload (${parsed.accounts.length} accounts, ${parsed.transactions.length} transactions)`,
+      id,
+    );
+    return c.redirect(`/app/import/quickbooks/${id}`);
+  }
+
+  /** Builds the reviewable plan for one staged IIF upload -- the same call on both the preview screen and the commit handler, see this section's own doc comment. */
+  private async loadIifImportPlan(
+    id: string,
+    bookId: string,
+  ): Promise<{
+    batch: StagedIifImport;
+    document: GncXmlDocument;
+    plan: IifImportPlan;
+  } | null> {
+    const batch = this.stagedIifImport(id, bookId);
+    if (!batch) return null;
+    let parsed: ReturnType<typeof decodeParsedIif>;
+    try {
+      parsed = decodeParsedIif(batch.payload);
+    } catch {
+      deleteIifImportBatch(this.sql, batch.id, bookId);
+      return null;
+    }
+    const document = await this.store.get(bookId);
+    if (!document) return null;
+    return { batch, document, plan: buildIifImportPlan(parsed, document) };
+  }
+
+  private renderIifAccountTypeOptions(selected: AccountType): string {
+    return ACCOUNT_TYPES.map(
+      (type) =>
+        `<option value="${type}"${type === selected ? " selected" : ""}>${escapeHtml(accountTypeLabel(type))}</option>`,
+    ).join("");
+  }
+
+  private renderIifNewAccountRow(account: PlannedNewIifAccount, index: number): string {
+    const confidenceNote = account.typeConfident
+      ? ""
+      : ` <span class="chip">Confirm type -- QuickBooks had no exact match</span>`;
+    return `<tr><td>${escapeHtml(account.path)}${account.placeholder ? ' <span class="muted">(parent only)</span>' : ""}</td><td><select name="type_${index}">${this.renderIifAccountTypeOptions(account.inferredType)}</select>${confidenceNote}</td></tr>`;
+  }
+
+  private async importQuickbooksIifPreviewPage(
+    c: BookContext,
+    error = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const loaded = id ? await this.loadIifImportPlan(id, bookId) : null;
+    if (!loaded) return c.text("Import not found", 404);
+    const { batch, plan } = loaded;
+
+    const newAccountRows = plan.newAccounts
+      .map((account, index) => this.renderIifNewAccountRow(account, index))
+      .join("");
+    const rejectedRows = plan.rejectedTransactions
+      .map(
+        (rejected) =>
+          `<li>${escapeHtml(rejected.date)} &middot; ${escapeHtml(rejected.description || "(no description)")} -- <strong>${escapeHtml(rejected.reason)}</strong> (line ${rejected.line})</li>`,
+      )
+      .join("");
+    const skippedNote =
+      plan.skippedSections.length > 0
+        ? `<p class="notice">This file also contained ${plan.skippedSections.map((section) => `${section.rowCount} ${escapeHtml(section.keyword)} row${section.rowCount === 1 ? "" : "s"}`).join(", ")}, which Saldima does not import and skipped.</p>`
+        : "";
+    const preview = plan.transactions
+      .slice(0, 200)
+      .map(
+        (transaction) =>
+          `<li><span>${escapeHtml(transaction.date)} &middot; ${escapeHtml(transaction.description || "(no description)")}</span><span class="amount">${transaction.splits.map((split) => `${escapeHtml(split.accountPath)}: ${formatMoney(split.value, 100n)}`).join(", ")}</span></li>`,
+      )
+      .join("");
+
+    return c.html(
+      this.appPage(
+        c,
+        "Review QuickBooks import",
+        `<h1>Review QuickBooks import</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p class="muted">${plan.newAccounts.length} new account${plan.newAccounts.length === 1 ? "" : "s"} to create &middot; ${plan.transactions.length} transaction${plan.transactions.length === 1 ? "" : "s"} ready to import${plan.rejectedTransactions.length > 0 ? ` &middot; <strong>${plan.rejectedTransactions.length} rejected</strong>` : ""}</p>
+${skippedNote}
+${
+  plan.rejectedTransactions.length > 0
+    ? `<div class="card"><h2 style="margin-top:0">Rejected transactions</h2><p class="muted">These splits don't sum to zero and will not be imported. Every other transaction below will still be imported.</p><ul class="journal">${rejectedRows}</ul></div>`
+    : ""
+}
+<form method="post" action="/app/import/quickbooks/${escapeHtml(batch.id)}" class="form-card">
+${
+  plan.newAccounts.length > 0
+    ? `<div class="card"><h2 style="margin-top:0">New accounts</h2><p class="muted">Confirm or change the account type for each one before importing.</p><table><thead><tr><th>Account</th><th>Type</th></tr></thead><tbody>${newAccountRows}</tbody></table></div>`
+    : ""
+}
+<button type="submit"${plan.transactions.length === 0 && plan.newAccounts.length === 0 ? " disabled" : ""}>Import ${plan.newAccounts.length} account${plan.newAccounts.length === 1 ? "" : "s"} and ${plan.transactions.length} transaction${plan.transactions.length === 1 ? "" : "s"}</button>
+</form>
+<form method="post" action="/app/import/quickbooks/${escapeHtml(batch.id)}/cancel" class="form-card"><button type="submit" class="secondary">Cancel</button></form>
+<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Preview</h2>
+<ul class="journal">${preview}</ul>${plan.transactions.length > 200 ? `<p class="muted">Showing the first 200 transactions.</p>` : ""}</div>`,
+      ),
+      200,
+    );
+  }
+
+  private async commitQuickbooksIifImport(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const loaded = id ? await this.loadIifImportPlan(id, bookId) : null;
+    if (!loaded) return c.text("Import not found", 404);
+    const { batch, plan } = loaded;
+
+    const body = await c.req.parseBody();
+    const overrides: AccountType[] = [];
+    for (const [index, account] of plan.newAccounts.entries()) {
+      const chosen = formValue(body, `type_${index}`);
+      if (!isCreatableAccountType(chosen)) {
+        return this.importQuickbooksIifPreviewPage(
+          c,
+          `Choose a valid account type for "${account.path}".`,
+        );
+      }
+      overrides.push(chosen);
+    }
+
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const currency = this.bookById(bookId)?.currency ?? "USD";
+    const pathToGuid = existingIifAccountPaths(document);
+
+    try {
+      for (const [index, account] of plan.newAccounts.entries()) {
+        const parentGuid = account.parentPath
+          ? (pathToGuid.get(normalizeIifAccountPathKey(account.parentPath)) ?? null)
+          : null;
+        const name = account.path.split(":").at(-1) ?? account.path;
+        if (hasDuplicateAccountPath(document, parentGuid, name)) {
+          return this.importQuickbooksIifPreviewPage(
+            c,
+            `An account named "${name}" already exists under that parent.`,
+          );
+        }
+        const created = document.createAccount(
+          {
+            name,
+            type: overrides[index] ?? account.inferredType,
+            parentGuid,
+            commodity: { space: "CURRENCY", id: currency },
+            description: account.description,
+            code: account.code,
+            placeholder: account.placeholder,
+          },
+          newGuid(),
+        );
+        pathToGuid.set(normalizeIifAccountPathKey(account.path), created.guid);
+      }
+
+      for (const transaction of plan.transactions) {
+        const splits = transaction.splits.map((split) => {
+          const guid = pathToGuid.get(normalizeIifAccountPathKey(split.accountPath));
+          if (!guid) {
+            throw new GncXmlError(
+              `account "${split.accountPath}" could not be resolved`,
+            );
+          }
+          return { accountGuid: guid, value: split.value, memo: split.memo };
+        });
+        document.postTransaction(
+          {
+            currency: { space: "CURRENCY", id: currency },
+            datePosted: gncTimestamp(transaction.date),
+            dateEntered: gncTimestamp(transaction.date),
+            description: transaction.description,
+            num: transaction.num,
+            splits,
+          },
+          {
+            transaction: newGuid(),
+            splits: splits.map(() => newGuid()),
+          },
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Import failed.";
+      return this.importQuickbooksIifPreviewPage(c, `Nothing was imported: ${message}`);
+    }
+
+    await this.store.save(bookId, document, nowIso());
+    deleteIifImportBatch(this.sql, batch.id, bookId);
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "commit_iif_import",
+      `Imported ${plan.newAccounts.length} accounts and ${plan.transactions.length} transactions from a QuickBooks IIF file`,
+      batch.id,
+    );
+    return c.redirect("/app/accounts");
+  }
+
+  private async cancelQuickbooksIifImport(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const batch = id ? this.stagedIifImport(id, bookId) : null;
+    if (batch) {
+      deleteIifImportBatch(this.sql, batch.id, bookId);
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "cancel_iif_import",
+        "Canceled a staged QuickBooks IIF import",
+        batch.id,
+      );
+    }
+    return c.redirect("/app/import/quickbooks");
   }
 
   /**

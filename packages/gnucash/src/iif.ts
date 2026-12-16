@@ -69,7 +69,14 @@
  * itself, not something this module works around.
  */
 
-import { addMoney, equalsMoney, formatMoney, type Money, money } from "./money.ts";
+import {
+  addMoney,
+  equalsMoney,
+  formatMoney,
+  type Money,
+  money,
+  parseDecimal,
+} from "./money.ts";
 import { type GncXmlDocument, GncXmlError, type XmlAccount } from "./xml-document.ts";
 
 const ZERO = money(0n);
@@ -197,8 +204,14 @@ function formatIifAmount(value: Money): string {
  * `xml-document.ts`'s own `XmlAccount` shape -- see that module's doc
  * comment -- while this one takes `XmlAccount` directly, per this
  * module's own `serializeIif(document: GncXmlDocument)` signature).
+ * Exported so `iif-import-plan.ts` (Phase 4, the IIF *import* direction)
+ * can reuse the exact same path-building algorithm when matching an IIF
+ * account's full path against this book's existing accounts, rather than
+ * a second, possibly-drifting copy.
  */
-function buildAccountPaths(accounts: readonly XmlAccount[]): Map<string, string> {
+export function buildAccountPaths(
+  accounts: readonly XmlAccount[],
+): Map<string, string> {
   const byGuid = new Map(accounts.map((account) => [account.guid, account]));
   const paths = new Map<string, string>();
   for (const account of accounts) {
@@ -358,4 +371,494 @@ export function serializeIif(document: GncXmlDocument): string {
   }
 
   return `${lines.join("\r\n")}\r\n`;
+}
+
+/* =====================================================================
+ * Phase 4: parseIif -- the import direction, "QuickBooks Desktop .iif ->
+ * Saldima". The inverse of `serializeIif` above, reading the exact same
+ * `!ACCNT`/`ACCNT` and `!TRNS`/`TRNS`/`!SPL`/`SPL`/`ENDTRNS` structure
+ * this module's own doc comment researched and cited.
+ *
+ * `parseIif` only understands the two record families `serializeIif`
+ * itself ever writes -- the chart of accounts and general-journal
+ * transactions. A real, full QuickBooks company file export can contain
+ * many more sections this app has no model for at all (customers,
+ * vendors, items, classes, memorized reports, ...); rather than guessing
+ * at a shape for data this app can't represent, every other `!`-prefixed
+ * section is recognised, counted, and reported back via
+ * `ParsedIif.skippedSections` so the import preview can tell the user
+ * plainly what wasn't imported, instead of silently dropping it.
+ *
+ * Deliberately out of scope, and documented here rather than guessed:
+ * - Two-digit years (`MM/DD/YY`): Intuit's own help text allows them, but
+ *   this module's own research (see the top-of-file doc comment) found
+ *   every modern real-world IIF *writer* uses four digits, and a 2-vs-4
+ *   digit pivot year is a real ambiguity, not a cosmetic one, for a
+ *   feature whose whole job is "don't get someone's ledger wrong" --
+ *   `parseIif` rejects a two-digit year with a clear message asking for a
+ *   four-digit re-export rather than guessing a pivot century.
+ * - `CLEAR` (`Y`/`N`): read but not applied. Marking a split reconciled
+ *   on import would need a real reconcile *date* GnuCash itself requires
+ *   (see `xml-document.ts`'s `setSplitReconcileState`) that IIF's `CLEAR`
+ *   column doesn't carry at all -- inventing one would be a guess, not an
+ *   import. Every split this module posts starts unreconciled ("n"), the
+ *   same as any other freshly posted transaction in this app.
+ * - Balance checking: structurally malformed input (a row that can't even
+ *   be parsed into a date/amount, an out-of-order TRNS/SPL/ENDTRNS
+ *   sequence, a reference to a header that was never defined) fails the
+ *   whole file here, in `parseIif` itself -- there's no safe partial
+ *   result for input that can't be read at all. A transaction whose
+ *   splits are syntactically fine but don't *sum* to zero is a different,
+ *   softer kind of problem (the file parses; this one journal entry just
+ *   doesn't balance) and is deliberately left to `iif-import-plan.ts`'s
+ *   `buildIifImportPlan`, which rejects only that transaction and still
+ *   stages every other one -- see that module's own doc comment.
+ */
+
+export class IifParseError extends Error {
+  readonly line: number;
+  constructor(line: number, message: string) {
+    super(line > 0 ? `line ${line}: ${message}` : message);
+    this.name = "IifParseError";
+    this.line = line;
+  }
+}
+
+/** One `ACCNT` data row, as declared in the file's own chart of accounts. */
+export interface ParsedIifAccountRow {
+  readonly line: number;
+  /** The full `"Assets:Bank:Checking"`-style colon path, exactly as written. */
+  readonly name: string;
+  /** The raw `ACCNTTYPE` keyword, e.g. `"OASSET"` -- `""` if the column was blank. */
+  readonly type: string;
+  readonly description: string;
+  readonly code: string;
+}
+
+/** One `TRNS` or `SPL` row inside a transaction block. */
+export interface ParsedIifSplit {
+  readonly line: number;
+  readonly accountPath: string;
+  readonly amount: Money;
+  readonly memo: string;
+  /** Raw `CLEAR` value (`"Y"`/`"N"`/`""`) -- read but never applied; see this module's doc comment. */
+  readonly clear: string;
+}
+
+/** One `TRNS` ... `SPL`+ ... `ENDTRNS` block. */
+export interface ParsedIifTransaction {
+  /** The line number of this block's own `TRNS` row. */
+  readonly line: number;
+  /** `YYYY-MM-DD`. */
+  readonly date: string;
+  readonly num: string;
+  /**
+   * IIF's `TRNS`/`SPL` records have no transaction-level `DESC` column at
+   * all (see this module's top-of-file doc comment) -- `serializeIif`
+   * itself writes the transaction's description into the first split's
+   * (the `TRNS` row's) own `MEMO` field, falling back to it from every
+   * other split that has none of its own. This is the exact inverse:
+   * the first split's (the `TRNS` row's) `MEMO`.
+   */
+  readonly description: string;
+  /** The `TRNS` row, then every `SPL` row, in file order -- at least one entry. */
+  readonly splits: readonly ParsedIifSplit[];
+}
+
+/** A `!`-prefixed section this module recognises but doesn't import (see this module's doc comment). */
+export interface IifSkippedSection {
+  readonly keyword: string;
+  readonly rowCount: number;
+}
+
+export interface ParsedIif {
+  readonly accounts: readonly ParsedIifAccountRow[];
+  readonly transactions: readonly ParsedIifTransaction[];
+  readonly skippedSections: readonly IifSkippedSection[];
+}
+
+const KNOWN_IIF_HEADERS = new Set(["ACCNT", "TRNS", "SPL", "ENDTRNS"]);
+
+/** Strictly `MM/DD/YYYY` or `M/D/YYYY` -- see this module's doc comment on why a two-digit year is rejected rather than guessed. */
+const IIF_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+
+function parseIifDate(value: string, line: number): string {
+  const match = IIF_DATE.exec(value.trim());
+  if (!match) {
+    throw new IifParseError(
+      line,
+      `DATE "${value}" is not a MM/DD/YYYY date with a four-digit year (a two-digit year is ambiguous -- re-export from QuickBooks with four-digit years)`,
+    );
+  }
+  // The three capture groups are never optional once `IIF_DATE` has
+  // matched at all -- TypeScript's regex-match typing can't see that, but
+  // the non-null assertions below reflect it rather than guess at it.
+  const month = (match[1] as string).padStart(2, "0");
+  const day = (match[2] as string).padStart(2, "0");
+  const year = match[3] as string;
+  return `${year}-${month}-${day}`;
+}
+
+function parseIifAmount(value: string, line: number, column: string): Money {
+  try {
+    return parseDecimal(value.trim());
+  } catch {
+    throw new IifParseError(line, `${column} "${value}" is not a valid decimal amount`);
+  }
+}
+
+/** Zips a data row's cells against a previously-seen header's own column names. `cells[0]` is the row keyword, so columns align from `cells[1]`. */
+function iifRecord(
+  columns: readonly string[],
+  cells: readonly string[],
+): Map<string, string> {
+  const record = new Map<string, string>();
+  columns.forEach((column, index) => {
+    record.set(column, (cells[index + 1] ?? "").trim());
+  });
+  return record;
+}
+
+interface OpenIifBlock {
+  readonly startLine: number;
+  readonly date: string;
+  readonly num: string;
+  readonly description: string;
+  readonly splits: ParsedIifSplit[];
+}
+
+/**
+ * Parses a real QuickBooks Desktop `.iif` export back into plain data --
+ * structurally validated as it goes (see this module's doc comment for
+ * exactly which failures are "the whole file is unreadable" versus left
+ * for `iif-import-plan.ts` to handle per-transaction). Never silently
+ * coerces or skips a malformed `ACCNT`/`TRNS`/`SPL`/`ENDTRNS` row: every
+ * failure throws an `IifParseError` naming the line and what was wrong.
+ */
+export function parseIif(text: string): ParsedIif {
+  const lines = text.split(/\r\n|\r|\n/);
+  const headers = new Map<string, readonly string[]>();
+  const skipped = new Map<string, number>();
+  const accounts: ParsedIifAccountRow[] = [];
+  const transactions: ParsedIifTransaction[] = [];
+  let openBlock: OpenIifBlock | null = null;
+  let anyHeaderSeen = false;
+  let otherSection: string | null = null;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    // `index < lines.length` guarantees this is defined; the assertion
+    // reflects that loop bound, not a guess.
+    const rawLine = lines[index] as string;
+    const line = index + 1;
+    if (rawLine.trim() === "") continue;
+    const cells = rawLine.split("\t");
+    // `"".split("\t")` is `[""]`, never `[]` -- `cells[0]` always exists.
+    const first = cells[0] as string;
+
+    if (first.startsWith("!")) {
+      const keyword = first.slice(1);
+      anyHeaderSeen = true;
+      if (KNOWN_IIF_HEADERS.has(keyword)) {
+        headers.set(keyword, cells.slice(1));
+        otherSection = null;
+      } else {
+        otherSection = keyword;
+      }
+      continue;
+    }
+
+    if (!anyHeaderSeen) {
+      throw new IifParseError(
+        line,
+        `data row "${first}" appears before any "!"-prefixed header -- this does not look like an IIF file`,
+      );
+    }
+
+    if (first === "ACCNT") {
+      const columns = headers.get("ACCNT");
+      if (!columns) {
+        throw new IifParseError(
+          line,
+          'an ACCNT row appeared with no preceding "!ACCNT" header',
+        );
+      }
+      const record = iifRecord(columns, cells);
+      const name = record.get("NAME") ?? "";
+      if (!name) throw new IifParseError(line, "an ACCNT row has no NAME");
+      accounts.push({
+        line,
+        name,
+        type: record.get("ACCNTTYPE") ?? "",
+        description: record.get("DESC") ?? "",
+        code: record.get("ACCNUM") ?? "",
+      });
+      continue;
+    }
+
+    if (first === "TRNS") {
+      const columns = headers.get("TRNS");
+      if (!columns) {
+        throw new IifParseError(
+          line,
+          'a TRNS row appeared with no preceding "!TRNS" header',
+        );
+      }
+      if (openBlock) {
+        throw new IifParseError(
+          line,
+          `a TRNS row started a new transaction while the one starting at line ${openBlock.startLine} is still open (missing ENDTRNS)`,
+        );
+      }
+      const record = iifRecord(columns, cells);
+      const accountPath = record.get("ACCNT") ?? "";
+      if (!accountPath) throw new IifParseError(line, "a TRNS row has no ACCNT");
+      const dateText = record.get("DATE") ?? "";
+      if (!dateText) throw new IifParseError(line, "a TRNS row has no DATE");
+      const date = parseIifDate(dateText, line);
+      const amount = parseIifAmount(record.get("AMOUNT") ?? "", line, "AMOUNT");
+      const memo = record.get("MEMO") ?? "";
+      openBlock = {
+        startLine: line,
+        date,
+        num: record.get("DOCNUM") ?? "",
+        description: memo,
+        splits: [{ line, accountPath, amount, memo, clear: record.get("CLEAR") ?? "" }],
+      };
+      continue;
+    }
+
+    if (first === "SPL") {
+      const columns = headers.get("SPL");
+      if (!columns) {
+        throw new IifParseError(
+          line,
+          'an SPL row appeared with no preceding "!SPL" header',
+        );
+      }
+      if (!openBlock) {
+        throw new IifParseError(
+          line,
+          "an SPL row appeared with no open transaction (expected a preceding TRNS)",
+        );
+      }
+      const record = iifRecord(columns, cells);
+      const accountPath = record.get("ACCNT") ?? "";
+      if (!accountPath) throw new IifParseError(line, "an SPL row has no ACCNT");
+      const amount = parseIifAmount(record.get("AMOUNT") ?? "", line, "AMOUNT");
+      const memo = record.get("MEMO") ?? "";
+      openBlock.splits.push({
+        line,
+        accountPath,
+        amount,
+        memo,
+        clear: record.get("CLEAR") ?? "",
+      });
+      continue;
+    }
+
+    if (first === "ENDTRNS") {
+      if (!headers.has("ENDTRNS")) {
+        throw new IifParseError(
+          line,
+          'an ENDTRNS row appeared with no preceding "!ENDTRNS" header',
+        );
+      }
+      if (!openBlock) {
+        throw new IifParseError(
+          line,
+          "an ENDTRNS row appeared with no open transaction",
+        );
+      }
+      transactions.push({
+        line: openBlock.startLine,
+        date: openBlock.date,
+        num: openBlock.num,
+        description: openBlock.description,
+        splits: openBlock.splits,
+      });
+      openBlock = null;
+      continue;
+    }
+
+    // A data row under a section this module doesn't import (e.g. `CLASS`,
+    // `CUST`, `INVITEM`) -- counted, never thrown away unreported (see
+    // `IifSkippedSection`'s own doc comment).
+    const sectionKeyword = otherSection || first || "(unrecognised row)";
+    skipped.set(sectionKeyword, (skipped.get(sectionKeyword) ?? 0) + 1);
+  }
+
+  if (openBlock) {
+    throw new IifParseError(
+      openBlock.startLine,
+      "this transaction has no ENDTRNS before the end of the file",
+    );
+  }
+  if (accounts.length === 0 && transactions.length === 0) {
+    throw new IifParseError(
+      0,
+      "no ACCNT or TRNS data found -- this does not look like a QuickBooks IIF export",
+    );
+  }
+
+  return {
+    accounts,
+    transactions,
+    skippedSections: [...skipped.entries()].map(([keyword, rowCount]) => ({
+      keyword,
+      rowCount,
+    })),
+  };
+}
+
+interface StoredIifMoney {
+  readonly n: string;
+  readonly d: string;
+}
+
+interface StoredIifSplit {
+  readonly line: number;
+  readonly accountPath: string;
+  readonly amount: StoredIifMoney;
+  readonly memo: string;
+  readonly clear: string;
+}
+
+interface StoredIifTransaction {
+  readonly line: number;
+  readonly date: string;
+  readonly num: string;
+  readonly description: string;
+  readonly splits: readonly StoredIifSplit[];
+}
+
+interface StoredParsedIif {
+  readonly accounts: readonly ParsedIifAccountRow[];
+  readonly transactions: readonly StoredIifTransaction[];
+  readonly skippedSections: readonly IifSkippedSection[];
+}
+
+function storeMoney(value: Money): StoredIifMoney {
+  return { n: value.num.toString(), d: value.denom.toString() };
+}
+
+function loadMoney(value: unknown): Money {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    typeof (value as { n?: unknown }).n !== "string" ||
+    typeof (value as { d?: unknown }).d !== "string"
+  ) {
+    throw new IifParseError(0, "staged IIF import is not readable (invalid amount)");
+  }
+  const { n, d } = value as StoredIifMoney;
+  try {
+    const denom = BigInt(d);
+    if (denom <= 0n) throw new RangeError();
+    return money(BigInt(n), denom);
+  } catch {
+    throw new IifParseError(0, "staged IIF import is not readable (invalid amount)");
+  }
+}
+
+/**
+ * Stages a `ParsedIif` as JSON between the upload and preview/confirm
+ * screens -- the same "parse once, re-plan fresh on every screen" shape
+ * `packages/importers/src/encode.ts`'s `encodeImportRows` already
+ * established for the unrelated bank-statement import flow (see that
+ * module's own doc comment), with the same bigint-safe numerator/
+ * denominator pair encoding (`Money` can't round-trip through plain JSON
+ * on its own).
+ */
+export function encodeParsedIif(parsed: ParsedIif): string {
+  const stored: StoredParsedIif = {
+    accounts: parsed.accounts,
+    transactions: parsed.transactions.map((transaction) => ({
+      line: transaction.line,
+      date: transaction.date,
+      num: transaction.num,
+      description: transaction.description,
+      splits: transaction.splits.map((split) => ({
+        line: split.line,
+        accountPath: split.accountPath,
+        amount: storeMoney(split.amount),
+        memo: split.memo,
+        clear: split.clear,
+      })),
+    })),
+    skippedSections: parsed.skippedSections,
+  };
+  return JSON.stringify(stored);
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function integer(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+export function decodeParsedIif(payload: string): ParsedIif {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    throw new IifParseError(0, "staged IIF import is not readable");
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new IifParseError(0, "staged IIF import is not readable");
+  }
+  const record = parsed as Record<string, unknown>;
+  const accountsRaw = Array.isArray(record.accounts) ? record.accounts : [];
+  const transactionsRaw = Array.isArray(record.transactions) ? record.transactions : [];
+  const skippedRaw = Array.isArray(record.skippedSections)
+    ? record.skippedSections
+    : [];
+  const accounts: ParsedIifAccountRow[] = accountsRaw.map((item: unknown) => {
+    if (typeof item !== "object" || item === null) {
+      throw new IifParseError(0, "staged IIF import is not readable");
+    }
+    const row = item as Record<string, unknown>;
+    return {
+      line: integer(row.line),
+      name: text(row.name),
+      type: text(row.type),
+      description: text(row.description),
+      code: text(row.code),
+    };
+  });
+  const transactions: ParsedIifTransaction[] = transactionsRaw.map((item: unknown) => {
+    if (typeof item !== "object" || item === null) {
+      throw new IifParseError(0, "staged IIF import is not readable");
+    }
+    const row = item as Record<string, unknown>;
+    const splitsRaw = Array.isArray(row.splits) ? row.splits : [];
+    return {
+      line: integer(row.line),
+      date: text(row.date),
+      num: text(row.num),
+      description: text(row.description),
+      splits: splitsRaw.map((splitItem: unknown) => {
+        if (typeof splitItem !== "object" || splitItem === null) {
+          throw new IifParseError(0, "staged IIF import is not readable");
+        }
+        const split = splitItem as Record<string, unknown>;
+        return {
+          line: integer(split.line),
+          accountPath: text(split.accountPath),
+          amount: loadMoney(split.amount),
+          memo: text(split.memo),
+          clear: text(split.clear),
+        };
+      }),
+    };
+  });
+  const skippedSections: IifSkippedSection[] = skippedRaw.map((item: unknown) => {
+    if (typeof item !== "object" || item === null) {
+      throw new IifParseError(0, "staged IIF import is not readable");
+    }
+    const row = item as Record<string, unknown>;
+    return { keyword: text(row.keyword), rowCount: integer(row.rowCount) };
+  });
+  return { accounts, transactions, skippedSections };
 }

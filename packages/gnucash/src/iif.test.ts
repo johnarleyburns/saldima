@@ -7,7 +7,13 @@ import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { guidFrom } from "./guid.ts";
-import { serializeIif } from "./iif.ts";
+import {
+  decodeParsedIif,
+  encodeParsedIif,
+  IifParseError,
+  parseIif,
+  serializeIif,
+} from "./iif.ts";
 import { addMoney, equalsMoney, money } from "./money.ts";
 import { GncXmlDocument, GncXmlError } from "./xml-document.ts";
 
@@ -547,3 +553,483 @@ describe("serializeIif against the real Gronewald fixture", () => {
     expect(blocksChecked).toBe(transactions.length);
   });
 });
+
+/** A small, hand-built, structurally valid IIF file -- two accounts, one balanced two-split transaction. */
+const VALID_IIF = [
+  "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+  "ACCNT\tAssets:Bank\tBANK\tChecking\t1000",
+  "ACCNT\tIncome:Salary\tINC\t\t",
+  "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+  "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+  "!ENDTRNS",
+  "TRNS\t\tGENERAL JOURNAL\t3/14/2026\tAssets:Bank\t1500.00\t1042\tMarch salary\tN",
+  "SPL\t\tGENERAL JOURNAL\t3/14/2026\tIncome:Salary\t-1500.00\t1042\tMarch salary\tN",
+  "ENDTRNS",
+  "",
+].join("\r\n");
+
+describe("parseIif", () => {
+  describe("happy path", () => {
+    it("parses the chart of accounts and a balanced transaction", () => {
+      const parsed = parseIif(VALID_IIF);
+      expect(parsed.accounts).toEqual([
+        {
+          line: 2,
+          name: "Assets:Bank",
+          type: "BANK",
+          description: "Checking",
+          code: "1000",
+        },
+        { line: 3, name: "Income:Salary", type: "INC", description: "", code: "" },
+      ]);
+      expect(parsed.transactions).toHaveLength(1);
+      const [transaction] = parsed.transactions;
+      expect(transaction?.line).toBe(7);
+      expect(transaction?.date).toBe("2026-03-14");
+      expect(transaction?.num).toBe("1042");
+      expect(transaction?.description).toBe("March salary");
+      expect(transaction?.splits).toEqual([
+        {
+          line: 7,
+          accountPath: "Assets:Bank",
+          amount: money(150_000n, 100n),
+          memo: "March salary",
+          clear: "N",
+        },
+        {
+          line: 8,
+          accountPath: "Income:Salary",
+          amount: money(-150_000n, 100n),
+          memo: "March salary",
+          clear: "N",
+        },
+      ]);
+      expect(parsed.skippedSections).toEqual([]);
+    });
+
+    it("accepts single-digit month/day dates, matching serializeIif's own output", () => {
+      const text = VALID_IIF.replace("3/14/2026", "3/4/2026");
+      const parsed = parseIif(text);
+      expect(parsed.transactions[0]?.date).toBe("2026-03-04");
+    });
+
+    it("tolerates blank lines", () => {
+      const text = `\n${VALID_IIF}\n\n`;
+      const parsed = parseIif(text);
+      expect(parsed.accounts).toHaveLength(2);
+      expect(parsed.transactions).toHaveLength(1);
+    });
+
+    it("parses a multi-way split transaction (one TRNS, two SPL rows)", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "ACCNT\tAssets:Bank\tBANK\t\t",
+        "ACCNT\tExpenses:Rent\tEXP\t\t",
+        "ACCNT\tIncome:Salary\tINC\t\t",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "TRNS\t\tGENERAL JOURNAL\t4/1/2026\tAssets:Bank\t-200.00\t\tCombined\tN",
+        "SPL\t\tGENERAL JOURNAL\t4/1/2026\tExpenses:Rent\t150.00\t\tApril rent\tN",
+        "SPL\t\tGENERAL JOURNAL\t4/1/2026\tIncome:Salary\t50.00\t\tReimbursement\tN",
+        "ENDTRNS",
+      ].join("\r\n");
+      const parsed = parseIif(text);
+      expect(parsed.transactions[0]?.splits).toHaveLength(3);
+      expect(parsed.transactions[0]?.splits[1]?.memo).toBe("April rent");
+      expect(parsed.transactions[0]?.splits[2]?.memo).toBe("Reimbursement");
+    });
+
+    it("counts rows under an unsupported section (e.g. CLASS) as skipped, never thrown away unreported", () => {
+      const text = [
+        "!CLASS\tNAME",
+        "CLASS\tDivision A",
+        "CLASS\tDivision B",
+        VALID_IIF,
+      ].join("\r\n");
+      const parsed = parseIif(text);
+      expect(parsed.skippedSections).toEqual([{ keyword: "CLASS", rowCount: 2 }]);
+      // The real accounts/transactions after the unsupported section still parse.
+      expect(parsed.accounts).toHaveLength(2);
+      expect(parsed.transactions).toHaveLength(1);
+    });
+  });
+
+  describe("malformed structure is rejected with a clear line reference, never silently coerced", () => {
+    it("rejects an SPL row with no preceding TRNS", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "SPL\t\tGENERAL JOURNAL\t1/1/2026\tAssets:Bank\t1.00\t\t\tN",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(IifParseError);
+      expect(() => parseIif(text)).toThrow(/line 5.*no open transaction/);
+    });
+
+    it("rejects a second TRNS row before the first one's ENDTRNS", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "TRNS\t\tGENERAL JOURNAL\t1/1/2026\tAssets:Bank\t1.00\t\t\tN",
+        "TRNS\t\tGENERAL JOURNAL\t1/2/2026\tAssets:Bank\t2.00\t\t\tN",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(
+        /line 6.*starting at line 5.*missing ENDTRNS/,
+      );
+    });
+
+    it("rejects an ENDTRNS row with no open transaction", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "ENDTRNS",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 5.*no open transaction/);
+    });
+
+    it("rejects an ENDTRNS row with no preceding !ENDTRNS header", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "TRNS\t\tGENERAL JOURNAL\t1/1/2026\tAssets:Bank\t1.00\t\t\tN",
+        "ENDTRNS",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 5.*no preceding "!ENDTRNS" header/);
+    });
+
+    it("rejects an unterminated transaction (missing ENDTRNS at end of file)", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "TRNS\t\tGENERAL JOURNAL\t1/1/2026\tAssets:Bank\t1.00\t\t\tN",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 5.*no ENDTRNS/);
+    });
+
+    it("rejects a TRNS row with no preceding !TRNS header", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "ACCNT\tAssets:Bank\tBANK\t\t",
+        "TRNS\t\tGENERAL JOURNAL\t1/1/2026\tAssets:Bank\t1.00\t\t\tN",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 3.*no preceding "!TRNS" header/);
+    });
+
+    it("rejects an ACCNT row with no preceding !ACCNT header", () => {
+      const text = [
+        "!TRNS\tTRNSID\tDATE\tACCNT\tAMOUNT",
+        "ACCNT\tAssets:Bank\tBANK",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 2.*no preceding "!ACCNT" header/);
+    });
+
+    it("rejects an ACCNT row with a blank NAME", () => {
+      const text = ["!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM", "ACCNT\t\tBANK\t\t"].join(
+        "\r\n",
+      );
+      expect(() => parseIif(text)).toThrow(/line 2.*no NAME/);
+    });
+
+    it("rejects a TRNS row with no ACCNT", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "TRNS\t\tGENERAL JOURNAL\t1/1/2026\t\t1.00\t\t\tN",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 5.*no ACCNT/);
+    });
+
+    it("rejects an SPL row with no preceding !SPL header", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "TRNS\t\tGENERAL JOURNAL\t1/1/2026\tAssets:Bank\t1.00\t\t\tN",
+        "SPL\t\tGENERAL JOURNAL\t1/1/2026\tIncome:Salary\t-1.00\t\t\tN",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 5.*no preceding "!SPL" header/);
+    });
+
+    it("rejects an SPL row with no ACCNT", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "TRNS\t\tGENERAL JOURNAL\t1/1/2026\tAssets:Bank\t1.00\t\t\tN",
+        "SPL\t\tGENERAL JOURNAL\t1/1/2026\t\t-1.00\t\t\tN",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 6.*no ACCNT/);
+    });
+
+    it("rejects an unparsable AMOUNT on an SPL row too", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "TRNS\t\tGENERAL JOURNAL\t1/1/2026\tAssets:Bank\t1.00\t\t\tN",
+        "SPL\t\tGENERAL JOURNAL\t1/1/2026\tIncome:Salary\tnot-a-number\t\t\tN",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 6.*not a valid decimal amount/);
+    });
+
+    it("rejects an unparsable AMOUNT (e.g. a thousands separator)", () => {
+      const text = [
+        "!ACCNT\tNAME\tACCNTTYPE\tDESC\tACCNUM",
+        "!TRNS\tTRNSID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!SPL\tSPLID\tTRNSTYPE\tDATE\tACCNT\tAMOUNT\tDOCNUM\tMEMO\tCLEAR",
+        "!ENDTRNS",
+        "TRNS\t\tGENERAL JOURNAL\t1/1/2026\tAssets:Bank\t1,500.00\t\t\tN",
+      ].join("\r\n");
+      expect(() => parseIif(text)).toThrow(/line 5.*not a valid decimal amount/);
+    });
+
+    it("rejects a two-digit year rather than guessing a pivot century", () => {
+      const text = VALID_IIF.replace("3/14/2026", "3/14/26");
+      expect(() => parseIif(text)).toThrow(/four-digit year/);
+    });
+
+    it("rejects a data row before any header at all (not an IIF file)", () => {
+      expect(() => parseIif("just,some,csv,text\nmore,data,here")).toThrow(
+        /does not look like an IIF file/,
+      );
+    });
+
+    it("rejects an empty/unrecognisable file with a clear top-level message", () => {
+      expect(() => parseIif("!CLASS\tNAME\nCLASS\tOnly a class section")).toThrow(
+        /no ACCNT or TRNS data found/,
+      );
+    });
+  });
+
+  describe("round-trips serializeIif's own escaping inverse", () => {
+    it("reads back a tab/newline-squashed account name, description and code as the single-spaced form serializeIif wrote", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      doc.createAccount(
+        {
+          name: "Weird\tName\nWith\r\nControl Chars",
+          type: "EXPENSE",
+          parentGuid: ROOT,
+          commodity: USD,
+          description: "Has a\ttab and a\nnewline",
+          code: "7\t7",
+        },
+        guidFrom("1".repeat(32)),
+      );
+      const parsed = parseIif(serializeIif(doc));
+      const account = parsed.accounts.find((row) => row.name.startsWith("Weird"));
+      expect(account).toEqual({
+        line: expect.any(Number),
+        name: "Weird Name With Control Chars",
+        type: "EXP",
+        description: "Has a tab and a newline",
+        code: "7 7",
+      });
+    });
+
+    it("reads back a tab/newline-squashed transaction memo the same way", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-07-01 00:00:00 +0000",
+          dateEntered: "2026-07-01 00:00:00 +0000",
+          description: "Multi\tline\ndescription",
+          splits: [
+            { accountGuid: BANK, value: money(100n, 100n), memo: "memo\twith\ttabs" },
+            { accountGuid: SALARY, value: money(-100n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("a".repeat(32)),
+          splits: [guidFrom("b".repeat(32)), guidFrom("c".repeat(32))],
+        },
+      );
+      const parsed = parseIif(serializeIif(doc));
+      const transaction = parsed.transactions.find(
+        (candidate) => candidate.date === "2026-07-01",
+      );
+      expect(transaction?.splits[0]?.memo).toBe("memo with tabs");
+      // The SALARY split had no memo of its own, so `serializeIif` fell back
+      // to the (also tab/newline-laden) transaction description -- which is
+      // exactly the string parseIif reads back as this split's own memo.
+      expect(transaction?.splits[1]?.memo).toBe("Multi line description");
+      // `description` is defined as the first split's (the TRNS row's) own
+      // memo -- which here is the BANK split's own "memo with tabs", not
+      // the transaction-level description that only the *second* split
+      // fell back to.
+      expect(transaction?.description).toBe("memo with tabs");
+    });
+  });
+
+  describe("round-trips serializeIif's real output structurally", () => {
+    it("parses its own serialized small fixture back to the same accounts and a balanced transaction", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-03-14 09:00:00 +0000",
+          dateEntered: "2026-03-14 09:00:00 +0000",
+          description: "March salary",
+          num: "1042",
+          splits: [
+            { accountGuid: BANK, value: money(150_000n, 100n) },
+            { accountGuid: SALARY, value: money(-150_000n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("2".repeat(32)),
+          splits: [guidFrom("3".repeat(32)), guidFrom("4".repeat(32))],
+        },
+      );
+      const parsed = parseIif(serializeIif(doc));
+      expect(parsed.accounts.map((row) => row.name).sort()).toEqual([
+        "Assets",
+        "Assets:Bank",
+        "Income",
+        "Income:Salary",
+      ]);
+      const transaction = parsed.transactions.find(
+        (candidate) => candidate.num === "1042",
+      );
+      expect(transaction?.date).toBe("2026-03-14");
+      expect(transaction?.splits.map((split) => split.accountPath)).toEqual([
+        "Assets:Bank",
+        "Income:Salary",
+      ]);
+      expect(transaction?.splits.every((split) => split.amount !== undefined)).toBe(
+        true,
+      );
+    });
+
+    it("parses the real Gronewald fixture's full serialized export with no data loss", async () => {
+      const doc = await loadGronewald();
+      const parsed = parseIif(serializeIif(doc));
+      const realAccounts = doc.accounts().filter((account) => account.type !== "ROOT");
+      const realTransactions = doc.transactions();
+      expect(parsed.accounts).toHaveLength(realAccounts.length);
+      expect(parsed.transactions).toHaveLength(realTransactions.length);
+      expect(parsed.skippedSections).toEqual([]);
+
+      // Every parsed transaction still balances to exactly zero, in the
+      // exact decimal precision the file carries (not rounded to cents
+      // first) -- the same invariant `buildIifImportPlan` re-checks before
+      // staging anything.
+      for (const transaction of parsed.transactions) {
+        let total = money(0n);
+        for (const split of transaction.splits) total = addMoney(total, split.amount);
+        expect(equalsMoney(total, money(0n))).toBe(true);
+        expect(transaction.splits.length).toBeGreaterThanOrEqual(2);
+      }
+
+      // Every real account's full path round-trips through the IIF file
+      // and back out, under the same account type this app itself wrote.
+      const realPaths = new Set(
+        realAccounts.map((account) => accountFullPath(doc, account.guid)),
+      );
+      const parsedPaths = new Set(parsed.accounts.map((row) => row.name));
+      expect(parsedPaths).toEqual(realPaths);
+    });
+  });
+
+  describe("encodeParsedIif / decodeParsedIif", () => {
+    it("round-trips a parsed file exactly, including exact (non-cents) Money precision", () => {
+      const parsed = parseIif(VALID_IIF);
+      const decoded = decodeParsedIif(encodeParsedIif(parsed));
+      expect(decoded).toEqual(parsed);
+    });
+
+    it("round-trips a third-decimal-place amount exactly (not rounded to cents)", () => {
+      const text = VALID_IIF.replace("1500.00", "1500.125").replace(
+        "-1500.00",
+        "-1500.125",
+      );
+      const parsed = parseIif(text);
+      const decoded = decodeParsedIif(encodeParsedIif(parsed));
+      expect(decoded.transactions[0]?.splits[0]?.amount).toEqual(
+        parsed.transactions[0]?.splits[0]?.amount,
+      );
+    });
+
+    it("rejects unreadable staged JSON", () => {
+      expect(() => decodeParsedIif("not json")).toThrow(IifParseError);
+      expect(() => decodeParsedIif("{}")).not.toThrow(); // empty object decodes to empty lists
+      expect(decodeParsedIif("{}")).toEqual({
+        accounts: [],
+        transactions: [],
+        skippedSections: [],
+      });
+      expect(() =>
+        decodeParsedIif('{"transactions":[{"splits":[{"amount":"nope"}]}]}'),
+      ).toThrow(IifParseError);
+    });
+
+    it("rejects a non-object top-level payload (a JSON number, string, or null)", () => {
+      expect(() => decodeParsedIif("42")).toThrow(IifParseError);
+      expect(() => decodeParsedIif('"a string"')).toThrow(IifParseError);
+      expect(() => decodeParsedIif("null")).toThrow(IifParseError);
+    });
+
+    it("rejects an amount whose denominator is zero or not a number", () => {
+      expect(() =>
+        decodeParsedIif('{"transactions":[{"splits":[{"amount":{"n":"1","d":"0"}}]}]}'),
+      ).toThrow(IifParseError);
+      expect(() =>
+        decodeParsedIif(
+          '{"transactions":[{"splits":[{"amount":{"n":"abc","d":"1"}}]}]}',
+        ),
+      ).toThrow(IifParseError);
+    });
+
+    it("rejects a non-object entry in each of accounts/transactions/splits/skippedSections", () => {
+      expect(() => decodeParsedIif('{"accounts":[null]}')).toThrow(IifParseError);
+      expect(() => decodeParsedIif('{"transactions":[null]}')).toThrow(IifParseError);
+      expect(() => decodeParsedIif('{"transactions":[{"splits":[null]}]}')).toThrow(
+        IifParseError,
+      );
+      expect(() => decodeParsedIif('{"skippedSections":[null]}')).toThrow(
+        IifParseError,
+      );
+    });
+
+    it("round-trips real skippedSections entries too", () => {
+      const text = [
+        "!CLASS\tNAME",
+        "CLASS\tDivision A",
+        "CLASS\tDivision B",
+        VALID_IIF,
+      ].join("\r\n");
+      const parsed = parseIif(text);
+      const decoded = decodeParsedIif(encodeParsedIif(parsed));
+      expect(decoded.skippedSections).toEqual([{ keyword: "CLASS", rowCount: 2 }]);
+    });
+  });
+});
+
+function accountFullPath(doc: GncXmlDocument, guid: string): string {
+  const account = doc.account(guid);
+  if (!account) return "(unknown account)";
+  const names: string[] = [account.name];
+  let parentGuid = account.parentGuid;
+  const seen = new Set<string>([account.guid]);
+  while (parentGuid) {
+    const parent = doc.account(parentGuid);
+    if (!parent || seen.has(parent.guid) || parent.type === "ROOT") break;
+    seen.add(parent.guid);
+    names.unshift(parent.name);
+    parentGuid = parent.parentGuid;
+  }
+  return names.join(":");
+}
