@@ -7253,11 +7253,13 @@ ${equityRows || `<tr><td class="indent-1">No equity accounts yet.</td><td class=
         "Balance Sheet",
         `<h1>Balance Sheet</h1>
 <p class="muted">Assets, liabilities and equity as of a single date -- never a range, the same as desktop GnuCash's own Balance Sheet.</p>
-<form method="get" action="/app/reports/balance-sheet" class="card form-card">
-<label for="as_of">As of</label>
-<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
+<form method="get" action="/app/reports/balance-sheet" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field"><label for="as_of">As of</label>
+<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}"></div>
 <button type="submit">Apply</button>
-<p class="muted" style="margin-top:0.75rem">${viewToggleLinks("/app/reports/balance-sheet", view, { as_of: asOf })}</p>
+</div>
+<div class="filter-presets"><div class="filter-group">${viewToggleLinks("/app/reports/balance-sheet", view, { as_of: asOf })}</div></div>
 </form>
 <div class="card" style="margin-top:1rem">
 ${body}
@@ -7328,14 +7330,15 @@ ${expenseRows || `<tr><td class="indent-1">No expenses in this period.</td><td c
         "Income Statement",
         `<h1>Income Statement</h1>
 <p class="muted">Revenue and expense activity over a period -- never a single-date snapshot, the same as desktop GnuCash's Income Statement (also called Profit &amp; Loss -- GnuCash lists both names for the identical report). Defaults to year-to-date.</p>
-<form method="get" action="/app/reports/income-statement" class="card form-card">
-<label for="from">From</label>
-<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
-<label for="to">To</label>
-<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
+<form method="get" action="/app/reports/income-statement" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field"><label for="from">From</label>
+<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}"></div>
+<div class="filter-field"><label for="to">To</label>
+<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}"></div>
 <button type="submit">Apply</button>
-<p class="muted" style="margin-top:0.75rem">${periodPresetLinks("/app/reports/income-statement", today, fromRaw, toRaw, { view })}</p>
-<p class="muted" style="margin-top:0.5rem">${viewToggleLinks("/app/reports/income-statement", view, { from: fromRaw, to: toRaw })}</p>
+</div>
+<div class="filter-presets"><div class="filter-group">${periodPresetLinks("/app/reports/income-statement", today, fromRaw, toRaw, { view })}</div><div class="filter-group">${viewToggleLinks("/app/reports/income-statement", view, { from: fromRaw, to: toRaw })}</div></div>
 </form>
 <div class="card" style="margin-top:1rem">
 <p class="muted" style="margin-top:0">${periodLabel}</p>
@@ -7387,10 +7390,12 @@ ${rowsHtml || `<tr><td>No postings yet.</td><td class="amount"></td><td class="a
         "Trial Balance",
         `<h1>Trial Balance</h1>
 <p class="muted">Every account's cumulative balance since the book's inception, as of a single date.</p>
-<form method="get" action="/app/reports/trial-balance" class="card form-card">
-<label for="as_of">As of</label>
-<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
+<form method="get" action="/app/reports/trial-balance" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field"><label for="as_of">As of</label>
+<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}"></div>
 <button type="submit">Apply</button>
+</div>
 </form>
 <div class="card" style="margin-top:1rem">
 ${body}
@@ -7451,13 +7456,15 @@ ${rowsHtml || `<tr><td class="indent-1">No cash activity in this period.</td><td
         "Cash Flow Statement",
         `<h1>Cash Flow Statement</h1>
 <p class="muted">Cash in and out of bank/cash accounts over a period. Defaults to year-to-date.</p>
-<form method="get" action="/app/reports/cash-flow" class="card form-card">
-<label for="from">From</label>
-<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
-<label for="to">To</label>
-<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
+<form method="get" action="/app/reports/cash-flow" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field"><label for="from">From</label>
+<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}"></div>
+<div class="filter-field"><label for="to">To</label>
+<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}"></div>
 <button type="submit">Apply</button>
-<p class="muted" style="margin-top:0.75rem">${periodPresetLinks("/app/reports/cash-flow", today, fromRaw, toRaw)}</p>
+</div>
+<div class="filter-presets"><div class="filter-group">${periodPresetLinks("/app/reports/cash-flow", today, fromRaw, toRaw)}</div></div>
 </form>
 <div class="card" style="margin-top:1rem">
 <p class="muted" style="margin-top:0">${periodLabel}</p>
@@ -7522,11 +7529,13 @@ ${rowsHtml || `<tr><td>No accounts yet.</td><td class="amount"></td><td class="a
         "Account Summary",
         `<h1>Account Summary</h1>
 <p class="muted">The whole account tree as of a single date: each account's own balance, and the rolled-up total of itself plus every child.</p>
-<form method="get" action="/app/reports/account-summary" class="card form-card">
-<label for="as_of">As of</label>
-<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}">
+<form method="get" action="/app/reports/account-summary" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field"><label for="as_of">As of</label>
+<input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}"></div>
 <button type="submit">Apply</button>
-<p class="muted" style="margin-top:0.75rem">${viewToggleLinks("/app/reports/account-summary", view, { as_of: asOf })}</p>
+</div>
+<div class="filter-presets"><div class="filter-group">${viewToggleLinks("/app/reports/account-summary", view, { as_of: asOf })}</div></div>
 </form>
 <div class="card" style="margin-top:1rem">
 ${body}
@@ -7609,15 +7618,17 @@ ${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
         "Transaction Report",
         `<h1>Transaction Report</h1>
 <p class="muted">Every posting in a period. Pick one account for a register with a running balance, or leave it as "All accounts" for a general-ledger listing. Defaults to year-to-date.</p>
-<form method="get" action="/app/reports/transaction" class="card form-card">
-<label for="account">Account</label>
-<select id="account" name="account"><option value="">All accounts</option>${accountOptions}</select>
-<label for="from">From</label>
-<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
-<label for="to">To</label>
-<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
+<form method="get" action="/app/reports/transaction" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field wide"><label for="account">Account</label>
+<select id="account" name="account"><option value="">All accounts</option>${accountOptions}</select></div>
+<div class="filter-field"><label for="from">From</label>
+<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}"></div>
+<div class="filter-field"><label for="to">To</label>
+<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}"></div>
 <button type="submit">Apply</button>
-<p class="muted" style="margin-top:0.75rem">${periodPresetLinks("/app/reports/transaction", today, fromRaw, toRaw, accountGuid ? { account: accountGuid } : {})}</p>
+</div>
+<div class="filter-presets"><div class="filter-group">${periodPresetLinks("/app/reports/transaction", today, fromRaw, toRaw, accountGuid ? { account: accountGuid } : {})}</div></div>
 </form>
 <div class="card" style="margin-top:1rem">
 <p class="muted" style="margin-top:0">${periodLabel}</p>
@@ -7807,13 +7818,15 @@ ${
         title,
         `<h1>${escapeHtml(title)}</h1>
 <p class="muted">${schedule === "C" ? "Profit or Loss From Business -- a sole proprietor or single-member LLC's own income and expenses, reshaped into Schedule C's line items." : "Supplemental Income and Loss -- rental real estate and royalty income and expenses, reshaped into Schedule E's line items. Available on any book, not just one created from a rental template."}</p>
-<form method="get" action="/app/reports/schedule-${schedule === "C" ? "c" : "e"}" class="card form-card">
-<label for="from">From</label>
-<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}">
-<label for="to">To</label>
-<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}">
+<form method="get" action="/app/reports/schedule-${schedule === "C" ? "c" : "e"}" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field"><label for="from">From</label>
+<input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}"></div>
+<div class="filter-field"><label for="to">To</label>
+<input id="to" name="to" type="date" value="${escapeHtml(toRaw)}"></div>
 <button type="submit">Apply</button>
-<p class="muted" style="margin-top:0.75rem">${periodPresetLinks(`/app/reports/schedule-${schedule === "C" ? "c" : "e"}`, today, fromRaw, toRaw)}</p>
+</div>
+<div class="filter-presets"><div class="filter-group">${periodPresetLinks(`/app/reports/schedule-${schedule === "C" ? "c" : "e"}`, today, fromRaw, toRaw)}</div></div>
 </form>
 ${qjvForm}
 <div class="card" style="margin-top:1rem">
@@ -8025,19 +8038,21 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
         "Audit",
         `<h1>Audit</h1>
 <p class="muted">Every mutating action any user or MCP client has performed on this book, newest first. Write-only: nothing here can ever be edited or deleted.</p>
-<form method="get" action="/app/audit" class="card form-card">
-<label for="audit-actor">Actor</label>
-<input id="audit-actor" name="actor" type="text" value="${escapeHtml(actor)}" placeholder="email or MCP client name">
-<label for="audit-action">Action</label>
+<form method="get" action="/app/audit" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field wide"><label for="audit-actor">Actor</label>
+<input id="audit-actor" name="actor" type="text" value="${escapeHtml(actor)}" placeholder="email or MCP client name"></div>
+<div class="filter-field"><label for="audit-action">Action</label>
 <select id="audit-action" name="action">
 <option value="">All actions</option>
 ${actionOptions}
-</select>
-<label for="audit-text">Description contains</label>
-<input id="audit-text" name="text" type="text" value="${escapeHtml(text)}" placeholder="free text">
+</select></div>
+<div class="filter-field wide"><label for="audit-text">Description contains</label>
+<input id="audit-text" name="text" type="text" value="${escapeHtml(text)}" placeholder="free text"></div>
 <div class="actions">
 <button type="submit">Search</button>
 ${actor || action || text ? `<a class="button secondary" href="/app/audit">Clear</a>` : ""}
+</div>
 </div>
 </form>
 <table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Description</th></tr></thead><tbody>${resultRows || `<tr><td colspan="4"><span class="muted">No matching entries.</span></td></tr>`}</tbody></table>
@@ -8271,12 +8286,14 @@ ${editAccountButton}`
 <p><a href="/app/journal/new" class="cta">New transaction</a> · <a href="/app/scheduled">Scheduled transactions</a></p>
 ${reviewBanner}
 ${filterBanner}
-<form method="get" action="/app/journal" class="card form-card" style="margin-bottom:1rem">
-<label for="journal-search">Find transactions</label>
-<input id="journal-search" name="q" type="text" placeholder="Description, memo or account" value="${escapeHtml(query)}">
+<form method="get" action="/app/journal" class="card filter-bar" style="margin-bottom:1rem">
+<div class="filter-fields">
+<div class="filter-field wide"><label for="journal-search">Find transactions</label>
+<input id="journal-search" name="q" type="text" placeholder="Description, memo or account" value="${escapeHtml(query)}"></div>
 <div class="actions">
 <button type="submit" class="secondary">Search</button>
 ${query ? `<a class="button secondary" href="/app/journal">Clear</a>` : ""}
+</div>
 </div>
 </form>
 ${query ? `<p class="muted">${txs.length} match${txs.length === 1 ? "" : "es"} for "${escapeHtml(query)}".</p>` : ""}

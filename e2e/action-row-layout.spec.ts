@@ -48,6 +48,32 @@ async function rowsOf(items: Locator): Promise<number> {
   return tops.size;
 }
 
+/**
+ * Like rowsOf, but for mixed controls (a labelled input next to a button)
+ * whose heights differ by a few pixels: counts distinct visual rows by
+ * clustering vertical centres within `tolerance` px instead of requiring
+ * identical tops.
+ */
+async function visualRowsOf(items: Locator, tolerance = 16): Promise<number> {
+  const centres: number[] = [];
+  for (const item of await items.all()) {
+    const box = await item.boundingBox();
+    expect(
+      box,
+      "every filter control must be visible and have a layout box",
+    ).not.toBeNull();
+    if (box) centres.push(box.y + box.height / 2);
+  }
+  centres.sort((a, b) => a - b);
+  let rows = 0;
+  let last = Number.NEGATIVE_INFINITY;
+  for (const centre of centres) {
+    if (centre - last > tolerance) rows += 1;
+    last = centre;
+  }
+  return rows;
+}
+
 /** The computed background is not fully transparent and not plain white/panel. */
 async function hasVisibleSecondaryStyling(locator: Locator): Promise<void> {
   const { background, borderColor } = await locator.evaluate((el) => {
@@ -218,7 +244,7 @@ test("desktop: the Books page's per-book Select/Delete row sits on one visual ro
   await hasFormCardWidth(page.locator("div.form-card").first());
 });
 
-test("desktop: the Journal page's search Search/Clear pair sits on one row, and the register is a bounded form card", async ({
+test("desktop: the Journal page's search field and Search/Clear pair sit on one filter-bar row", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize(DESKTOP);
@@ -230,7 +256,12 @@ test("desktop: the Journal page's search Search/Clear pair sits on one row, and 
   const items = page.locator(".actions > button, .actions > a");
   expect(await items.count()).toBe(2);
   expect(await rowsOf(items)).toBe(1);
-  await hasFormCardWidth(page.locator("form.form-card"));
+  // The search field and its Search/Clear pair share one desktop row.
+  expect(
+    await visualRowsOf(
+      page.locator('form[method="get"]').locator("#journal-search, .actions > *"),
+    ),
+  ).toBe(1);
 });
 
 test("desktop: clicking an account on the Accounts tree opens its register, with an explicit Edit account button there", async ({
@@ -283,7 +314,28 @@ test("desktop: Clients/Vendors/Receipts' lone 'Add' action sits inline, not stre
   }
 });
 
-test("desktop: every dedicated report page's date-range filter is a bounded form card, not stretched full width", async ({
+/**
+ * Owner report: "/app/reports/income-statement's date-range selection
+ * section is obviously mobile not desktop even when I'm on the desktop."
+ * Root cause: every report's filter form was a `.form-card` -- a 30rem
+ * column of stacked label/input pairs with full-width preset buttons -- and
+ * had no desktop layout at all. It is now a `.filter-bar`: on desktop its
+ * fields, the Apply button and (separately) its preset pills each sit on
+ * one visual row; on mobile everything still stacks full width.
+ */
+const REPORT_FILTER_PAGES = [
+  // [path, the filter's own field ids, has period presets]
+  ["/app/reports/balance-sheet", ["as_of"], false],
+  ["/app/reports/income-statement", ["from", "to"], true],
+  ["/app/reports/trial-balance", ["as_of"], false],
+  ["/app/reports/cash-flow", ["from", "to"], true],
+  ["/app/reports/account-summary", ["as_of"], false],
+  ["/app/reports/transaction", ["account", "from", "to"], true],
+  ["/app/reports/schedule-c", ["from", "to"], true],
+  ["/app/reports/schedule-e", ["from", "to"], true],
+] as const;
+
+test("desktop: every report page's date-range filter lays its fields, Apply button and presets out in rows, not a stacked mobile column", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize(DESKTOP);
@@ -291,20 +343,56 @@ test("desktop: every dedicated report page's date-range filter is a bounded form
   const email = `wrenreports-${testInfo.project.name}@example.test`;
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
-  for (const path of [
-    "/app/reports/balance-sheet",
-    "/app/reports/income-statement",
-    "/app/reports/trial-balance",
-    "/app/reports/cash-flow",
-    "/app/reports/account-summary",
-    "/app/reports/transaction",
-  ]) {
+  for (const [path, fields, hasPresets] of REPORT_FILTER_PAGES) {
     await page.goto(bookUrl(book, testInfo, path));
-    await hasFormCardWidth(page.locator("form.form-card"));
+    // Selected by role, not by class, so this asserts the real layout
+    // whatever markup produces it.
+    const bar = page.locator('form[method="get"]').first();
+    const controls = bar.locator(
+      [...fields.map((id) => `#${id}`), 'button[type="submit"]'].join(", "),
+    );
+    expect(await controls.count(), path).toBe(fields.length + 1);
+    expect(await visualRowsOf(controls), `${path}: fields + Apply on one row`).toBe(1);
+    // A date input is a fixed, content-sized width on desktop -- never
+    // stretched across the page (the concern `.form-card` first fixed).
+    const dateBox = await bar.locator(`#${fields.at(-1)}`).boundingBox();
+    expect(dateBox?.width ?? 0, path).toBeLessThanOrEqual(260);
+    if (hasPresets) {
+      const presets = bar.getByRole("link", {
+        name: /^(This month|This quarter|This year|All time)$/,
+      });
+      expect(await presets.count(), path).toBe(4);
+      expect(await rowsOf(presets), `${path}: presets on one row`).toBe(1);
+    }
   }
 });
 
-test("desktop: the Settings page's Rename form and the Audit search form are bounded form cards", async ({
+test("mobile: every report page's date-range filter still stacks its fields and Apply button full width", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize(MOBILE);
+  const book = `wrenreportsm${Date.now()}`;
+  const email = `wrenreportsm-${testInfo.project.name}@example.test`;
+  await setUpOwnerAndSignIn(page, testInfo, book, email);
+
+  for (const [path, fields] of REPORT_FILTER_PAGES) {
+    await page.goto(bookUrl(book, testInfo, path));
+    // Selected by role, not by class, so this asserts the real layout
+    // whatever markup produces it.
+    const bar = page.locator('form[method="get"]').first();
+    const controls = bar.locator(
+      [...fields.map((id) => `#${id}`), 'button[type="submit"]'].join(", "),
+    );
+    expect(await visualRowsOf(controls), `${path}: one row per control`).toBe(
+      fields.length + 1,
+    );
+    const barBox = await bar.boundingBox();
+    const applyBox = await bar.locator('button[type="submit"]').boundingBox();
+    expect(applyBox?.width ?? 0, path).toBeGreaterThan((barBox?.width ?? 0) * 0.8);
+  }
+});
+
+test("desktop: the Settings page's Rename form is a bounded form card, and the Audit search is a one-row filter bar", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize(DESKTOP);
@@ -316,7 +404,12 @@ test("desktop: the Settings page's Rename form and the Audit search form are bou
   await hasFormCardWidth(page.locator("form.form-card").first());
 
   await page.goto(bookUrl(book, testInfo, "/app/audit"));
-  await hasFormCardWidth(page.locator("form.form-card"));
+  const bar = page.locator('form[method="get"]');
+  expect(
+    await visualRowsOf(
+      bar.locator("#audit-actor, #audit-action, #audit-text, .actions > button"),
+    ),
+  ).toBe(1);
 });
 
 test("desktop: the Backup Vault page's three task cards are bounded form cards, not stretched full width", async ({

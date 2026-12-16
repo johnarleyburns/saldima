@@ -258,6 +258,41 @@ button.danger, .danger { background: #b91c1c; box-shadow: none; }
  * with whatever classes (e.g. .card) already describe the form's look.
  */
 .form-card { max-width: 30rem; }
+/*
+ * A filter bar: the parameters a list or report is filtered by (every
+ * report page's As-of / From-To date range and its Account picker, the
+ * period presets and Summary/Detailed toggle, the Audit and Journal search
+ * fields). It is not a task form, so it is deliberately not a .form-card:
+ * a 30rem card of stacked label/input pairs is the mobile layout, and on
+ * a real desktop screen it left the date range as two stacked full-width
+ * inputs and four stacked full-width preset buttons in a narrow column with
+ * the rest of the row empty (owner report on the Income Statement).
+ *
+ * Markup: .filter-fields holds one .filter-field (label + control) per
+ * parameter, then the submit button (or an .actions group); .filter-presets
+ * holds one .filter-group of preset/toggle links per kind.
+ *
+ * Mobile (base): unchanged shape -- every field, the submit button and
+ * every preset stacked full width, easy to tap. Desktop (>= 48rem, the same
+ * breakpoint .actions uses): the fields sit side by side on one row at a
+ * fixed, content-appropriate width (a date input never stretches edge to
+ * edge, the concern .form-card originally fixed), bottom-aligned with the
+ * submit button at the end of the row, and the presets become one compact
+ * row of inline pills beneath.
+ */
+.filter-group { display: flex; flex-direction: column; gap: .6rem; margin-top: 1rem; }
+.filter-group > .button { margin: 0; }
+@media (min-width: 48rem) {
+  .filter-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem 1rem; }
+  .filter-field { flex: 0 1 12rem; min-width: 10rem; }
+  .filter-field.wide { flex: 1 1 16rem; max-width: 24rem; }
+  .filter-field > label { margin-top: 0; }
+  .filter-fields > button, .filter-fields > .button { width: auto; margin: 0; padding: 0 1.6rem; }
+  .filter-fields > .actions { margin: 0; }
+  .filter-presets { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.5rem; margin-top: 1rem; }
+  .filter-group { flex-direction: row; flex-wrap: wrap; gap: .4rem; margin-top: 0; }
+  .filter-group > .button { width: auto; min-height: 2.25rem; padding: 0 .9rem; font-size: .9rem; }
+}
 .error { padding: .8rem 1rem; border-radius: 12px; background: #7f1d1d; color: white; }
 .notice { padding: .8rem 1rem; border-radius: 12px; background: #78350f; color: white; }
 code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(--accent-soft); border-radius: 10px; }
