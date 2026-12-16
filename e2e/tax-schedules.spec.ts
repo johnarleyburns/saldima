@@ -143,7 +143,13 @@ test("schedule C: an explicit tax-line mapping shows up on the report, with the 
     fs.promises.readFile(csvPath, "utf8"),
   );
   expect(csvText).toContain("Not tax advice");
+  expect(csvText).toContain("It is not tax advice, and Saldima is not a tax preparer.");
   expect(csvText).toContain("N293,Gross receipts or sales,income,1000.00");
+  // The account left out of the totals is named in the file itself, so a
+  // tax professional reading only the export still sees it.
+  expect(csvText).toMatch(
+    /Not included in the totals \(no Schedule C line mapped\): E2E Unmapped Expense \(expense, /,
+  );
 
   // XLSX export: real zip-magic-byte bytes, not a stub.
   const xlsxDownloadPromise = page.waitForEvent("download");
@@ -157,6 +163,33 @@ test("schedule C: an explicit tax-line mapping shows up on the report, with the 
     fs.promises.readFile(xlsxPath),
   );
   expect(xlsxBytes.subarray(0, 2)).toEqual(Buffer.from([0x50, 0x4b]));
+  // Excel opens on the disclaimer sheet first.
+  // `@e965/xlsx` is `packages/gnucash`'s own dependency (the reader behind
+  // the writer this export uses), so resolve it from there.
+  const { createRequire } = await import("node:module");
+  const xlsxReader = createRequire(`${process.cwd()}/packages/gnucash/package.json`)(
+    "@e965/xlsx",
+  ) as {
+    read(
+      data: Uint8Array,
+      options: { type: "buffer" },
+    ): {
+      SheetNames: string[];
+      Sheets: Record<string, unknown>;
+    };
+    utils: { sheet_to_json<T>(sheet: unknown, options?: { header: 1 }): T[] };
+  };
+  const { read, utils } = xlsxReader;
+  const workbook = read(xlsxBytes, { type: "buffer" });
+  expect(workbook.SheetNames[0]).toBe("Not tax advice - read first");
+  const notes = utils
+    .sheet_to_json<string[]>(workbook.Sheets["Not tax advice - read first"], {
+      header: 1,
+    })
+    .flat()
+    .join("\n");
+  expect(notes).toContain("It is not tax advice, and Saldima is not a tax preparer.");
+  expect(notes).toContain("E2E Unmapped Expense");
 });
 
 test("schedule C: the Qualified Joint Venture split shows two filer columns summing to the real total", async ({

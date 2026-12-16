@@ -7794,6 +7794,13 @@ ${body}
         qjv,
         filerALabel,
         filerBLabel,
+        disclaimer: Book.TAX_SCHEDULE_DISCLAIMER,
+        unmapped: report.unmapped.map((row) => ({
+          name: row.name,
+          kind:
+            row.accountType === "INCOME" ? ("income" as const) : ("expense" as const),
+          amount: row.amount,
+        })),
       };
       if (format === "csv") {
         return new Response(serializeScheduleCsv(exportRows, exportOptions), {

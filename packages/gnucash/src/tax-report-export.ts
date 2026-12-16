@@ -4,11 +4,13 @@
  * CSV and XLSX serializers for the Schedule C / Schedule E tax reports
  * (`apps/web/src/reports.ts`'s `scheduleCReport`/`scheduleEReport`).
  *
- * No general-ledger CSV/XLSX export infrastructure exists on `main` yet (a
- * separate, concurrently-run phase owns that), so this is a small,
- * self-contained serializer scoped to just these two reports rather than a
- * shared "report export" module -- see the Schedule C/E PR description for
- * why, and reconcile with that infrastructure once it lands.
+ * A small serializer scoped to just these two reports (built alongside,
+ * not on top of, `general-ledger-export.ts`; the two share only the
+ * `json-as-xlsx` dependency). Both formats always carry the "not tax
+ * advice" disclaimer and list every income/expense account left out of the
+ * totals for having no line mapped -- the same two things the report page
+ * itself never lets a reader miss, since this file is what actually gets
+ * handed to a tax professional.
  */
 
 import xlsx from "json-as-xlsx";
@@ -28,12 +30,37 @@ export interface ScheduleExportRow {
   readonly filerB?: Money;
 }
 
+/** An income/expense account with activity but no tax line, excluded from the totals. */
+export interface ScheduleExportUnmappedAccount {
+  readonly name: string;
+  readonly kind: "income" | "expense";
+  readonly amount: Money;
+}
+
 export interface ScheduleExportOptions {
   readonly scheduleLabel: string; // e.g. "Schedule C"
   readonly periodLabel: string; // e.g. "2024-01-01 to 2024-12-31"
   readonly qjv: boolean;
   readonly filerALabel?: string;
   readonly filerBLabel?: string;
+  /** The report page's own full disclaimer text; a short default is used if omitted. */
+  readonly disclaimer?: string;
+  readonly unmapped?: readonly ScheduleExportUnmappedAccount[];
+}
+
+const DEFAULT_DISCLAIMER =
+  "Review every line with your tax professional before filing.";
+
+/** The lines both formats put before the schedule itself: title, disclaimer, and what was left out. */
+function noteLines(options: ScheduleExportOptions): string[] {
+  return [
+    `${options.scheduleLabel} -- ${options.periodLabel}`,
+    `Not tax advice. ${options.disclaimer ?? DEFAULT_DISCLAIMER}`,
+    ...(options.unmapped ?? []).map(
+      (account) =>
+        `Not included in the totals (no ${options.scheduleLabel} line mapped): ${account.name} (${account.kind}, ${formatMoney(account.amount, 100n)})`,
+    ),
+  ];
 }
 
 function escapeCsvCell(value: string): string {
@@ -56,8 +83,9 @@ export function serializeScheduleCsv(
       ]
     : ["Code", "Line", "Type", "Amount"];
   const lines = [
-    `# ${options.scheduleLabel} -- ${options.periodLabel}`,
-    "# Not tax advice. Review every line with your tax professional before filing.",
+    // One quoted cell per note line, so a comma inside an account name or
+    // the disclaimer never splits it across spreadsheet columns.
+    ...noteLines(options).map((note) => escapeCsvCell(`# ${note}`)),
     header.map(escapeCsvCell).join(","),
   ];
   for (const row of rows) {
@@ -110,7 +138,14 @@ export function serializeScheduleXlsx(
     filerA: formatMoney(row.filerA ?? row.amount, 100n),
     filerB: formatMoney(row.filerB ?? row.amount, 100n),
   }));
+  // Excel opens on the first sheet, so the disclaimer sheet comes first --
+  // prominent, not a footnote below the numbers.
   const data = [
+    {
+      sheet: "Not tax advice - read first",
+      columns: [{ label: "Read this before using the schedule", value: "note" }],
+      content: noteLines(options).map((note) => ({ note })),
+    },
     {
       sheet: options.scheduleLabel,
       columns,

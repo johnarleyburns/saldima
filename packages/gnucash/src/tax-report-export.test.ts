@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { read as readXlsx, utils } from "@e965/xlsx";
 import { describe, expect, it } from "vitest";
 
 import { money } from "./money.ts";
@@ -67,6 +68,63 @@ describe("serializeScheduleCsv", () => {
       { scheduleLabel: "Schedule C", periodLabel: "2024", qjv: false },
     );
     expect(csv).toContain('"Other, miscellaneous"');
+  });
+});
+
+const DISCLAIMER =
+  "This report reshapes your own real numbers into this IRS schedule's line items. It is not tax advice, and Saldima is not a tax preparer.";
+
+const UNMAPPED = [
+  { name: "Bank fees", kind: "expense" as const, amount: money(1250n, 100n) },
+  { name: "Gifts, misc", kind: "income" as const, amount: money(500n, 100n) },
+];
+
+describe("schedule exports carry the disclaimer and the accounts left out", () => {
+  it("CSV: the full disclaimer, and every unmapped account by name, type and amount", () => {
+    const csv = serializeScheduleCsv(ROWS, {
+      scheduleLabel: "Schedule C",
+      periodLabel: "2024",
+      qjv: false,
+      disclaimer: DISCLAIMER,
+      unmapped: UNMAPPED,
+    });
+    // Each note is one quoted cell, so its commas never split it across columns.
+    expect(csv).toContain(`"# Not tax advice. ${DISCLAIMER}"`);
+    expect(csv).toContain(
+      '"# Not included in the totals (no Schedule C line mapped): Bank fees (expense, 12.50)"',
+    );
+    expect(csv).toContain(
+      '"# Not included in the totals (no Schedule C line mapped): Gifts, misc (income, 5.00)"',
+    );
+  });
+
+  it("XLSX: opens on a 'Not tax advice' sheet with the disclaimer and the unmapped accounts, then the schedule itself", () => {
+    const bytes = serializeScheduleXlsx(ROWS, {
+      scheduleLabel: "Schedule C",
+      periodLabel: "2024",
+      qjv: false,
+      disclaimer: DISCLAIMER,
+      unmapped: UNMAPPED,
+    });
+    const workbook = readXlsx(bytes, { type: "array" });
+    expect(workbook.SheetNames).toEqual(["Not tax advice - read first", "Schedule C"]);
+    const notes = utils
+      .sheet_to_json<string[]>(
+        workbook.Sheets["Not tax advice - read first"] as never,
+        {
+          header: 1,
+        },
+      )
+      .map((row) => row.join(" | "));
+    expect(notes).toContain(`Not tax advice. ${DISCLAIMER}`);
+    expect(notes).toContain("Schedule C -- 2024");
+    expect(notes).toContain(
+      "Not included in the totals (no Schedule C line mapped): Bank fees (expense, 12.50)",
+    );
+    const data = utils.sheet_to_json<Record<string, string>>(
+      workbook.Sheets["Schedule C"] as never,
+    );
+    expect(data[0]).toMatchObject({ Code: "N293", Amount: "1000.00" });
   });
 });
 
