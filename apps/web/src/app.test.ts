@@ -11,6 +11,10 @@ function env(kv = new InMemoryKeyValueStore()) {
   return { KV: kv, R2: {} as never, BOOK: {} as never };
 }
 
+/** The one QuickBooks Online fact every export surface must state accurately. */
+const QBO_COA_FACT =
+  "QuickBooks Online's own Import Data screen can bring in the chart of accounts";
+
 describe("tenant resolution before routing", () => {
   it("gives alice and bob separate tenants", async () => {
     const app = createApp();
@@ -418,12 +422,16 @@ describe("the logged-out marketing page", () => {
     expect(html).toContain(
       "Can I export to QuickBooks, or to Excel, for my accountant, tax professional or auditor?",
     );
-    // The real, honest product gap this repo's research confirmed: QBO has
-    // no native bulk general-journal import, so the Online-shaped CSV/Excel
-    // downloads target third-party importer tools, never a one-click QBO
-    // feature.
+    // QuickBooks Online's own Import Data screen does import a chart of
+    // accounts, so the copy must say so; the journal-entries download is
+    // shaped for third-party importer tools, never a one-click QBO feature.
+    expect(html).toContain(QBO_COA_FACT);
+    expect(html).not.toContain("no built-in bulk import of its own for either");
+    // Only the Transaction Report (general ledger) and Schedule C/E export to
+    // CSV/Excel -- never claim every report does.
+    expect(html).not.toContain("Every report also exports to CSV and Excel");
     expect(html).toContain(
-      "QuickBooks Online itself has no native bulk general-journal import",
+      "The general ledger (Transaction Report) and the Schedule C/E reports export to CSV and Excel",
     );
     expect(html).toMatch(/SaasAnt Transactions/);
     expect(html).toMatch(/Rightworks Transaction Pro/);
@@ -699,9 +707,8 @@ describe("the public getting-started guide", () => {
       expect(html).toContain("https://bridge.simplefin.org");
       // The new QuickBooks/tax-schedule step: real routes and the honest
       // QuickBooks Online caveat, not an invented one-click feature.
-      expect(html).toContain(
-        "QuickBooks Online itself has no built-in bulk import of its own",
-      );
+      expect(html).toContain(QBO_COA_FACT);
+      expect(html).not.toContain("no built-in bulk import of its own for either");
       expect(html).toContain("not tax advice");
     }
   });

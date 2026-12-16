@@ -468,7 +468,7 @@ const FAQ_ITEMS: ReadonlyArray<{ question: string; answer: string }> = [
     question:
       "Can I export to QuickBooks, or to Excel, for my accountant, tax professional or auditor?",
     answer:
-      'Yes, a few real ways depending on who\'s receiving it. Reports → Transaction Report exports your full general ledger to CSV or Excel — a plain, complete listing any auditor or tax professional can open directly. Reports → Export also gives you a real QuickBooks Desktop .IIF file (the classic chart-of-accounts-plus-transactions format desktop QuickBooks imports), plus a chart-of-accounts and journal-entries CSV/Excel pair shaped for QuickBooks Online. One honest caveat: QuickBooks Online itself has no native bulk general-journal import, so those two Online-shaped downloads are built for the column layout common third-party importer apps your accountant or bookkeeper may already use (SaasAnt Transactions, Rightworks Transaction Pro) — not a one-click "import into QuickBooks Online" button. And Audit has its own CSV export of every change anyone has made to the book, for an auditor who wants the full trail, not just the numbers.',
+      "Yes, a few real ways depending on who's receiving it. Reports → Transaction Report exports your full general ledger to CSV or Excel — a plain, complete listing any auditor or tax professional can open directly. Reports → Export also gives you a real QuickBooks Desktop .IIF file (the classic chart-of-accounts-plus-transactions format desktop QuickBooks imports), plus a chart-of-accounts and journal-entries CSV/Excel pair for QuickBooks Online. One honest caveat: QuickBooks Online's own Import Data screen can bring in the chart of accounts (you match up its columns as you upload), but both Online-shaped downloads are laid out in the column format of the common third-party importer apps your accountant or bookkeeper may already use (SaasAnt Transactions, Rightworks Transaction Pro), which is the usual way to bring a whole journal in — not a one-click \"import into QuickBooks Online\" button. And Audit has its own CSV export of every change anyone has made to the book, for an auditor who wants the full trail, not just the numbers.",
   },
   {
     question: "Does Saldima help with my taxes, like Schedule C or Schedule E?",
@@ -561,7 +561,7 @@ ${desktopShotFigures()}
 <div class="shotgrid-mobile">
 ${mobileShotFigures()}
 </div>
-<p class="muted" style="margin-top:1.5rem">Every report also exports to CSV and Excel. The chart of accounts and general ledger export to QuickBooks too — a real .IIF file for QuickBooks Desktop, plus CSV/Excel shaped for QuickBooks Online's common import tools — and a Schedule C/Schedule E report reshapes your numbers into those tax schedules' line items (not tax advice). See the FAQ below for the honest details.</p>
+<p class="muted" style="margin-top:1.5rem">The general ledger (Transaction Report) and the Schedule C/E reports export to CSV and Excel, and every report has a print view the browser can save as a PDF. The chart of accounts and general ledger export to QuickBooks too — a real .IIF file for QuickBooks Desktop, plus CSV/Excel shaped for QuickBooks Online's common import tools — and a Schedule C/Schedule E report reshapes your numbers into those tax schedules' line items (not tax advice). See the FAQ below for the honest details.</p>
 </section>
 
 <section class="marketing">
