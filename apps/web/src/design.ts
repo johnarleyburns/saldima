@@ -170,6 +170,13 @@ a { color: var(--accent-strong); }
   padding: 1.25rem 1.35rem; box-shadow: var(--shadow);
 }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
+/*
+ * A .grid card whose content is prose, not a short link list (the Reports
+ * hub's Export card and its paragraph on QuickBooks importers): spans the
+ * whole row instead of wrapping that paragraph into a tall 15rem column on
+ * desktop. No effect on mobile, where .grid is already one column.
+ */
+.grid > .card-wide { grid-column: 1 / -1; }
 .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .9rem; margin: 1.25rem 0 1.5rem; }
 .stat { border-radius: var(--radius); padding: 1rem 1.1rem; color: white; box-shadow: var(--shadow); }
 .stat .label { font-size: .8rem; font-weight: 600; opacity: .85; text-transform: uppercase; letter-spacing: .06em; }
