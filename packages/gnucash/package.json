@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@e965/xlsx": "0.20.3",
-    "json-as-xlsx": "2.7.0"
+    "json-as-xlsx": "2.7.0",
+    "sql.js": "1.17.0"
   }
 }
