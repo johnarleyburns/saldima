@@ -710,6 +710,10 @@ describe("the public getting-started guide", () => {
       expect(html).toContain(QBO_COA_FACT);
       expect(html).not.toContain("no built-in bulk import of its own for either");
       expect(html).toContain("not tax advice");
+      // The plan's guide step names Audit -> export too, the auditor's
+      // change trail, at its real location in the nav (Settings -> Audit).
+      expect(html).toContain("Settings &rarr; Audit");
+      expect(html).toContain("Export CSV");
     }
   });
 
