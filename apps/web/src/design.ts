@@ -451,6 +451,17 @@ code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(
 table { width: 100%; border-collapse: collapse; font-size: .95rem; }
 table th, table td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 table th.amount, table td.amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: 0; }
+/*
+ * A mapping table (bank import's Statement category -> Account, the
+ * QuickBooks review's New accounts -> Type): one <select> per row. Its
+ * page used to wrap it in a 30rem .form-card, squeezing the table into a
+ * 480px column on desktop (long category names wrapped onto three lines)
+ * under a full-width Preview card; it now spans the content width like
+ * that Preview. Centre each row's text on its select instead of leaving
+ * it top-aligned above the control's own top margin.
+ */
+table.mapping-table td { vertical-align: middle; }
+table.mapping-table td > select { margin-top: 0; }
 table tr.total td { font-weight: 700; border-top: 2px solid var(--text); }
 table tr.total.grand-total td { border-bottom: 3px double var(--text); }
 table td.indent-1 { padding-left: 1.75rem; }

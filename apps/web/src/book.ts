@@ -6469,13 +6469,14 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
 <p class="muted">${escapeHtml(batch.source.toUpperCase())} statement for <strong>${escapeHtml(target.name)}</strong> · ${rows.length} transaction${rows.length === 1 ? "" : "s"}${duplicateCount > 0 ? ` · <strong>${duplicateCount} possible duplicate${duplicateCount === 1 ? "" : "s"}</strong>` : ""}</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${warning ? `<p class="notice">${escapeHtml(warning)}</p>` : ""}
-<form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}" class="form-card">
+<form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}">
 ${
   categories.length > 0
     ? `<div class="card"><h2 style="margin-top:0">Categories</h2>
-<table><thead><tr><th>Statement category</th><th>Account</th></tr></thead><tbody>${categoryRows}</tbody></table></div>`
+<table class="mapping-table"><thead><tr><th>Statement category</th><th>Account</th></tr></thead><tbody>${categoryRows}</tbody></table></div>`
     : `<p class="muted">This file has no categories; every row uses the account below.</p>`
 }
+<div class="form-card">
 <h2>Default account</h2>
 <p class="muted">Used for rows without a mapped category.</p>
 <label for="default-account">Default account</label>
@@ -6486,6 +6487,7 @@ ${
     : ""
 }
 <button type="submit">Import ${rows.length} transaction${rows.length === 1 ? "" : "s"}</button>
+</div>
 </form>
 <form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}/cancel" class="form-card"><button type="submit" class="secondary">Cancel</button></form>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Preview</h2>
@@ -6793,13 +6795,13 @@ ${
     ? `<div class="card"><h2 style="margin-top:0">Rejected transactions</h2><p class="muted">These splits don't sum to zero and will not be imported. Every other transaction below will still be imported.</p><ul class="journal">${rejectedRows}</ul></div>`
     : ""
 }
-<form method="post" action="/app/import/quickbooks/${escapeHtml(batch.id)}" class="form-card">
+<form method="post" action="/app/import/quickbooks/${escapeHtml(batch.id)}">
 ${
   plan.newAccounts.length > 0
-    ? `<div class="card"><h2 style="margin-top:0">New accounts</h2><p class="muted">Confirm or change the account type for each one before importing.</p><table><thead><tr><th>Account</th><th>Type</th></tr></thead><tbody>${newAccountRows}</tbody></table></div>`
+    ? `<div class="card"><h2 style="margin-top:0">New accounts</h2><p class="muted">Confirm or change the account type for each one before importing.</p><table class="mapping-table"><thead><tr><th>Account</th><th>Type</th></tr></thead><tbody>${newAccountRows}</tbody></table></div>`
     : ""
 }
-<button type="submit"${plan.transactions.length === 0 && plan.newAccounts.length === 0 ? " disabled" : ""}>Import ${plan.newAccounts.length} account${plan.newAccounts.length === 1 ? "" : "s"} and ${plan.transactions.length} transaction${plan.transactions.length === 1 ? "" : "s"}</button>
+<div class="form-card"><button type="submit"${plan.transactions.length === 0 && plan.newAccounts.length === 0 ? " disabled" : ""}>Import ${plan.newAccounts.length} account${plan.newAccounts.length === 1 ? "" : "s"} and ${plan.transactions.length} transaction${plan.transactions.length === 1 ? "" : "s"}</button></div>
 </form>
 <form method="post" action="/app/import/quickbooks/${escapeHtml(batch.id)}/cancel" class="form-card"><button type="submit" class="secondary">Cancel</button></form>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Preview</h2>
