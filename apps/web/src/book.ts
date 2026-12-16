@@ -7010,9 +7010,10 @@ ${
 
   /**
    * "Export to QuickBooks for your accountant/tax professional/auditor"
-   * (Phase 3 of the plan): QuickBooks Online has no native bulk
-   * general-journal import of its own, so these four downloads are shaped
-   * for the column layout common third-party QBO bulk-importer tools
+   * (Phase 3 of the plan): QuickBooks Online's own Import Data screen
+   * takes a chart of accounts but is not how a whole journal usually goes
+   * in, so these four downloads are shaped for the column layout common
+   * third-party QBO bulk-importer tools
    * (SaasAnt Transactions, Rightworks Transaction Pro) actually expect --
    * see `packages/gnucash/src/quickbooks-online-export.ts`'s own doc
    * comment for the real-template research this follows and why that's
@@ -7197,7 +7198,7 @@ ${
 <div class="card"><h3 style="margin-top:0">Income &amp; Expense</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/income-statement">Income Statement</a></li><li><a href="/app/reports/cash-flow">Cash Flow Statement</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">More reports</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/account-summary">Account Summary</a></li><li><a href="/app/reports/transaction">Transaction Report</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">Tax schedules</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/schedule-c">Schedule C</a></li><li><a href="/app/reports/schedule-e">Schedule E</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Reshapes your own numbers into these schedules' line items -- not tax advice. See each report for the full disclaimer.</p></div>
-<div class="card card-wide"><h3 style="margin-top:0">Export</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/export/quickbooks.iif">Export to QuickBooks (.IIF)</a></li><li><a href="/app/export/quickbooks-coa.csv">QuickBooks Online: Chart of Accounts (CSV)</a> &middot; <a href="/app/export/quickbooks-coa.xlsx">Excel</a></li><li><a href="/app/export/quickbooks-journal.csv">QuickBooks Online: Journal Entries (CSV)</a> &middot; <a href="/app/export/quickbooks-journal.xlsx">Excel</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Your full chart of accounts and every transaction, in the file format QuickBooks Desktop imports. QuickBooks Online has no built-in bulk import of its own for either of these, so the two QuickBooks Online downloads above are shaped for the common third-party importer apps (e.g. SaasAnt Transactions, Rightworks Transaction Pro) your accountant or bookkeeper may already use &mdash; not a one-click "import into QuickBooks Online" button.</p></div>
+<div class="card card-wide"><h3 style="margin-top:0">Export</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/export/quickbooks.iif">Export to QuickBooks (.IIF)</a></li><li><a href="/app/export/quickbooks-coa.csv">QuickBooks Online: Chart of Accounts (CSV)</a> &middot; <a href="/app/export/quickbooks-coa.xlsx">Excel</a></li><li><a href="/app/export/quickbooks-journal.csv">QuickBooks Online: Journal Entries (CSV)</a> &middot; <a href="/app/export/quickbooks-journal.xlsx">Excel</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Your full chart of accounts and every transaction, in the file format QuickBooks Desktop imports. QuickBooks Online's own Import Data screen can bring in the chart of accounts (you match up its columns as you upload); both QuickBooks Online downloads above are laid out for the common third-party importer apps (e.g. SaasAnt Transactions, Rightworks Transaction Pro) your accountant or bookkeeper may already use to bring in a whole journal &mdash; not a one-click "import into QuickBooks Online" button.</p></div>
 </div>
 <p class="muted">Not yet built, because this app doesn't model the data they need or it isn't a priority yet: Budget reports (Budgets already has its own page), Business reports (customers/vendors/jobs aren't modelled), Reconciliation Report, TXF file export (Schedule C/E are covered as a CSV/Excel report instead -- see Tax schedules above), Future Scheduled Transactions Summary, Saved Report Configurations, Multicolumn reports.</p>`,
       ),
@@ -8018,7 +8019,7 @@ ${body}
       ],
       [
         "Exporting and importing QuickBooks",
-        'Reports → Export has a real QuickBooks Desktop <a href="/app/export/quickbooks.iif">.IIF file</a> (your full chart of accounts and every transaction), plus a chart-of-accounts and journal-entries CSV/Excel pair shaped for QuickBooks Online\'s common third-party importer tools, since QuickBooks Online itself has no native bulk general-journal import. Going the other way, <a href="/app/import/quickbooks">Accounts → Import → Import QuickBooks (.IIF)</a> parses a QuickBooks Desktop export and shows a full preview -- new accounts, transactions, and anything that doesn\'t balance -- before anything is posted.',
+        'Reports → Export has a real QuickBooks Desktop <a href="/app/export/quickbooks.iif">.IIF file</a> (your full chart of accounts and every transaction), plus a chart-of-accounts and journal-entries CSV/Excel pair shaped for QuickBooks Online\'s common third-party importer tools. QuickBooks Online\'s own Import Data screen can bring in the chart of accounts (you match up its columns as you upload); for the journal, a third-party importer is the usual path. Going the other way, <a href="/app/import/quickbooks">Accounts → Import → Import QuickBooks (.IIF)</a> parses a QuickBooks Desktop export and shows a full preview -- new accounts, transactions, and anything that doesn\'t balance -- before anything is posted.',
       ],
       [
         "Audit trail",

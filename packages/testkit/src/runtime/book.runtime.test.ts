@@ -979,8 +979,9 @@ describe("Book help page", () => {
     expect(html).toContain('href="/app/export/quickbooks.iif"');
     expect(html).toContain('href="/app/import/quickbooks"');
     expect(html).toContain(
-      "QuickBooks Online itself has no native bulk general-journal import",
+      "QuickBooks Online's own Import Data screen can bring in the chart of accounts",
     );
+    expect(html).not.toContain("no native bulk");
 
     expect(html).toContain("Audit trail");
     expect(html).toContain('href="/app/audit/export/csv"');

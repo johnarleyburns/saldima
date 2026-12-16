@@ -239,6 +239,15 @@ test("export: QuickBooks Online Chart of Accounts CSV download is reachable from
       exact: false,
     }),
   ).toBeVisible();
+  // QuickBooks Online's own Import Data screen does take a chart of
+  // accounts -- the card must not claim it has no import for either file.
+  await expect(
+    page.getByText(
+      "QuickBooks Online's own Import Data screen can bring in the chart of accounts",
+      { exact: false },
+    ),
+  ).toBeVisible();
+  await expect(page.getByText("no built-in bulk import of its own")).toHaveCount(0);
   const downloadPromise = page.waitForEvent("download");
   await page
     .getByRole("link", { name: "QuickBooks Online: Chart of Accounts (CSV)" })
