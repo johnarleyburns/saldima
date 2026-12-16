@@ -17,12 +17,12 @@ cap, which is why the bug was locked in by its own test rather than caught.
 
 ## Fixed (shipped, CI green, merged)
 
-| PR | Merge SHA | Fix |
-| --- | --- | --- |
+| PR   | Merge SHA                                  | Fix                                                                                                                                                                             |
+| ---- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | #227 | `c6383961b134801fd791b7d57e78a05f5623c8e8` | Report/Audit/Journal filter bars: one shared `.filter-bar` desktop layout replaces `.form-card` on all 10 instances — fields and Apply in one row, preset pills in a row below. |
-| #228 | `fa0a130977a7c3284c86697d8aaa76579cf0d021` | Checkboxes render inline with their label instead of as a full-width box with the label beneath. |
-| #229 | `73af659811bd58f391c0fdab3801938df59198c5` | New transaction's splits: one Account \| Amount row per split under column headers on desktop (was a stacked 30rem column of ~12 fields). |
-| #230 | `3c52bc43229edf146d18dda6d371378292e9a6dd` | Reports hub's Export card spans its full grid row on desktop (was a 244px-wide column). |
+| #228 | `fa0a130977a7c3284c86697d8aaa76579cf0d021` | Checkboxes render inline with their label instead of as a full-width box with the label beneath.                                                                                |
+| #229 | `73af659811bd58f391c0fdab3801938df59198c5` | New transaction's splits: one Account \| Amount row per split under column headers on desktop (was a stacked 30rem column of ~12 fields).                                       |
+| #230 | `3c52bc43229edf146d18dda6d371378292e9a6dd` | Reports hub's Export card spans its full grid row on desktop (was a 244px-wide column).                                                                                         |
 
 Each PR added a new Playwright e2e test that measures real element
 positions (same-row vs. stacked) at both desktop and mobile viewports —
