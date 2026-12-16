@@ -169,6 +169,17 @@ describe("bank statement import", () => {
     expect(mappingHtml).toContain("Sales");
     expect(mappingHtml).toContain("Imbalance");
     expect(mappingHtml).not.toContain("Possible duplicate");
+    // Every per-category <select> must sit inside the commit <form>, or a
+    // real browser never submits it and every row silently falls back to
+    // the default account (see e2e/bank-import-mapping.spec.ts).
+    const commitForm = mappingHtml.match(
+      new RegExp(
+        `<form method="post" action="/app/import/transactions/${firstId}" [^>]*>([\\s\\S]*?)</form>`,
+      ),
+    );
+    expect(commitForm).not.toBeNull();
+    expect(commitForm?.[1]).toContain('name="category_0"');
+    expect(commitForm?.[1]).toContain('name="default_account"');
 
     // Commit: one 100.00 deposit mapped to Sales.
     const committed = await form(stub, `/app/import/transactions/${firstId}`, cookie, {
