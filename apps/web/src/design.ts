@@ -193,6 +193,28 @@ input, select, textarea {
   font: inherit; color: inherit; background: var(--panel);
   border: 1px solid var(--border); border-radius: 12px;
 }
+/*
+ * Checkboxes and radios opt out of the text-input sizing above (width:
+ * 100%, min-height: 2.9rem): with it, every "<label><input type=checkbox>
+ * Text</label>" in the app (Edit account's Hidden/Placeholder, Reconcile's
+ * cleared rows, Schedule C's Qualified Joint Venture toggle, scheduled
+ * transactions' Post automatically/Enabled, the bank import's duplicates
+ * option) rendered as a large empty square centred on its own line with the
+ * label text pushed onto the line below. Now the box sits inline at the start of its
+ * label, aligned with its first line of text, on every viewport. :where()
+ * keeps this at plain-element specificity so a component class (e.g. the
+ * visually hidden .nav-toggle-checkbox) still wins.
+ */
+input:where([type="checkbox"], [type="radio"]) {
+  width: 1.15rem; height: 1.15rem; min-height: 0; margin: 0; padding: 0;
+  flex: none; accent-color: var(--accent);
+}
+label:has(> input:where([type="checkbox"], [type="radio"])) {
+  display: flex; align-items: flex-start; gap: .6rem; font-weight: 550; cursor: pointer;
+}
+/* Optically centred on the label's first line (a long label may wrap). */
+label > input:where([type="checkbox"], [type="radio"]) { margin-top: .2rem; }
+.journal li > label { margin-top: 0; }
 input:focus, select:focus, textarea:focus {
   outline: 3px solid var(--accent-soft); border-color: var(--accent);
 }
