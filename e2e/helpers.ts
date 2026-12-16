@@ -8,7 +8,7 @@
  */
 import { createHmac } from "node:crypto";
 
-import { expect, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 
 export const PORT = 8789;
 export const SETUP_TOKEN = process.env.E2E_SETUP_TOKEN ?? "local-setup-token";
@@ -107,4 +107,31 @@ export async function addAccount(
   await page.getByLabel("Type").selectOption(type);
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText(name)).toBeVisible();
+}
+
+/**
+ * Counts the distinct visual rows a set of controls occupies, clustering
+ * vertical centres within `tolerance` px (a labelled input beside a select
+ * or button differs in height by a few pixels). The layout specs use this
+ * to assert real positions -- "these fields share one row on desktop, each
+ * stacks on its own row on mobile" -- rather than a CSS class name.
+ */
+export async function visualRowsOf(items: Locator, tolerance = 16): Promise<number> {
+  const centres: number[] = [];
+  for (const item of await items.all()) {
+    const box = await item.boundingBox();
+    expect(
+      box,
+      "every measured control must be visible and have a layout box",
+    ).not.toBeNull();
+    if (box) centres.push(box.y + box.height / 2);
+  }
+  centres.sort((a, b) => a - b);
+  let rows = 0;
+  let last = Number.NEGATIVE_INFINITY;
+  for (const centre of centres) {
+    if (centre - last > tolerance) rows += 1;
+    last = centre;
+  }
+  return rows;
 }

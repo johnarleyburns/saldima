@@ -347,6 +347,26 @@ button.danger, .danger { background: #b91c1c; box-shadow: none; }
   .split-amount input { text-align: right; font-variant-numeric: tabular-nums; }
   .entry-form > button { width: auto; padding: 0 1.6rem; }
 }
+/*
+ * A longer task form split into labelled groups of related settings (New
+ * scheduled transaction: Transaction, Schedule, Posting, Splits). Each
+ * group is a borderless <fieldset> with a <legend>, so the grouping is real
+ * markup screen readers announce, not just spacing. Inside a group a
+ * .form-row holds the .form-field (label + control) pairs that belong side
+ * by side. Mobile (base): every field still stacks full width. Desktop:
+ * a .form-row is a grid of equal columns (two, or three with .cols-3),
+ * bottom-aligned so the controls line up even when one label wraps to a
+ * second line -- the same idea as .filter-bar's fields, for a form rather
+ * than a filter. Combine with .entry-form for its 52rem desktop width and
+ * its Account | Amount .split-row grid.
+ */
+fieldset.form-section { border: 0; margin: 1.75rem 0 0; padding: 0; min-width: 0; }
+.form-section > legend { padding: 0; font-weight: 700; font-size: 1.05rem; }
+.form-section > legend + p { margin: .35rem 0 0; }
+@media (min-width: 48rem) {
+  .form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; align-items: end; }
+  .form-row.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .error { padding: .8rem 1rem; border-radius: 12px; background: #7f1d1d; color: white; }
 .notice { padding: .8rem 1rem; border-radius: 12px; background: #78350f; color: white; }
 code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(--accent-soft); border-radius: 10px; }
