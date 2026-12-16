@@ -8535,44 +8535,64 @@ ${options}
         "New scheduled transaction",
         `<h1>New scheduled transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<p class="muted">Each split takes a signed amount; the splits used must sum to zero.</p>
-<form method="post" action="/app/scheduled" class="form-card">
-<label for="name">Name</label>
-<input id="name" name="name" type="text" required maxlength="200">
-<label for="description">Description (used on every posted transaction)</label>
-<input id="description" name="description" type="text" required maxlength="200">
-<label for="start">First due date</label>
-<input id="start" name="start" type="date" required value="${nowIso().slice(0, 10)}">
-<label for="period_type">Recurs</label>
+<form method="post" action="/app/scheduled" class="entry-form schedule-form">
+<fieldset class="form-section"><legend>Transaction</legend>
+<div class="form-row">
+<div class="form-field"><label for="name">Name</label>
+<input id="name" name="name" type="text" required maxlength="200"></div>
+<div class="form-field"><label for="description">Description (used on every posted transaction)</label>
+<input id="description" name="description" type="text" required maxlength="200"></div>
+</div>
+</fieldset>
+<fieldset class="form-section"><legend>Schedule</legend>
+<div class="form-row">
+<div class="form-field"><label for="start">First due date</label>
+<input id="start" name="start" type="date" required value="${nowIso().slice(0, 10)}"></div>
+<div class="form-field"><label for="period_type">Recurs</label>
 <select id="period_type" name="period_type">
 <option value="once">Once, on the first due date only</option>
 ${periodOptions}
-</select>
-<label for="multiplier">Every N (e.g. 2 for "every 2 weeks")</label>
-<input id="multiplier" name="multiplier" type="number" min="1" value="1">
-<label for="weekend_adjust">If it falls on a weekend</label>
+</select></div>
+</div>
+<div class="form-row">
+<div class="form-field"><label for="multiplier">Every N (e.g. 2 for "every 2 weeks")</label>
+<input id="multiplier" name="multiplier" type="number" min="1" value="1"></div>
+<div class="form-field"><label for="weekend_adjust">If it falls on a weekend</label>
 <select id="weekend_adjust" name="weekend_adjust">
 <option value="none">Leave it</option>
 <option value="back">Move it earlier, to Friday</option>
 <option value="forward">Move it later, to Monday</option>
-</select>
-<label for="end_type">Ends</label>
+</select></div>
+</div>
+<div class="form-row cols-3">
+<div class="form-field"><label for="end_type">Ends</label>
 <select id="end_type" name="end_type">
 <option value="none">Never</option>
 <option value="occurrences">After a number of times</option>
 <option value="date">On a date</option>
-</select>
-<label for="end_occurrences">Number of times (if "After a number of times")</label>
-<input id="end_occurrences" name="end_occurrences" type="number" min="1">
-<label for="end_date">End date (if "On a date")</label>
-<input id="end_date" name="end_date" type="date">
+</select></div>
+<div class="form-field"><label for="end_occurrences">Number of times (if "After a number of times")</label>
+<input id="end_occurrences" name="end_occurrences" type="number" min="1"></div>
+<div class="form-field"><label for="end_date">End date (if "On a date")</label>
+<input id="end_date" name="end_date" type="date"></div>
+</div>
+</fieldset>
+<fieldset class="form-section"><legend>Posting</legend>
 <label><input type="checkbox" name="auto_create" value="y"> Post automatically when due</label>
 <label><input type="checkbox" name="auto_create_notify" value="y"> Still show it for review when posted automatically</label>
-<label for="advance_create_days">Create this many days before it's due</label>
-<input id="advance_create_days" name="advance_create_days" type="number" min="0" value="0">
-<label for="advance_remind_days">Show as an upcoming reminder this many days before that</label>
-<input id="advance_remind_days" name="advance_remind_days" type="number" min="0" value="0">
+<div class="form-row">
+<div class="form-field"><label for="advance_create_days">Create this many days before it's due</label>
+<input id="advance_create_days" name="advance_create_days" type="number" min="0" value="0"></div>
+<div class="form-field"><label for="advance_remind_days">Show as an upcoming reminder this many days before that</label>
+<input id="advance_remind_days" name="advance_remind_days" type="number" min="0" value="0"></div>
+</div>
+</fieldset>
+<fieldset class="form-section"><legend>Splits</legend>
+<p class="muted">Each split takes a signed amount; the splits used must sum to zero.</p>
+<div class="split-rows">
 ${rows}
+</div>
+</fieldset>
 <button type="submit">Create scheduled transaction</button>
 </form>
 <p><a href="/app/scheduled">Cancel</a></p>`,
