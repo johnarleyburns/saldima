@@ -143,3 +143,62 @@ and the budget amount, and re-saved them.
 ```
 c1e8f0c65a860927ed19309fe15c4811ef4528c2c194331ebced4605d88b5233  import-fidelity.gnucash
 ```
+
+## `sqlite-fidelity.*`
+
+One synthetic book carrying every kind of data GnuCash's SQLite backend
+stores, used by `packages/gnucash/src/sqlite-book.test.ts` and
+`packages/testkit/src/runtime/sqlite-import-fidelity.runtime.test.ts` to
+prove a SQLite `/app/import` is lossless:
+
+- Commodities: USD, EUR and a `NASDAQ:ACME` stock (SCU 10000, CUSIP, quote
+  source and time zone); three prices.
+- 22 accounts across 11 account types (hidden and placeholder flags,
+  notes, colours, tax, reconcile and balance-limit KVP) and 13
+  transactions / 29 splits: multi-currency, a stock buy and sell with
+  quantities differing from values, a voided transaction, every reconcile
+  state (`n`, `c`, `y`, `f`, `v`), memos, actions, numbers and lots.
+- Two scheduled transactions with template accounts and transactions, two
+  budgets with recurrences and budgeted amounts.
+- Business data: customers, a vendor, an employee, a job, posted and
+  unposted invoices, a bill and an expense voucher with entries and
+  payments, bill terms and tax tables.
+- KVP slots of every type GnuCash stores (int64, double, numeric, string,
+  guid, timespec, gdate, frame, list), including XML-special characters.
+
+| File                             | What it is                                               |
+| -------------------------------- | -------------------------------------------------------- |
+| `sqlite-fidelity.sqlite.gnucash` | The book in GnuCash's SQLite format (the import input)   |
+| `sqlite-fidelity.gnucash`        | The same book as GnuCash XML, before the SQLite save     |
+| `sqlite-fidelity.oracle.gnucash` | GnuCash's own SQLite → XML conversion of the SQLite file |
+
+Built with `generate-sqlite-fidelity.py` and the real GnuCash 5.5 engine
+(`python3-gnucash`):
+
+```
+python3 -I generate-sqlite-fidelity.py base base.gnucash
+python3 -I generate-sqlite-fidelity.py splice base.gnucash spliced.gnucash
+python3 -I generate-sqlite-fidelity.py convert xml://spliced.gnucash xml://sqlite-fidelity.gnucash
+python3 -I generate-sqlite-fidelity.py convert xml://sqlite-fidelity.gnucash sqlite3://sqlite-fidelity.sqlite.gnucash
+python3 -I generate-sqlite-fidelity.py convert sqlite3://sqlite-fidelity.sqlite.gnucash xml://sqlite-fidelity.oracle.gnucash
+python3 -I generate-sqlite-fidelity.py scrub sqlite-fidelity.sqlite.gnucash
+```
+
+(`convert` takes absolute URIs; `scrub` only empties `gnclock`, which
+records the generating machine's hostname, and compacts the file.)
+
+Expected differences, which the tests encode:
+
+- Against `sqlite-fidelity.gnucash`, the SQLite file adds one book slot,
+  `features/ISO-8601 formatted date strings in SQLite3 databases.`, which
+  GnuCash's SQLite backend writes into the book itself.
+- Against `sqlite-fidelity.oracle.gnucash`, GnuCash's own loader recounts
+  bill-term and tax-table reference counts while loading, and writes an
+  unposted invoice's missing post date as 1970-01-01. Saldima keeps the
+  stored reference counts and writes no post date, as GnuCash's XML does.
+
+```
+ad5acd1ff23c3ef01689fdf06a1c327d2f7ed062d25bdc0238c92944626c8a28  sqlite-fidelity.sqlite.gnucash
+8a5a8f88d3289a88e62c3634db324947f1d6d19aafc9b2ad42ac844d6be3ae7a  sqlite-fidelity.gnucash
+d8c4281730778e3dae8baa07a80bb5f5adab427ba191a3ea53caeecda96f7c58  sqlite-fidelity.oracle.gnucash
+```
