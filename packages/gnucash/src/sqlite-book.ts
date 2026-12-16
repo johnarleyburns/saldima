@@ -33,7 +33,12 @@
  * nothing.
  */
 
-import { BookFormatError } from "./book-file.ts";
+import {
+  BookFormatError,
+  BookTooLargeError,
+  type ReadBookOptions,
+  utf8ByteLength,
+} from "./book-file.ts";
 import {
   openSqliteDatabase,
   type SqliteDatabase,
@@ -1357,11 +1362,16 @@ export function gnucashSqliteToXml(db: SqliteDatabase): string {
 
 /**
  * Reads GnuCash SQLite book bytes into a {@linkcode GncXmlDocument}, the
- * same model {@linkcode readBookDocument} returns for an XML book.
+ * same model {@linkcode readBookDocument} returns for an XML book. With
+ * `options.maxXmlBytes`, a book whose converted XML text is larger is
+ * refused with {@linkcode BookTooLargeError} before it is parsed -- the
+ * same bound an XML upload gets, since the parsed document's memory
+ * follows the XML text's size, whichever file format it came from.
  */
 export async function readSqliteBookDocument(
   bytes: Uint8Array,
   wasm: WebAssembly.Module,
+  options: ReadBookOptions = {},
 ): Promise<GncXmlDocument> {
   const db = await openSqliteDatabase(bytes, wasm);
   let xml: string;
@@ -1369,6 +1379,10 @@ export async function readSqliteBookDocument(
     xml = gnucashSqliteToXml(db);
   } finally {
     db.close();
+  }
+  const limit = options.maxXmlBytes;
+  if (limit !== undefined && utf8ByteLength(xml) > limit) {
+    throw new BookTooLargeError(limit);
   }
   const document = GncXmlDocument.parse(xml);
   document.accounts();

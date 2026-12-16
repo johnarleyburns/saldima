@@ -9,10 +9,13 @@ import { describe, expect, it } from "vitest";
 import {
   BookFormatError,
   type BookSnapshot,
+  BookTooLargeError,
   detectBookFormat,
   parseGnuCashXml,
   parseXml,
   readBookSnapshot,
+  readBookXmlText,
+  utf8ByteLength,
 } from "./book-file";
 import { equalsMoney, money } from "./money";
 
@@ -132,5 +135,68 @@ describe("book format errors", () => {
       transactions: [],
     };
     expect(await readBookSnapshot(bytes, async () => snapshot)).toBe(snapshot);
+  });
+});
+
+describe("readBookXmlText's XML size limit", () => {
+  const book = '<?xml version="1.0" encoding="utf-8" ?>\n<gnc-v2></gnc-v2>\n';
+  const size = new TextEncoder().encode(book).byteLength;
+
+  it("reads plain and gzip XML at exactly the limit", async () => {
+    const plain = new TextEncoder().encode(book);
+    expect(await readBookXmlText(plain, { maxXmlBytes: size })).toBe(book);
+    const zipped = new Uint8Array(gzipSync(plain));
+    expect(await readBookXmlText(zipped, { maxXmlBytes: size })).toBe(book);
+    expect(await readBookXmlText(zipped)).toBe(book);
+  });
+
+  it("refuses plain XML one byte over the limit", async () => {
+    const plain = new TextEncoder().encode(book);
+    const error = await readBookXmlText(plain, { maxXmlBytes: size - 1 }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(BookTooLargeError);
+    expect(error).toBeInstanceOf(BookFormatError);
+    expect((error as BookTooLargeError).limitBytes).toBe(size - 1);
+  });
+
+  it("stops decompressing a small gzip file that expands past the limit", async () => {
+    // ~16 MB of XML in a ~16 KB file: the compressed size alone says
+    // nothing about the memory parsing it would take.
+    const huge = `<?xml version="1.0"?>\n<gnc-v2><!--${" ".repeat(16 * 1024 * 1024)}--></gnc-v2>`;
+    const zipped = new Uint8Array(gzipSync(Buffer.from(huge)));
+    expect(zipped.byteLength).toBeLessThan(64 * 1024);
+    await expect(
+      readBookXmlText(zipped, { maxXmlBytes: 1024 * 1024 }),
+    ).rejects.toBeInstanceOf(BookTooLargeError);
+  });
+
+  it("refuses a gzip header over bytes that do not decompress", async () => {
+    const corrupt = new Uint8Array([0x1f, 0x8b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    await expect(detectBookFormat(corrupt)).rejects.toBeInstanceOf(BookFormatError);
+  });
+
+  it("still sniffs gzip XML from only the start of the stream", async () => {
+    const zipped = new Uint8Array(
+      gzipSync(Buffer.from(`<gnc-v2>${"x".repeat(1_000_000)}`)),
+    );
+    expect(await detectBookFormat(zipped)).toBe("xml");
+  });
+});
+
+describe("utf8ByteLength", () => {
+  it("counts every UTF-8 width the way TextEncoder does", () => {
+    for (const text of [
+      "",
+      "plain",
+      "Müller",
+      "€ 10",
+      "😀 ok",
+      "a\ud800",
+      "\ud800b",
+      "\udc00",
+    ]) {
+      expect(utf8ByteLength(text)).toBe(new TextEncoder().encode(text).byteLength);
+    }
   });
 });

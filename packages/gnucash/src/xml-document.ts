@@ -18,6 +18,7 @@ import {
   first,
   local,
   parseXml,
+  type ReadBookOptions,
   rational,
   readBookXmlText,
   text,
@@ -3071,10 +3072,15 @@ export class GncXmlDocument {
  * rebuilding a new book from the narrow `BookSnapshot` projection.
  * Every account and transaction is read once up front, so a malformed book
  * is rejected here with a {@linkcode BookFormatError} instead of failing
- * later on some page that happens to read the bad element.
+ * later on some page that happens to read the bad element. With
+ * `options.maxXmlBytes`, a book whose XML text is larger is refused with
+ * {@linkcode BookTooLargeError} before it is parsed.
  */
-export async function readBookDocument(bytes: Uint8Array): Promise<GncXmlDocument> {
-  const document = GncXmlDocument.parse(await readBookXmlText(bytes));
+export async function readBookDocument(
+  bytes: Uint8Array,
+  options: ReadBookOptions = {},
+): Promise<GncXmlDocument> {
+  const document = GncXmlDocument.parse(await readBookXmlText(bytes, options));
   document.accounts();
   document.transactions();
   return document;

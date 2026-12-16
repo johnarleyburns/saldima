@@ -61,6 +61,31 @@ export class BookFormatError extends Error {
   }
 }
 
+/**
+ * A book whose XML text is larger than the caller's `maxXmlBytes` limit
+ * (see `memory-budget.ts`). A {@linkcode BookFormatError} subclass, so a
+ * caller that only knows "unreadable book" still refuses it; a caller that
+ * can say "too large" checks for this first.
+ */
+export class BookTooLargeError extends BookFormatError {
+  constructor(readonly limitBytes: number) {
+    super(`the book's XML is larger than ${limitBytes} bytes`);
+    this.name = "BookTooLargeError";
+  }
+}
+
+/** Options for reading a whole book file. */
+export interface ReadBookOptions {
+  /**
+   * The most bytes of XML text the book may expand to -- decompressed, for
+   * a gzip XML file, or converted, for a SQLite one -- checked before any
+   * of it is parsed. Gzip is read as a stream and stopped as soon as it
+   * passes this, so a small upload that would expand to far more is
+   * refused without ever being held in memory whole. Omitted: no limit.
+   */
+  readonly maxXmlBytes?: number;
+}
+
 const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\u0000");
 
 function isGzip(prefix: Uint8Array): boolean {
@@ -72,19 +97,77 @@ function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
   return prefix.every((byte, index) => bytes[index] === byte);
 }
 
-async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
+function gunzipStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
   const copy = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(copy).set(bytes);
-  const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  return new Blob([copy]).stream().pipeThrough(new DecompressionStream("gzip"));
+}
+
+/**
+ * Decompresses `bytes`, stopping once more than `limit` bytes have come out
+ * (`stopAt: "limit"` returns what was read so far -- enough to sniff a
+ * header; `stopAt: "error"` throws {@linkcode BookTooLargeError}).
+ */
+async function gunzip(
+  bytes: Uint8Array,
+  limit = Number.POSITIVE_INFINITY,
+  stopAt: "limit" | "error" = "error",
+): Promise<Uint8Array> {
+  const reader = gunzipStream(bytes).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+      if (total > limit) {
+        if (stopAt === "error") throw new BookTooLargeError(limit);
+        break;
+      }
+    }
+  } finally {
+    // Stops the decompressor rather than letting it run on unread.
+    await reader.cancel().catch(() => undefined);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/** UTF-8 byte length of `text`, without encoding a copy of it. */
+export function utf8ByteLength(text: string): number {
+  let length = 0;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) length += 1;
+    else if (code < 0x800) length += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        length += 4;
+        index++;
+      } else {
+        length += 3;
+      }
+    } else length += 3;
+  }
+  return length;
 }
 
 /** GnuCash 5.x sniffs bytes, never extensions. XML may be gzip-compressed. */
 export async function detectBookFormat(bytes: Uint8Array): Promise<BookFormat> {
   if (startsWith(bytes, SQLITE_HEADER)) return "sqlite";
   if (isGzip(bytes)) {
+    // Only the start is needed to sniff the format, so only the start is
+    // decompressed -- never the whole book a second time.
     const attempt = new TextDecoder().decode(
-      await gunzip(bytes).catch(() => new Uint8Array()),
+      await gunzip(bytes, 64, "limit").catch(() => new Uint8Array()),
     );
     if (
       attempt.startsWith("<?xml") ||
@@ -117,10 +200,15 @@ export async function readBookSnapshot(
   return parseGnuCashXml(await decodeXmlBook(bytes));
 }
 
-async function decodeXmlBook(bytes: Uint8Array): Promise<string> {
-  return isGzip(bytes)
-    ? new TextDecoder().decode(await gunzip(bytes))
-    : new TextDecoder().decode(bytes);
+async function decodeXmlBook(
+  bytes: Uint8Array,
+  maxXmlBytes = Number.POSITIVE_INFINITY,
+): Promise<string> {
+  if (isGzip(bytes)) {
+    return new TextDecoder().decode(await gunzip(bytes, maxXmlBytes));
+  }
+  if (bytes.byteLength > maxXmlBytes) throw new BookTooLargeError(maxXmlBytes);
+  return new TextDecoder().decode(bytes);
 }
 
 /**
@@ -129,11 +217,14 @@ async function decodeXmlBook(bytes: Uint8Array): Promise<string> {
  * a {@linkcode BookSnapshot} projection. Rejects SQLite books, which have
  * no XML text to return.
  */
-export async function readBookXmlText(bytes: Uint8Array): Promise<string> {
+export async function readBookXmlText(
+  bytes: Uint8Array,
+  options: ReadBookOptions = {},
+): Promise<string> {
   if ((await detectBookFormat(bytes)) === "sqlite") {
     throw new BookFormatError("SQLite books have no XML text");
   }
-  return decodeXmlBook(bytes);
+  return decodeXmlBook(bytes, options.maxXmlBytes);
 }
 
 export interface XmlNode {

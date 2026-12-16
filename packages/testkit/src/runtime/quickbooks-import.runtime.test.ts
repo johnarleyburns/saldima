@@ -184,3 +184,50 @@ describe("QuickBooks IIF import commit", () => {
     expect(after).toContain("Quickbooks Bank");
   });
 });
+
+describe("QuickBooks IIF import size limits", () => {
+  it("refuses a file over 1 MB, and an export over 2,000 transactions, with a clear message", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-iif-size-limits"));
+    const cookie = await setupTenant(stub);
+    const post = (body: string) => {
+      const upload = new FormData();
+      upload.set("file", new File([body], "quickbooks.iif", { type: "text/plain" }));
+      return request(stub, "/app/import/quickbooks", {
+        method: "POST",
+        headers: { cookie },
+        body: upload,
+      });
+    };
+
+    const oversized = await post(`${IIF}\n${" ".repeat(1024 * 1024)}`);
+    expect(oversized.status).toBe(200);
+    expect(await oversized.text()).toContain("That file is larger than 1 MB");
+
+    const header = IIF.split("\n").slice(0, 6).join("\n");
+    const block = (index: number) =>
+      [
+        [
+          "TRNS",
+          "",
+          "",
+          "1/15/2026",
+          "Quickbooks Bank",
+          "1.00",
+          "",
+          `Payment ${index}`,
+          "N",
+        ],
+        ["SPL", "", "", "1/15/2026", "Quickbooks Income", "-1.00", "", "", "N"],
+        ["ENDTRNS"],
+      ]
+        .map((row) => row.join("\t"))
+        .join("\n");
+    const tooMany = await post(
+      `${header}\n${Array.from({ length: 2001 }, (_, index) => block(index)).join("\n")}`,
+    );
+    expect(tooMany.status).toBe(200);
+    expect(await tooMany.text()).toContain(
+      "That file has 2,001 transactions; Saldima can import at most 2,000 at once.",
+    );
+  });
+});

@@ -5,7 +5,13 @@ import { gunzipSync } from "node:zlib";
 import initSqlJs from "sql.js";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { BookFormatError, parseXml, type XmlNode } from "./book-file.ts";
+import {
+  BookFormatError,
+  BookTooLargeError,
+  parseXml,
+  utf8ByteLength,
+  type XmlNode,
+} from "./book-file.ts";
 import {
   formatKvpDouble,
   gnucashSqliteToXml,
@@ -779,5 +785,25 @@ describe("refusing what cannot be imported losslessly", () => {
     });
     expect(xml).not.toContain("<slot:key>12</slot:key>");
     expect(xml).not.toContain("<slot:key>ffffffffffffffffffffffffffffffff</slot:key>");
+  });
+});
+
+describe("readSqliteBookDocument's XML size limit", () => {
+  it("refuses a book whose converted XML is over maxXmlBytes, before parsing it", async () => {
+    const db = await openSqliteDatabase(sqliteBook, wasm);
+    let xml: string;
+    try {
+      xml = gnucashSqliteToXml(db);
+    } finally {
+      db.close();
+    }
+    const size = utf8ByteLength(xml);
+    await expect(
+      readSqliteBookDocument(sqliteBook, wasm, { maxXmlBytes: size - 1 }),
+    ).rejects.toBeInstanceOf(BookTooLargeError);
+    const atLimit = await readSqliteBookDocument(sqliteBook, wasm, {
+      maxXmlBytes: size,
+    });
+    expect(atLimit.transactions().length).toBeGreaterThan(0);
   });
 });

@@ -385,6 +385,60 @@ describe("bank statement import", () => {
   });
 });
 
+/** A CSV statement with `rows` one-line transactions. */
+function csvStatement(rows: number): string {
+  const lines = ["Date,Description,Amount"];
+  for (let index = 0; index < rows; index++) {
+    lines.push(
+      `2026-01-${String((index % 28) + 1).padStart(2, "0")},Card purchase ${index},-1.00`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+describe("bank statement import size limits", () => {
+  it("refuses a file over 1 MB, and a statement over 2,000 rows, with a clear message; takes 2,000", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-imports-size-limits"));
+    const { cookie, checking } = await setupTenant(stub);
+
+    const oversized = await upload(
+      stub,
+      cookie,
+      checking,
+      "big.csv",
+      `Date,Description,Amount\n${"x".repeat(1024 * 1024)}`,
+    );
+    expect(oversized.status).toBe(200);
+    const oversizedHtml = await oversized.text();
+    expect(oversizedHtml).toContain("That file is larger than 1 MB");
+    expect(oversizedHtml).toContain("import it in parts");
+
+    const tooMany = await upload(
+      stub,
+      cookie,
+      checking,
+      "long.csv",
+      csvStatement(2001),
+    );
+    expect(tooMany.status).toBe(200);
+    expect(await tooMany.text()).toContain(
+      "That file has 2,001 transactions; Saldima can import at most 2,000 at once.",
+    );
+
+    const atLimit = await upload(
+      stub,
+      cookie,
+      checking,
+      "year.csv",
+      csvStatement(2000),
+    );
+    expect(atLimit.status).toBe(302);
+    expect(atLimit.headers.get("location")).toMatch(
+      /^\/app\/import\/transactions\/[0-9a-f]{32}$/,
+    );
+  });
+});
+
 describe('legacy "Imports" equity account is renamed to "Imbalance"', () => {
   it('renames a pre-existing real "Imports" account in place instead of creating a second one', async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-imports-legacy-rename"));
