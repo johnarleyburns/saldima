@@ -6469,13 +6469,13 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
 <p class="muted">${escapeHtml(batch.source.toUpperCase())} statement for <strong>${escapeHtml(target.name)}</strong> · ${rows.length} transaction${rows.length === 1 ? "" : "s"}${duplicateCount > 0 ? ` · <strong>${duplicateCount} possible duplicate${duplicateCount === 1 ? "" : "s"}</strong>` : ""}</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${warning ? `<p class="notice">${escapeHtml(warning)}</p>` : ""}
+<form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}" class="form-card">
 ${
   categories.length > 0
     ? `<div class="card"><h2 style="margin-top:0">Categories</h2>
 <table><thead><tr><th>Statement category</th><th>Account</th></tr></thead><tbody>${categoryRows}</tbody></table></div>`
     : `<p class="muted">This file has no categories; every row uses the account below.</p>`
 }
-<form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}" class="form-card">
 <h2>Default account</h2>
 <p class="muted">Used for rows without a mapped category.</p>
 <label for="default-account">Default account</label>
