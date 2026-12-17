@@ -159,10 +159,12 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
   `pnpm deploy:local`) plus the full local Playwright e2e suite (`pnpm e2e`)
   is the real pre-production gate: develop, demo and verify entirely on your
   laptop before anything touches hosted infrastructure.
-- **production** — the one hosted, live environment. Owner-approved only;
-  never deployed by an agent without an explicit release approval
-  (`release.yml`, triggered by a `v*` tag). The first time code runs on real
-  hosted infrastructure is production itself, right after a release deploy.
+- **production** — the one hosted, live environment. `release.yml`
+  (triggered by a `v*` tag) is the normal path, but an agent may also deploy
+  directly (`pnpm deploy:production -- --yes`) when the owner explicitly
+  asks for it in that conversation — see **Hard limits for agents**. The
+  first time code runs on real hosted infrastructure is production itself,
+  right after a release deploy.
 
 ## Product and launch constraints (Go-to-market)
 
@@ -185,7 +187,7 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
 | `pnpm install`           | install the workspace (Node 22+, pnpm 11+)                                                                                                                  |
 | `pnpm dev`               | `scripts/dev.sh`; `http://alice.localhost:8787`, `http://bob.localhost:8787`                                                                                |
 | `pnpm deploy:local`      | same as `pnpm dev`                                                                                                                                          |
-| `pnpm deploy:production` | owner-only; requires `-- --yes` or `CONFIRM_PRODUCTION=DEPLOY`                                                                                              |
+| `pnpm deploy:production` | requires `-- --yes` or `CONFIRM_PRODUCTION=DEPLOY`; run it only when the owner explicitly asks for a deploy in that conversation                           |
 | `pnpm reset`             | wipe `.wrangler/state`, seed two demo tenants from fixtures                                                                                                 |
 | `pnpm typecheck`         | `tsc --noEmit` across the workspace                                                                                                                         |
 | `pnpm lint`              | Biome + AST gates (money numbers, `Math.random`, raw clock)                                                                                                 |
@@ -199,8 +201,9 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
 | `pnpm accounting-bridge` | NDJSON stdin/stdout bridge over `packages/gnucash`'s pure ledger functions, for the external `saldima-accounting-verifier` harness to drive as a subprocess |
 | `pnpm build:client`      | bundles `apps/web/src/client/*.ts` into `apps/web/static/*.js` (Workers Assets); run automatically by `dev`/`e2e`/`deploy:*`                                |
 
-Never run a deploy command. `wrangler deploy` is owner-only and lives in
-protected GitHub Environments.
+A deploy command changes live production. Only run one — or touch the
+GitHub Environment/secrets/DNS around it — when the owner has explicitly
+asked for that in the current conversation; see **Hard limits for agents**.
 
 ## Test-first, always
 
@@ -284,20 +287,24 @@ protected GitHub Environments.
 
 ## Hard limits for agents
 
-1. **Never deploy, tag, upload, or touch secrets, environments or rulesets.**
-   Open PRs only. The owner approves every release.
-2. Never create or modify GitHub Environments, repository rulesets, branch
-   protection, deploy keys, or Actions secrets.
-3. Never add a GPL/AGPL dependency or copy GPL code.
-4. Never commit `.dev.vars`, keys, tokens or customer data. Use test fixtures
+1. **Deployment authority is delegated.** An agent may deploy, tag, upload
+   a release, and create or modify GitHub Environments, repository
+   rulesets, branch protection, deploy keys, Actions secrets, and DNS/custom
+   domain routing — but only on the owner's explicit, in-conversation
+   instruction, not on its own initiative. Say what you're about to touch
+   before touching it. The normal branch+PR flow still applies to everything
+   that isn't the deploy/release/infra step itself. The owner can revoke
+   this delegation at any time.
+2. Never add a GPL/AGPL dependency or copy GPL code.
+3. Never commit `.dev.vars`, keys, tokens or customer data. Use test fixtures
    only, anonymised.
-5. Never guess a missing decision. Stop and ask, or add it to the plan's
+4. Never guess a missing decision. Stop and ask, or add it to the plan's
    **Risks and open questions**.
-6. Never invent iPhone behaviour: the iOS track consumes vectors and the
+5. Never invent iPhone behaviour: the iOS track consumes vectors and the
    `/api/v1` contract from a pinned web commit.
-7. Web golden vectors and the API contract merge before iOS code that needs
+6. Web golden vectors and the API contract merge before iOS code that needs
    them.
-8. Never run `rm -rf *` or any other wildcard/recursive delete that isn't
+7. Never run `rm -rf *` or any other wildcard/recursive delete that isn't
    scoped to a specific, named path. Target exact files or directories
    instead, and never delete inside a shared or ambiguous working directory
    without first confirming via `pwd`/`git status` that it's the intended one.
@@ -309,10 +316,11 @@ protected GitHub Environments.
 - A completion audit against the issue finds no gaps.
 - `CLAUDE.md`, the phase checklist and the spec/plan are updated if a decision
   changed.
-- No secrets, environments, rulesets, tags or deploys touched.
+- Secrets, environments, rulesets, tags and deploys are touched only when the
+  owner explicitly asked for that in the current conversation.
 
 ## P0 status
 
 See `docs/plans/P0.md`. P0 exit for this track requires the spike checks on a
-real 20 MB book, CI green, and a hello-world production deploy that only the
-owner can approve.
+real 20 MB book, CI green, and a hello-world production deploy, run by the
+owner or by an agent on the owner's explicit instruction.
