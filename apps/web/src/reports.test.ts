@@ -20,6 +20,7 @@ import {
   cashFlowStatement,
   incomeStatement,
   incomeStatementFromTotals,
+  isCashAccountType,
   type ReportAccount,
   type ReportSplit,
   scheduleCReport,
@@ -357,6 +358,37 @@ describe("cashFlowStatement", () => {
     expect(salesRow?.guid).toBe("sales");
     expect(salesRow?.placeholder).toBe(false);
   });
+
+  it("uses beginningCashOverride verbatim instead of deriving it from splits, when given", () => {
+    // Only the in-period splits (tx2, tx3) are passed -- no pre-period
+    // history at all -- so the original from-splits computation would see
+    // zero cash-account activity before Feb and report a beginningCash of
+    // 0. The override lets a caller that already knows the real pre-period
+    // balance (e.g. via a per-account checkpoint index) supply it directly.
+    const inPeriodOnly = cashFlowSplits.filter(
+      (split) => split.date >= "2026-02-01" && split.date <= "2026-02-28",
+    );
+    const report = cashFlowStatement(
+      cashFlowAccounts,
+      inPeriodOnly,
+      { from: "2026-02-01", to: "2026-02-28" },
+      money(100_000n, 100n),
+    );
+    expect(equalsMoney(report.beginningCash, money(100_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.cashIn, money(20_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.cashOut, money(5_000n, 100n))).toBe(true);
+    expect(equalsMoney(report.endingCash, money(115_000n, 100n))).toBe(true);
+  });
+});
+
+describe("isCashAccountType", () => {
+  it("treats BANK and CASH as cash, everything else as not", () => {
+    expect(isCashAccountType("BANK")).toBe(true);
+    expect(isCashAccountType("CASH")).toBe(true);
+    expect(isCashAccountType("EQUITY")).toBe(false);
+    expect(isCashAccountType("INCOME")).toBe(false);
+    expect(isCashAccountType("EXPENSE")).toBe(false);
+  });
 });
 
 // Two-level hierarchy: a placeholder "Assets" parent over two bank children.
@@ -489,6 +521,37 @@ describe("transactionReport", () => {
     expect(
       equalsMoney(report.rows[1]?.runningBalance ?? money(-1n), money(25_000n, 100n)),
     ).toBe(true);
+  });
+
+  it("breaks a same-timestamp tie by transaction guid, regardless of input order", () => {
+    const sameInstant: ReportSplit[] = [
+      {
+        accountGuid: "bank",
+        value: money(1_000n, 100n),
+        date: "2026-02-10 00:00:00 +0000",
+        transactionGuid: "ccc",
+        description: "Third",
+      },
+      {
+        accountGuid: "bank",
+        value: money(2_000n, 100n),
+        date: "2026-02-10 00:00:00 +0000",
+        transactionGuid: "aaa",
+        description: "First",
+      },
+      {
+        accountGuid: "bank",
+        value: money(3_000n, 100n),
+        date: "2026-02-10 00:00:00 +0000",
+        transactionGuid: "bbb",
+        description: "Second",
+      },
+    ];
+    const forwardOrder = transactionReport(ledgerAccounts, sameInstant);
+    const reversedOrder = transactionReport(ledgerAccounts, [...sameInstant].reverse());
+    const expectedOrder = ["First", "Second", "Third"]; // guid ascending: aaa, bbb, ccc
+    expect(forwardOrder.rows.map((row) => row.description)).toEqual(expectedOrder);
+    expect(reversedOrder.rows.map((row) => row.description)).toEqual(expectedOrder);
   });
 });
 
