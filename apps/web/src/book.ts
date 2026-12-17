@@ -5923,20 +5923,33 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
       : null;
   }
 
+  /**
+   * One account's own split history (date + amount, for bank-import
+   * duplicate detection's `isLikelyDuplicate` heuristic), via
+   * `GncXmlDocument.transactionsMatching({ accountGuid })` -- which finds
+   * only the transactions touching this account from its own per-account
+   * index -- instead of scanning `document.transactions()` (every
+   * transaction in the book) and filtering. The inner split filter still
+   * runs: a matched transaction can carry splits in *other* accounts too
+   * (e.g. the far side of a transfer), which this account's own history
+   * must exclude.
+   */
   private async splitHistory(
     bookId: string,
     accountGuid: string,
   ): Promise<Array<{ date: string; amount: Money }>> {
     const document = await this.store.get(bookId);
     if (!document) return [];
-    return document.transactions().flatMap((transaction) =>
-      transaction.splits
-        .filter((split) => split.accountGuid === accountGuid)
-        .map((split) => ({
-          date: transaction.datePosted.slice(0, 10),
-          amount: split.value,
-        })),
-    );
+    return document
+      .transactionsMatching({ accountGuid })
+      .transactions.flatMap((transaction) =>
+        transaction.splits
+          .filter((split) => split.accountGuid === accountGuid)
+          .map((split) => ({
+            date: transaction.datePosted.slice(0, 10),
+            amount: split.value,
+          })),
+      );
   }
 
   private importCategories(rows: readonly ImportRow[]): string[] {
@@ -6205,7 +6218,19 @@ ${taxLineSection}
     return c.redirect("/app/accounts");
   }
 
-  /** Splits for `guid` not yet reconciled, oldest first -- what Reconcile shows. */
+  /**
+   * Splits for `guid` not yet reconciled, oldest first -- what Reconcile
+   * shows. Scoped to this one account via
+   * `GncXmlDocument.transactionsMatching({ accountGuid })` instead of
+   * scanning `document.transactions()` (every transaction in the book) and
+   * filtering down to it.
+   *
+   * Two splits with the exact same `date` (common: many books record every
+   * transaction at midnight with no time-of-day) are ordered next by their
+   * owning transaction's guid, ascending -- a deterministic tie-break
+   * rather than whatever order the splits happened to arrive in, matching
+   * `transactionReport`'s own fix for the same latent issue (see Step F3).
+   */
   private async unreconciledSplits(
     bookId: string,
     guid: string,
@@ -6220,8 +6245,8 @@ ${taxLineSection}
     const document = await this.store.get(bookId);
     if (!document) return [];
     return document
-      .transactions()
-      .flatMap((transaction) =>
+      .transactionsMatching({ accountGuid: guid })
+      .transactions.flatMap((transaction) =>
         transaction.splits
           .filter((split) => split.accountGuid === guid && split.reconcileState !== "y")
           .map((split) => ({
@@ -6231,7 +6256,10 @@ ${taxLineSection}
             split,
           })),
       )
-      .sort((left, right) => left.date.localeCompare(right.date));
+      .sort((left, right) => {
+        if (left.date !== right.date) return left.date < right.date ? -1 : 1;
+        return left.transactionGuid < right.transactionGuid ? -1 : 1;
+      });
   }
 
   /**
@@ -7316,16 +7344,35 @@ ${
    * One account's register as `parseQif`/`parseCsv` rows: the other side of
    * a two-split transaction becomes the QIF/CSV "category", matching how
    * desktop GnuCash's own QIF export treats a simple transfer.
+   *
+   * `document` only needs `transactionsMatching` (not the broader
+   * `transactions()`) -- it finds just the transactions touching
+   * `accountGuid` from its own per-account index, instead of scanning
+   * every transaction in the book and filtering. Each returned transaction
+   * still carries every one of its splits (not just the one in
+   * `accountGuid`), which the "other side" category lookup below needs.
+   *
+   * Two rows with the exact same `date` (common: many books record every
+   * transaction at midnight with no time-of-day) are ordered next by their
+   * owning transaction's guid, ascending -- a deterministic tie-break,
+   * matching `transactionReport`'s own fix for the same latent issue (see
+   * Step F3).
    */
   private registerExportRows(
-    document: { accounts(): XmlAccount[]; transactions(): XmlTransaction[] },
+    document: {
+      accounts(): XmlAccount[];
+      transactionsMatching(options: { accountGuid?: string }): {
+        transactions: readonly XmlTransaction[];
+      };
+    },
     accountGuid: string,
   ): ImportRow[] {
     const names = new Map(
       document.accounts().map((account) => [account.guid, account.name]),
     );
-    const rows: ImportRow[] = [];
-    for (const transaction of document.transactions()) {
+    const rows: Array<ImportRow & { transactionGuid: string }> = [];
+    for (const transaction of document.transactionsMatching({ accountGuid })
+      .transactions) {
       const mine = transaction.splits.filter(
         (split) => split.accountGuid === accountGuid,
       );
@@ -7347,10 +7394,16 @@ ${
           reference: transaction.num,
           category,
           splits: [],
+          transactionGuid: transaction.guid,
         });
       }
     }
-    return rows.sort((a, b) => a.date.localeCompare(b.date));
+    return rows
+      .sort((a, b) => {
+        if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+        return a.transactionGuid < b.transactionGuid ? -1 : 1;
+      })
+      .map(({ transactionGuid: _transactionGuid, ...row }) => row);
   }
 
   private registerExportFilename(accountName: string, extension: string): string {
