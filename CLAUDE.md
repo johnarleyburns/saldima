@@ -187,7 +187,7 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
 | `pnpm install`           | install the workspace (Node 22+, pnpm 11+)                                                                                                                  |
 | `pnpm dev`               | `scripts/dev.sh`; `http://alice.localhost:8787`, `http://bob.localhost:8787`                                                                                |
 | `pnpm deploy:local`      | same as `pnpm dev`                                                                                                                                          |
-| `pnpm deploy:production` | requires `-- --yes` or `CONFIRM_PRODUCTION=DEPLOY`; run it only when the owner explicitly asks for a deploy in that conversation                           |
+| `pnpm deploy:production` | requires `-- --yes` or `CONFIRM_PRODUCTION=DEPLOY`; run it only when the owner explicitly asks for a deploy in that conversation                            |
 | `pnpm reset`             | wipe `.wrangler/state`, seed two demo tenants from fixtures                                                                                                 |
 | `pnpm typecheck`         | `tsc --noEmit` across the workspace                                                                                                                         |
 | `pnpm lint`              | Biome + AST gates (money numbers, `Math.random`, raw clock)                                                                                                 |
