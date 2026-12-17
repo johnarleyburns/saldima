@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { BookFormatError } from "./book-file.ts";
 import { guidFrom } from "./guid.ts";
-import { money } from "./money.ts";
+import { addMoney, equalsMoney, type Money, money } from "./money.ts";
 import { GncXmlDocument, GncXmlError, readBookDocument } from "./xml-document.ts";
 
 const fixturePath = fileURLToPath(
@@ -3470,5 +3470,269 @@ describe("readBookDocument", () => {
     await expect(
       readBookDocument(new TextEncoder().encode(xml)),
     ).rejects.toBeInstanceOf(BookFormatError);
+  });
+
+  describe("accountBalanceAsOf", () => {
+    /**
+     * The ground truth this whole feature is an optimization over: sum
+     * every split touching `accountGuid` straight from `transactions()`
+     * (the full, always-correct-by-construction read path), the same way
+     * `apps/web/src/balances.ts`'s `accountBalanceAsOf` does it today.
+     * Every test below cross-checks the fast, cached
+     * `GncXmlDocument.accountBalanceAsOf` against this independent
+     * computation, not just against its own expectations.
+     */
+    function groundTruthBalance(
+      doc: GncXmlDocument,
+      accountGuid: string,
+      asOf?: string,
+    ): Money {
+      let total = money(0n);
+      for (const transaction of doc.transactions()) {
+        if (asOf && transaction.datePosted.slice(0, 10) > asOf) continue;
+        for (const split of transaction.splits) {
+          if (split.accountGuid !== accountGuid) continue;
+          total = addMoney(total, split.value);
+        }
+      }
+      return total;
+    }
+
+    function expectBalance(actual: Money, expected: Money): void {
+      expect(equalsMoney(actual, expected)).toBe(true);
+    }
+
+    function expectMatchesGroundTruth(
+      doc: GncXmlDocument,
+      accountGuid: string,
+      asOf?: string,
+    ): void {
+      expectBalance(
+        doc.accountBalanceAsOf(accountGuid, asOf),
+        groundTruthBalance(doc, accountGuid, asOf),
+      );
+    }
+
+    it("returns zero for an account with no splits", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expectBalance(doc.accountBalanceAsOf(guidFrom("9".repeat(32))), money(0n));
+    });
+
+    it("accumulates posted transactions, including one backdated into the middle of existing history", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-03-01 00:00:00 +0000",
+          dateEntered: "2026-03-01 00:00:00 +0000",
+          description: "March",
+          splits: [
+            { accountGuid: BANK, value: money(-100n, 100n) },
+            { accountGuid: SALARY, value: money(100n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("1".repeat(32)),
+          splits: [guidFrom("2".repeat(32)), guidFrom("3".repeat(32))],
+        },
+      );
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-05-01 00:00:00 +0000",
+          dateEntered: "2026-05-01 00:00:00 +0000",
+          description: "May",
+          splits: [
+            { accountGuid: BANK, value: money(-200n, 100n) },
+            { accountGuid: SALARY, value: money(200n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("4".repeat(32)),
+          splits: [guidFrom("5".repeat(32)), guidFrom("6".repeat(32))],
+        },
+      );
+      // Backdated: posted after the two above, but dated between them.
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-04-01 00:00:00 +0000",
+          dateEntered: "2026-04-01 00:00:00 +0000",
+          description: "April (backdated)",
+          splits: [
+            { accountGuid: BANK, value: money(-50n, 100n) },
+            { accountGuid: SALARY, value: money(50n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("7".repeat(32)),
+          splits: [guidFrom("8".repeat(32)), guidFrom("9".repeat(32))],
+        },
+      );
+
+      for (const asOf of [
+        "2026-02-01",
+        "2026-03-01",
+        "2026-03-15",
+        "2026-04-01",
+        "2026-05-01",
+        "2026-06-01",
+      ]) {
+        expectMatchesGroundTruth(doc, BANK, asOf);
+        expectMatchesGroundTruth(doc, SALARY, asOf);
+      }
+      expectMatchesGroundTruth(doc, BANK);
+      expectMatchesGroundTruth(doc, SALARY);
+    });
+
+    it("reflects deleteTransaction, including deleting one dated earlier than others that remain", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const earlyId = guidFrom("1".repeat(32));
+      const lateId = guidFrom("2".repeat(32));
+      const baselineBeforeEarly = groundTruthBalance(doc, BANK, "2026-03-15");
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-03-01 00:00:00 +0000",
+          dateEntered: "2026-03-01 00:00:00 +0000",
+          description: "Early",
+          splits: [
+            { accountGuid: BANK, value: money(-100n, 100n) },
+            { accountGuid: SALARY, value: money(100n, 100n) },
+          ],
+        },
+        {
+          transaction: earlyId,
+          splits: [guidFrom("3".repeat(32)), guidFrom("4".repeat(32))],
+        },
+      );
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-05-01 00:00:00 +0000",
+          dateEntered: "2026-05-01 00:00:00 +0000",
+          description: "Late",
+          splits: [
+            { accountGuid: BANK, value: money(-200n, 100n) },
+            { accountGuid: SALARY, value: money(200n, 100n) },
+          ],
+        },
+        {
+          transaction: lateId,
+          splits: [guidFrom("5".repeat(32)), guidFrom("6".repeat(32))],
+        },
+      );
+
+      doc.deleteTransaction(earlyId);
+
+      expectMatchesGroundTruth(doc, BANK, "2026-03-15");
+      expectMatchesGroundTruth(doc, BANK, "2026-06-01");
+      expectMatchesGroundTruth(doc, BANK);
+      expectMatchesGroundTruth(doc, SALARY);
+      // The deleted ("early") transaction's own contribution is gone
+      // entirely, not merely excluded from a later cutoff: back to
+      // exactly what it was before "early" was ever posted.
+      expectBalance(doc.accountBalanceAsOf(BANK, "2026-03-15"), baselineBeforeEarly);
+    });
+
+    it("reflects voidTransaction and unvoidTransaction dated in the middle of an account's history", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const earlyId = guidFrom("1".repeat(32));
+      const middleId = guidFrom("2".repeat(32));
+      const lateId = guidFrom("3".repeat(32));
+      const baseline = groundTruthBalance(doc, BANK, "2026-06-01");
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-03-01 00:00:00 +0000",
+          dateEntered: "2026-03-01 00:00:00 +0000",
+          description: "Early",
+          splits: [
+            { accountGuid: BANK, value: money(-100n, 100n) },
+            { accountGuid: SALARY, value: money(100n, 100n) },
+          ],
+        },
+        {
+          transaction: earlyId,
+          splits: [guidFrom("4".repeat(32)), guidFrom("5".repeat(32))],
+        },
+      );
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-04-01 00:00:00 +0000",
+          dateEntered: "2026-04-01 00:00:00 +0000",
+          description: "Middle",
+          splits: [
+            { accountGuid: BANK, value: money(-50n, 100n) },
+            { accountGuid: SALARY, value: money(50n, 100n) },
+          ],
+        },
+        {
+          transaction: middleId,
+          splits: [guidFrom("6".repeat(32)), guidFrom("7".repeat(32))],
+        },
+      );
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-05-01 00:00:00 +0000",
+          dateEntered: "2026-05-01 00:00:00 +0000",
+          description: "Late",
+          splits: [
+            { accountGuid: BANK, value: money(-200n, 100n) },
+            { accountGuid: SALARY, value: money(200n, 100n) },
+          ],
+        },
+        {
+          transaction: lateId,
+          splits: [guidFrom("8".repeat(32)), guidFrom("9".repeat(32))],
+        },
+      );
+
+      doc.voidTransaction(middleId, "Entered in error", "2026-05-10 00:00:00 +0000");
+      expectMatchesGroundTruth(doc, BANK, "2026-04-01");
+      expectMatchesGroundTruth(doc, BANK, "2026-06-01");
+      expectMatchesGroundTruth(doc, BANK);
+      // Voided mid-history: the later cutoff balance must no longer
+      // include the middle one's -50 (only early's -100 and late's -200).
+      expectBalance(
+        doc.accountBalanceAsOf(BANK, "2026-06-01"),
+        addMoney(baseline, money(-300n, 100n)),
+      );
+
+      doc.unvoidTransaction(middleId);
+      expectMatchesGroundTruth(doc, BANK, "2026-04-01");
+      expectMatchesGroundTruth(doc, BANK, "2026-06-01");
+      expectBalance(
+        doc.accountBalanceAsOf(BANK, "2026-06-01"),
+        addMoney(baseline, money(-350n, 100n)),
+      );
+    });
+
+    it("rebuilds correctly from scratch after serialize + reparse", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-03-01 00:00:00 +0000",
+          dateEntered: "2026-03-01 00:00:00 +0000",
+          description: "Pre-reparse",
+          splits: [
+            { accountGuid: BANK, value: money(-100n, 100n) },
+            { accountGuid: SALARY, value: money(100n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("1".repeat(32)),
+          splits: [guidFrom("2".repeat(32)), guidFrom("3".repeat(32))],
+        },
+      );
+      const before = doc.accountBalanceAsOf(BANK);
+
+      const reparsed = GncXmlDocument.parse(doc.serialize());
+      expectBalance(reparsed.accountBalanceAsOf(BANK), before);
+      expectMatchesGroundTruth(reparsed, BANK);
+    });
   });
 });

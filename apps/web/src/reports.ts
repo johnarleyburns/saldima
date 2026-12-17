@@ -139,7 +139,23 @@ export function trialBalance(
   splits: readonly ReportSplit[],
   asOf?: string,
 ): TrialBalanceReport {
-  const totals = balances(splits, asOf ? { to: asOf } : undefined);
+  return trialBalanceFromTotals(
+    accounts,
+    balances(splits, asOf ? { to: asOf } : undefined),
+  );
+}
+
+/**
+ * Same report as {@linkcode trialBalance}, but from a pre-computed
+ * per-account totals map instead of every individual split -- for a
+ * caller that already has `totals` cheaply (e.g. `GncXmlDocument.
+ * accountBalanceAsOf` per account, O(log n) each, instead of summing
+ * every split in the whole book).
+ */
+export function trialBalanceFromTotals(
+  accounts: readonly ReportAccount[],
+  totals: ReadonlyMap<string, Money>,
+): TrialBalanceReport {
   const rows: TrialBalanceReport["rows"][number][] = [];
   let totalDebits = money(0n);
   let totalCredits = money(0n);
@@ -177,7 +193,20 @@ export function balanceSheet(
   splits: readonly ReportSplit[],
   asOf?: string,
 ): BalanceSheetReport {
-  const totals = balances(splits, asOf ? { to: asOf } : undefined);
+  return balanceSheetFromTotals(
+    accounts,
+    balances(splits, asOf ? { to: asOf } : undefined),
+  );
+}
+
+/**
+ * Same report as {@linkcode balanceSheet}, but from a pre-computed
+ * per-account totals map -- see {@linkcode trialBalanceFromTotals}.
+ */
+export function balanceSheetFromTotals(
+  accounts: readonly ReportAccount[],
+  totals: ReadonlyMap<string, Money>,
+): BalanceSheetReport {
   let assets = money(0n);
   let liabilities = money(0n);
   let equity = money(0n);
@@ -217,7 +246,23 @@ export function incomeStatement(
   splits: readonly ReportSplit[],
   period?: ReportPeriod,
 ): IncomeStatementReport {
-  const totals = balances(splits, period);
+  return incomeStatementFromTotals(accounts, balances(splits, period));
+}
+
+/**
+ * Same report as {@linkcode incomeStatement}, but from a pre-computed
+ * per-account totals map covering exactly `period` -- see
+ * {@linkcode trialBalanceFromTotals}. Unlike a balance-sheet account, an
+ * income/expense account's period activity is not itself a single
+ * `accountBalanceAsOf` call: the caller must compute it as
+ * `accountBalanceAsOf(to) - accountBalanceAsOf(dayBeforeFrom)` (cumulative
+ * balances are additive, so that difference is exactly the sum of splits
+ * dated within `[from, to]`) before calling this.
+ */
+export function incomeStatementFromTotals(
+  accounts: readonly ReportAccount[],
+  totals: ReadonlyMap<string, Money>,
+): IncomeStatementReport {
   let revenue = money(0n);
   let expenses = money(0n);
   const incomeRows: IncomeStatementRow[] = [];
@@ -413,7 +458,17 @@ export function accountSummary(
 ): AccountSummaryReport {
   const period: ReportPeriod | undefined =
     asOf === undefined ? undefined : typeof asOf === "string" ? { to: asOf } : asOf;
-  const totals = balances(splits, period);
+  return accountSummaryFromTotals(accounts, balances(splits, period));
+}
+
+/**
+ * Same report as {@linkcode accountSummary}, but from a pre-computed
+ * per-account totals map -- see {@linkcode trialBalanceFromTotals}.
+ */
+export function accountSummaryFromTotals(
+  accounts: readonly ReportAccount[],
+  totals: ReadonlyMap<string, Money>,
+): AccountSummaryReport {
   const byGuid = new Map(accounts.map((account) => [account.guid, account]));
   const childrenOf = new Map<string, ReportAccount[]>();
   const roots: ReportAccount[] = [];

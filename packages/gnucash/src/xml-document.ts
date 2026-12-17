@@ -11,6 +11,7 @@
  * survives a parse/edit/serialize round trip untouched.
  */
 
+import { AccountBalanceIndex, type BuildEntry } from "./account-balance-index.ts";
 import { type AccountRecord, AccountTable } from "./account-table.ts";
 import {
   BookFormatError,
@@ -1195,6 +1196,16 @@ export class GncXmlDocument {
   private readonly splitLotNode = new Map<number, XmlNode>();
   private readonly splitSlotsNode = new Map<number, XmlNode>();
   private readonly splitOtherExtras = new Map<number, XmlNode[]>();
+  /**
+   * Rebuilt wholesale by `reindex()` (via `AccountBalanceIndex.build`'s
+   * fast O(n log n) path, never by calling `recordSplit` once per split --
+   * see that method's own doc for why), then kept in sync incrementally
+   * by `postTransaction`/`deleteTransaction`/`voidTransaction`/
+   * `unvoidTransaction`. Serves only `accountBalanceAsOf` -- the "just
+   * need a total" call sites (`get_account_balance` and friends), not
+   * `transactions()`/`accounts()`, which still read every split fresh.
+   */
+  private accountBalanceIndex = new AccountBalanceIndex();
   private readonly customerNodes = new Map<string, XmlNode>();
   private readonly invoiceNodes = new Map<string, XmlNode>();
   private readonly vendorNodes = new Map<string, XmlNode>();
@@ -1245,6 +1256,7 @@ export class GncXmlDocument {
       this.accountOrder.set(guid, order);
       replaceChildren(accountNode, extras);
     }
+    const balanceEntries: BuildEntry[] = [];
     for (const transactionNode of children(this.book, "transaction")) {
       const guid = decoded(first(transactionNode, "id"));
       if (!guid) continue;
@@ -1252,26 +1264,34 @@ export class GncXmlDocument {
       const splitsWrapped = splitsContainer !== undefined;
       const splitSourceNodes = children(splitsContainer ?? transactionNode, "split");
 
-      const txIndex = this.transactionTable.push(
-        this.readTransactionScalars(transactionNode, guid),
-      );
+      const transactionRecord = this.readTransactionScalars(transactionNode, guid);
+      const txIndex = this.transactionTable.push(transactionRecord);
       this.transactionNode[txIndex] = transactionNode;
       this.transactionSplitsWrapped[txIndex] = splitsWrapped;
+      const day = transactionRecord.datePosted.slice(0, 10);
 
       const splitIndices: number[] = [];
       for (const splitNode of splitSourceNodes) {
-        const splitIndex = this.splitTable.push(this.readSplitScalars(splitNode));
+        const splitRecord = this.readSplitScalars(splitNode);
+        const splitIndex = this.splitTable.push(splitRecord);
         const { lot, slots, other } = collectSplitExtras(splitNode);
         if (lot) this.splitLotNode.set(splitIndex, lot);
         if (slots) this.splitSlotsNode.set(splitIndex, slots);
         if (other.length > 0) this.splitOtherExtras.set(splitIndex, other);
         splitIndices.push(splitIndex);
+        balanceEntries.push({
+          accountGuid: splitRecord.accountGuid,
+          splitIndex,
+          day,
+          value: splitRecord.value,
+        });
       }
       this.transactionSplitIndices[txIndex] = splitIndices;
 
       const extras = collectTransactionExtras(transactionNode, splitsWrapped);
       replaceChildren(transactionNode, extras);
     }
+    this.accountBalanceIndex = AccountBalanceIndex.build(balanceEntries);
     for (const customerNode of children(this.book, "GncCustomer")) {
       const guid = decoded(first(customerNode, "guid"));
       if (guid) this.customerNodes.set(guid, customerNode);
@@ -1621,6 +1641,23 @@ export class GncXmlDocument {
     return index === undefined ? undefined : this.readTransaction(index);
   }
 
+  /**
+   * `accountGuid`'s cumulative balance as of `asOf` (inclusive,
+   * `YYYY-MM-DD`; a longer timestamp's first 10 characters are used,
+   * matching every other date comparison in this class), or its
+   * all-time balance if `asOf` is omitted. `money(0n)` for an unknown
+   * account or one with no splits on or before `asOf`.
+   *
+   * Unlike `transactions()`/`accounts()`, this never reads a split or
+   * transaction object -- it answers from `accountBalanceIndex`'s
+   * per-account checkpoints in O(log n), for callers that only need a
+   * total (`get_account_balance` and the reports built on top of it),
+   * not the individual splits/transactions behind it.
+   */
+  accountBalanceAsOf(accountGuid: string, asOf?: string): Money {
+    return this.accountBalanceIndex.balanceAsOf(accountGuid, asOf);
+  }
+
   /** Reads one split row, combining `splitTable`'s columnar scalars with its retained extras. */
   private readSplit(splitIndex: number): XmlSplit {
     const record = this.splitTable.get(splitIndex);
@@ -1732,9 +1769,17 @@ export class GncXmlDocument {
     });
     this.transactionNode[txIndex] = transactionNode;
     this.transactionSplitsWrapped[txIndex] = true;
-    this.transactionSplitIndices[txIndex] = splitRecords.map((record) =>
-      this.splitTable.push(record),
-    );
+    const day = input.datePosted.slice(0, 10);
+    this.transactionSplitIndices[txIndex] = splitRecords.map((record) => {
+      const splitIndex = this.splitTable.push(record);
+      this.accountBalanceIndex.recordSplit(
+        record.accountGuid,
+        splitIndex,
+        day,
+        record.value,
+      );
+      return splitIndex;
+    });
 
     return this.readTransaction(txIndex);
   }
@@ -1744,6 +1789,10 @@ export class GncXmlDocument {
     if (index === undefined) return;
     const transactionNode = this.transactionNode[index];
     if (transactionNode) removeChild(this.book, transactionNode);
+    for (const splitIndex of this.transactionSplitIndices[index] ?? []) {
+      const { accountGuid } = this.splitTable.get(splitIndex);
+      this.accountBalanceIndex.removeSplit(accountGuid, splitIndex);
+    }
     this.transactionTable.delete(index);
   }
 
@@ -1885,13 +1934,17 @@ export class GncXmlDocument {
 
     const txIndex = this.transactionTable.indexOf(transactionGuid) as number;
     for (const splitIndex of this.transactionSplitIndices[txIndex] ?? []) {
-      const { value, quantity } = this.splitTable.get(splitIndex);
+      const { accountGuid, value, quantity } = this.splitTable.get(splitIndex);
       const splitSlots = this.findOrCreateSplitSlots(splitIndex);
       setNumericSlot(splitSlots, "void-former-value", value);
       setNumericSlot(splitSlots, "void-former-amount", quantity);
       this.splitTable.setValue(splitIndex, { num: 0n, denom: value.denom });
       this.splitTable.setQuantity(splitIndex, { num: 0n, denom: quantity.denom });
       this.splitTable.setReconcileState(splitIndex, "v");
+      this.accountBalanceIndex.adjustSplitValue(accountGuid, splitIndex, {
+        num: 0n,
+        denom: value.denom,
+      });
     }
   }
 
@@ -1936,7 +1989,11 @@ export class GncXmlDocument {
       const splitSlots = this.splitSlotsNode.get(splitIndex);
       const formerValue = readNumericSlotDirect(splitSlots, "void-former-value");
       const formerQuantity = readNumericSlotDirect(splitSlots, "void-former-amount");
-      if (formerValue) this.splitTable.setValue(splitIndex, formerValue);
+      if (formerValue) {
+        this.splitTable.setValue(splitIndex, formerValue);
+        const { accountGuid } = this.splitTable.get(splitIndex);
+        this.accountBalanceIndex.adjustSplitValue(accountGuid, splitIndex, formerValue);
+      }
       if (formerQuantity) this.splitTable.setQuantity(splitIndex, formerQuantity);
       this.splitTable.setReconcileState(splitIndex, "n");
       if (splitSlots) {

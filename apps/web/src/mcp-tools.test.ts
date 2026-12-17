@@ -2,6 +2,7 @@
 
 import {
   GncXmlDocument,
+  type Money,
   money,
   newGuid,
   TEMPLATE_IDS,
@@ -95,16 +96,6 @@ function visibleRows(document: GncXmlDocument) {
     .map((account) => ({ guid: account.guid, account_type: account.type }));
 }
 
-function splitRows(document: GncXmlDocument) {
-  return document.transactions().flatMap((tx) =>
-    tx.splits.map((split) => ({
-      accountGuid: split.accountGuid,
-      value: split.value,
-      date: tx.datePosted,
-    })),
-  );
-}
-
 function reportAccounts(document: GncXmlDocument) {
   return document
     .accounts()
@@ -114,6 +105,19 @@ function reportAccounts(document: GncXmlDocument) {
       name: account.name,
       account_type: account.type,
     }));
+}
+
+/** Mirrors `Book`'s private `accountBalanceTotals` helper in `book.ts`. */
+function accountBalanceTotals(
+  document: GncXmlDocument,
+  accounts: ReadonlyArray<{ guid: string }>,
+  asOf?: string,
+): Map<string, Money> {
+  const totals = new Map<string, Money>();
+  for (const account of accounts) {
+    totals.set(account.guid, document.accountBalanceAsOf(account.guid, asOf));
+  }
+  return totals;
 }
 
 describe("toolListAccounts / toolFindAccount", () => {
@@ -192,18 +196,14 @@ describe("toolSearchTransactions", () => {
 describe("toolGetAccountBalance", () => {
   it("returns the account's cumulative balance and currency", () => {
     const { document, bankGuid } = buildFixture();
-    const result = toolGetAccountBalance(document, splitRows(document), {
-      account_id: bankGuid,
-    });
+    const result = toolGetAccountBalance(document, { account_id: bankGuid });
     expect(result).toEqual({ account_id: bankGuid, currency: "USD", balance: "80.00" });
   });
 
   it("throws for an unknown account_id", () => {
     const { document } = buildFixture();
     expect(() =>
-      toolGetAccountBalance(document, splitRows(document), {
-        account_id: "f".repeat(32),
-      }),
+      toolGetAccountBalance(document, { account_id: "f".repeat(32) }),
     ).toThrow(/unknown account_id/);
   });
 });
@@ -211,24 +211,26 @@ describe("toolGetAccountBalance", () => {
 describe("report tools", () => {
   it("trial_balance ties out", () => {
     const { document } = buildFixture();
-    const result = toolTrialBalance(reportAccounts(document), splitRows(document), {});
+    const accounts = reportAccounts(document);
+    const result = toolTrialBalance(accounts, accountBalanceTotals(document, accounts));
     expect(result.balanced).toBe(true);
     expect(result.totalDebits).toBe("100.00");
   });
 
   it("balance_sheet balances", () => {
     const { document } = buildFixture();
-    const result = toolBalanceSheet(reportAccounts(document), splitRows(document), {});
+    const accounts = reportAccounts(document);
+    const result = toolBalanceSheet(accounts, accountBalanceTotals(document, accounts));
     expect(result.assets).toBe("80.00");
     expect(result.balanced).toBe(true);
   });
 
   it("income_statement nets revenue and expenses", () => {
     const { document } = buildFixture();
+    const accounts = reportAccounts(document);
     const result = toolIncomeStatement(
-      reportAccounts(document),
-      splitRows(document),
-      {},
+      accounts,
+      accountBalanceTotals(document, accounts),
     );
     expect(result).toEqual({
       revenue: "100.00",
@@ -238,7 +240,7 @@ describe("report tools", () => {
   });
 
   it("report tools return a balanced, all-zero shape for a book with no postings", () => {
-    const empty = toolTrialBalance([], [], {});
+    const empty = toolTrialBalance([], new Map());
     expect(empty).toEqual({
       rows: [],
       totalDebits: "0.00",
