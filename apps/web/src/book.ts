@@ -8414,16 +8414,23 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
     const accountFilter = (c.req.query("account") ?? "").trim();
     const fromFilter = (c.req.query("from") ?? "").trim();
     const toFilter = (c.req.query("to") ?? "").trim();
-    const txs = document
+    // `limit: 200` lets `searchTransactions` materialize at most 200
+    // transactions for the common no-query, no-filter case (via
+    // `GncXmlDocument.transactionsMatching`'s sorted index) instead of
+    // reading and boxing every transaction in the book just to show the
+    // newest 200 -- `totalMatched` below still reports the real total for
+    // the "showing N of M" banner.
+    const searchResult = document
       ? searchTransactions(document, {
           query,
           ...(accountFilter && { accountGuid: accountFilter }),
           ...(fromFilter && { from: fromFilter }),
           ...(toFilter && { to: toFilter }),
+          limit: 200,
         })
-      : [];
+      : { transactions: [], totalMatched: 0 };
+    const txs = searchResult.transactions;
     const items = txs
-      .slice(0, 200)
       .map((tx) => {
         const rows = tx.splits
           .map(
@@ -8525,8 +8532,8 @@ ${query ? `<a class="button secondary" href="/app/journal">Clear</a>` : ""}
 </div>
 </div>
 </form>
-${query ? `<p class="muted">${txs.length} match${txs.length === 1 ? "" : "es"} for "${escapeHtml(query)}".</p>` : ""}
-${items || `<p class="muted">${query ? "No matching transactions." : "No transactions yet."}</p>`}${txs.length > 200 ? `<p class="muted">Showing the most recent 200 of ${txs.length} transactions.</p>` : ""}`,
+${query ? `<p class="muted">${searchResult.totalMatched} match${searchResult.totalMatched === 1 ? "" : "es"} for "${escapeHtml(query)}".</p>` : ""}
+${items || `<p class="muted">${query ? "No matching transactions." : "No transactions yet."}</p>`}${searchResult.totalMatched > 200 ? `<p class="muted">Showing the most recent 200 of ${searchResult.totalMatched} transactions.</p>` : ""}`,
       ),
       200,
     );

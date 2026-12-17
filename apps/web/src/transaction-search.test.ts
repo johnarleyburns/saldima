@@ -64,34 +64,83 @@ function buildDocument(): GncXmlDocument {
 describe("searchTransactions", () => {
   it("returns every transaction, newest first, when every filter is omitted", () => {
     const document = buildDocument();
-    const results = searchTransactions(document);
-    expect(results.map((tx) => tx.description)).toEqual([
+    const result = searchTransactions(document);
+    expect(result.transactions.map((tx) => tx.description)).toEqual([
       "February rent",
       "Invoice payment",
     ]);
+    expect(result.totalMatched).toBe(2);
+    expect(result.nextCursor).toBeUndefined();
   });
 
   it("matches a query against description, split memo or account name", () => {
     const document = buildDocument();
-    expect(searchTransactions(document, { query: "invoice" })).toHaveLength(1);
-    expect(searchTransactions(document, { query: "wire in" })).toHaveLength(1);
-    expect(searchTransactions(document, { query: "sales" })).toHaveLength(1);
-    expect(searchTransactions(document, { query: "nonexistent" })).toHaveLength(0);
+    expect(
+      searchTransactions(document, { query: "invoice" }).transactions,
+    ).toHaveLength(1);
+    expect(
+      searchTransactions(document, { query: "wire in" }).transactions,
+    ).toHaveLength(1);
+    expect(searchTransactions(document, { query: "sales" }).transactions).toHaveLength(
+      1,
+    );
+    expect(
+      searchTransactions(document, { query: "nonexistent" }).transactions,
+    ).toHaveLength(0);
+    expect(searchTransactions(document, { query: "invoice" }).totalMatched).toBe(1);
   });
 
   it("filters to one account", () => {
     const document = buildDocument();
     const rent = document.accounts().find((account) => account.name === "Rent");
     if (!rent) throw new Error("missing fixture account");
-    const results = searchTransactions(document, { accountGuid: rent.guid });
-    expect(results).toHaveLength(1);
-    expect(results[0]?.description).toBe("February rent");
+    const result = searchTransactions(document, { accountGuid: rent.guid });
+    expect(result.transactions).toHaveLength(1);
+    expect(result.transactions[0]?.description).toBe("February rent");
   });
 
   it("filters by inclusive date range", () => {
     const document = buildDocument();
-    expect(searchTransactions(document, { from: "2026-02-01" })).toHaveLength(1);
-    expect(searchTransactions(document, { to: "2026-01-31" })).toHaveLength(1);
-    expect(searchTransactions(document, { from: "2026-03-01" })).toHaveLength(0);
+    expect(
+      searchTransactions(document, { from: "2026-02-01" }).transactions,
+    ).toHaveLength(1);
+    expect(
+      searchTransactions(document, { to: "2026-01-31" }).transactions,
+    ).toHaveLength(1);
+    expect(
+      searchTransactions(document, { from: "2026-03-01" }).transactions,
+    ).toHaveLength(0);
+  });
+
+  it("limit caps the page without changing totalMatched, for both the no-query and query paths", () => {
+    const document = buildDocument();
+    const noQuery = searchTransactions(document, { limit: 1 });
+    expect(noQuery.transactions).toHaveLength(1);
+    expect(noQuery.totalMatched).toBe(2);
+    expect(noQuery.nextCursor).toBeDefined();
+
+    // "e" matches both fixture transactions' descriptions ("Invoice
+    // payment", "February rent").
+    const withQuery = searchTransactions(document, { query: "e", limit: 1 });
+    expect(withQuery.transactions).toHaveLength(1);
+    expect(withQuery.totalMatched).toBe(2);
+    expect(withQuery.nextCursor).toBeUndefined();
+  });
+
+  it("paging through with cursor (no query) reconstructs the full unlimited result", () => {
+    const document = buildDocument();
+    const full = searchTransactions(document);
+    const collected: string[] = [];
+    let cursor: number | undefined;
+    for (;;) {
+      const page = searchTransactions(document, {
+        limit: 1,
+        ...(cursor !== undefined ? { cursor } : {}),
+      });
+      collected.push(...page.transactions.map((tx) => tx.guid));
+      if (page.nextCursor === undefined) break;
+      cursor = page.nextCursor;
+    }
+    expect(collected).toEqual(full.transactions.map((tx) => tx.guid));
   });
 });
