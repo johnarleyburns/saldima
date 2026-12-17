@@ -282,6 +282,7 @@ import {
   balanceSheetFromTotals,
   cashFlowStatement,
   incomeStatementFromTotals,
+  isCashAccountType,
   type ReportAccount,
   type ReportPeriod,
   type ReportSplit,
@@ -5498,6 +5499,49 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     );
   }
 
+  /**
+   * Every split belonging to a transaction in `[from, to]` (optionally
+   * restricted to one account), shaped identically to `splitRows`, but via
+   * `GncXmlDocument.transactionsMatching` -- which finds the matching
+   * transactions from its own sorted index first, and only then
+   * materializes that bounded subset -- instead of `splitRows`'s
+   * `document.transactions()` (every transaction in the book).
+   *
+   * Feeds the date-range-scoped report pages (Transaction Report, the
+   * general-ledger CSV/XLSX export, Cash Flow Statement's in-period rows):
+   * all of them already filter `splitRows`'s whole-book result down to the
+   * same period/account via `transactionReport`/`cashFlowStatement`'s own
+   * `inPeriod`/`accountGuid` checks, so scoping it upstream here instead is
+   * behavior-preserving -- the accountGuid filter here is at the
+   * transaction level (any split touching that account), matching
+   * `transactionReport`'s need to see every split of a matched transaction
+   * (e.g. the other leg of a transfer), not just the one in that account.
+   */
+  private async splitRowsInRange(
+    bookId: string,
+    options: { accountGuid?: string; from?: string; to?: string } = {},
+  ): Promise<ReportSplit[]> {
+    const document = await this.store.get(bookId);
+    if (!document) return [];
+    const { transactions } = document.transactionsMatching({
+      ...(options.accountGuid !== undefined
+        ? { accountGuid: options.accountGuid }
+        : {}),
+      ...(options.from !== undefined ? { from: options.from } : {}),
+      ...(options.to !== undefined ? { to: options.to } : {}),
+    });
+    return transactions.flatMap((transaction) =>
+      transaction.splits.map((split) => ({
+        accountGuid: split.accountGuid,
+        value: split.value,
+        date: transaction.datePosted,
+        transactionGuid: transaction.guid,
+        description: transaction.description,
+        ...(split.memo ? { memo: split.memo } : {}),
+      })),
+    );
+  }
+
   private async balanceMap(bookId: string): Promise<Map<string, Money>> {
     return sumSplitBalances(await this.splitRows(bookId));
   }
@@ -5551,6 +5595,31 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       totals.set(account.guid, subtractMoney(upToEnd, before));
     }
     return totals;
+  }
+
+  /**
+   * `cashFlowStatement`'s `beginningCashOverride`: the sum of every bank/
+   * cash account's cumulative balance strictly before `from` (0 if `from`
+   * is omitted, matching the "no lower bound" case), via
+   * `GncXmlDocument.accountBalanceAsOf` -- O(log n) per cash account against
+   * its own checkpoint index -- instead of summing every historical split
+   * for those accounts the way `cashFlowStatement` does on its own when no
+   * override is given.
+   */
+  private async cashBalanceBefore(
+    bookId: string,
+    accounts: readonly ReportAccount[],
+    from: string | undefined,
+  ): Promise<Money> {
+    if (!from) return money(0n);
+    const cashAccounts = accounts.filter((account) =>
+      isCashAccountType(account.account_type),
+    );
+    const dayBeforeFrom = addDays(from, -1);
+    const totals = await this.accountBalanceTotals(bookId, cashAccounts, dayBeforeFrom);
+    let total = money(0n);
+    for (const value of totals.values()) total = addMoney(total, value);
+    return total;
   }
 
   /**
@@ -7595,7 +7664,6 @@ ${body}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
-    const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
     const { from: fromRaw, to: toRaw } = resolveDateRange(
       c.req.query("from"),
@@ -7603,8 +7671,17 @@ ${body}
       today,
     );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
+    // Only the in-period splits are needed for the row grouping itself;
+    // `beginningCash` is computed separately below, from each cash
+    // account's own checkpoint index, so `splits` never has to cover the
+    // account's full history back to the book's inception.
+    const splits = await this.splitRowsInRange(bookId, {
+      ...(period.from && { from: period.from }),
+      ...(period.to && { to: period.to }),
+    });
+    const beginningCash = await this.cashBalanceBefore(bookId, accounts, period.from);
 
-    const flow = cashFlowStatement(accounts, splits, period);
+    const flow = cashFlowStatement(accounts, splits, period, beginningCash);
     const cashFlowRegisterPeriod = { from: fromRaw, to: toRaw };
     const rowsHtml = flow.rows
       .map(
@@ -7738,7 +7815,6 @@ ${body}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
-    const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
     const { from: fromRaw, to: toRaw } = resolveDateRange(
       c.req.query("from"),
@@ -7747,6 +7823,17 @@ ${body}
     );
     const accountGuid = (c.req.query("account") ?? "").trim();
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
+    // Scoped to [from, to] (and, with a single account picked, to that
+    // account's own transactions) via `transactionsMatching` -- the account
+    // filter here is at the transaction level, so a matched transaction's
+    // *other* splits still come along too; `transactionReport`'s own
+    // `accountGuid` check below narrows those back down, exactly as it does
+    // against the whole-book `splitRows` result it used to receive.
+    const splits = await this.splitRowsInRange(bookId, {
+      ...(period.from && { from: period.from }),
+      ...(period.to && { to: period.to }),
+      ...(accountGuid && { accountGuid }),
+    });
 
     const report = transactionReport(accounts, splits, {
       period,
@@ -8086,7 +8173,6 @@ ${body}
   ): Promise<{ report: GeneralLedgerReport; accounts: GeneralLedgerAccount[] }> {
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
-    const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
     const { from: fromRaw, to: toRaw } = resolveDateRange(
       c.req.query("from"),
@@ -8099,6 +8185,10 @@ ${body}
     // specifically (every account's activity); a single account's own
     // register already has its own export at
     // `/app/accounts/:guid/export/{csv,qif}`.
+    const splits = await this.splitRowsInRange(bookId, {
+      ...(period.from && { from: period.from }),
+      ...(period.to && { to: period.to }),
+    });
     const report = transactionReport(accounts, splits, { period });
     return { report, accounts };
   }

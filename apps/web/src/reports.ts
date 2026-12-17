@@ -292,6 +292,17 @@ export function incomeStatementFromTotals(
 
 const CASH_TYPES = new Set(["BANK", "CASH"]);
 
+/**
+ * Whether `accountType` is one of the types {@linkcode cashFlowStatement}
+ * treats as cash (bank or cash) -- exported so a caller that wants to
+ * compute `beginningCash` itself (e.g. via a per-account balance index,
+ * rather than summing every historical split) knows which accounts to sum
+ * over.
+ */
+export function isCashAccountType(accountType: string): boolean {
+  return CASH_TYPES.has(accountType);
+}
+
 export interface CashFlowRow {
   readonly account: string;
   /** Positive is cash in, negative is cash out. */
@@ -333,11 +344,22 @@ export interface CashFlowReport {
  * desktop GnuCash, which this engine does not read), so this is a single
  * list of cash in/out by counter-account rather than a three-section
  * statement -- see the Reports PR description for why.
+ *
+ * `beginningCashOverride`, when given, is used as-is instead of being
+ * derived from `splits` -- lets a caller that already knows each cash
+ * account's cumulative balance strictly before `period.from` (e.g. via
+ * `GncXmlDocument.accountBalanceAsOf`, in O(log n) per account against its
+ * own checkpoint index) pass just the in-period splits here, rather than
+ * every split back to the book's inception purely so this function can sum
+ * the pre-period ones itself. Omit it to keep the original behavior
+ * (computed by summing every cash-account split in `splits` dated before
+ * `period.from`), which still requires `splits` to include that history.
  */
 export function cashFlowStatement(
   accounts: readonly ReportAccount[],
   splits: readonly ReportSplit[],
   period?: ReportPeriod,
+  beginningCashOverride?: Money,
 ): CashFlowReport {
   const byGuid = new Map(accounts.map((account) => [account.guid, account]));
   const isCash = (guid: string): boolean => {
@@ -348,13 +370,15 @@ export function cashFlowStatement(
     rows.reduce((total, split) => addMoney(total, split.value), money(0n));
 
   const from = period?.from;
-  const beginningCash = from
-    ? sum(
-        splits.filter(
-          (split) => isCash(split.accountGuid) && split.date.slice(0, 10) < from,
-        ),
-      )
-    : money(0n);
+  const beginningCash =
+    beginningCashOverride ??
+    (from
+      ? sum(
+          splits.filter(
+            (split) => isCash(split.accountGuid) && split.date.slice(0, 10) < from,
+          ),
+        )
+      : money(0n));
 
   const byTransaction = new Map<string, ReportSplit[]>();
   let fallbackIndex = 0;
@@ -568,6 +592,16 @@ export interface TransactionReport {
  * Transaction Report run over a single account (its "register" shape);
  * without it, every account's activity in the period with no running
  * balance (its general-ledger shape).
+ *
+ * Two splits with the exact same `date` (common: many books record every
+ * transaction at midnight with no time-of-day) are ordered next by their
+ * owning transaction's guid, ascending -- a deterministic tie-break, not an
+ * accident of whatever order `splits` arrived in. Without it, this
+ * function's output for same-timestamp transactions would depend on the
+ * caller's own iteration order (e.g. a whole-book scan vs. a scoped
+ * date-range query can enumerate the same transactions in different
+ * orders), which is exactly the kind of incidental-ordering dependency a
+ * report function shouldn't have.
  */
 export function transactionReport(
   accounts: readonly ReportAccount[],
@@ -580,9 +614,13 @@ export function transactionReport(
       inPeriod(split.date, options?.period) &&
       (!options?.accountGuid || split.accountGuid === options.accountGuid),
   );
-  const sorted = [...filtered].sort((a, b) =>
-    a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
-  );
+  const sorted = [...filtered].sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    const aGuid = a.transactionGuid ?? "";
+    const bGuid = b.transactionGuid ?? "";
+    if (aGuid !== bGuid) return aGuid < bGuid ? -1 : 1;
+    return 0;
+  });
 
   let totalDebits = money(0n);
   let totalCredits = money(0n);
