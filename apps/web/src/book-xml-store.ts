@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { type BookSnapshot, GncXmlDocument, writeGnuCashXml } from "@saldima/gnucash";
+import type { BookBackupMirror } from "./book-backups.ts";
 import { decryptBookBytes, encryptBookBytes } from "./book-encryption.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 
@@ -77,6 +78,7 @@ export class BookXmlStore {
     private readonly bucket: R2BucketLike,
     private readonly tenantId: string,
     private readonly masterKey: string,
+    private readonly backup?: BookBackupMirror,
   ) {}
 
   async get(bookId: string): Promise<GncXmlDocument | null> {
@@ -156,6 +158,18 @@ export class BookXmlStore {
     });
     this.cache.set(bookId, document);
     await this.pruneOldVersions(bookId);
+    if (this.backup) {
+      try {
+        await this.backup.saveBook(this.tenantId, bookId, encrypted, now);
+      } catch (error) {
+        // The primary save already succeeded; the daily scheduled job retries
+        // the regular backup, so a backup outage must not fail the user's save.
+        console.error(
+          "book_backup_mirror_failed",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
   }
 
   async delete(bookId: string): Promise<void> {

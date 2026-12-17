@@ -14,6 +14,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  author-guard:
+    name: PR author guard (owner only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Require PR author johnarleyburns@gmail.com
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_LOGIN: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          test "$PR_LOGIN" = "johnarleyburns"
+          email="$(gh api "users/${PR_LOGIN}" --jq .email)"
+          test "$email" = "johnarleyburns@gmail.com"
+          echo "authorized PR author: ${PR_LOGIN} <${email}>"
+
   check:
     name: typecheck, lint, gates, unit
     runs-on: ubuntu-24.04

@@ -5,56 +5,58 @@ A checklist, not a how-to — every item below is owner-only (requires
 Cloudflare/Stripe/GitHub dashboard access or a legal/business judgment an
 agent can't make) and nothing here has been done yet unless marked `[x]`.
 For the exact commands and click-paths behind each infrastructure item, see
-`docs/ops/LAUNCH-RUNBOOK.md`. Last reviewed 2026-12-15.
+`docs/ops/LAUNCH-RUNBOOK.md`. Last reviewed 2026-12-17.
 
 ## 1. Infrastructure (Cloudflare / DNS / Stripe / GitHub)
 
-- [ ] Create the production KV namespace and put its real id in
-      `wrangler.jsonc` (currently the literal placeholder
-      `REPLACE_WITH_PRODUCTION_KV_ID`).
-- [ ] Create the production R2 bucket (`saldima-production-snapshots`);
-      decide now whether to add `--jurisdiction eu` — fixed at creation,
-      can't change later.
-- [ ] Add `env.production`'s `routes` array (`saldima.com`,
-      `www.saldima.com` as `custom_domain: true`) — `wrangler.jsonc` has no
-      `routes` key for production at all today.
-- [ ] Fix the apex DNS gap: `saldima.com` (no `www`) has zero DNS records
-      today. `www.saldima.com` already resolves. Should self-resolve once
-      the production Custom Domain route above deploys; verify in
-      Cloudflare dashboard → DNS → Records, and add the record by hand if
-      it doesn't appear automatically (see runbook §2).
+- [x] Production reuses the existing live `saldima-dev` Worker's KV
+      (`354373cf643b456c8a58a8e69460bb2b`), R2 (`saldima-dev-snapshots`),
+      `Book` Durable Object and secrets rather than creating new empty
+      resources; `wrangler.jsonc` `env.production` now points at them and
+      preserves existing vars/routes. **Never create/point at a new empty
+      `saldima-production` Worker/KV/R2 — it would not contain current books.**
+- [x] Separate backup R2 buckets created and bound: `saldima-book-backups`
+      (regular daily rotating/erasable, 30-day retention + lifecycle rule) and
+      `saldima-book-archive` (monthly write-only archive, no app
+      read/list/delete, no expiry). Existing live books were copied into both
+      before the pipeline change.
+- [x] Production GitHub `production` Environment created with secrets
+      `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` and variable
+      `PRODUCTION_URL=https://www.saldima.com`; no required reviewer so merged
+      PRs deploy automatically; Environment restricted to `main`.
+- [x] Automatic deploy on `main`: `ci.yml` guards + `PR author guard (owner
+      only)`, `deploy-production.yml` (`authorize` verifies merged PR/commit
+      author `johnarleyburns@gmail.com`, build client, deploy, smoke, rollback
+      on failure), `main` ruleset requiring PRs/owner checks/squash/no bypass,
+      and only `johnarleyburns` as collaborator.
+- [ ] Fix the apex DNS gap if desired: bare `saldima.com` still has no DNS
+      record; `www.saldima.com` and `dev.saldima.com` work via the existing
+      wildcard DNS + Worker route, which the smoke check uses.
 - [ ] Switch Stripe to live mode: create the live `$5/mo` and `$50/yr`
       prices, copy the live secret/publishable keys, add the live webhook
       endpoint (`checkout.session.completed`,
       `customer.subscription.updated`, `customer.subscription.deleted`),
       and save the live-mode Customer Portal configuration (Manage billing
       fails with "No configuration provided" until this is saved once).
-- [ ] Set the Stripe secret key and webhook secret as **Cloudflare Worker
-      secrets** (`wrangler secret put ... --env production`) — these are
-      NOT GitHub Actions secrets; `release.yml` never reads a `STRIPE_*`
-      var.
-- [ ] Set production `SMTP_*` vars/secret (same gap as Stripe — the
-      production block in `wrangler.jsonc` has no email config at all
-      yet; welcome/reset emails won't send without this).
-- [ ] Create the GitHub `production` Environment: required reviewer
-      `johnarleyburns`, environment secrets `CLOUDFLARE_API_TOKEN` /
-      `CLOUDFLARE_ACCOUNT_ID`, environment variable `PRODUCTION_URL`, repo
-      variable `DEPLOY_PRODUCTION=true`. `release.yml` is already real and
-      fails closed without this — it's the deliberate reason no agent can
-      deploy today.
-- [ ] Tag and push `v0.1.0` to run the first real release once the above
-      is done (`release.yml` deploys, smoke-tests, auto-rolls-back on
+      Current `env.production` still preserves the existing test-mode
+      publishable key/price IDs so existing links/behavior don't break.
+- [ ] Set live Stripe secret/webhook secrets as **Cloudflare Worker secrets**
+      on the existing `saldima-dev` Worker (`wrangler secret put ... --env
+      production`) — these are NOT GitHub Actions secrets; `release.yml` never
+      reads a `STRIPE_*` var.
+- [ ] Confirm production email (existing `saldima-dev` Worker has Zoho SMTP
+      vars and `SMTP_PASS`; `env.production` preserves the existing values).
+- [ ] Tag and push `v0.1.0` if a tagged GitHub Release is wanted
+      (`release.yml` builds client, deploys, smoke-tests, auto-rolls-back on
       failure, publishes the GitHub Release).
-- [ ] **Decommission the orphaned dev/staging Cloudflare resources** (safe
-      to defer, not blocking launch): Workers `saldima-dev`/
-      `saldima-staging`; KV namespaces `354373cf643b456c8a58a8e69460bb2b`
-      (dev) / `673d280b3ced423f90282134a619e6f5` (staging); R2 buckets
-      `saldima-dev-snapshots`/`saldima-staging-snapshots` (**back up first
-      if any real data was ever written**); DNS/custom-domain routes for
-      `dev.saldima.com`, `alice-dev.saldima.com`, `bob-dev.saldima.com`,
+- [ ] **Only `saldima-staging` is orphaned now** — do NOT decommission
+      `saldima-dev`, its KV/R2, or its routes, because they are production.
+      Optional later owner cleanup with backup first: Worker
+      `saldima-staging`; KV `673d280b3ced423f90282134a619e6f5`; R2
+      `saldima-staging-snapshots`; DNS/custom-domain routes
       `stage.saldima.com`, `alice-stage.saldima.com`,
-      `bob-stage.saldima.com`; the GitHub `dev`/`staging` Environments and
-      `DEPLOY_STAGING`/`STAGING_URL` repo variables, if they still exist.
+      `bob-stage.saldima.com`; unused GitHub `dev` Environment variables if
+      still present.
 
 ## 2. Legal pages (`/terms`, `/privacy`)
 

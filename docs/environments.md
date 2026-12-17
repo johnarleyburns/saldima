@@ -2,20 +2,23 @@
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
-As of 2026-12-14 Saldima runs two tiers, not three: **local** for all
-day-to-day development and testing, and one **hosted production**
-environment. The previous `dev.saldima.com` and `stage.saldima.com` hosted
-tiers are retired as separate deployment targets.
+Saldima has two environments: **local** for all development/testing and one
+**production** hosted environment. The old `dev.saldima.com` and
+`stage.saldima.com` tiers are retired as separate deployment targets; the live
+production Worker is still named `saldima-dev` because it is the existing
+Worker that holds current customer books. Do not rename it or replace its
+bindings.
 
-| Environment | Purpose                                   | Deploy                                           |
-| ----------- | ----------------------------------------- | ------------------------------------------------ |
-| **local**   | All development, demos and Playwright e2e | `pnpm dev`, `pnpm e2e`                           |
-| production  | Live customers                            | owner-approved `pnpm deploy:production -- --yes` |
+| Environment    | Purpose                                   | Deploy                                                                                                                                  |
+| -------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **local**      | All development, demos and Playwright e2e | `pnpm dev`, `pnpm e2e`                                                                                                                  |
+| **production** | Live customers                            | Automatic after a successful `ci` run on `main` via `.github/workflows/deploy-production.yml`; manual `pnpm deploy:production -- --yes` |
 
 ## Local
 
 `pnpm dev` starts `wrangler dev` with the real Workers runtime (workerd),
-local Durable Objects, KV and R2 saved under `.wrangler/state`. It creates
+local Durable Objects, KV and R2 saved under `.wrangler/state`, including local
+stand-ins for the `BOOK_BACKUPS` and `BOOK_ARCHIVE` backup buckets. It creates
 `.dev.vars` from `.dev.vars.example` when missing. The local setup token is
 `local-setup-token`; it is development-only.
 
@@ -23,18 +26,53 @@ local Durable Objects, KV and R2 saved under `.wrangler/state`. It creates
 disturbs local data.
 
 Local `wrangler dev` plus the full local Playwright e2e suite (`pnpm e2e`) is
-now the real pre-production gate — there is no intermediate hosted tier to
-catch what local testing misses. `ci.yml` runs the same automated guards
-(typecheck, Biome/AST gates, SPDX, licence scan, actionlint, unit + coverage,
-workerd runtime) on every push and PR as the local-equivalent hosted check.
+the real pre-production gate. `ci.yml` runs the automated guards (typecheck,
+Biome/AST gates, SPDX, licence scan, actionlint, unit + coverage, workerd
+runtime) plus the owner-only PR author guard on every PR and push.
 
 ## Production
 
-The one hosted, live environment. Deploys are owner-approved only, triggered
-by pushing a `v*` tag (`.github/workflows/release.yml`), never by an agent.
-See `docs/ops/LAUNCH-RUNBOOK.md` for the full, step-by-step process and
-what's still a stub (`wrangler.jsonc`'s `env.production` KV id, routes,
-Stripe/SMTP vars).
+The one hosted, live environment, bound to the existing `saldima-dev` Worker:
 
-The first time code runs on real hosted infrastructure is production itself,
-right after a release deploy.
+- URL: `https://www.saldima.com` (and existing `dev.saldima.com`/tenant
+  hostnames; the bare apex `saldima.com` still has no DNS record).
+- Durable Object `Book`: existing namespace (holds `gcw_*` tables); keep the
+  existing `v1` SQLite migration history and add only additive migrations.
+- KV `KV`: `354373cf643b456c8a58a8e69460bb2b`.
+- Primary R2 `R2`: `saldima-dev-snapshots` (encrypted, versioned book
+  snapshots, newest 30 versions per book).
+- Regular rotating backup R2 `BOOK_BACKUPS`: `saldima-book-backups` (daily
+  `0 3 * * *` cron + save mirror, 30-day rotation plus R2 lifecycle
+  `daily-expire` for `daily/` after 30 days; erasable).
+- Monthly write-only archive R2 `BOOK_ARCHIVE`: `saldima-book-archive` (`0 4 1
+  - *`cron, one object per book per month, app has a`put`-only adapter, no
+    app delete/list/read path, no expiry).
+- Worker secrets stay on the existing `saldima-dev` Worker: `MASTER_KEY`,
+  `PROVISION_SECRET`, `SETUP_TOKEN`, `SMTP_PASS`, `STRIPE_SECRET_KEY`,
+  `STRIPE_WEBHOOK_SECRET`. Never rotate `MASTER_KEY` without re-encrypting the
+  primary and backup copies.
+
+### Deploy flow
+
+1. A PR authored by `johnarleyburns@gmail.com` passes `ci` (including `PR
+   author guard (owner only)`).
+2. Squash-merge to `main`.
+3. `deploy-production.yml` runs after `ci` completes successfully on `main`.
+   Its `authorize` job verifies the merged PR author/account email and commit
+   author email are `johnarleyburns@gmail.com`; it cannot be satisfied by any
+   other author.
+4. `deploy` uses GitHub Environment `production` (required secrets
+   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; variable `PRODUCTION_URL`,
+   set to `https://www.saldima.com`), runs `pnpm build:client`, then
+   `wrangler deploy --env production`, then `scripts/smoke.sh`. Failed deploy
+   or smoke rolls back with `wrangler rollback --env production`.
+5. Tag pushes `v*` use `release.yml` for the same deploy plus a GitHub
+   Release.
+
+The `main` branch ruleset requires PRs, blocks force pushes/deletions, disallows
+bypass, and only `johnarleyburns` is a repository collaborator; the
+`production` GitHub Environment is restricted to the `main` branch.
+
+Backups are encrypted copies of the primary book versions (never plaintext);
+`MASTER_KEY` is required to decrypt them. See `README.md` and
+`docs/ops/LAUNCH-RUNBOOK.md` for key layout and restore commands.

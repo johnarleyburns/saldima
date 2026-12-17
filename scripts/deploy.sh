@@ -76,6 +76,7 @@ fi
 echo "==> Deploying $TARGET"
 pnpm exec wrangler deploy --env "$TARGET"
 
+SMOKE_URL="${PRODUCTION_URL:-https://www.saldima.com}"
 echo "==> Smoke-testing production"
-curl -fsS --max-time 20 https://saldima.com/health | grep -q '"ok":true'
-echo "production: https://saldima.com"
+curl -fsS --max-time 20 "${SMOKE_URL%/}/health" | grep -q '"ok":true'
+echo "production: $SMOKE_URL"

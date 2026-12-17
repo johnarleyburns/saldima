@@ -155,16 +155,25 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
 
 ## Environments
 
-- **local** — the only working environment. `wrangler dev` (`pnpm dev`/
-  `pnpm deploy:local`) plus the full local Playwright e2e suite (`pnpm e2e`)
-  is the real pre-production gate: develop, demo and verify entirely on your
-  laptop before anything touches hosted infrastructure.
-- **production** — the one hosted, live environment. `release.yml`
-  (triggered by a `v*` tag) is the normal path, but an agent may also deploy
-  directly (`pnpm deploy:production -- --yes`) when the owner explicitly
-  asks for it in that conversation — see **Hard limits for agents**. The
-  first time code runs on real hosted infrastructure is production itself,
-  right after a release deploy.
+- **local** — `wrangler dev` (`pnpm dev`/`pnpm deploy:local`) plus the full
+  local Playwright e2e suite (`pnpm e2e`) is the real pre-production gate:
+  develop, demo and verify entirely on your laptop before anything touches
+  hosted infrastructure.
+- **production** — the one hosted, live environment, bound to the existing
+  `saldima-dev` Worker that holds current books (never rename it, replace its
+  KV/R2/DO bindings, or point `wrangler.jsonc` `env.production` at a new empty
+  Worker). A squash-merged PR authored by `johnarleyburns@gmail.com` triggers
+  `deploy-production.yml` after `ci` passes (`authorize` verifies PR/commit
+  author; build client, `wrangler deploy --env production`, smoke, rollback on
+  failure). `release.yml` (`v*` tags) and an explicit owner-requested
+  `pnpm deploy:production -- --yes` remain additional paths — see **Hard
+  limits for agents**.
+- **Backups** — every save mirrors encrypted bytes to the erasable rotating
+  `BOOK_BACKUPS` bucket (`daily/YYYY-MM-DD/...`, 30-day rotation + lifecycle
+  failsafe); cron `0 4 1 * *` writes monthly copies to the write-only,
+  non-expiring `BOOK_ARCHIVE` bucket (`monthly/YYYY-MM/...`, app has only a
+  `put` adapter). Never rotate `MASTER_KEY` or delete primary/backup user data;
+  see `README.md`, `docs/environments.md`, and `docs/ops/LAUNCH-RUNBOOK.md`.
 
 ## Product and launch constraints (Go-to-market)
 

@@ -214,7 +214,7 @@ export function privacyPage(): string {
 
 <h2 id="retention">5. How long data is kept</h2>
 <ul>
-<li><strong>Book versions.</strong> Every save writes a new encrypted version; the 30 most recent versions of each company are kept (and offered in Settings &rarr; Backups), and older ones are deleted automatically.</li>
+<li><strong>Book versions.</strong> Every save writes a new encrypted version; the 30 most recent versions of each company are kept (and offered in Settings &rarr; Backups), and older ones are deleted automatically. Encrypted copies are also written to a separate rotating backup bucket (30-day retention) and a monthly archive bucket kept indefinitely so books can be recovered after accidental loss.</li>
 <li><strong>Change history.</strong> The audit log is append-only and kept indefinitely: entries can't be edited or deleted, by you or by the app.</li>
 <li><strong>Deleting a company.</strong> Deleting a company removes its saved book versions, any imports still waiting for review, and its bank links. It currently does not remove that company's receipt images, vault backups or audit-log entries.</li>
 <li><strong>After your subscription ends.</strong> Nothing is deleted right away. The interactive app (editing, reports, bank sync, the AI connector) pauses, but you can still sign in, download a GnuCash file of each company, and manage billing. We keep your data for seven years after your account becomes inactive, after which it may be permanently deleted.</li>
