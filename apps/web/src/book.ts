@@ -13621,9 +13621,11 @@ ${actions}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
-    const receiptTransactions = (document?.transactions() ?? []).filter(
-      (tx) => tx.docLink,
-    );
+    // `transactionsWithDocLink` checks only each transaction's lightweight
+    // retained-extras node for `docLink` -- never materializing every
+    // transaction's splits (what `document.transactions()` would cost
+    // here) just to find the ones with a receipt attached.
+    const receiptTransactions = document?.transactionsWithDocLink() ?? [];
     const rows = receiptTransactions
       .map((tx) => {
         const amount =

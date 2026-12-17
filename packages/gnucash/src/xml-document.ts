@@ -1720,6 +1720,63 @@ export class GncXmlDocument {
   }
 
   /**
+   * Every transaction with a non-null `docLink` (desktop GnuCash's
+   * "Associate File/Location") -- feeds the receipts list. `docLink` has no
+   * sorted index to narrow against (unlike `transactionsMatching`'s
+   * date/account filters), so this still has to look at every transaction,
+   * but it finds matches by checking only each one's lightweight
+   * retained-extras node -- the same `assoc_uri` slot lookup
+   * `readTransaction` itself does to build its own `docLink` field -- and
+   * never materializes a transaction's splits (the dominant cost
+   * `transactions()` pays for every row) just to test the predicate. Only
+   * the matched subset is then passed to `readTransaction`.
+   */
+  transactionsWithDocLink(): XmlTransaction[] {
+    const matches: number[] = [];
+    for (const [index] of this.transactionTable.entries()) {
+      if (this.hasDocLinkSlot(index)) matches.push(index);
+    }
+    return matches.map((index) => this.readTransaction(index));
+  }
+
+  /** Whether `index`'s retained-extras node carries an `assoc_uri` slot, without reading its value or any split. */
+  private hasDocLinkSlot(index: number): boolean {
+    const transactionNode = this.transactionNode[index];
+    if (!transactionNode) return false;
+    const slots = first(transactionNode, "slots");
+    if (!slots) return false;
+    return children(slots, "slot").some(
+      (slot) => decoded(first(slot, "key")) === "assoc_uri",
+    );
+  }
+
+  /**
+   * Every transaction tagged under `statementGuid` (see
+   * {@linkcode setTransactionStatementGuid}) -- feeds
+   * `complete_statement_reconciliation`. Same shape as
+   * {@linkcode transactionsWithDocLink}: `statementGuid` has no sorted
+   * index either, so every transaction's retained-extras node is still
+   * checked, but never its splits -- only the matched subset (typically a
+   * small fraction of the book, one statement's worth of imported rows) is
+   * materialized via `readTransaction`.
+   */
+  transactionsForStatement(statementGuid: string): XmlTransaction[] {
+    const matches: number[] = [];
+    for (const [index] of this.transactionTable.entries()) {
+      if (this.statementGuidOf(index) === statementGuid) matches.push(index);
+    }
+    return matches.map((index) => this.readTransaction(index));
+  }
+
+  /** `index`'s own statement-guid slot, without reading any split. */
+  private statementGuidOf(index: number): string | null {
+    const transactionNode = this.transactionNode[index];
+    return transactionNode
+      ? readStringSlot(transactionNode, STATEMENT_GUID_SLOT_KEY)
+      : null;
+  }
+
+  /**
    * `accountGuid`'s cumulative balance as of `asOf` (inclusive,
    * `YYYY-MM-DD`; a longer timestamp's first 10 characters are used,
    * matching every other date comparison in this class), or its
