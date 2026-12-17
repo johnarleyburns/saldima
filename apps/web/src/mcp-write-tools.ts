@@ -402,9 +402,11 @@ export function toolCompleteStatementReconciliation(
     };
   }
 
-  const taggedTransactions = document
-    .transactions()
-    .filter((transaction) => transaction.statementGuid === args.statement_id);
+  // `transactionsForStatement` checks only each transaction's lightweight
+  // retained-extras node for its statement guid -- never materializing
+  // every transaction's splits (what `document.transactions()` would cost
+  // here) just to find the ones tagged under this one statement.
+  const taggedTransactions = document.transactionsForStatement(args.statement_id);
   let splitsReconciled = 0;
   for (const transaction of taggedTransactions) {
     for (const split of transaction.splits) {

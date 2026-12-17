@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
 import { BookFormatError } from "./book-file.ts";
-import { guidFrom } from "./guid.ts";
+import { type Guid, guidFrom } from "./guid.ts";
 import { addMoney, equalsMoney, type Money, money } from "./money.ts";
 import { GncXmlDocument, GncXmlError, readBookDocument } from "./xml-document.ts";
 
@@ -4007,6 +4007,193 @@ describe("readBookDocument", () => {
       expect(guids(reparsed.transactionsMatching({ accountGuid: BANK }))).toEqual(
         groundTruthMatching(reparsed, { accountGuid: BANK }),
       );
+    });
+  });
+
+  // Monotonically-increasing hex guids for the two describe blocks below --
+  // `guidFrom` requires a 32-character lowercase-hex string, so plain letters
+  // like "a".."z" (used as mnemonic seeds elsewhere in this file) don't all
+  // qualify. The offset keeps these well clear of any real fixture guid.
+  let nextScanTestGuid = 0xa0000;
+  function freshGuid(): Guid {
+    nextScanTestGuid += 1;
+    return guidFrom(nextScanTestGuid.toString(16).padStart(32, "0"));
+  }
+
+  function postScanTestTx(doc: GncXmlDocument, description: string): Guid {
+    const txId = freshGuid();
+    doc.postTransaction(
+      {
+        currency: USD,
+        datePosted: "2026-02-01 00:00:00 +0000",
+        dateEntered: "2026-02-01 00:00:00 +0000",
+        description,
+        splits: [
+          { accountGuid: BANK, value: money(-100n, 100n) },
+          { accountGuid: SALARY, value: money(100n, 100n) },
+        ],
+      },
+      { transaction: txId, splits: [freshGuid(), freshGuid()] },
+    );
+    return txId;
+  }
+
+  describe("transactionsWithDocLink", () => {
+    /** Ground truth: filter `transactions()` (the full read path) by `docLink`. */
+    function groundTruthDocLink(doc: GncXmlDocument): string[] {
+      return doc
+        .transactions()
+        .filter((tx) => tx.docLink)
+        .map((tx) => tx.guid)
+        .sort();
+    }
+
+    it("is empty when no transaction has a doc link", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expect(doc.transactionsWithDocLink()).toEqual([]);
+      expect(groundTruthDocLink(doc)).toEqual([]);
+    });
+
+    it("finds exactly the transactions with a non-null docLink, matching the ground truth", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const withLink = postScanTestTx(doc, "Has a receipt");
+      postScanTestTx(doc, "No receipt");
+      const alsoWithLink = postScanTestTx(doc, "Also has a receipt");
+
+      doc.setTransactionDocLink(withLink, "receipts/one.jpg");
+      doc.setTransactionDocLink(alsoWithLink, "receipts/two.jpg");
+
+      const found = doc
+        .transactionsWithDocLink()
+        .map((tx) => tx.guid)
+        .sort();
+      expect(found).toEqual([withLink, alsoWithLink].sort());
+      expect(found).toEqual(groundTruthDocLink(doc));
+
+      // Each returned transaction still carries its own splits (the
+      // receipts list needs them to find the display amount) and its real
+      // docLink value, not just a bare guid.
+      const one = doc.transactionsWithDocLink().find((tx) => tx.guid === withLink);
+      expect(one?.docLink).toBe("receipts/one.jpg");
+      expect(one?.splits).toHaveLength(2);
+    });
+
+    it("drops a transaction once its docLink is cleared", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const txId = postScanTestTx(doc, "Temporarily has a receipt");
+      doc.setTransactionDocLink(txId, "receipts/temp.jpg");
+      expect(doc.transactionsWithDocLink().map((tx) => tx.guid)).toEqual([txId]);
+
+      doc.setTransactionDocLink(txId, null);
+      expect(doc.transactionsWithDocLink()).toEqual([]);
+      expect(groundTruthDocLink(doc)).toEqual([]);
+    });
+
+    it("excludes a deleted transaction even if it had a doc link", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const txId = postScanTestTx(doc, "Deleted receipt transaction");
+      doc.setTransactionDocLink(txId, "receipts/gone.jpg");
+      expect(doc.transactionsWithDocLink().map((tx) => tx.guid)).toEqual([txId]);
+
+      doc.deleteTransaction(txId);
+      expect(doc.transactionsWithDocLink()).toEqual([]);
+    });
+
+    it("survives serialize + reparse", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const txId = postScanTestTx(doc, "Receipt survives reparse");
+      doc.setTransactionDocLink(txId, "receipts/survives.jpg");
+
+      const reparsed = GncXmlDocument.parse(doc.serialize());
+      expect(reparsed.transactionsWithDocLink().map((tx) => tx.guid)).toEqual([txId]);
+      expect(groundTruthDocLink(reparsed)).toEqual([txId]);
+    });
+  });
+
+  describe("transactionsForStatement", () => {
+    /** Ground truth: filter `transactions()` (the full read path) by `statementGuid`. */
+    function groundTruthStatement(
+      doc: GncXmlDocument,
+      statementGuid: string,
+    ): string[] {
+      return doc
+        .transactions()
+        .filter((tx) => tx.statementGuid === statementGuid)
+        .map((tx) => tx.guid)
+        .sort();
+    }
+
+    it("is empty for an unknown statement guid", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expect(doc.transactionsForStatement(freshGuid())).toEqual([]);
+    });
+
+    it("finds exactly the transactions tagged under a statement, matching the ground truth", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const statementA = freshGuid();
+      const statementB = freshGuid();
+      const taggedA1 = postScanTestTx(doc, "Statement A, row 1");
+      const taggedA2 = postScanTestTx(doc, "Statement A, row 2");
+      const taggedB = postScanTestTx(doc, "Statement B, row 1");
+      postScanTestTx(doc, "Not on any statement");
+
+      doc.setTransactionStatementGuid(taggedA1, statementA);
+      doc.setTransactionStatementGuid(taggedA2, statementA);
+      doc.setTransactionStatementGuid(taggedB, statementB);
+
+      const foundA = doc
+        .transactionsForStatement(statementA)
+        .map((tx) => tx.guid)
+        .sort();
+      expect(foundA).toEqual([taggedA1, taggedA2].sort());
+      expect(foundA).toEqual(groundTruthStatement(doc, statementA));
+
+      const foundB = doc.transactionsForStatement(statementB).map((tx) => tx.guid);
+      expect(foundB).toEqual([taggedB]);
+
+      // Each returned transaction still carries its own splits --
+      // `complete_statement_reconciliation` reconciles every one of them.
+      const row = doc.transactionsForStatement(statementA)[0];
+      expect(row?.splits).toHaveLength(2);
+    });
+
+    it("drops a transaction once its statement guid is cleared", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const statementGuid = freshGuid();
+      const txId = postScanTestTx(doc, "Untagged after clearing");
+      doc.setTransactionStatementGuid(txId, statementGuid);
+      expect(doc.transactionsForStatement(statementGuid).map((tx) => tx.guid)).toEqual([
+        txId,
+      ]);
+
+      doc.setTransactionStatementGuid(txId, null);
+      expect(doc.transactionsForStatement(statementGuid)).toEqual([]);
+    });
+
+    it("excludes a deleted transaction even if it was tagged", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const statementGuid = freshGuid();
+      const txId = postScanTestTx(doc, "Deleted statement row");
+      doc.setTransactionStatementGuid(txId, statementGuid);
+      expect(doc.transactionsForStatement(statementGuid).map((tx) => tx.guid)).toEqual([
+        txId,
+      ]);
+
+      doc.deleteTransaction(txId);
+      expect(doc.transactionsForStatement(statementGuid)).toEqual([]);
+    });
+
+    it("survives serialize + reparse", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const statementGuid = freshGuid();
+      const txId = postScanTestTx(doc, "Statement tag survives reparse");
+      doc.setTransactionStatementGuid(txId, statementGuid);
+
+      const reparsed = GncXmlDocument.parse(doc.serialize());
+      expect(
+        reparsed.transactionsForStatement(statementGuid).map((tx) => tx.guid),
+      ).toEqual([txId]);
+      expect(groundTruthStatement(reparsed, statementGuid)).toEqual([txId]);
     });
   });
 });
