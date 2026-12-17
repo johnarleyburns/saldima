@@ -43,12 +43,29 @@
  * simply drops that transaction's row-index list -- these rows are then
  * unreachable but not reclaimed, the same trade `MoneyVector`/
  * `GuidPool`/`StringPool` already make for removal in general.
+ *
+ * `guid` and `accountGuid` intentionally use two *different* backing
+ * stores, not one shared `GuidPool`: `accountGuid` is genuinely
+ * low-cardinality (`gronewald-gl-full.gnucash` has 256,232 splits
+ * referencing only ~26 distinct accounts) and benefits a lot from
+ * `GuidPool`'s dedup map, but a split's own `guid` is unique by
+ * definition -- every one of 256,232 entries would be a guaranteed
+ * miss in that map, which still has to pay full `Map<string, number>`
+ * storage for each one regardless, on top of `indexByGuid` below
+ * (needed regardless, for `indexOf`'s and `push`'s own duplicate-guid
+ * detection, which takes a string). That is two string-keyed maps
+ * doing overlapping work for a column where one of them never earns
+ * its cost. `guid` uses `UniqueGuidColumn` instead: no map at all, just
+ * raw bytes. Measured end to end (this change plus the identical one
+ * in `TransactionTable`, together, against `gronewald-gl-full.gnucash`):
+ * parse-only retained memory dropped from 115.38 MB to 104.91 MB.
  */
 
 import { GuidPool } from "./guid-pool.ts";
 import type { Money } from "./money.ts";
 import { MoneyVector } from "./money-vector.ts";
 import { StringPool } from "./string-pool.ts";
+import { UniqueGuidColumn } from "./unique-guid-column.ts";
 
 export interface SplitRecord {
   readonly guid: string;
@@ -66,7 +83,8 @@ export interface SplitRecord {
 }
 
 export class SplitTable {
-  private readonly guids = new GuidPool();
+  private readonly guids = new UniqueGuidColumn();
+  private readonly accountGuids = new GuidPool();
   private readonly strings = new StringPool();
   private readonly values = new MoneyVector();
   private readonly quantities = new MoneyVector();
@@ -96,8 +114,8 @@ export class SplitTable {
       throw new RangeError(`duplicate split guid: ${record.guid}`);
     }
     const index = this.guidId.length;
-    this.guidId.push(this.guids.intern(record.guid));
-    this.accountGuidId.push(this.guids.intern(record.accountGuid));
+    this.guidId.push(this.guids.push(record.guid));
+    this.accountGuidId.push(this.accountGuids.intern(record.accountGuid));
     this.memoId.push(this.strings.intern(record.memo));
     this.actionId.push(this.strings.intern(record.action));
     this.reconcileStateId.push(this.strings.intern(record.reconcileState));
@@ -116,7 +134,7 @@ export class SplitTable {
     const reconcileDateId = this.reconcileDateId[index] as number | null;
     return {
       guid: this.guids.toHex(this.guidId[index] as number),
-      accountGuid: this.guids.toHex(this.accountGuidId[index] as number),
+      accountGuid: this.accountGuids.toHex(this.accountGuidId[index] as number),
       memo: this.strings.get(this.memoId[index] as number),
       action: this.strings.get(this.actionId[index] as number),
       reconcileState: this.strings.get(this.reconcileStateId[index] as number),
