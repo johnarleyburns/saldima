@@ -49,7 +49,6 @@ import {
   type WeekendAdjust,
 } from "@saldima/gnucash";
 import { accountPathOrGuid, hasDuplicateAccountPath } from "./account-view.ts";
-import { accountBalanceAsOf, type DatedSplitAmount } from "./balances.ts";
 import type { AccountRowLike } from "./mcp-tools.ts";
 import { type StatementView, toStatementView } from "./statement-view.ts";
 
@@ -69,24 +68,6 @@ function requireIsoDate(label: string, value: string): string {
     throw new GncXmlError(`${label} must be YYYY-MM-DD, got "${value}"`);
   }
   return value;
-}
-
-/**
- * The same one-liner `Book`'s own private `splitRows` builds (and
- * `mcp-tools.ts`'s tests build by hand), but off a given document directly
- * instead of `bookId`/`this.store` -- so `toolCompleteStatementReconciliation`
- * can reuse `./balances.ts`'s own `accountBalanceAsOf` (the exact
- * `get_account_balance` computation) rather than a second copy of "sum this
- * account's splits up to a date".
- */
-function datedSplitsOf(document: GncXmlDocument): DatedSplitAmount[] {
-  return document.transactions().flatMap((transaction) =>
-    transaction.splits.map((split) => ({
-      accountGuid: split.accountGuid,
-      value: split.value,
-      date: transaction.datePosted,
-    })),
-  );
 }
 
 // MARK: - create_account
@@ -386,8 +367,12 @@ export function toolCompleteStatementReconciliation(
     } {
   const statement = document.statement(args.statement_id);
   if (!statement) throw new GncXmlError(`unknown statement_id "${args.statement_id}"`);
-  const liveBalance = accountBalanceAsOf(
-    datedSplitsOf(document),
+  // `GncXmlDocument.accountBalanceAsOf` answers from `accountBalanceIndex`'s
+  // per-account checkpoints in O(log n) (Lever 2) -- never materializing a
+  // single split, let alone the whole book's, the way the old
+  // `datedSplitsOf(document)` + `./balances.ts`'s linear-scan
+  // `accountBalanceAsOf` did.
+  const liveBalance = document.accountBalanceAsOf(
     statement.accountGuid,
     statement.periodEnd,
   );
