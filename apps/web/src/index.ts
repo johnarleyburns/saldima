@@ -8,9 +8,10 @@ import {
   type WriteOnlyR2BucketLike,
   writeOnlyBucket,
 } from "./book-backups.ts";
+import { McpGateway } from "./mcp-gateway.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 
-export { Book };
+export { Book, McpGateway };
 
 /** Daily rotating backup: 03:00 UTC every day. */
 export const DAILY_BACKUP_CRON = "0 3 * * *";

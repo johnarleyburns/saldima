@@ -6,7 +6,11 @@
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
-  "vars": { "ENVIRONMENT": "local" },
+  "vars": {
+    "ENVIRONMENT": "local",
+    "MCP_HOST": "mcp.localhost",
+    "MCP_PUBLIC_URL": "http://mcp.localhost:8787/mcp"
+  },
   "assets": { "directory": "apps/web/static", "binding": "ASSETS" },
   "kv_namespaces": [{ "binding": "KV", "id": "saldima-local-kv" }],
   "r2_buckets": [
@@ -15,9 +19,15 @@
     { "binding": "BOOK_ARCHIVE", "bucket_name": "saldima-local-book-archive" }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "BOOK", "class_name": "Book" }]
+    "bindings": [
+      { "name": "BOOK", "class_name": "Book" },
+      { "name": "MCP_GATEWAY", "class_name": "McpGateway" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Book"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Book"] },
+    { "tag": "v2", "new_sqlite_classes": ["McpGateway"] }
+  ],
   "triggers": { "crons": ["0 3 * * *", "0 4 1 * *"] },
   "env": {
     "production": {
@@ -27,6 +37,8 @@
       "name": "saldima-dev",
       "vars": {
         "ENVIRONMENT": "production",
+        "MCP_HOST": "mcp.saldima.com",
+        "MCP_PUBLIC_URL": "https://mcp.saldima.com/mcp",
         "TENANT_DOMAIN": "saldima.com",
         "TENANT_SUFFIX": "-dev",
         "APP_ORIGIN": "https://dev.saldima.com",
@@ -52,9 +64,15 @@
         { "binding": "BOOK_ARCHIVE", "bucket_name": "saldima-book-archive" }
       ],
       "durable_objects": {
-        "bindings": [{ "name": "BOOK", "class_name": "Book" }]
+        "bindings": [
+          { "name": "BOOK", "class_name": "Book" },
+          { "name": "MCP_GATEWAY", "class_name": "McpGateway" }
+        ]
       },
-      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Book"] }],
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["Book"] },
+        { "tag": "v2", "new_sqlite_classes": ["McpGateway"] }
+      ],
       "triggers": { "crons": ["0 3 * * *", "0 4 1 * *"] }
     }
   }

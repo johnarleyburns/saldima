@@ -30,6 +30,7 @@ export const SITE_ORIGIN = "https://saldima.com";
  */
 export const PUBLIC_ROUTES: readonly string[] = [
   "/",
+  "/mcp",
   "/guide",
   "/compare/wave",
   "/terms",
@@ -38,17 +39,15 @@ export const PUBLIC_ROUTES: readonly string[] = [
   "/signin",
 ];
 
-// `/app`, `/oauth`, `/api` and `/mcp` are all either login-gated (a crawler
-// gets redirected to sign-in, never real content) or, on the apex host a
-// crawler actually visits, a flat 404 ("No book at this address" --
-// `forwardToBook` in app.ts) -- dead ends for a crawler's budget either
-// way, not real content to index.
+// `/app`, `/oauth`, `/api` are login/API paths (a crawler gets redirected to
+// sign-in or a 404); `/mcp` on the apex host is the public Saldima connector
+// docs page, while the actual MCP endpoint lives on mcp.saldima.com and is
+// not a crawl target.
 export function robotsTxt(): string {
   return `User-agent: *
 Disallow: /app/
 Disallow: /oauth/
 Disallow: /api/
-Disallow: /mcp
 
 Sitemap: ${SITE_ORIGIN}/sitemap.xml
 `;

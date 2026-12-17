@@ -8,9 +8,10 @@ Date: 2026-12-17
 **Build one universal, hosted Saldima connector at a stable
 `https://mcp.saldima.com/mcp` and get it listed in the Claude Connectors
 Directory, the ChatGPT/Codex Plugins Directory, and the official MCP Registry.**
-Keep the existing per-book URLs (`https://<book>.saldima.com/mcp`) as a
-supported fallback/custom-connector path, but do **not** make custom per-user
-URLs or user-owned custom domains the launch strategy.
+Per-tenant MCP URLs (`https://<book>.saldima.com/mcp`) are retired as a public
+surface: there is one connector URL and one per-customer login on the root
+gateway, which resolves the customer's isolated book after authentication.
+(User-owned custom domains are not part of the MCP launch.)
 
 Why:
 
@@ -23,10 +24,11 @@ Why:
   public plugin submission. A universal URL is the fastest, cleanest directory
   listing and works for every Saldima customer regardless of their book
   address or (later) web custom domain.
-- Custom per-book URLs still matter as a direct/custom-connector option and
-  for advanced users, and OpenAI/Claude users can always add a custom
-  connector by URL. They are a retention/fallback feature, not the acquisition
-  channel.
+- Customers still have isolated per-book data (each book remains its own
+  `Book` Durable Object/R2 tenant), but the MCP surface is a single root-domain
+  connector with a per-customer login. Internally the gateway only routes
+  tenant-prefixed tokens to the resolved tenant; the tenant `Book` DO remains
+  the sole verifier/revoker of credentials, TOTP and tokens.
 - The biggest acquisition win is being findable inside ChatGPT and Claude
   where existing bookkeeping/accounting questions are already happening. The
   GnuCash community remains the best zero-cost wedge; the marketplace listing
@@ -40,10 +42,13 @@ Why:
 
 What already exists in this repo:
 
-- Per-book remote MCP endpoint at `https://<book-host>/mcp` (for example
-  `https://dev.saldima.com/mcp`), OAuth 2.1 authorization code + PKCE + DCR,
-  refresh tokens, consent page, token revocation in Settings → MCP
-  connections, and audit logging of MCP writes.
+- Universal remote MCP endpoint `https://mcp.saldima.com/mcp` (root-domain
+  per-customer login; per-tenant public MCP/OAuth URLs retired), OAuth 2.1
+  authorization code + PKCE + DCR, refresh tokens, consent page, token
+  revocation in Settings → MCP connections, `/oauth/userinfo`, and audit
+  logging of MCP writes. Tenant `Book` DOs retain isolated per-book data and
+  remain the credential/token authority; the gateway only routes tenant-scoped
+  tokens.
 - 30 tools (`apps/web/src/mcp-tools.ts`):
   - read/query: `list_accounts`, `find_account`, `search_transactions`,
     `get_account_balance`, `trial_balance`, `balance_sheet`,
@@ -66,37 +71,38 @@ What already exists in this repo:
   capabilities `{ tools: {} }`; `initialize`, `ping`, `tools/list`,
   `tools/call` are implemented.
 
-Gaps that block a directory listing:
+Gaps that blocked a directory listing and their closure (implemented in the
+MCP universal gateway branch):
 
-1. **No generic tenant-independent URL.** The current OAuth server and `/mcp`
-   live inside each tenant's `Book` Durable Object and resolve the tenant from
-   the hostname. `mcp.saldima.com` (wildcard route) has no `host:` tenant
-   mapping, so it 404s for `/mcp`. A marketplace listing needs one stable URL
-   that works for all customers.
-2. **No tool `title` or annotations.** `McpToolDefinition` has only `name`,
-   `description`, `inputSchema`; none of the 30 tools expose `title`,
-   `annotations.readOnlyHint`, `destructiveHint`, or `openWorldHint`. Both
-   directories require these, and Claude/OpenAI flag missing labels.
-3. **No reviewer-friendly login path.** Every Saldima book currently requires
-   TOTP. OpenAI's review guidelines explicitly reject integrations that
-   require MFA/email/SMS approval or extra setup the reviewer cannot complete
-   immediately. A dedicated sample-data reviewer tenant/account flow is
-   needed (never a real customer book).
-4. **No OpenAI workspace-domain userinfo support.** OpenAI Enterprise workspace
-   domain restrictions expect an OAuth UserInfo endpoint returning `email` and
-   `email_verified: true` and `openid`/`email` scopes. Add this to the generic
-   gateway (or document that Enterprise restrictions are unsupported for v1,
-   preferably add it).
-5. **Production readiness/naming.** Before a marketplace review, the public MCP
-   host and OAuth endpoints must be production HTTPS with verified domain;
-   currently `APP_ORIGIN`/tenant suffix still say `dev`/`-dev` and the
-   production Worker preserves test-mode Stripe vars. Public listing copy also
-   must not advertise/initiate subscriptions inside the plugin (see commerce
-   constraint below).
-6. **No public `/mcp` marketing/docs page.** `/app/help/connect-ai` is inside
-   the signed-in app; directory submissions require public documentation,
-   privacy policy URL, support URL, icon, screenshots/video and example
-   prompts.
+1. **[Closed] No generic tenant-independent URL.** Added the `McpGateway`
+   Durable Object (additive migration `v2`) at `https://mcp.saldima.com/mcp`
+   and root-domain per-customer login; `/.well-known/*` routes and `/oauth/*`
+   route to the gateway on `mcp.saldima.com`. Per-tenant public MCP/OAuth
+   URLs are blocked by the root Worker. Existing books stay in place and are
+   resolved by email/book address (legacy `tenant:` scan + backfilled
+   production `email:` indexes, including `test3-dev.saldima.com`).
+2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
+   `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
+   `openWorldHint: false`) for all 30 tools; tests assert every tool has them.
+3. **[Closed in code] No reviewer-friendly login path.** Book DO internal
+   gateway auth honors `REVIEWER_DEMO_HOST` for one isolated demo tenant so
+   password-only reviewer login works there; every real customer host still
+   requires TOTP (tested). Production env var remains unset until the owner
+   creates the sample demo tenant/book.
+4. **[Closed] No OpenAI workspace-domain userinfo support.** Gateway serves
+   `/oauth/userinfo`, proxies to tenant `/oauth/userinfo`, returns
+   `sub`/`email`/`email_verified: true`/`name`, and advertises
+   `mcp`/`openid`/`email`/`offline_access` scopes.
+5. **[Code closed; owner business steps remain] Production readiness/naming.**
+   `MCP_HOST=mcp.saldima.com` and `MCP_PUBLIC_URL` are configured in
+   `env.production`; existing book hostnames/data are preserved. Owner still
+   needs to finish live Stripe/legal/attorney review and decide canonical
+   web-host naming (`-dev` suffix cleanup) before marketplace submission.
+6. **[Closed] No public `/mcp` marketing/docs page.** Added public
+   `https://saldima.com/mcp` landing/docs page, `/llms.txt`, sitemap/robots
+   updates and OpenAI domain-challenge endpoint
+   (`/.well-known/openai-apps-challenge`); `/app/help/connect-ai` and all nav
+   popovers now show the universal `https://mcp.saldima.com/mcp` URL.
 
 ## Marketplace research (checked 2026-12-17)
 
@@ -224,49 +230,60 @@ not launch gates.
 ## Generic connector architecture (recommended build)
 
 Goal: `https://mcp.saldima.com/mcp` is a universal MCP endpoint independent
-of book hostname. It must preserve existing tenant isolation and existing
-per-book connectors.
+of book hostname. It must preserve existing per-book tenant isolation and
+migrate existing books to be reachable through the root-domain per-customer
+login without moving or losing their data.
 
-### 1. Front door + OAuth gateway
+### 1. Front door + OAuth gateway (implemented design)
 
-- Add a route/host branch in the existing root Worker (`saldima-dev` Worker
-  in place, **no new Worker/DO for data**) for `mcp.saldima.com`:
+- Root Worker (`saldima-dev`, in place) routes host `mcp.saldima.com` to the
+  `McpGateway` Durable Object (new SQLite DO class via additive migration
+  `v2`; `v1` `Book` history untouched). Public routes:
   - `GET /.well-known/oauth-protected-resource` and
     `/.well-known/oauth-authorization-server`
-  - `POST /oauth/register` (DCR with existing rate-limit pattern), `/oauth/token`,
-    `GET/POST /oauth/authorize`
-  - `GET /oauth/userinfo` (for OpenAI Enterprise workspace domain restrictions)
-  - `POST /mcp` (JSON-RPC gateway)
-  - `GET /.well-known/openai-apps-challenge` (static token from config/secret
-    or env var; exact plain-text body)
-- Add a small **global gateway state** store (new SQLite Durable Object class
-  `McpGateway` via an **additive migration tag v2** appended after existing
-  `v1`; never modify/remove `v1` Book data). It stores DCR clients, pending
-  authorization handles, short-lived codes, hashed gateway tokens/refresh
-  tokens, and a mapping from gateway token → tenant ID + tenant-side OAuth
-  token/refresh token (encrypted with `MASTER_KEY`, never plaintext). No book
-  XML is stored in the gateway.
-- Login flow:
-  1. Assistant opens `https://mcp.saldima.com/oauth/authorize?...`.
-  2. Gateway asks for the user's Saldima email or book address. Resolve
-     existing tenants via KV `email:<email>` (`hostsForEmail`) or
-     `host:<book-host>`; show a chooser if multiple books exist.
-  3. Gateway delegates the actual sign-in/TOTP/consent to that tenant's
-     existing `Book` DO OAuth flow (registered gateway redirect URI) or
-     equivalent signed internal handoff. The user still approves the assistant
-     by name/redirect host on the tenant's Saldima consent page; nothing
-     changes for existing per-book connectors.
-  4. On approval, gateway issues a gateway authorization code/token bound to
-     that tenant and user. `/mcp` verifies the gateway bearer token, looks up
-     the tenant, then proxies the MCP request to the tenant `Book` DO's
-     existing `/mcp` using a tenant-scoped OAuth token/assertion. Return
-     tenant tool results unchanged; never let tenant A's token resolve tenant
-     B.
-  5. Revocation in Settings → MCP connections (or password/session policy)
-     must invalidate gateway tokens on next call; refresh tokens rotate and
-     return `invalid_grant` when dead. Add gateway rate limits and tests for
-     cross-tenant isolation, token replay, revocation, refresh rotation, and
-     concurrent book switching.
+  - `POST /oauth/register` (DCR with per-IP SQLite rate limit),
+    `POST /oauth/token`, `GET/POST /oauth/authorize`,
+    `POST /oauth/authorize/decision`
+  - `GET/POST /oauth/userinfo` (proxied to tenant `/oauth/userinfo`)
+  - `POST /mcp` (JSON-RPC tenant proxy)
+  - `GET /.well-known/openai-apps-challenge` (exact `OPENAI_APPS_CHALLENGE_TOKEN`
+    plain text when configured)
+  - Public landing/docs remain on the apex `https://saldima.com/mcp`; tenant
+    hosts return 404 for `/mcp`, `/oauth/*`, and `/.well-known/*`.
+- Root-domain per-customer login:
+  1. Assistant opens `https://mcp.saldima.com/oauth/authorize?...`; gateway
+     renders a login form on the root domain (no per-tenant redirect).
+  2. User enters email (and optional book address if multiple books), password
+     and 6-digit code. Gateway resolves existing tenants via `email:<email>`
+     (`hostsForEmail`), scans legacy `tenant:<id>` records if the index is
+     missing (covers existing production books), lazily backfills the index,
+     and resolves book address/name through `host:<host>`/tenant records.
+  3. Gateway calls the chosen tenant's own `Book` DO internal
+     `/internal/mcp-gateway/authenticate` over the in-process binding with the
+     provision secret; the tenant verifies PBKDF2 password + TOTP
+     lockout/replay entirely inside its own DO. Gateway holds no passwords or
+     TOTP secrets. The reviewer demo host (`REVIEWER_DEMO_HOST`) skips only TOTP
+     for that isolated demo tenant.
+  4. On approval, gateway calls tenant `/internal/mcp-gateway/issue-token` to
+     mint the tenant's own OAuth token row with a deterministic tenant client
+     id (`saldima-mcp-gateway:<gateway client id>`), so Settings → MCP
+     connections lists/revokes each assistant separately.
+- Isolation and tokens:
+  - Gateway stores no long-lived tokens. It stores only DCR clients, pending
+    authorization rows, and short-lived (60s) OAuth code rows whose transient
+    tenant token pair is encrypted with `MASTER_KEY` + `gateway:<tenantId>`.
+  - Access/refresh tokens returned to MCP clients are tenant-prefixed wrappers
+    (`smp1.<base64url tenantId>.<tenantToken>`). Gateway `/mcp` parses the
+    tenant id, resolves `tenant:<id>` KV, and forwards only that tenant's
+    opaque token to that tenant's `Book` DO `/mcp`; the target tenant DO hashes
+    and verifies its own token, so prefix forgery fails (cross-tenant test).
+  - Refresh parses the tenant prefix and calls that tenant DO `/oauth/token`
+    with the deterministic tenant client id; tenant rotates tokens and returns
+    `invalid_grant` after revocation. Revoking in Settings invalidates the next
+    `/mcp` call (401) and refresh (400).
+  - `mcp-gateway.ts` imports no `book.ts`, XML/domain packages, R2 or primary
+    book store code (test-enforced) and stores no book data/passwords/TOTP
+    secrets. Tenant `Book` DOs remain the sole credential/token authority.
 - Support both **DCR** and optionally **CIMD**; register
   `https://claude.ai/api/mcp/auth_callback` and OpenAI's dynamic redirect via
   DCR. For a high-traffic universal listing, add an Anthropic-held OAuth client
@@ -441,12 +458,13 @@ for the vertical plan.
       exact URL; authorization server metadata with S256 and registration;
       callback `https://claude.ai/api/mcp/auth_callback`; loopback ports for
       Claude Code.
-- [ ] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
-      and test them.
+- [x] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
+      and test them (done for all 30 tools).
 - [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
       promotion), use cases, company/contact, seven compliance attestations.
-- [ ] Test every tool as a custom connector in Claude; prepare Verified test
-      account (isolated demo tenant) and check TOTP/demo-login plan.
+- [ ] Test every tool as a custom connector in Claude; owner prepares Verified
+      test account (isolated demo tenant) using the implemented demo-login
+      support.
 - [ ] Submit; monitor portal/health; optionally add Anthropic-held OAuth
       client for universal URL.
 
@@ -457,15 +475,19 @@ for the vertical plan.
 - [ ] Prepare plugin ZIP (`plugin.json`, `mcp.json` with HTTPS universal URL +
       OAuth DCR/CIMD endpoints, icon/logo, listing metadata, default prompts,
       optional onboarding skill).
-- [ ] Serve exact domain challenge token at
-      `https://mcp.saldima.com/.well-known/openai-apps-challenge`; verify
-      domain in portal.
+- [x] Gateway serves exact domain challenge token at
+      `https://mcp.saldima.com/.well-known/openai-apps-challenge` when
+      `OPENAI_APPS_CHALLENGE_TOKEN` is configured; owner enters portal token and
+      verifies domain in portal.
 - [ ] Test custom MCP in ChatGPT/Codex; scan tools; add explicit annotations
       and justifications; fix any description/schema findings.
-- [ ] Build reviewer demo tenant with sample data, working password login
-      without MFA/email/SMS, login URL/credentials; write 5 positive + 3
-      negative test cases, record video, provide release notes/countries.
-- [ ] Add UserInfo endpoint with `email`/`email_verified` + `openid`/`email`
+- [x] Code support for isolated reviewer demo host password-only login
+      (`REVIEWER_DEMO_HOST`, tested; real tenants still require TOTP).
+- [ ] Owner creates reviewer demo tenant with sample data, sets
+      `REVIEWER_DEMO_HOST`, and provides login URL/credentials; write 5
+      positive + 3 negative test cases, record video, provide release
+      notes/countries.
+- [x] Add UserInfo endpoint with `email`/`email_verified` + `openid`/`email`
       scopes for workspace restrictions (recommended for Enterprise).
 - [ ] Submit; expect continuous tool scans and maintain published schema
       compatibility.
@@ -500,6 +522,31 @@ for the vertical plan.
    pairing (`month-end close`, `reconcile statement`, `categorize
    transactions`) and OpenAI onboarding skill; evaluate custom domains only if
    demand proves it.
+
+## Implementation audit log (2026-12-17)
+
+- Universal gateway implemented in `apps/web/src/mcp-gateway.ts` +
+  `mcp-gateway-shared.ts` + `data-access/mcp-gateway.ts`; wired in `index.ts`
+  (`McpGateway` export) and `wrangler.jsonc`/`wrangler.test.jsonc` (bindings +
+  additive `v2` migration; production `MCP_HOST=mcp.saldima.com`,
+  `MCP_PUBLIC_URL=https://mcp.saldima.com/mcp`).
+- Root Worker routes `mcp.saldima.com` gateway paths and blocks tenant-host
+  `/mcp`, `/oauth/*`, `/.well-known/*`; public apex `/mcp` serves landing/docs.
+- Tenant Book DO adds internal gateway authenticate/issue-token, `/oauth/userinfo`,
+  and `REVIEWER_DEMO_HOST` allowlisted password-only login; no changes to book
+  tables/data.
+- Existing production KV email indexes backfilled for 7 tenants / 3 distinct
+  customer emails; gateway fallback scans `tenant:<id>` records; test3-dev
+  existing book covered by workerd test and manual KV migration.
+- Tool annotations/titles added for all 30 tools; descriptions adjusted to
+  remove model-instruction wording.
+- Tests added: `apps/web/src/mcp-gateway.test.ts`,
+  `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
+  annotation assertions; existing guide/SEO/runtime expectations updated.
+- Remaining owner-only marketplace actions (not code gaps): complete live
+  Stripe/legal/attorney review, create isolated reviewer demo tenant and set
+  `REVIEWER_DEMO_HOST`, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
+  portal, submit to Claude/OpenAI/MCP Registry directories.
 
 ## Risks and open questions
 

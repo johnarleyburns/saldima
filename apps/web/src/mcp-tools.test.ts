@@ -502,6 +502,48 @@ describe("create_book tool schema stays in sync with the template registry", () 
   });
 });
 
+describe("MCP tool titles and annotations", () => {
+  it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(30);
+    const names = new Set<string>();
+    for (const tool of MCP_TOOL_DEFINITIONS) {
+      expect(names.has(tool.name)).toBe(false);
+      names.add(tool.name);
+      expect(tool.title.trim().length).toBeGreaterThan(0);
+      expect(tool.description.trim().length).toBeGreaterThan(0);
+      expect(typeof tool.annotations.readOnlyHint).toBe("boolean");
+      expect(typeof tool.annotations.destructiveHint).toBe("boolean");
+      expect(typeof tool.annotations.openWorldHint).toBe("boolean");
+      expect(tool.annotations.openWorldHint).toBe(false);
+      if (tool.annotations.readOnlyHint) {
+        expect(tool.annotations.destructiveHint).toBe(false);
+      }
+    }
+    for (const readOnlyName of [
+      "list_accounts",
+      "find_account",
+      "search_transactions",
+      "get_account_balance",
+      "trial_balance",
+      "balance_sheet",
+      "income_statement",
+      "convert_money",
+    ]) {
+      expect(names.has(readOnlyName)).toBe(true);
+      expect(
+        MCP_TOOL_DEFINITIONS.find((tool) => tool.name === readOnlyName)?.annotations
+          .readOnlyHint,
+      ).toBe(true);
+    }
+    for (const writeName of ["create_account", "create_transaction", "switch_book"]) {
+      expect(
+        MCP_TOOL_DEFINITIONS.find((tool) => tool.name === writeName)?.annotations
+          .readOnlyHint,
+      ).toBe(false);
+    }
+  });
+});
+
 describe("list_prices tool description", () => {
   it("names desktop GnuCash's Tools menu item 'Price Database', not 'Price Editor'", () => {
     // Verified against a real, locally installed GnuCash 5.5: the Tools

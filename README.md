@@ -25,10 +25,12 @@ early-stage foundation. As of this writing, the app has:
   cash flow statement, account summary and a transaction report — with
   GAAP-informed formatting, year-to-date defaults, and drill-down from a
   report line straight into the account register.
-- A **built-in remote MCP connector** at `/mcp` (OAuth 2.1 with dynamic
-  client registration) that Claude, ChatGPT or Gemini can connect to
-  directly, with its own read and write tool sets and its own book
-  management (`list_books`/`create_book`/`switch_book`).
+- A **built-in universal remote MCP connector** at
+  `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
+  with dynamic client registration and per-customer root-domain login) that
+  Claude, ChatGPT, Codex or Gemini can connect to directly, with read/write
+  tool sets, tool annotations, book management (`list_books`/`create_book`/
+  `switch_book`) and tenant-isolated token routing.
 - **SimpleFIN bank-linking** with a chunked, month-by-month historical
   backfill.
 - A **security pass** covering login/TOTP brute-force throttling, OAuth/DCR
@@ -49,7 +51,7 @@ early milestones, but it was deprecated on 2026-12-05; development is web and
 MCP only now (see that repo's own README for the exact wording). Don't confuse
 it with `johnarleyburns/saldima-mcp`, a separate, file-based MCP server over
 local `.gnucash` files — the MCP connector described above is this repo's own
-`/mcp` endpoint, not that project.
+universal `mcp.saldima.com/mcp` gateway, not that project.
 
 - Checked-in spec, design and go-to-market: [`docs/spec/`](docs/spec/)
 - Agent contract and stack: [`CLAUDE.md`](CLAUDE.md)
@@ -88,37 +90,75 @@ pnpm deploy:production -- --yes # manual owner deploy (requires confirmation)
 
 ### Layout
 
-| Path / resource                              | Purpose                                                                                                                                                                                                                                                                                  |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wrangler.jsonc`                             | Worker config. `env.production` targets the existing live Worker `saldima-dev` with its real KV, R2, DO namespace and routes. **Do not rename `saldima-dev` or replace its bindings** — the current customer books live in that Worker's DO and R2.                                      |
-| `.github/workflows/ci.yml`                   | Runs typecheck, lint, gates, SPDX, licences, actionlint, docs, unit/coverage and workerd runtime tests. Its `PR author guard (owner only)` job rejects any PR not authored by `johnarleyburns` / `johnarleyburns@gmail.com`.                                                             |
-| `.github/workflows/deploy-production.yml`    | Runs after a successful `ci` run on `main`. Its `authorize` job verifies the merged PR author and commit email are `johnarleyburns@gmail.com`, then checks out that exact commit, builds the client, deploys `wrangler deploy --env production`, smoke-tests, and rolls back on failure. |
-| `.github/workflows/release.yml`              | Tag-triggered (`v*`) release path; also builds the client before deploying and publishes a GitHub Release.                                                                                                                                                                               |
-| `scripts/deploy.sh`                          | Manual deploy script (`production` builds client, runs local checks, deploys and smoke-tests `$PRODUCTION_URL`, default `https://www.saldima.com`).                                                                                                                                      |
-| `scripts/smoke.sh`                           | Polls `$SMOKE_URL/health` until `{"ok":true}`.                                                                                                                                                                                                                                           |
-| `apps/web/src/book-backups.ts`               | Pure backup logic: daily rotating copies + 30-day rotation, and monthly write-only archive copies.                                                                                                                                                                                       |
-| `apps/web/src/index.ts`                      | Worker `fetch` + `scheduled` handlers; crons are `0 3 * * *` (daily rotating) and `0 4 1 * *` (monthly archive), both UTC.                                                                                                                                                               |
-| `apps/web/src/book-xml-store.ts`             | Primary encrypted versioned book storage; every save also mirrors the encrypted bytes to the regular rotating backup bucket.                                                                                                                                                             |
-| `docs/plans/PRODUCTION-DEPLOY-AND-BACKUP.md` | Implementation plan, safety constraints and audit log.                                                                                                                                                                                                                                   |
-| `docs/environments.md`                       | Local/production environment reference.                                                                                                                                                                                                                                                  |
-| `docs/ops/LAUNCH-RUNBOOK.md`                 | Step-by-step production deployment, GitHub/Cloudflare setup and backup/restore runbook.                                                                                                                                                                                                  |
+| Path / resource                              | Purpose                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `wrangler.jsonc`                             | Worker config. `env.production` targets the existing live Worker `saldima-dev` with its real KV, R2, DO namespace and routes. **Do not rename `saldima-dev` or replace its bindings** — the current customer books live in that Worker's DO and R2.                                        |
+| `.github/workflows/ci.yml`                   | Runs typecheck, lint, gates, SPDX, licences, actionlint, docs, unit/coverage and workerd runtime tests. Its `PR author guard (owner only)` job rejects any PR not authored by `johnarleyburns` / `johnarleyburns@gmail.com`.                                                               |
+| `.github/workflows/deploy-production.yml`    | Runs after a successful `ci` run on `main`. Its `authorize` job verifies the merged PR author and commit email are `johnarleyburns@gmail.com`, then checks out that exact commit, builds the client, deploys `wrangler deploy --env production`, smoke-tests, and rolls back on failure.   |
+| `.github/workflows/release.yml`              | Tag-triggered (`v*`) release path; also builds the client before deploying and publishes a GitHub Release.                                                                                                                                                                                 |
+| `scripts/deploy.sh`                          | Manual deploy script (`production` builds client, runs local checks, deploys and smoke-tests `$PRODUCTION_URL`, default `https://www.saldima.com`).                                                                                                                                        |
+| `scripts/smoke.sh`                           | Polls `$SMOKE_URL/health` until `{"ok":true}`.                                                                                                                                                                                                                                             |
+| `apps/web/src/book-backups.ts`               | Pure backup logic: daily rotating copies + 30-day rotation, and monthly write-only archive copies.                                                                                                                                                                                         |
+| `apps/web/src/index.ts`                      | Worker `fetch` + `scheduled` handlers; crons are `0 3 * * *` (daily rotating) and `0 4 1 * *` (monthly archive), both UTC.                                                                                                                                                                 |
+| `apps/web/src/book-xml-store.ts`             | Primary encrypted versioned book storage; every save also mirrors the encrypted bytes to the regular rotating backup bucket.                                                                                                                                                               |
+| `apps/web/src/mcp-gateway.ts`                | Universal MCP gateway `McpGateway` Durable Object at `mcp.saldima.com`: OAuth 2.1/DCR, per-customer root-domain login/consent, tenant-prefixed tokens, MCP proxy to tenant `Book` DOs, `/oauth/userinfo`, OpenAI domain challenge. No imports of book/XML/domain code; only routes tokens. |
+| `apps/web/src/mcp-gateway-shared.ts`         | Pure gateway token encode/decode and redirect-URI validation shared with the tenant `Book` DO; tenant-id validation and prefix isolation.                                                                                                                                                  |
+| `apps/web/src/mcp-landing.ts`                | Public `/mcp` docs/landing page and `/llms.txt` content.                                                                                                                                                                                                                                   |
+| `apps/web/src/data-access/mcp-gateway.ts`    | Data-access helpers for gateway ephemeral OAuth rows (raw DELETE stays out of route code).                                                                                                                                                                                                 |
+| `docs/plans/PRODUCTION-DEPLOY-AND-BACKUP.md` | Implementation plan, safety constraints and audit log.                                                                                                                                                                                                                                     |
+| `docs/plans/MCP-GTM.md`                      | MCP marketplace go-to-market research, universal-gateway architecture decision, checklists and audit log.                                                                                                                                                                                  |
+| `docs/environments.md`                       | Local/production environment reference.                                                                                                                                                                                                                                                    |
+| `docs/ops/LAUNCH-RUNBOOK.md`                 | Step-by-step production deployment, GitHub/Cloudflare setup and backup/restore runbook.                                                                                                                                                                                                    |
 
 ### Cloudflare resources kept for production data
 
-| Binding               | Cloudflare resource                | Notes                                                                                                                                                                                                                                                                                                                                                     |
-| --------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker                | `saldima-dev`                      | Existing live Worker; `wrangler deploy --env production` updates this Worker in place. Routes include `dev.saldima.com`, `www.saldima.com` via the existing `*.saldima.com/*` wildcard route, and the written tenant hosts.                                                                                                                               |
-| `BOOK` Durable Object | Existing `Book` namespace          | Holds `gcw_*` tables (users, sessions, TOTP, billing, imports, MCP/OAuth, audit log). Keep the existing `v1` SQLite migration history; only add additive migrations.                                                                                                                                                                                      |
-| `KV`                  | `354373cf643b456c8a58a8e69460bb2b` | Host → tenant mappings and signup/billing counters.                                                                                                                                                                                                                                                                                                       |
-| `R2`                  | `saldima-dev-snapshots`            | Primary encrypted, versioned GnuCash XML book snapshots (`tenants/<tenantId>/books/<bookId>/<versionId>.gnucash.gz.enc`), pruned to the 30 newest primary versions per book.                                                                                                                                                                              |
-| `BOOK_BACKUPS`        | `saldima-book-backups`             | Daily rotating encrypted backup copies; **erasable** to bound size. Key: `daily/<YYYY-MM-DD>/tenants/<tenantId>/books/<bookId>/book.gnucash.gz.enc`. Written on every save (same day overwrites) and by the daily cron for every book. Rotation keeps 30 daily folders; R2 lifecycle rule `daily-expire` (`daily/`, expire 30 days) is an extra failsafe. |
-| `BOOK_ARCHIVE`        | `saldima-book-archive`             | Monthly write-only encrypted archive; app receives only a `put`-only adapter, and there is no delete/expiry code path or lifecycle expiry. Key: `monthly/<YYYY-MM>/tenants/<tenantId>/books/<bookId>/book.gnucash.gz.enc`; one object per book per month retained indefinitely.                                                                           |
+| Binding                      | Cloudflare resource                | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Worker                       | `saldima-dev`                      | Existing live Worker; `wrangler deploy --env production` updates this Worker in place. Routes include `dev.saldima.com`, `www.saldima.com` via the existing `*.saldima.com/*` wildcard route, and the written tenant hosts.                                                                                                                                                                                                                                                                                  |
+| `BOOK` Durable Object        | Existing `Book` namespace          | Holds `gcw_*` tables (users, sessions, TOTP, billing, imports, MCP/OAuth, audit log). Keep the existing `v1` SQLite migration history; `v2` additively adds `McpGateway` without touching `Book`.                                                                                                                                                                                                                                                                                                            |
+| `MCP_GATEWAY` Durable Object | New `McpGateway` class (`v2`)      | Shared OAuth/DCR/consent/login gateway and `/mcp` router for `mcp.saldima.com`; stores only short-lived OAuth state and encrypted transient code token pairs, never book data or passwords. Tenant `Book` DOs remain the authority for credentials, TOTP, tokens and revocation. Existing books are reachable on `mcp.saldima.com` by email (legacy `tenant:` records are scanned and lazily indexed; production `email:` indexes were backfilled for all current books, including `test3-dev.saldima.com`). |
+| `KV`                         | `354373cf643b456c8a58a8e69460bb2b` | Host → tenant mappings, customer email lookup (`email:<email>` → book host list) and signup/billing counters.                                                                                                                                                                                                                                                                                                                                                                                                |
+| `R2`                         | `saldima-dev-snapshots`            | Primary encrypted, versioned GnuCash XML book snapshots (`tenants/<tenantId>/books/<bookId>/<versionId>.gnucash.gz.enc`), pruned to the 30 newest primary versions per book.                                                                                                                                                                                                                                                                                                                                 |
+| `BOOK_BACKUPS`               | `saldima-book-backups`             | Daily rotating encrypted backup copies; **erasable** to bound size. Key: `daily/<YYYY-MM-DD>/tenants/<tenantId>/books/<bookId>/book.gnucash.gz.enc`. Written on every save (same day overwrites) and by the daily cron for every book. Rotation keeps 30 daily folders; R2 lifecycle rule `daily-expire` (`daily/`, expire 30 days) is an extra failsafe.                                                                                                                                                    |
+| `BOOK_ARCHIVE`               | `saldima-book-archive`             | Monthly write-only encrypted archive; app receives only a `put`-only adapter, and there is no delete/expiry code path or lifecycle expiry. Key: `monthly/<YYYY-MM>/tenants/<tenantId>/books/<bookId>/book.gnucash.gz.enc`; one object per book per month retained indefinitely.                                                                                                                                                                                                                              |
 
 Backup objects are byte-for-byte copies of the encrypted primary snapshots
 (same AES-256-GCM format and `MASTER_KEY`-derived per-tenant key), never
 plaintext. The first production deploy was preceded by copying the two
 existing live books from `saldima-dev-snapshots` into both new backup buckets
 for the current day/month.
+
+### Universal MCP connector and per-customer login
+
+- Public connector URL: `https://mcp.saldima.com/mcp` (served by the root
+  Worker's `McpGateway` DO; wildcard DNS/route already cover `mcp.saldima.com`).
+  Per-tenant MCP/OAuth URLs on book hosts are retired and return 404 from the
+  public Worker; the tenant `Book` DO's `/mcp`, `/oauth/token`,
+  `/oauth/userinfo` and internal gateway endpoints are reachable only through
+  the gateway's in-process binding.
+- Login happens on the root gateway: email + password + 6-digit TOTP (or a
+  book address to disambiguate multiple books), then an approval page naming
+  the assistant and book. Each tenant's own `Book` DO verifies credentials/TOTP
+  and issues/revokes the underlying tenant token; the gateway never stores
+  passwords, TOTP secrets or book data, and access tokens are tenant-prefixed
+  wrappers that the tenant `Book` DO must independently verify. Cross-tenant
+  prefix forgery is rejected by the target tenant (tested in workerd).
+- Existing books stay in their existing `Book`/R2 data untouched. Production
+  `email:<email>` → host lookup indexes were backfilled for all current
+  customers (including `test3-dev.saldima.com`) and the gateway also scans
+  legacy `tenant:<id>` records if an index is missing, so current customers
+  sign in on `mcp.saldima.com` with their existing email/book address.
+- Public docs/landing: `https://saldima.com/mcp` and `/llms.txt`; OpenAI
+  domain verification token serves from
+  `mcp.saldima.com/.well-known/openai-apps-challenge` when
+  `OPENAI_APPS_CHALLENGE_TOKEN` is configured.
+- Reviewer/demo marketplace login: `REVIEWER_DEMO_HOST` env var enables
+  password-only gateway login for one isolated demo tenant host (unset in
+  production until the owner creates that demo tenant; real tenants always
+  require TOTP).
+- All 30 MCP tools include `title` and explicit `annotations`
+  (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
+  directory review.
 
 ### Deployment steps
 

@@ -58,7 +58,13 @@ export interface BookRowLike {
   readonly created_at: string;
 }
 
-export interface McpToolDefinition {
+export interface McpToolAnnotations {
+  readonly readOnlyHint: boolean;
+  readonly destructiveHint: boolean;
+  readonly openWorldHint: boolean;
+}
+
+export interface RawMcpToolDefinition {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: {
@@ -66,6 +72,11 @@ export interface McpToolDefinition {
     readonly properties: Record<string, Record<string, unknown>>;
     readonly required?: readonly string[];
   };
+}
+
+export interface McpToolDefinition extends RawMcpToolDefinition {
+  readonly title: string;
+  readonly annotations: McpToolAnnotations;
 }
 
 function schema(
@@ -77,7 +88,7 @@ function schema(
     : { type: "object", properties };
 }
 
-export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
+const RAW_TOOL_DEFINITIONS = [
   {
     name: "list_accounts",
     description:
@@ -93,7 +104,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "find_account",
     description:
-      'Find accounts whose name, path or code contains a substring. Use this to resolve a vague account reference ("checking", "groceries") -- if more than one account matches, ask which one before acting.',
+      "Find accounts whose name, path or code contains a substring, returning every match (for example checking or groceries).",
     inputSchema: schema(
       {
         query: {
@@ -777,7 +788,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "check_due_scheduled_transactions",
     description:
-      "Desktop GnuCash's \"check on open\": finds due scheduled transactions, silently posting the ones set to auto-create (optionally flagged for review) and returning the rest for you to act on with approve_scheduled_instance or skip_scheduled_instance. Call this before trusting the book's balances are current.",
+      'Desktop GnuCash\'s "check on open": finds due scheduled transactions, posting the ones set to auto-create (optionally flagged for review) and returning the rest for manual approve or skip.',
     inputSchema: schema({
       as_of: {
         type: "string",
@@ -837,7 +848,97 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       ["scheduled_transaction_id", "date"],
     ),
   },
-];
+] as const satisfies readonly RawMcpToolDefinition[];
+
+const TOOL_METADATA = {
+  list_accounts: { title: "List accounts", readOnly: true, destructive: false },
+  find_account: { title: "Find account", readOnly: true, destructive: false },
+  search_transactions: {
+    title: "Search transactions",
+    readOnly: true,
+    destructive: false,
+  },
+  get_account_balance: {
+    title: "Get account balance",
+    readOnly: true,
+    destructive: false,
+  },
+  trial_balance: { title: "Trial balance report", readOnly: true, destructive: false },
+  balance_sheet: { title: "Balance sheet report", readOnly: true, destructive: false },
+  income_statement: {
+    title: "Income statement report",
+    readOnly: true,
+    destructive: false,
+  },
+  list_statements: { title: "List statements", readOnly: true, destructive: false },
+  get_statement: { title: "Get statement", readOnly: true, destructive: false },
+  list_budgets: { title: "List budgets", readOnly: true, destructive: false },
+  get_budget: { title: "Get budget", readOnly: true, destructive: false },
+  list_prices: { title: "List prices", readOnly: true, destructive: false },
+  list_scheduled_transactions: {
+    title: "List scheduled transactions",
+    readOnly: true,
+    destructive: false,
+  },
+  list_books: { title: "List books", readOnly: true, destructive: false },
+  convert_money: { title: "Convert money", readOnly: true, destructive: false },
+  create_book: { title: "Create book", readOnly: false, destructive: false },
+  switch_book: { title: "Switch active book", readOnly: false, destructive: false },
+  create_account: { title: "Create account", readOnly: false, destructive: false },
+  create_transaction: { title: "Post transaction", readOnly: false, destructive: true },
+  reconcile_split: { title: "Reconcile split", readOnly: false, destructive: true },
+  create_statement: { title: "Create statement", readOnly: false, destructive: false },
+  import_transaction: {
+    title: "Import transaction",
+    readOnly: false,
+    destructive: true,
+  },
+  complete_statement_reconciliation: {
+    title: "Complete statement reconciliation",
+    readOnly: false,
+    destructive: true,
+  },
+  create_budget: { title: "Create budget", readOnly: false, destructive: false },
+  set_budget_amount: { title: "Set budget amount", readOnly: false, destructive: true },
+  create_price: { title: "Create price", readOnly: false, destructive: false },
+  create_scheduled_transaction: {
+    title: "Create scheduled transaction",
+    readOnly: false,
+    destructive: false,
+  },
+  check_due_scheduled_transactions: {
+    title: "Check due scheduled transactions",
+    readOnly: false,
+    destructive: true,
+  },
+  approve_scheduled_instance: {
+    title: "Approve scheduled instance",
+    readOnly: false,
+    destructive: true,
+  },
+  skip_scheduled_instance: {
+    title: "Skip scheduled instance",
+    readOnly: false,
+    destructive: true,
+  },
+} as const satisfies Record<
+  (typeof RAW_TOOL_DEFINITIONS)[number]["name"],
+  { title: string; readOnly: boolean; destructive: boolean }
+>;
+
+export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] =
+  RAW_TOOL_DEFINITIONS.map((tool) => {
+    const metadata = TOOL_METADATA[tool.name];
+    return {
+      ...tool,
+      title: metadata.title,
+      annotations: {
+        readOnlyHint: metadata.readOnly,
+        destructiveHint: metadata.destructive,
+        openWorldHint: false,
+      },
+    };
+  });
 
 export function toolListAccounts(
   document: GncXmlDocument,

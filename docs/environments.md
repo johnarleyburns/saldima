@@ -36,9 +36,20 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
 
 - URL: `https://www.saldima.com` (and existing `dev.saldima.com`/tenant
   hostnames; the bare apex `saldima.com` still has no DNS record).
+- Universal MCP connector: `https://mcp.saldima.com/mcp` (root Worker route
+  handled by the `McpGateway` Durable Object; public landing/docs at
+  `https://saldima.com/mcp` and `/llms.txt`). Per-tenant MCP/OAuth URLs on book
+  hosts are retired publicly; the gateway logs customers in by email + password
+  - TOTP on the root domain and routes tenant-prefixed tokens to each isolated
+    `Book` DO, which remains the authority for credentials, TOTP, tokens and
+    revocation. Existing books (including legacy hosts such as
+    `test3-dev.saldima.com`) stay in place and are findable by their existing
+    email/book address; `email:<email>` indexes were backfilled additively.
 - Durable Object `Book`: existing namespace (holds `gcw_*` tables); keep the
-  existing `v1` SQLite migration history and add only additive migrations.
-- KV `KV`: `354373cf643b456c8a58a8e69460bb2b`.
+  existing `v1` SQLite migration history. Migration tag `v2` additively adds
+  `McpGateway` (gateway OAuth/flow coordination only; no book data/passwords).
+- KV `KV`: `354373cf643b456c8a58a8e69460bb2b` (host/email indexes and
+  counters).
 - Primary R2 `R2`: `saldima-dev-snapshots` (encrypted, versioned book
   snapshots, newest 30 versions per book).
 - Regular rotating backup R2 `BOOK_BACKUPS`: `saldima-book-backups` (daily
@@ -51,6 +62,11 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
   `PROVISION_SECRET`, `SETUP_TOKEN`, `SMTP_PASS`, `STRIPE_SECRET_KEY`,
   `STRIPE_WEBHOOK_SECRET`. Never rotate `MASTER_KEY` without re-encrypting the
   primary and backup copies.
+- MCP gateway config: `MCP_HOST=mcp.saldima.com`,
+  `MCP_PUBLIC_URL=https://mcp.saldima.com/mcp`; optional
+  `OPENAI_APPS_CHALLENGE_TOKEN` and `REVIEWER_DEMO_HOST` (isolated reviewer
+  demo tenant password-only login; unset in production until the demo tenant
+  is created). All 30 MCP tools carry `title` and explicit annotations.
 
 ### Deploy flow
 

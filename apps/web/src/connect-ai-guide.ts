@@ -25,16 +25,16 @@ export function connectAiGuideBody(mcpUrl: string): string {
 <p class="muted">Every Saldima book includes a connector that lets Claude or ChatGPT read your accounts and reports, and, when you ask, record transactions for you. It uses the open Model Context Protocol (MCP), so other MCP-compatible assistants work too. It's included in your plan.</p>
 
 <div class="card" style="margin-bottom:1rem">
-<h2 id="address" style="margin-top:0">Your connector address</h2>
+<h2 id="address" style="margin-top:0">Saldima connector address</h2>
 <p>${address}</p>
-<p class="muted">This address belongs to this book only. You'll paste it into Claude or ChatGPT below. You don't need a client ID or secret: the assistant registers itself, and you approve it by signing in to Saldima.</p>
+<p class="muted">This is the one Saldima connector address for every book. Paste it into Claude or ChatGPT below, then sign in with your Saldima email, password and 6-digit code and choose this book. You don't need a client ID or secret: the assistant registers itself.</p>
 </div>
 
 <div class="card" style="margin-bottom:1rem">
 <h2 style="margin-top:0">Before you start</h2>
 <ul>
 <li>You need a Claude or ChatGPT account whose plan allows custom connectors. Not every plan does. If you can't find the option described below, check your plan with Claude or ChatGPT.</li>
-<li>Have your Saldima email, password and authenticator app ready. You'll sign in to this book once, during setup.</li>
+<li>Have your Saldima email, password and authenticator app ready. You'll sign in to Saldima once, during setup; if your email has more than one book, enter this book's address too.</li>
 <li>Claude's and ChatGPT's menu names change from time to time. The steps below say what to look for. If a label looks different, look for <strong>Connectors</strong> (or <strong>Apps</strong>) and an option to add a <strong>custom</strong> connector.</li>
 </ul>
 </div>
@@ -70,7 +70,7 @@ export function connectAiGuideBody(mcpUrl: string): string {
 <ol>
 <li>Sign in with your Saldima email and password.</li>
 <li>Enter the 6-digit code from your authenticator app.</li>
-<li>On the <strong>Approve MCP access</strong> page, check the assistant's name and where it will send you back (for example <strong>claude.ai</strong> or <strong>chatgpt.com</strong>), then click <strong>Approve</strong>. Click <strong>Deny</strong> if anything looks wrong.</li>
+<li>On Saldima's <strong>Approve MCP access</strong> page, check the assistant's name and where it will send you back (for example <strong>claude.ai</strong> or <strong>chatgpt.com</strong>), then click <strong>Approve</strong>. Click <strong>Deny</strong> if anything looks wrong.</li>
 </ol>
 <p class="muted">You're sent back to the assistant, which is now connected.</p>
 </div>
@@ -100,7 +100,7 @@ export function connectAiGuideBody(mcpUrl: string): string {
 <ul>
 <li><strong>"Unknown MCP client or redirect address."</strong> Remove Saldima from the assistant and add it again.</li>
 <li><strong>Too many incorrect codes.</strong> Wait 15 minutes, then try again with a fresh code.</li>
-<li><strong>The assistant says it can't reach Saldima.</strong> Check that the URL is exactly <a href="#address">your connector address</a>, with nothing added or missing.</li>
+<li><strong>The assistant says it can't reach Saldima.</strong> Check that the URL is exactly <a href="#address">the Saldima connector address</a>, with nothing added or missing.</li>
 <li><strong>It answers about the wrong book.</strong> See "If you have more than one book" above.</li>
 </ul>
 </div>

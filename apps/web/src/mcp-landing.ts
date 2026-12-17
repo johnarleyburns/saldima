@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { escapeHtml } from "./auth.ts";
+
+/** Public, self-hosted marketing/docs page for the universal MCP connector. */
+export function mcpLandingPage(mcpUrl: string): string {
+  const url = escapeHtml(mcpUrl);
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect Saldima to Claude or ChatGPT</title>
+<style>
+body{margin:0;min-height:100vh;background:#f6f6fb;color:#17171d;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;line-height:1.55}
+main{width:min(44rem,calc(100% - 2rem));margin:2rem auto;background:#fff;border:1px solid rgba(23,23,29,.10);border-radius:16px;padding:1.75rem;box-shadow:0 10px 30px rgba(24,24,40,.08)}
+h1{margin-top:0;font-size:1.7rem}h2{margin-top:1.6rem;font-size:1.15rem}
+code{background:#f1f1f8;padding:.15rem .35rem;border-radius:6px}
+.muted{color:#5d5d6b}.cta{display:inline-block;margin:.5rem .5rem .5rem 0;padding:.55rem .9rem;border-radius:9px;background:#4f46e5;color:#fff;text-decoration:none}
+.cta.secondary{background:#eef0ff;color:#17171d}
+</style></head><body><main>
+<p class="muted"><a href="https://saldima.com/">Saldima</a></p>
+<h1>Connect Saldima to Claude, ChatGPT or another MCP assistant</h1>
+<p>Ask your AI assistant about your Saldima books: account balances, reports, transactions, budgets, invoices and schedules — and when you ask, record bookkeeping entries with a preview and your approval. Your books stay yours: export a <code>.gnucash</code> file any time.</p>
+<p><strong>One connector address for every Saldima book:</strong> <code>${url}</code></p>
+<a class="cta" href="https://saldima.com/signup">Start a Saldima book</a>
+<a class="cta secondary" href="https://saldima.com/signin">Sign in to your book</a>
+<h2>Claude</h2>
+<ol>
+<li>Open Claude's Settings → Connectors.</li>
+<li>Choose Add custom connector, name it Saldima, and paste <code>${url}</code>.</li>
+<li>Choose Connect, then sign in on Saldima with your email, password and 6-digit code and pick your book. Approve the connection.</li>
+</ol>
+<h2>ChatGPT / Codex</h2>
+<ol>
+<li>Open ChatGPT's Settings → Apps &amp; Connectors (Developer mode may be needed to add a custom connector).</li>
+<li>Create a connector named Saldima with MCP server URL <code>${url}</code> and authentication OAuth.</li>
+<li>Sign in on Saldima with your email, password and 6-digit code, pick your book, and approve the connection.</li>
+</ol>
+<h2>Things to ask</h2>
+<ul>
+<li>"What's my checking account balance today?"</li>
+<li>"Show me this year's income statement."</li>
+<li>"List transactions at the hardware store last month."</li>
+<li>"Record a $42.50 lunch on May 3 from checking to Meals." (You'll see the proposed entry before approving.)</li>
+</ul>
+<h2>Privacy and isolation</h2>
+<p class="muted">Each Saldima book lives in its own isolated book store. Signing in on the universal connector resolves your book after authentication; the connector routes only that book's scoped token to that book's isolated store. You can revoke any approved assistant at any time in your book under Settings → MCP connections. See our <a href="https://saldima.com/privacy">Privacy Policy</a> and <a href="https://saldima.com/terms">Terms</a>.</p>
+</main></body></html>`;
+}
+
+export function llmsTxt(): string {
+  return `# Saldima
+Saldima is a hosted, GnuCash-compatible accounting app. Canonical book files are GnuCash XML; download your .gnucash file any time.
+
+## Connect an AI assistant (MCP)
+- Universal MCP endpoint: https://mcp.saldima.com/mcp
+- Connect as a custom remote MCP connector in Claude or ChatGPT using OAuth.
+- Sign in with your Saldima email, password and 6-digit code; if your email has more than one book, enter the book address. Approve access for your chosen book.
+- Documentation: https://saldima.com/mcp
+- Sign up: https://saldima.com/signup
+- Sign in: https://saldima.com/signin
+- Privacy: https://saldima.com/privacy
+- Terms: https://saldima.com/terms
+`;
+}
