@@ -11,6 +11,7 @@
  * survives a parse/edit/serialize round trip untouched.
  */
 
+import { type AccountRecord, AccountTable } from "./account-table.ts";
 import {
   BookFormatError,
   children,
@@ -24,6 +25,7 @@ import {
   text,
   type XmlNode,
 } from "./book-file.ts";
+import { type CommodityRecord, CommodityTable } from "./commodity-table.ts";
 import { gncTimestamp } from "./gnc-date.ts";
 import type { Guid } from "./guid.ts";
 import {
@@ -664,6 +666,15 @@ function removeChild(parent: XmlNode, child: XmlNode): void {
   if (index !== -1) parent.children.splice(index, 1);
 }
 
+/**
+ * Replaces `parent.children`'s contents in place with `replacement` --
+ * `XmlNode.children` is a mutable array behind a `readonly` property, so it
+ * can never be reassigned, only spliced.
+ */
+function replaceChildren(parent: XmlNode, replacement: readonly XmlNode[]): void {
+  parent.children.splice(0, parent.children.length, ...replacement);
+}
+
 function setLeafText(parent: XmlNode, tag: string, value: string): void {
   const existing = first(parent, local(tag));
   if (existing) {
@@ -935,14 +946,60 @@ const STATEMENT_GUID_SLOT_KEY = "saldima/statement-guid";
 const SIMPLEFIN_ID_SLOT_KEY = "saldima/simplefin-id";
 
 /**
+ * The direct children of a `<gnc:account>` node that {@linkcode AccountTable}
+ * stores as columns (the rest -- `<act:slots>`, `<act:lots>`, and anything
+ * else this engine never modelled -- are kept as a retained, untouched XML
+ * fragment; see {@linkcode GncXmlDocument}'s own module doc).
+ */
+const ACCOUNT_SCALAR_LOCAL_NAMES = new Set([
+  "name",
+  "id",
+  "type",
+  "commodity",
+  "commodity-scu",
+  "parent",
+  "code",
+  "description",
+]);
+
+/**
+ * The direct children of a `<gnc:commodity>` node that
+ * {@linkcode CommodityTable} stores as columns (`<cmdty:get_quotes>`,
+ * `<cmdty:quote_source>`, `<cmdty:quote_tz>`, `<cmdty:xcode>` and anything
+ * else are kept as a retained, untouched XML fragment).
+ */
+const COMMODITY_SCALAR_LOCAL_NAMES = new Set(["space", "id", "name", "fraction"]);
+
+/**
  * A live, mutable GnuCash XML book. Known objects (accounts, transactions,
  * splits) are read from and written back to their own element in the parsed
  * tree; everything else in the document is left untouched.
+ *
+ * Accounts and commodities are the exception: their scalar fields (the ones
+ * {@linkcode XmlAccount}/{@linkcode XmlCommodity} expose) are columnarized
+ * into {@linkcode AccountTable}/{@linkcode CommodityTable} rather than kept
+ * as XML leaves, to avoid retaining a full generic-DOM node per scalar field
+ * for a book's entire lifetime (the memory problem this phase of work
+ * fixes). Each account/commodity's OTHER content -- `<act:slots>`,
+ * `<act:lots>`, unmodelled `<cmdty:*>` fields -- is kept exactly as parsed,
+ * reusing the very same `XmlNode` object, just with its `.children` array
+ * truncated (once, during `reindex()`) to hold only those extras; the
+ * existing slot-reading/writing helpers (`findOrCreateSlots`,
+ * `readBooleanSlot`, etc.) keep working against it unchanged, since they
+ * already just search for a child by local name regardless of what else is
+ * present. `serialize()` temporarily rebuilds each tracked account's/
+ * commodity's full `.children` (columnar scalars, in a fixed order, followed
+ * by the retained extras) only for the duration of that call, then restores
+ * the truncated form -- so no extra memory is retained between calls.
  */
 export class GncXmlDocument {
   private readonly root: XmlNode;
   private readonly book: XmlNode;
+  private readonly accountTable = new AccountTable();
+  private readonly commodityTable = new CommodityTable();
   private readonly accountNodes = new Map<string, XmlNode>();
+  /** Parallel to `commodityTable`: `commodityNodes[index]` is that row's retained-extras node. */
+  private readonly commodityNodes: XmlNode[] = [];
   private readonly transactionNodes = new Map<string, XmlNode>();
   private readonly customerNodes = new Map<string, XmlNode>();
   private readonly invoiceNodes = new Map<string, XmlNode>();
@@ -973,9 +1030,27 @@ export class GncXmlDocument {
     this.scheduledTransactionNodes.clear();
     this.budgetNodes.clear();
     this.priceNodes.clear();
+    for (const commodityNode_ of children(this.book, "commodity")) {
+      this.commodityNodes.push(commodityNode_);
+      this.commodityTable.push(this.readCommodityScalars(commodityNode_));
+      replaceChildren(
+        commodityNode_,
+        commodityNode_.children.filter(
+          (child) => !COMMODITY_SCALAR_LOCAL_NAMES.has(local(child.name)),
+        ),
+      );
+    }
     for (const accountNode of children(this.book, "account")) {
       const guid = decoded(first(accountNode, "id"));
-      if (guid) this.accountNodes.set(guid, accountNode);
+      if (!guid) continue;
+      this.accountNodes.set(guid, accountNode);
+      this.accountTable.push(this.readAccountScalars(accountNode));
+      replaceChildren(
+        accountNode,
+        accountNode.children.filter(
+          (child) => !ACCOUNT_SCALAR_LOCAL_NAMES.has(local(child.name)),
+        ),
+      );
     }
     for (const transactionNode of children(this.book, "transaction")) {
       const guid = decoded(first(transactionNode, "id"));
@@ -1017,8 +1092,9 @@ export class GncXmlDocument {
     return decoded(first(this.book, "id"));
   }
 
-  commodities(): XmlCommodity[] {
-    return children(this.book, "commodity").map((commodityNode_) => ({
+  /** Reads a commodity node's columnar scalars, before its `.children` is truncated to extras. */
+  private readCommodityScalars(commodityNode_: XmlNode): CommodityRecord {
+    return {
       space: decoded(first(commodityNode_, "space")),
       id: decoded(first(commodityNode_, "id")),
       name: first(commodityNode_, "name")
@@ -1027,37 +1103,36 @@ export class GncXmlDocument {
       fraction: first(commodityNode_, "fraction")
         ? Number(decoded(first(commodityNode_, "fraction")))
         : null,
-    }));
+    };
+  }
+
+  commodities(): XmlCommodity[] {
+    return [...this.commodityTable.entries()].map(([, record]) => record);
   }
 
   /** Adds the commodity if no commodity with the same space/id exists yet. */
   ensureCommodity(ref: CommodityRef, fraction = 100): void {
-    const exists = this.commodities().some(
-      (commodity) => commodity.space === ref.space && commodity.id === ref.id,
-    );
-    if (exists) return;
-    const lastCommodity = children(this.book, "commodity").at(-1);
-    const fragment = node("gnc:commodity", { version: "2.0.0" }, [
-      leaf("cmdty:space", ref.space),
-      leaf("cmdty:id", ref.id),
-      leaf("cmdty:fraction", String(fraction)),
-    ]);
-    const index = lastCommodity ? this.book.children.indexOf(lastCommodity) + 1 : 0;
+    if (this.commodityTable.exists(ref.space, ref.id)) return;
+    const lastCommodityNode = this.commodityNodes.at(-1);
+    const fragment = node("gnc:commodity", { version: "2.0.0" }, []);
+    const index = lastCommodityNode
+      ? this.book.children.indexOf(lastCommodityNode) + 1
+      : 0;
     this.book.children.splice(index, 0, fragment);
+    this.commodityNodes.push(fragment);
+    this.commodityTable.push({ space: ref.space, id: ref.id, name: null, fraction });
   }
 
   accounts(): XmlAccount[] {
-    return [...this.accountNodes.values()].map((accountNode) =>
-      this.readAccount(accountNode),
-    );
+    return [...this.accountNodes.keys()].map((guid) => this.readAccount(guid));
   }
 
   account(guid: string): XmlAccount | undefined {
-    const accountNode = this.accountNodes.get(guid);
-    return accountNode ? this.readAccount(accountNode) : undefined;
+    return this.accountNodes.has(guid) ? this.readAccount(guid) : undefined;
   }
 
-  private readAccount(accountNode: XmlNode): XmlAccount {
+  /** Reads an account node's columnar scalars, before its `.children` is truncated to extras. */
+  private readAccountScalars(accountNode: XmlNode): AccountRecord {
     const scuNode = first(accountNode, "commodity-scu");
     return {
       guid: decoded(first(accountNode, "id")),
@@ -1068,6 +1143,26 @@ export class GncXmlDocument {
       commodityScu: scuNode ? Number(decoded(scuNode)) : null,
       code: decoded(first(accountNode, "code")),
       description: decoded(first(accountNode, "description")),
+    };
+  }
+
+  /** Combines `accountTable`'s columnar scalars with the retained node's slot-based fields. */
+  private readAccount(guid: string): XmlAccount {
+    const accountNode = this.accountNodes.get(guid);
+    const index = this.accountTable.indexOf(guid);
+    if (!accountNode || index === undefined) {
+      throw new GncXmlError(`unknown account ${guid}`);
+    }
+    const record = this.accountTable.get(index);
+    return {
+      guid: record.guid,
+      name: record.name,
+      type: record.type,
+      parentGuid: record.parentGuid,
+      commodity: record.commodity,
+      commodityScu: record.commodityScu,
+      code: record.code,
+      description: record.description,
       hidden: readBooleanSlot(accountNode, "hidden"),
       placeholder: readBooleanSlot(accountNode, "placeholder"),
       taxRelated: readBooleanSlot(accountNode, "tax-related"),
@@ -1079,18 +1174,10 @@ export class GncXmlDocument {
     if (this.accountNodes.has(guid)) {
       throw new GncXmlError(`duplicate account ${guid}`);
     }
-    const accountChildren: XmlNode[] = [
-      leaf("act:name", input.name),
-      guidNode("act:id", guid),
-      leaf("act:type", input.type),
-      commodityNode("act:commodity", input.commodity),
-      leaf("act:commodity-scu", String(input.commodityScu ?? 100)),
-    ];
-    if (input.parentGuid)
-      accountChildren.push(guidNode("act:parent", input.parentGuid));
-    accountChildren.push(leaf("act:code", input.code ?? ""));
-    accountChildren.push(leaf("act:description", input.description ?? ""));
-    const accountNode = node("gnc:account", { version: "2.0.0" }, accountChildren);
+    // Starts holding only extras (just a possible `slots` node below): its
+    // scalar fields live solely in `accountTable`, materialized back onto
+    // `.children` only for the duration of a `serialize()` call.
+    const accountNode = node("gnc:account", { version: "2.0.0" }, []);
     if (input.hidden || input.placeholder) {
       const slots = findOrCreateSlots(accountNode, "act");
       if (input.placeholder) setBooleanSlot(slots, "placeholder", true);
@@ -1098,7 +1185,17 @@ export class GncXmlDocument {
     }
     this.insertAccountNode(accountNode);
     this.accountNodes.set(guid, accountNode);
-    return this.readAccount(accountNode);
+    this.accountTable.push({
+      guid,
+      name: input.name,
+      type: input.type,
+      parentGuid: input.parentGuid,
+      commodity: input.commodity,
+      commodityScu: input.commodityScu ?? 100,
+      code: input.code ?? "",
+      description: input.description ?? "",
+    });
+    return this.readAccount(guid);
   }
 
   private insertAccountNode(accountNode: XmlNode): void {
@@ -1111,22 +1208,18 @@ export class GncXmlDocument {
 
   updateAccount(guid: string, patch: UpdateAccountInput): XmlAccount {
     const accountNode = this.accountNodes.get(guid);
-    if (!accountNode) throw new GncXmlError(`unknown account ${guid}`);
-    if (patch.name !== undefined) setLeafText(accountNode, "act:name", patch.name);
-    if (patch.type !== undefined) setLeafText(accountNode, "act:type", patch.type);
-    if (patch.code !== undefined) setLeafText(accountNode, "act:code", patch.code);
+    const index = this.accountTable.indexOf(guid);
+    if (!accountNode || index === undefined) {
+      throw new GncXmlError(`unknown account ${guid}`);
+    }
+    if (patch.name !== undefined) this.accountTable.setName(index, patch.name);
+    if (patch.type !== undefined) this.accountTable.setType(index, patch.type);
+    if (patch.code !== undefined) this.accountTable.setCode(index, patch.code);
     if (patch.description !== undefined) {
-      setLeafText(accountNode, "act:description", patch.description);
+      this.accountTable.setDescription(index, patch.description);
     }
     if (patch.parentGuid !== undefined) {
-      const existing = first(accountNode, "parent");
-      if (patch.parentGuid === null) {
-        if (existing) removeChild(accountNode, existing);
-      } else if (existing) {
-        setLeafText(accountNode, "act:parent", patch.parentGuid);
-      } else {
-        accountNode.children.push(guidNode("act:parent", patch.parentGuid));
-      }
+      this.accountTable.setParentGuid(index, patch.parentGuid);
     }
     if (
       patch.hidden !== undefined ||
@@ -1140,7 +1233,7 @@ export class GncXmlDocument {
       if (patch.taxUsCode !== undefined) this.setTaxUsCode(slots, patch.taxUsCode);
       if (slots.children.length === 0) removeChild(accountNode, slots);
     }
-    return this.readAccount(accountNode);
+    return this.readAccount(guid);
   }
 
   /**
@@ -1186,6 +1279,8 @@ export class GncXmlDocument {
     if (!accountNode) return;
     removeChild(this.book, accountNode);
     this.accountNodes.delete(guid);
+    const index = this.accountTable.indexOf(guid);
+    if (index !== undefined) this.accountTable.delete(index);
   }
 
   transactions(): XmlTransaction[] {
@@ -2343,24 +2438,28 @@ export class GncXmlDocument {
    */
   private locateStatementSlot(
     guid: string,
-  ): { accountNode: XmlNode; slot: XmlNode } | undefined {
+  ): { accountGuid: string; accountNode: XmlNode; slot: XmlNode } | undefined {
     const key = statementSlotKey(guid);
-    for (const accountNode of this.accountNodes.values()) {
+    for (const [accountGuid, accountNode] of this.accountNodes) {
       const slots = first(accountNode, "slots");
       const slot = slots ? findSlot(slots, key) : undefined;
-      if (slot) return { accountNode, slot };
+      if (slot) return { accountGuid, accountNode, slot };
     }
     return undefined;
   }
 
   private statementFrame(
     guid: string,
-  ): { accountNode: XmlNode; frame: XmlNode } | undefined {
+  ): { accountGuid: string; accountNode: XmlNode; frame: XmlNode } | undefined {
     const located = this.locateStatementSlot(guid);
     if (!located) return undefined;
     const frame = first(located.slot, "value");
     if (!frame) return undefined;
-    return { accountNode: located.accountNode, frame };
+    return {
+      accountGuid: located.accountGuid,
+      accountNode: located.accountNode,
+      frame,
+    };
   }
 
   private readStatement(
@@ -2467,16 +2566,16 @@ export class GncXmlDocument {
 
   /** Every statement in the book, or (with `accountGuid`) only that account's. */
   statements(accountGuid?: string): XmlStatement[] {
-    const accountNodes = accountGuid
-      ? [this.accountNodes.get(accountGuid)].filter(
-          (candidate): candidate is XmlNode => candidate !== undefined,
-        )
-      : [...this.accountNodes.values()];
+    const accountEntries: Array<readonly [string, XmlNode]> = accountGuid
+      ? (() => {
+          const accountNode = this.accountNodes.get(accountGuid);
+          return accountNode ? [[accountGuid, accountNode] as const] : [];
+        })()
+      : [...this.accountNodes.entries()];
     const results: XmlStatement[] = [];
-    for (const accountNode of accountNodes) {
+    for (const [ownerGuid, accountNode] of accountEntries) {
       const slots = first(accountNode, "slots");
       if (!slots) continue;
-      const ownerGuid = decoded(first(accountNode, "id"));
       for (const slot of children(slots, "slot")) {
         const key = decoded(first(slot, "key"));
         if (!key.startsWith(STATEMENT_SLOT_PREFIX)) continue;
@@ -2492,16 +2591,14 @@ export class GncXmlDocument {
   statement(guid: string): XmlStatement | undefined {
     const located = this.statementFrame(guid);
     if (!located) return undefined;
-    const accountGuid = decoded(first(located.accountNode, "id"));
-    return this.readStatement(accountGuid, guid, located.frame);
+    return this.readStatement(located.accountGuid, guid, located.frame);
   }
 
   /** Mutates the one leaf that changed; e.g. setting `reconciledAt` touches nothing else. */
   updateStatement(guid: string, patch: UpdateStatementInput): XmlStatement {
     const located = this.statementFrame(guid);
     if (!located) throw new GncXmlError(`unknown statement ${guid}`);
-    const { accountNode, frame } = located;
-    const accountGuid = decoded(first(accountNode, "id"));
+    const { accountGuid, frame } = located;
     const current = this.readStatement(accountGuid, guid, frame);
 
     const periodStart = patch.periodStart ?? current.periodStart;
@@ -3058,9 +3155,93 @@ export class GncXmlDocument {
    * twice.
    */
   serialize(): string {
-    return `<?xml version="1.0" encoding="utf-8" ?>\n${this.root.children
-      .map((child) => serializeNode(child))
-      .join("\n")}\n`;
+    const restoreAccounts = this.materializeAccountsForSerialize();
+    const restoreCommodities = this.materializeCommoditiesForSerialize();
+    try {
+      return `<?xml version="1.0" encoding="utf-8" ?>\n${this.root.children
+        .map((child) => serializeNode(child))
+        .join("\n")}\n`;
+    } finally {
+      restoreAccounts();
+      restoreCommodities();
+    }
+  }
+
+  /**
+   * Temporarily rebuilds every tracked account's `.children` from its
+   * columnar scalars (in `createAccount`'s own field order) followed by its
+   * retained extras, for `serialize()` to walk; returns a callback that
+   * puts each node back to its extras-only form so nothing extra is
+   * retained once `serialize()` returns.
+   *
+   * One deliberate, functionally-inert nuance: an account whose original
+   * XML never had an `<act:code>` or `<act:description>` leaf at all
+   * (rather than one with empty text) now always gets one on the next
+   * `serialize()` -- `XmlAccount.code`/`description` already normalize a
+   * missing leaf to `""` on read, same as an empty one, so a book
+   * round-tripped through this engine reads back identically either way.
+   * `commodity-scu` gets no such default: {@linkcode XmlAccount.commodityScu}
+   * exposes "absent" as `null`, distinct from an explicit `100`, so it is
+   * only materialized when not `null` -- otherwise the parity baseline
+   * (`xml-document.parity.test.ts`) catches a real round-trip divergence,
+   * exactly as it's meant to.
+   */
+  private materializeAccountsForSerialize(): () => void {
+    const extrasByNode = new Map<XmlNode, XmlNode[]>();
+    for (const [guid, accountNode] of this.accountNodes) {
+      const index = this.accountTable.indexOf(guid);
+      if (index === undefined) continue; // invariant: always defined; skip defensively
+      const record = this.accountTable.get(index);
+      const extras = [...accountNode.children];
+      extrasByNode.set(accountNode, extras);
+      const scalarChildren: XmlNode[] = [
+        leaf("act:name", record.name),
+        guidNode("act:id", record.guid),
+        leaf("act:type", record.type),
+      ];
+      if (record.commodity) {
+        scalarChildren.push(commodityNode("act:commodity", record.commodity));
+      }
+      if (record.commodityScu !== null) {
+        scalarChildren.push(leaf("act:commodity-scu", String(record.commodityScu)));
+      }
+      if (record.parentGuid)
+        scalarChildren.push(guidNode("act:parent", record.parentGuid));
+      scalarChildren.push(leaf("act:code", record.code));
+      scalarChildren.push(leaf("act:description", record.description));
+      replaceChildren(accountNode, [...scalarChildren, ...extras]);
+    }
+    return () => {
+      for (const [accountNode, extras] of extrasByNode)
+        replaceChildren(accountNode, extras);
+    };
+  }
+
+  /**
+   * Same idea as {@linkcode materializeAccountsForSerialize}, for
+   * `commodityTable`/`commodityNodes`.
+   */
+  private materializeCommoditiesForSerialize(): () => void {
+    const extrasByNode = new Map<XmlNode, XmlNode[]>();
+    for (const [index, commodityNode_] of this.commodityNodes.entries()) {
+      const record = this.commodityTable.get(index);
+      const extras = [...commodityNode_.children];
+      extrasByNode.set(commodityNode_, extras);
+      const scalarChildren: XmlNode[] = [
+        leaf("cmdty:space", record.space),
+        leaf("cmdty:id", record.id),
+      ];
+      if (record.name !== null) scalarChildren.push(leaf("cmdty:name", record.name));
+      if (record.fraction !== null) {
+        scalarChildren.push(leaf("cmdty:fraction", String(record.fraction)));
+      }
+      replaceChildren(commodityNode_, [...scalarChildren, ...extras]);
+    }
+    return () => {
+      for (const [commodityNode_, extras] of extrasByNode) {
+        replaceChildren(commodityNode_, extras);
+      }
+    };
   }
 }
 
