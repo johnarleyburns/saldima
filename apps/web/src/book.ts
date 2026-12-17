@@ -60,6 +60,7 @@ import {
   serializeQuickbooksOnlineJournalXlsx,
   serializeScheduleCsv,
   serializeScheduleXlsx,
+  subtractMoney,
   TEMPLATE_IDS,
   type TemplateId,
   taxLineByCode,
@@ -277,17 +278,18 @@ import { totpQrSvg } from "./qr.ts";
 import { ReceiptStore } from "./receipt-store.ts";
 import {
   type AccountSummaryRow,
-  accountSummary,
-  balanceSheet,
+  accountSummaryFromTotals,
+  balanceSheetFromTotals,
   cashFlowStatement,
-  incomeStatement,
+  incomeStatementFromTotals,
   type ReportAccount,
+  type ReportPeriod,
   type ReportSplit,
   type ScheduleReport,
   scheduleCReport,
   scheduleEReport,
   transactionReport,
-  trialBalance,
+  trialBalanceFromTotals,
 } from "./reports.ts";
 import type { SignupPlan } from "./signup.ts";
 import {
@@ -4767,38 +4769,35 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         };
         const asOf = stringArg(args, "as_of");
         if (asOf !== undefined) options.as_of = asOf;
-        return toolGetAccountBalance(document, await this.splitRows(bookId), options);
+        return toolGetAccountBalance(document, options);
       }
       case "trial_balance": {
-        const options: { as_of?: string } = {};
         const asOf = stringArg(args, "as_of");
-        if (asOf !== undefined) options.as_of = asOf;
+        const accounts = await this.reportAccountRows(bookId);
         return toolTrialBalance(
-          await this.reportAccountRows(bookId),
-          await this.splitRows(bookId),
-          options,
+          accounts,
+          await this.accountBalanceTotals(bookId, accounts, asOf),
         );
       }
       case "balance_sheet": {
-        const options: { as_of?: string } = {};
         const asOf = stringArg(args, "as_of");
-        if (asOf !== undefined) options.as_of = asOf;
+        const accounts = await this.reportAccountRows(bookId);
         return toolBalanceSheet(
-          await this.reportAccountRows(bookId),
-          await this.splitRows(bookId),
-          options,
+          accounts,
+          await this.accountBalanceTotals(bookId, accounts, asOf),
         );
       }
       case "income_statement": {
-        const options: { from?: string; to?: string } = {};
         const from = stringArg(args, "from");
-        if (from !== undefined) options.from = from;
         const to = stringArg(args, "to");
-        if (to !== undefined) options.to = to;
+        const period = {
+          ...(from !== undefined ? { from } : {}),
+          ...(to !== undefined ? { to } : {}),
+        };
+        const accounts = await this.reportAccountRows(bookId);
         return toolIncomeStatement(
-          await this.reportAccountRows(bookId),
-          await this.splitRows(bookId),
-          options,
+          accounts,
+          await this.periodActivityTotals(bookId, accounts, period),
         );
       }
       case "list_statements": {
@@ -5501,6 +5500,57 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 
   private async balanceMap(bookId: string): Promise<Map<string, Money>> {
     return sumSplitBalances(await this.splitRows(bookId));
+  }
+
+  /**
+   * Per-account cumulative balances as of a single date (defaults to "now",
+   * i.e. all-time), via `GncXmlDocument.accountBalanceAsOf` -- O(log n) per
+   * account against its checkpoint index -- instead of summing every split
+   * in the whole book via `splitRows`. Feeds the `*FromTotals` report
+   * functions in `./reports.ts` for the point-in-time reports (trial
+   * balance, balance sheet) and the equivalent MCP tools.
+   */
+  private async accountBalanceTotals(
+    bookId: string,
+    accounts: readonly ReportAccount[],
+    asOf?: string,
+  ): Promise<Map<string, Money>> {
+    const document = await this.store.get(bookId);
+    const totals = new Map<string, Money>();
+    if (!document) return totals;
+    for (const account of accounts) {
+      totals.set(account.guid, document.accountBalanceAsOf(account.guid, asOf));
+    }
+    return totals;
+  }
+
+  /**
+   * Per-account activity totals for `period` (defaults to no bound, i.e.
+   * all time) -- the income-statement/range equivalent of
+   * `accountBalanceTotals`. Computed as `accountBalanceAsOf(to) -
+   * accountBalanceAsOf(dayBeforeFrom)` per account: cumulative balances
+   * are additive, so that difference is exactly the sum of splits dated
+   * within `[from, to]` -- see `incomeStatementFromTotals`'s own doc for
+   * why a single `accountBalanceAsOf` call can't serve a ranged report by
+   * itself.
+   */
+  private async periodActivityTotals(
+    bookId: string,
+    accounts: readonly ReportAccount[],
+    period?: ReportPeriod,
+  ): Promise<Map<string, Money>> {
+    const document = await this.store.get(bookId);
+    const totals = new Map<string, Money>();
+    if (!document) return totals;
+    const dayBeforeFrom = period?.from ? addDays(period.from, -1) : undefined;
+    for (const account of accounts) {
+      const upToEnd = document.accountBalanceAsOf(account.guid, period?.to);
+      const before = dayBeforeFrom
+        ? document.accountBalanceAsOf(account.guid, dayBeforeFrom)
+        : money(0n);
+      totals.set(account.guid, subtractMoney(upToEnd, before));
+    }
+    return totals;
   }
 
   /**
@@ -7326,13 +7376,13 @@ ${
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
-    const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
     const asOf = (c.req.query("as_of") ?? today).trim() || today;
     const view = resolveReportView(c.req.query("view"));
 
-    const sheet = balanceSheet(accounts, splits, asOf);
-    const summary = accountSummary(accounts, splits, asOf);
+    const totals = await this.accountBalanceTotals(bookId, accounts, asOf);
+    const sheet = balanceSheetFromTotals(accounts, totals);
+    const summary = accountSummaryFromTotals(accounts, totals);
     const registerPeriod = { to: asOf };
     const assetRows = reportSectionRows(
       summary.rows,
@@ -7409,7 +7459,6 @@ ${body}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
-    const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
     const { from: fromRaw, to: toRaw } = resolveDateRange(
       c.req.query("from"),
@@ -7419,8 +7468,9 @@ ${body}
     const view = resolveReportView(c.req.query("view"));
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
 
-    const pnl = incomeStatement(accounts, splits, period);
-    const hierarchy = accountSummary(accounts, splits, period);
+    const totals = await this.periodActivityTotals(bookId, accounts, period);
+    const pnl = incomeStatementFromTotals(accounts, totals);
+    const hierarchy = accountSummaryFromTotals(accounts, totals);
     const registerPeriod = { from: fromRaw, to: toRaw };
     const revenueRows = reportSectionRows(
       hierarchy.rows,
@@ -7489,11 +7539,11 @@ ${body}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
-    const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
     const asOf = (c.req.query("as_of") ?? today).trim() || today;
 
-    const trial = trialBalance(accounts, splits, asOf);
+    const totals = await this.accountBalanceTotals(bookId, accounts, asOf);
+    const trial = trialBalanceFromTotals(accounts, totals);
     const trialRegisterPeriod = { to: asOf };
     const rowsHtml = trial.rows
       .map(
@@ -7615,12 +7665,12 @@ ${body}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
-    const splits = await this.splitRows(bookId);
     const today = nowIso().slice(0, 10);
     const asOf = (c.req.query("as_of") ?? today).trim() || today;
     const view = resolveReportView(c.req.query("view"));
 
-    const summary = accountSummary(accounts, splits, asOf);
+    const totals = await this.accountBalanceTotals(bookId, accounts, asOf);
+    const summary = accountSummaryFromTotals(accounts, totals);
     const summaryRegisterPeriod = { to: asOf };
     const shownRows =
       view === "summary" ? summary.rows.filter((row) => row.depth === 0) : summary.rows;

@@ -26,17 +26,16 @@ import {
   formatMoney,
   type GncXmlDocument,
   GncXmlError,
+  type Money,
   TEMPLATE_IDS,
   templateLabel,
 } from "@saldima/gnucash";
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
-import { accountBalanceAsOf, type DatedSplitAmount } from "./balances.ts";
 import {
-  balanceSheet,
-  incomeStatement,
+  balanceSheetFromTotals,
+  incomeStatementFromTotals,
   type ReportAccount,
-  type ReportSplit,
-  trialBalance,
+  trialBalanceFromTotals,
 } from "./reports.ts";
 import { type StatementView, toStatementView } from "./statement-view.ts";
 import { searchTransactions } from "./transaction-search.ts";
@@ -924,14 +923,18 @@ export function toolSearchTransactions(
   return { transactions };
 }
 
+/**
+ * `accountBalanceAsOf` on `document` itself answers from its per-account
+ * checkpoint index (O(log n)) -- unlike every other `toolXxx` here, this
+ * one needs no `splitRows`/`reportAccountRows` precomputation at all.
+ */
 export function toolGetAccountBalance(
   document: GncXmlDocument,
-  splits: readonly DatedSplitAmount[],
   args: { readonly account_id: string; readonly as_of?: string },
 ): { account_id: string; currency: string | null; balance: string } {
   const account = document.account(args.account_id);
   if (!account) throw new GncXmlError(`unknown account_id "${args.account_id}"`);
-  const balance = accountBalanceAsOf(splits, args.account_id, args.as_of);
+  const balance = document.accountBalanceAsOf(args.account_id, args.as_of);
   return {
     account_id: args.account_id,
     currency: account.commodity?.id ?? null,
@@ -939,17 +942,22 @@ export function toolGetAccountBalance(
   };
 }
 
+/**
+ * `totals` is a pre-computed per-account totals map -- see `Book`'s
+ * `accountBalanceTotals`/`periodActivityTotals` helpers, which build it via
+ * `GncXmlDocument.accountBalanceAsOf` instead of summing every split in the
+ * whole book.
+ */
 export function toolTrialBalance(
   accounts: readonly ReportAccount[],
-  splits: readonly ReportSplit[],
-  args: { readonly as_of?: string },
+  totals: ReadonlyMap<string, Money>,
 ): {
   rows: Array<{ name: string; type: string; debit: string; credit: string }>;
   totalDebits: string;
   totalCredits: string;
   balanced: boolean;
 } {
-  const trial = trialBalance(accounts, splits, args.as_of);
+  const trial = trialBalanceFromTotals(accounts, totals);
   return {
     rows: trial.rows.map((row) => ({
       name: row.name,
@@ -963,10 +971,10 @@ export function toolTrialBalance(
   };
 }
 
+/** See {@linkcode toolTrialBalance}'s doc on `totals`. */
 export function toolBalanceSheet(
   accounts: readonly ReportAccount[],
-  splits: readonly ReportSplit[],
-  args: { readonly as_of?: string },
+  totals: ReadonlyMap<string, Money>,
 ): {
   assets: string;
   liabilities: string;
@@ -975,7 +983,7 @@ export function toolBalanceSheet(
   total: string;
   balanced: boolean;
 } {
-  const sheet = balanceSheet(accounts, splits, args.as_of);
+  const sheet = balanceSheetFromTotals(accounts, totals);
   return {
     assets: formatMoney(sheet.assets, FRACTION),
     liabilities: formatMoney(sheet.liabilities, FRACTION),
@@ -986,16 +994,16 @@ export function toolBalanceSheet(
   };
 }
 
+/**
+ * See {@linkcode toolTrialBalance}'s doc on `totals` -- here it must already
+ * cover exactly the caller's `from`/`to` window (see `Book`'s
+ * `periodActivityTotals`), since this function itself takes no period.
+ */
 export function toolIncomeStatement(
   accounts: readonly ReportAccount[],
-  splits: readonly ReportSplit[],
-  args: { readonly from?: string; readonly to?: string },
+  totals: ReadonlyMap<string, Money>,
 ): { revenue: string; expenses: string; netIncome: string } {
-  const period = {
-    ...(args.from !== undefined ? { from: args.from } : {}),
-    ...(args.to !== undefined ? { to: args.to } : {}),
-  };
-  const pnl = incomeStatement(accounts, splits, period);
+  const pnl = incomeStatementFromTotals(accounts, totals);
   return {
     revenue: formatMoney(pnl.revenue, FRACTION),
     expenses: formatMoney(pnl.expenses, FRACTION),

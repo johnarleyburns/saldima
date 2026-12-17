@@ -4,19 +4,29 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
-import { addMoney, equalsMoney, GncXmlDocument, money } from "@saldima/gnucash";
+import {
+  addMoney,
+  equalsMoney,
+  GncXmlDocument,
+  money,
+  negateMoney,
+} from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import {
   accountSummary,
+  accountSummaryFromTotals,
   balanceSheet,
+  balanceSheetFromTotals,
   cashFlowStatement,
   incomeStatement,
+  incomeStatementFromTotals,
   type ReportAccount,
   type ReportSplit,
   scheduleCReport,
   scheduleEReport,
   transactionReport,
   trialBalance,
+  trialBalanceFromTotals,
 } from "./reports";
 
 const accounts = [
@@ -125,6 +135,82 @@ describe("reports", () => {
     });
     expect(equalsMoney(onlyFebruary.revenue, money(20_000n, 100n))).toBe(true);
     expect(equalsMoney(onlyFebruary.expenses, money(5_000n, 100n))).toBe(true);
+  });
+});
+
+// The *FromTotals siblings (trialBalanceFromTotals, balanceSheetFromTotals,
+// accountSummaryFromTotals, incomeStatementFromTotals) exist so a caller
+// with a pre-computed per-account totals map -- e.g. from
+// `GncXmlDocument.accountBalanceAsOf` per account, instead of summing every
+// split in the whole book -- can get the exact same report without ever
+// building a `ReportSplit[]`. Each one must produce byte-identical output
+// to its existing, already-tested `splits`-taking counterpart given the
+// equivalent totals.
+describe("*FromTotals report variants", () => {
+  // All-time totals for the module-level `accounts`/`splits` fixture above,
+  // pre-normalized (lowest terms, like `addMoney`'s own output) so a
+  // `toEqual` comparison against the splits-summing path below isn't
+  // fragile to an equivalent-but-unreduced fraction (e.g. 20_000n/100n
+  // instead of the 200n/1n `addMoney` itself would always produce).
+  const allTimeTotals = new Map([
+    ["bank", money(1_150n)],
+    ["equity", money(-1_000n)],
+    ["sales", money(-200n)],
+    ["rent", money(50n)],
+  ]);
+  // As of 2026-01-31: only the opening balance has posted yet.
+  const beforeTheSaleTotals = new Map([
+    ["bank", money(1_000n)],
+    ["equity", money(-1_000n)],
+  ]);
+
+  it("trialBalanceFromTotals matches trialBalance given the equivalent totals", () => {
+    expect(trialBalanceFromTotals(accounts, allTimeTotals)).toEqual(
+      trialBalance(accounts, splits),
+    );
+    expect(trialBalanceFromTotals(accounts, beforeTheSaleTotals)).toEqual(
+      trialBalance(accounts, splits, "2026-01-31"),
+    );
+  });
+
+  it("balanceSheetFromTotals matches balanceSheet given the equivalent totals", () => {
+    expect(balanceSheetFromTotals(accounts, allTimeTotals)).toEqual(
+      balanceSheet(accounts, splits),
+    );
+    expect(balanceSheetFromTotals(accounts, beforeTheSaleTotals)).toEqual(
+      balanceSheet(accounts, splits, "2026-01-31"),
+    );
+  });
+
+  it("accountSummaryFromTotals matches accountSummary given the equivalent totals", () => {
+    expect(accountSummaryFromTotals(accounts, allTimeTotals)).toEqual(
+      accountSummary(accounts, splits),
+    );
+    expect(accountSummaryFromTotals(accounts, beforeTheSaleTotals)).toEqual(
+      accountSummary(accounts, splits, "2026-01-31"),
+    );
+  });
+
+  it("incomeStatementFromTotals matches incomeStatement given the equivalent period totals", () => {
+    // Period activity = balance(to) - balance(just before from) -- for the
+    // "whole year" period starting 2026-01-01, "just before from" is
+    // before any split, i.e. zero for every account.
+    expect(incomeStatementFromTotals(accounts, allTimeTotals)).toEqual(
+      incomeStatement(accounts, splits, { from: "2026-01-01", to: "2026-12-31" }),
+    );
+    // "Only February": subtract the pre-February (= beforeTheSale) totals.
+    const onlyFebruaryTotals = new Map(
+      accounts.map(({ guid }) => [
+        guid,
+        addMoney(
+          allTimeTotals.get(guid) ?? money(0n),
+          negateMoney(beforeTheSaleTotals.get(guid) ?? money(0n)),
+        ),
+      ]),
+    );
+    expect(incomeStatementFromTotals(accounts, onlyFebruaryTotals)).toEqual(
+      incomeStatement(accounts, splits, { from: "2026-02-01", to: "2026-02-28" }),
+    );
   });
 });
 
