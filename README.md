@@ -121,6 +121,26 @@ Per-book encryption keys (envelope encryption, replacing today's single
 `MASTER_KEY` root secret) have been researched but are **not implemented**.
 `MASTER_KEY`-derived decryption, as described above, is what runs today.
 
+## Book size and scaling
+
+Every open book's parsed representation lives in its `Book` Durable Object's
+memory for the DO's lifetime (see `BookXmlStore` above), bounded by a
+128MB hard ceiling per DO. `packages/gnucash/src/memory-budget.ts` holds
+the current real, measured cap on how large a book can be imported and
+served — see that file and [`CLAUDE.md`](CLAUDE.md) for the current number
+and how it was measured.
+
+That cap is a ceiling, not an unbounded design: a sufficiently large,
+long-lived book can still exceed it, however compact the in-memory
+representation is made. The only path to a genuinely unlimited book size
+is real pagination/windowing — never materializing a whole book in memory,
+instead paging the register and computing reports incrementally over a
+streaming scan of the stored book. That is a substantial architectural
+redesign (every report, the register and the MCP connector would need to
+move from "read the whole book" to "read a window of it"), not yet built,
+and is tracked here as a known future enhancement rather than something
+planned for the near term.
+
 ## Licence
 
 `AGPL-3.0-only`. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Copyright is
