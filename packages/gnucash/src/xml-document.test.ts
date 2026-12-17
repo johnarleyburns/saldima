@@ -2520,8 +2520,12 @@ describe("GncXmlDocument", () => {
       guid,
     );
     const serialized = doc.serialize();
-    expect(serialized).toContain("Johnson &amp; Sons &lt;Corp&gt; &quot;Trust&quot;");
-    expect(serialized).not.toContain('Johnson & Sons <Corp> "Trust"');
+    // Matches real GnuCash's own text-content escaping (confirmed against
+    // `libgnucash/backend/xml/sixtp-dom-generators.cpp`'s libxml2-backed
+    // writer and a real fixture): `&`/`<`/`>` are escaped, but `"` is
+    // valid, unescaped XML text content and real GnuCash never escapes it.
+    expect(serialized).toContain('Johnson &amp; Sons &lt;Corp&gt; "Trust"');
+    expect(serialized).not.toContain("Johnson & Sons <Corp>");
 
     const reparsed = GncXmlDocument.parse(serialized);
     expect(reparsed.account(guid)?.name).toBe('Johnson & Sons <Corp> "Trust"');
@@ -2799,6 +2803,12 @@ describe("GncXmlDocument", () => {
     expect(doc.transaction(txId)?.splits[0]?.reconcileDate).toBe(
       "2026-04-02 00:00:00 +0000",
     );
+
+    // Serializing must reproduce the same no-wrapper shape, not invent a
+    // `<trn:splits>` the original file never had.
+    const serialized = doc.serialize();
+    expect(serialized).not.toContain("<trn:splits");
+    expect(serialized).toContain("<trn:split>");
   });
 
   it("updates an existing doc-link in place, and clearing an absent one is a no-op", async () => {
@@ -2852,6 +2862,74 @@ describe("GncXmlDocument", () => {
         splits: [guidFrom("6".repeat(32))],
       }),
     ).toThrow(GncXmlError);
+  });
+
+  it("rejects a split id already used by another split, within the same call or an earlier one, leaving the document unchanged", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    const existingSplitId = guidFrom("3".repeat(32));
+    doc.postTransaction(
+      {
+        currency: USD,
+        datePosted: "2026-02-01 00:00:00 +0000",
+        dateEntered: "2026-02-01 00:00:00 +0000",
+        description: "Coffee",
+        splits: [
+          { accountGuid: BANK, value: money(-500n, 100n) },
+          { accountGuid: SALARY, value: money(500n, 100n) },
+        ],
+      },
+      {
+        transaction: guidFrom("2".repeat(32)),
+        splits: [existingSplitId, guidFrom("4".repeat(32))],
+      },
+    );
+    const transactionCountBefore = doc.transactions().length;
+
+    // Against an earlier transaction's split.
+    expect(() =>
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-02-02 00:00:00 +0000",
+          dateEntered: "2026-02-02 00:00:00 +0000",
+          description: "Lunch",
+          splits: [
+            { accountGuid: BANK, value: money(-100n, 100n) },
+            { accountGuid: SALARY, value: money(100n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("5".repeat(32)),
+          splits: [existingSplitId, guidFrom("6".repeat(32))],
+        },
+      ),
+    ).toThrow(GncXmlError);
+
+    // Within the same call (two new splits sharing one id).
+    const repeatedNewId = guidFrom("7".repeat(32));
+    expect(() =>
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-02-03 00:00:00 +0000",
+          dateEntered: "2026-02-03 00:00:00 +0000",
+          description: "Dinner",
+          splits: [
+            { accountGuid: BANK, value: money(-200n, 100n) },
+            { accountGuid: SALARY, value: money(200n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("8".repeat(32)),
+          splits: [repeatedNewId, repeatedNewId],
+        },
+      ),
+    ).toThrow(GncXmlError);
+
+    // Neither rejected call left behind a partially-created transaction.
+    expect(doc.transactions()).toHaveLength(transactionCountBefore);
+    expect(doc.transaction(guidFrom("5".repeat(32)))).toBeUndefined();
+    expect(doc.transaction(guidFrom("8".repeat(32)))).toBeUndefined();
   });
 
   it("no-ops deleting an unknown account, and clears both hidden and placeholder together", async () => {
