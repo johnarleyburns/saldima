@@ -112,6 +112,37 @@ describe("MoneyVector", () => {
     expect(() => vector.get(1.5)).toThrow(RangeError);
   });
 
+  it("overwrites a value in place without creating a new slot", () => {
+    const vector = new MoneyVector();
+    const index = vector.push(money(100n, 1n));
+    vector.set(index, money(0n, 1n));
+    expect(vector.get(index)).toEqual({ num: 0n, denom: 1n });
+    expect(vector.size).toBe(1);
+  });
+
+  it("set leaves every other entry untouched", () => {
+    const vector = new MoneyVector();
+    const first = vector.push(money(11n, 1n));
+    const second = vector.push(money(22n, 1n));
+    vector.set(second, money(99n, 1n));
+    expect(vector.get(first)).toEqual({ num: 11n, denom: 1n });
+    expect(vector.get(second)).toEqual({ num: 99n, denom: 1n });
+  });
+
+  it("set rejects an out-of-range index, invalid value, or non-positive denominator", () => {
+    const vector = new MoneyVector();
+    const index = vector.push(money(1n, 1n));
+    expect(() => vector.set(-1, money(1n, 1n))).toThrow(RangeError);
+    expect(() => vector.set(1, money(1n, 1n))).toThrow(RangeError);
+    expect(() => vector.set(1.5, money(1n, 1n))).toThrow(RangeError);
+    expect(() => vector.set(index, { num: INT64_MAX + 1n, denom: 1n })).toThrow(
+      RangeError,
+    );
+    expect(() => vector.set(index, { num: 1n, denom: 0n })).toThrow(RangeError);
+    // Rejected sets must not corrupt the existing value.
+    expect(vector.get(index)).toEqual({ num: 1n, denom: 1n });
+  });
+
   it("grows its backing buffers correctly: every one of many values still round-trips", () => {
     const vector = new MoneyVector();
     const valueCount = 5000;

@@ -4,8 +4,8 @@
  * A compact, append-only store of `Money` values (exact bigint
  * numerator/denominator pairs), for the columnar `GncXmlDocument`
  * internal storage tracked in `docs/plans/P0.md`'s memory-budget risk.
- * This is a building block only: nothing in `packages/gnucash` reads
- * from it yet.
+ * Wired into `GncXmlDocument` via `SplitTable` (compact-representation
+ * step D) for every split's `value`/`quantity`.
  *
  * Unlike the sibling `GuidPool`/`StringPool` interning primitives (a
  * separate, independent PR), this is a vector, not a deduplicating pool:
@@ -115,6 +115,29 @@ export class MoneyVector {
     // Safe: BigInt64Array elements are always real bigints (never
     // `undefined`), unlike a plain array under noUncheckedIndexedAccess.
     return money(this.numerators[index] as bigint, this.denominators[index] as bigint);
+  }
+
+  /**
+   * Overwrites the `Money` value already at `index` in place -- unlike
+   * {@linkcode push}, this does not create a new slot. Needed for
+   * `voidTransaction`/`unvoidTransaction`, which rewrite a split's
+   * `value`/`quantity` to zero (and back) without changing its identity
+   * or its slot in the owning table. Throws a `RangeError`, leaving this
+   * vector completely unchanged, for the same reasons as `push`: an
+   * index this vector never issued, or a value that does not fit in a
+   * signed 64-bit integer or has a non-positive denominator.
+   */
+  set(index: number, value: Money): void {
+    if (!Number.isInteger(index) || index < 0 || index >= this.count) {
+      throw new RangeError(`unknown Money index: ${index}`);
+    }
+    assertFitsInInt64(value.num, "numerator");
+    assertFitsInInt64(value.denom, "denominator");
+    if (value.denom <= 0n) {
+      throw new RangeError("denominator must be positive");
+    }
+    this.numerators[index] = value.num;
+    this.denominators[index] = value.denom;
   }
 
   private ensureCapacityForIndex(index: number): void {

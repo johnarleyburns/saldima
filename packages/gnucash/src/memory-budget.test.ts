@@ -88,7 +88,14 @@ function gc(): void {
 describe("the parsed document model still fits the measured ratios", () => {
   it("holds a real book in no more memory than the caps assume", async () => {
     // One real year of a German SME's general ledger: 2,429 transactions,
-    // 2.8 MB of XML in a 0.23 MB gzip file. Measured: 19 MB retained.
+    // 2.8 MB of XML in a 0.23 MB gzip file. Measured: 17 MB retained before
+    // the compact-representation work (steps A-D of the memory-budget risk
+    // tracked in `docs/plans/P0.md`); 4.6 MB retained after step D
+    // columnarized transactions/splits (the last of the high-cardinality
+    // data -- accounts/commodities, low-cardinality, were already
+    // columnarized in step C). The much larger `gronewald-gl-full.gnucash`
+    // fixture (102,429 transactions, 256,232 splits, 118.7 MB of XML) shows
+    // the same shape: 671 MB retained before step D, 115 MB after.
     const bytes = new Uint8Array(
       await readFile(
         new URL(
@@ -110,6 +117,10 @@ describe("the parsed document model still fits the measured ratios", () => {
     expect(retained).toBeLessThanOrEqual(transactions * DOCUMENT_BYTES_PER_TRANSACTION);
     // Guards the guard: a measurement that came back near zero would mean
     // the GC above did not run and the bound was never really checked.
-    expect(retained).toBeGreaterThan(xmlBytes * 2);
+    // This floor is deliberately well below the ~1.6x ratio step D's
+    // columnar transactions/splits actually measure at (down from ~6x
+    // before step D) -- it only needs to rule out a broken measurement,
+    // not assert a specific ratio further compaction work might improve.
+    expect(retained).toBeGreaterThan(xmlBytes * 0.5);
   });
 });
