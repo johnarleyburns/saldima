@@ -55,7 +55,9 @@ local `.gnucash` files — the MCP connector described above is this repo's own
 - Agent contract and stack: [`CLAUDE.md`](CLAUDE.md)
 - Phase plans: [`docs/plans/`](docs/plans/) — `P0.md`'s checklist and exit
   criteria, `P1.md` (signup/accounts), `P2.md` (book formats, templates,
-  localisation). `docs/plans/STATUS.md` is a cross-repo snapshot dated
+  localisation), and [`MCP-GTM.md`](docs/plans/MCP-GTM.md) for the MCP
+  marketplace go-to-market research, generic-connector architecture and
+  recommendation. `docs/plans/STATUS.md` is a cross-repo snapshot dated
   2026-11-28; it predates most of what's listed above and is due a refresh.
 - Contributions: [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CLA.md`](CLA.md)
 
