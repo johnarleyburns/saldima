@@ -898,14 +898,14 @@ export function toolSearchTransactions(
     readonly limit?: number;
   },
 ): { transactions: TransactionView[] } {
-  const matched = searchTransactions(document, {
+  const { transactions: matched } = searchTransactions(document, {
     ...(args.query !== undefined ? { query: args.query } : {}),
     ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
     ...(args.from !== undefined ? { from: args.from } : {}),
     ...(args.to !== undefined ? { to: args.to } : {}),
+    limit: args.limit ?? 50,
   });
-  const limit = args.limit ?? 50;
-  const transactions = matched.slice(0, limit).map((tx) => ({
+  const transactions = matched.map((tx) => ({
     guid: tx.guid,
     date: tx.datePosted.slice(0, 10),
     description: tx.description,
