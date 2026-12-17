@@ -80,13 +80,24 @@ relevant plan.
   (`fixtures/books/generate-sqlite-fidelity.py`), and the `Converter` port
   in `packages/testkit` has only a fake. If built, it stays a separate
   process, never linked into the app.
-- **Memory:** a Durable Object has a hard 128 MB limit, and a parsed
-  `GncXmlDocument` holds ~6-8x its XML text. Every import cap
-  (`packages/gnucash/src/memory-budget.ts`) is derived from measured ratios
-  and checked by `memory-budget.test.ts`; never raise one without
-  re-measuring. These caps are a temporary safety net pending a streaming
-  importer (the owner's chosen fix), expected to be loosened or removed
-  once it lands — not a permanent product limit.
+- **Memory:** a Durable Object has a hard 128 MB limit. `GncXmlDocument` is
+  a compact, columnar, typed-array-backed structure (guid/string/money
+  interning, dense per-row tables, a date index and a per-account balance
+  index) — not a generic DOM parse tree — and every report/page/export/MCP
+  call site reads it through a scoped index query or a non-materializing
+  predicate scan, never a second whole-book
+  materialization on top of what's already parsed. A parsed book now holds
+  roughly 1.6-2.2x its XML text in heap (plus a comparable amount in V8
+  "external" memory for a large real book — see
+  `packages/gnucash/src/memory-budget.ts`'s header for the real measured
+  numbers), down from ~6-8x before this work. The numeric import caps
+  there were derived from the old, higher ratios and were deliberately
+  left unchanged (more conservative than the real numbers now require);
+  never raise one without re-measuring and updating
+  `memory-budget.test.ts`'s baseline. What's still genuinely pending: a
+  streaming _importer_ — the upload path still parses an entire file in
+  one shot, which this work didn't change — not the resident document
+  model, which this work replaced.
 - **Tooling:** pnpm workspace, Vitest (Node + `@cloudflare/vitest-pool-workers`),
   Playwright, Biome, fast-check, Stryker weekly on money/sync packages.
 - **Payments:** Stripe Checkout + webhook (test mode locally; production uses

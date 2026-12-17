@@ -130,16 +130,51 @@ the current real, measured cap on how large a book can be imported and
 served — see that file and [`CLAUDE.md`](CLAUDE.md) for the current number
 and how it was measured.
 
-That cap is a ceiling, not an unbounded design: a sufficiently large,
-long-lived book can still exceed it, however compact the in-memory
-representation is made. The only path to a genuinely unlimited book size
-is real pagination/windowing — never materializing a whole book in memory,
-instead paging the register and computing reports incrementally over a
-streaming scan of the stored book. That is a substantial architectural
-redesign (every report, the register and the MCP connector would need to
-move from "read the whole book" to "read a window of it"), not yet built,
-and is tracked here as a known future enhancement rather than something
-planned for the near term.
+`GncXmlDocument` itself is a compact, columnar, typed-array-backed
+structure — guid/string/money interning, dense per-row tables for
+accounts/commodities/transactions/splits, plus a date index and a
+per-account balance index — not a generic DOM parse tree. Just as
+importantly, every page that used to scan the whole book now reads only
+the slice it actually needs, through that date index, a per-account
+index, an O(log n) balance lookup, or a non-materializing predicate
+scan: the register (Journal, date/account-scoped), the Transaction
+Report and the general-ledger export (one date range, every account),
+the Cash Flow Statement (same date range, plus each cash account's own
+balance checkpoint for the opening figure), one account's own QIF/CSV
+register export, its Reconcile window and its bank-import
+duplicate-detection check (all three: that account's full history, no
+date bound), the receipts list (every transaction with a receipt
+attached) and the MCP connector's `complete_statement_reconciliation`
+tool (one statement's tagged transactions, plus its account's balance as
+of one date) — never the whole book a second time on top of what's
+already resident. Real measured numbers (the same
+`gronewald-gl-full.gnucash` fixture, 102,429 transactions) for what used
+to be a whole-book `document.transactions()` scan on every one of those
+page views: the Journal went from +138 MB to +0.3 MB per view; the
+QIF/CSV register export, the Reconcile window and bank-import duplicate
+detection each went from +138 MB to +0.1 MB or less for one account; the
+receipts list and `complete_statement_reconciliation` each went from
++138 MB to under +0.3 MB; the Transaction Report/general-ledger export
+and the Cash Flow Statement went from +88 MB/+65 MB to +56 MB/+33 MB for
+one realistic fiscal year — smaller wins there because that one-year
+window still covers roughly half of this particular fixture's two-year
+span, not because the scoped query itself is less effective.
+
+That still leaves the underlying parsed representation itself: a
+sufficiently large, long-lived book's compact form can still exceed the
+128MB ceiling on its own, however much smaller it now is than the DOM
+tree it replaced (`memory-budget.ts`'s header has the real before/after
+numbers — roughly 2.4-3.6x less retained memory per byte of XML,
+depending on whether V8's separately-tracked "external" memory is
+counted alongside the regular heap).
+The only path to a genuinely unlimited book size regardless of how
+compact that representation gets is a streaming _importer_ — never
+holding a whole uploaded file in memory at once during import/save, which
+is unrelated to and unchanged by the compact-representation work above.
+That is a substantial, separate piece of work (the import/save path, not
+the already-converted read paths), not yet built, and is tracked here as
+a known future enhancement rather than something planned for the near
+term.
 
 ## Licence
 
