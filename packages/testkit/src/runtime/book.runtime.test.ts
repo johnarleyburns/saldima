@@ -996,7 +996,7 @@ describe("Book Connect AI setup guide", () => {
     expect(response.headers.get("location")).toBe("/app/login");
   });
 
-  it("walks through Claude and ChatGPT step by step with this book's real /mcp address", async () => {
+  it("walks through Claude and ChatGPT step by step with the universal Saldima connector address", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-connect-ai-guide"));
     const { cookie } = await setUpOwnerAndSignIn(stub, "connect-ai-guide@example.test");
 
@@ -1007,8 +1007,8 @@ describe("Book Connect AI setup guide", () => {
     const html = await response.text();
 
     expect(html).toContain("<h1>Connect an AI assistant</h1>");
-    // The address comes from the request's own origin, same as the nav popovers.
-    expect(html).toContain("<code>https://alice.localhost/mcp</code>");
+    // One universal connector URL, never a per-book hostname.
+    expect(html).toContain("<code>https://mcp.saldima.com/mcp</code>");
 
     expect(html).toContain('<h2 id="claude" style="margin-top:0">Claude</h2>');
     expect(html).toContain("Add custom connector");
@@ -1031,7 +1031,7 @@ describe("Book Connect AI setup guide", () => {
     expect(html).toContain("Changing your password does not disconnect");
   });
 
-  it("uses a tenant's own hostname, never a hardcoded host", async () => {
+  it("shows the same universal Saldima connector address on every book hostname", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-connect-ai-guide-host"));
     const { cookie } = await setUpOwnerAndSignIn(stub, "connect-ai-host@example.test");
 
@@ -1042,8 +1042,8 @@ describe("Book Connect AI setup guide", () => {
     );
     expect(response.status).toBe(200);
     const html = await response.text();
-    expect(html).toContain("<code>https://a-tenants-own-domain.example/mcp</code>");
-    expect(html).not.toContain("alice.localhost");
+    expect(html).toContain("<code>https://mcp.saldima.com/mcp</code>");
+    expect(html).not.toContain("a-tenants-own-domain.example/mcp");
   });
 });
 
@@ -1349,13 +1349,13 @@ describe("Hierarchical main menu", () => {
     }
   });
 
-  it("renders the request's own hostname in every AI provider's /mcp URL, not a hardcoded host", async () => {
+  it("renders the universal connector URL in every AI provider's popover on every host", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-nav-ai-popovers"));
     const { cookie } = await setUpOwnerAndSignIn(stub, "nav-ai@example.test");
 
     const onAlice = await request(stub, "/app/books", { headers: { cookie } });
     const aliceHtml = await onAlice.text();
-    const aliceOccurrences = aliceHtml.split("https://alice.localhost/mcp").length - 1;
+    const aliceOccurrences = aliceHtml.split("https://mcp.saldima.com/mcp").length - 1;
     // One popover per supported provider (Claude, ChatGPT, Gemini).
     expect(aliceOccurrences).toBe(3);
 
@@ -1367,9 +1367,7 @@ describe("Hierarchical main menu", () => {
     expect(onOtherHost.status).toBe(200);
     const otherHtml = await onOtherHost.text();
     expect(otherHtml).not.toContain("alice.localhost");
-    const otherOccurrences =
-      otherHtml.split("https://a-tenants-own-domain.example/mcp").length - 1;
-    expect(otherOccurrences).toBe(3);
+    expect(otherHtml.split("https://mcp.saldima.com/mcp").length - 1).toBe(3);
   });
 
   it("each AI provider's popover gives real, correct connector setup steps and a direct link to that provider", async () => {

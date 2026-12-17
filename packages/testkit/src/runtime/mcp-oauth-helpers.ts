@@ -100,12 +100,12 @@ export async function request(
  * enforces that even in test support code), used only to compute the TOTP
  * code this step submits.
  */
-export async function setUpVerifiedOwner(
+export async function setUpVerifiedOwnerWithSecret(
   stub: BookStubLike,
   email: string,
   now: number,
   host = "alice.localhost",
-): Promise<string> {
+): Promise<{ cookie: string; secret: string }> {
   const setup = await request(
     stub,
     "/app/setup",
@@ -143,7 +143,16 @@ export async function setUpVerifiedOwner(
     host,
   );
   expect(verified.status).toBe(302);
-  return cookie;
+  return { cookie, secret };
+}
+
+export async function setUpVerifiedOwner(
+  stub: BookStubLike,
+  email: string,
+  now: number,
+  host = "alice.localhost",
+): Promise<string> {
+  return (await setUpVerifiedOwnerWithSecret(stub, email, now, host)).cookie;
 }
 
 export async function registerClient(

@@ -1,0 +1,584 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# MCP go-to-market plan and marketplace architecture
+
+Date: 2026-12-17
+
+## Recommendation in one page
+
+**Build one universal, hosted Saldima connector at a stable
+`https://mcp.saldima.com/mcp` and get it listed in the Claude Connectors
+Directory, the ChatGPT/Codex Plugins Directory, and the official MCP Registry.**
+Per-tenant MCP URLs (`https://<book>.saldima.com/mcp`) are retired as a public
+surface: there is one connector URL and one per-customer login on the root
+gateway, which resolves the customer's isolated book after authentication.
+(User-owned custom domains are not part of the MCP launch.)
+
+Why:
+
+- Both major directories are built around a **single stable remote HTTPS MCP
+  URL** plus OAuth. Claude _does_ support a URL-pattern listing for per-tenant
+  URLs, but only with the slower **Verified** label, without Anthropic-held
+  OAuth credentials, and with a worse connect UX (users must type their own
+  URL); OpenAI's customer-specific URL support ("plugin templates") is limited
+  to trusted developers with an established relationship, not the normal
+  public plugin submission. A universal URL is the fastest, cleanest directory
+  listing and works for every Saldima customer regardless of their book
+  address or (later) web custom domain.
+- Customers still have isolated per-book data (each book remains its own
+  `Book` Durable Object/R2 tenant), but the MCP surface is a single root-domain
+  connector with a per-customer login. Internally the gateway only routes
+  tenant-prefixed tokens to the resolved tenant; the tenant `Book` DO remains
+  the sole verifier/revoker of credentials, TOTP and tokens.
+- The biggest acquisition win is being findable inside ChatGPT and Claude
+  where existing bookkeeping/accounting questions are already happening. The
+  GnuCash community remains the best zero-cost wedge; the marketplace listing
+  is a second, complementary discovery channel.
+- The main work is not marketing copy: it is (1) the generic OAuth/MCP gateway,
+  (2) tool annotations/descriptions that pass directory review, (3) a reviewer
+  demo tenant that logs in without MFA, and (4) finishing production launch
+  prerequisites (canonical domain, live Stripe, legal/docs).
+
+## Current Saldima MCP capabilities and gaps (code audit)
+
+What already exists in this repo:
+
+- Universal remote MCP endpoint `https://mcp.saldima.com/mcp` (root-domain
+  per-customer login; per-tenant public MCP/OAuth URLs retired), OAuth 2.1
+  authorization code + PKCE + DCR, refresh tokens, consent page, token
+  revocation in Settings → MCP connections, `/oauth/userinfo`, and audit
+  logging of MCP writes. Tenant `Book` DOs retain isolated per-book data and
+  remain the credential/token authority; the gateway only routes tenant-scoped
+  tokens.
+- 30 tools (`apps/web/src/mcp-tools.ts`):
+  - read/query: `list_accounts`, `find_account`, `search_transactions`,
+    `get_account_balance`, `trial_balance`, `balance_sheet`,
+    `income_statement`, `list_statements`, `get_statement`, `list_budgets`,
+    `get_budget`, `list_prices`, `list_scheduled_transactions`, `list_books`,
+    `convert_money`;
+  - write/action: `create_book`, `switch_book`, `create_account`,
+    `create_transaction`, `reconcile_split`, `create_statement`,
+    `import_transaction`, `complete_statement_reconciliation`,
+    `create_budget`, `set_budget_amount`, `create_price`,
+    `create_scheduled_transaction`, `check_due_scheduled_transactions`,
+    `approve_scheduled_instance`, `skip_scheduled_instance`.
+- Read/write tools are already separate tools (no catch-all API request tool),
+  which matches directory review requirements.
+- OAuth metadata currently exposes `issuer`, `authorization_endpoint`,
+  `token_endpoint`, `registration_endpoint`, `S256` PKCE,
+  `token_endpoint_auth_methods_supported: ["none"]`; protected resource
+  metadata matches `${origin}/mcp`.
+- MCP server info: `serverInfo: { name: "Saldima", version: "1.0.0" }`,
+  capabilities `{ tools: {} }`; `initialize`, `ping`, `tools/list`,
+  `tools/call` are implemented.
+
+Gaps that blocked a directory listing and their closure (implemented in the
+MCP universal gateway branch):
+
+1. **[Closed] No generic tenant-independent URL.** Added the `McpGateway`
+   Durable Object (additive migration `v2`) at `https://mcp.saldima.com/mcp`
+   and root-domain per-customer login; `/.well-known/*` routes and `/oauth/*`
+   route to the gateway on `mcp.saldima.com`. Per-tenant public MCP/OAuth
+   URLs are blocked by the root Worker. Existing books stay in place and are
+   resolved by email/book address (legacy `tenant:` scan + backfilled
+   production `email:` indexes, including `test3-dev.saldima.com`).
+2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
+   `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
+   `openWorldHint: false`) for all 30 tools; tests assert every tool has them.
+3. **[Closed in code] No reviewer-friendly login path.** Book DO internal
+   gateway auth honors `REVIEWER_DEMO_HOST` for one isolated demo tenant so
+   password-only reviewer login works there; every real customer host still
+   requires TOTP (tested). Production env var remains unset until the owner
+   creates the sample demo tenant/book.
+4. **[Closed] No OpenAI workspace-domain userinfo support.** Gateway serves
+   `/oauth/userinfo`, proxies to tenant `/oauth/userinfo`, returns
+   `sub`/`email`/`email_verified: true`/`name`, and advertises
+   `mcp`/`openid`/`email`/`offline_access` scopes.
+5. **[Code closed; owner business steps remain] Production readiness/naming.**
+   `MCP_HOST=mcp.saldima.com` and `MCP_PUBLIC_URL` are configured in
+   `env.production`; existing book hostnames/data are preserved. Owner still
+   needs to finish live Stripe/legal/attorney review and decide canonical
+   web-host naming (`-dev` suffix cleanup) before marketplace submission.
+6. **[Closed] No public `/mcp` marketing/docs page.** Added public
+   `https://saldima.com/mcp` landing/docs page, `/llms.txt`, sitemap/robots
+   updates and OpenAI domain-challenge endpoint
+   (`/.well-known/openai-apps-challenge`); `/app/help/connect-ai` and all nav
+   popovers now show the universal `https://mcp.saldima.com/mcp` URL.
+
+## Marketplace research (checked 2026-12-17)
+
+### Claude Connectors Directory
+
+Official docs:
+[submission](https://claude.com/docs/connectors/building/submission),
+[authentication](https://claude.com/docs/connectors/building/authentication),
+[review criteria](https://claude.com/docs/connectors/building/review-criteria),
+[directory vs custom](https://claude.com/docs/connectors/building/directory-vs-custom).
+
+- Submit a remote MCP connector through `https://claude.ai/directory/manage`
+  (paid Claude plan). A remote server must be HTTPS; Streamable HTTP is the
+  supported transport. Local stdio/MCPB listings are deprecated; plugins bundle
+  skills/commands around a remote server if needed.
+- Authentication: OAuth 2.0/2.1 for user-account tools; Claude supports DCR
+  (`oauth_dcr`), Client ID Metadata Document (`oauth_cimd`), Anthropic-held
+  client credentials for a universal URL, or static headers/none for
+  non-user-scoped tools. Claude requires S256 PKCE, a `401` with
+  `WWW-Authenticate: Bearer resource_metadata=...`, exact `resource` in
+  protected resource metadata, authorization server metadata with PKCE/S256,
+  form-urlencoded token endpoint, and refresh-token handling.
+- Callback URIs: hosted Claude apps use
+  `https://claude.ai/api/mcp/auth_callback`; Claude Code uses loopback
+  redirects on any port (`localhost` and `127.0.0.1` need port-agnostic
+  matching). Discovery/registration/token endpoints have ~10s latency limits.
+- Universal URL vs per-customer URL:
+  - **Universal URL** (recommended): one URL every user connects to; can be
+    Community listing straight after automated scan; can later use
+    Anthropic-held OAuth client credentials to avoid DCR traffic.
+  - **URL pattern** (e.g. `^https://[a-z0-9-]+\.saldima\.com/mcp$`): allowed
+    for per-tenant URLs, but can only publish once **Verified**, takes longer,
+    cannot use Anthropic-held client credentials, users must enter their own
+    URL, and Claude doesn't transfer files for URL-pattern listings.
+- Requirements: every tool needs a `title` and applicable `readOnlyHint` /
+  `destructiveHint` annotation; tool names ≤64 chars; separate read/write
+  tools; no prompt-injection instructions in descriptions (e.g. descriptions
+  must not tell Claude how to behave or prefer products); public privacy
+  policy, support contact, icon, documentation, and test-account access for
+  Verified review. Community listings are auto-scanned; highly useful ones may
+  be escalated to Verified review.
+- Commerce: keep any plans/pricing on the website; do not make the connector a
+  checkout/upsell surface. Anthropic's directory has separate account plan
+  requirements for users connecting; the connector should work for existing
+  paid accounts.
+
+### OpenAI ChatGPT / Codex Plugins Directory
+
+Official docs:
+[remote MCP review](https://learn.chatgpt.com/plugins/deploy/app-review),
+[submission flow](https://learn.chatgpt.com/plugins/deploy/submission),
+[packaging](https://developers.openai.com/plugins/build/plugins),
+[plugin guidelines](https://learn.chatgpt.com/apps-sdk/app-submission-guidelines).
+
+- Public discovery is the universal Plugins/Apps directory shared by ChatGPT
+  and Codex. Submit a plugin ZIP from `https://platform.openai.com/plugins`
+  with a **verified individual or business identity** and `api.apps.write`
+  permission. For a remote MCP server, the ZIP includes `plugin.json`/
+  `.codex-plugin/plugin.json` and `mcp.json` with the stable public HTTPS URL
+  and OAuth settings (`authorizationUrl`, `tokenUrl`, `registrationUrl` for
+  DCR; or provided/CIMD client mode). Only one MCP server can be connected per
+  plugin.
+- Domain verification: serve the exact portal token as plain text at
+  `https://<mcp-host-or-allowed-parent>/.well-known/openai-apps-challenge`
+  (HTTP response body only, not JSON/list). The MCP host must be public,
+  production HTTPS.
+- Authentication limits: public remote MCP submissions don't support API keys,
+  fixed bearer tokens, or nonempty custom headers; use OAuth. For workspace
+  domain restrictions (Enterprise), expose UserInfo returning `email` and
+  `email_verified: true` and advertise `openid`/`email` scopes.
+- Review materials required: **5 positive test cases** (scenario, prompt,
+  expected tools/result), **3 negative test cases** (prompt where it should
+  refuse/not act), **video walkthrough**, **reviewer credentials** for a
+  dedicated sample-data account that works immediately with **no MFA approval,
+  email/SMS code, magic link, or private network access**. OpenAI rejects
+  reviewers who cannot sign in.
+- Tool annotations: every tool must expose explicit `readOnlyHint`,
+  `destructiveHint`, and `openWorldHint` booleans and matching justifications
+  in the submission metadata; tool names/descriptions must be accurate and
+  side-effect-honest. OpenAI rescans hosted tools continuously and can hold
+  updates/changed tools until checks pass.
+- Commerce/policy: plugins may not sell digital subscriptions, initiate new
+  subscriptions, promote upgrades, or link directly to checkout/transactional
+  pages. Users may sign in to an existing paid Saldima account and use features
+  in their plan; the plugin may explain that a feature needs a plan and link
+  only to an informational page. Don't claim ChatGPT-specific pricing/fees.
+- Per-customer server URLs: "plugin templates" with `urlTemplates` exist for
+  customers with different MCP URLs, but explicitly only for trusted developers
+  with an established relationship; not the normal public listing path and
+  requires each customer/workspace admin to supply a URL. **Do not rely on
+  this for launch.**
+- Marketplace distribution: approval + publication puts the plugin in the
+  directory; search by exact name always works, main-page placement is
+  selective ("enhanced distribution") and not something to count on in the
+  plan.
+
+### Official MCP Registry and secondary directories
+
+Official registry: `https://registry.modelcontextprotocol.io` (preview).
+Publish a `server.json` manifest with `remotes: [{ type: "streamable-http",
+url: "https://mcp.saldima.com/mcp" }]`; prove namespace ownership via DNS TXT
+or GitHub (`com.saldima/...` or `io.github.johnarleyburns/...`). It is free,
+no review, metadata-only, versions immutable; it feeds clients/aggregators
+rather than being a consumer storefront. It does allow URL template variables
+for multi-tenant servers, but consumer directories still need a concrete URL.
+Secondary directories (Smithery, Glama, mcp.so, PulseMCP, awesome-mcp-servers)
+can be submitted after the core listings; they are discovery/SEO supplements,
+not launch gates.
+
+### Competitive context
+
+- Intuit QuickBooks has an official hosted connector in Claude and a ChatGPT
+  plugin (US), read/write for invoices/estimates/customers with confirmation
+  before destructive actions; QuickBooks also publishes an open-source local
+  MCP server (~140 tools).
+- Xero has a read-only hosted connector in Claude and a ChatGPT plugin via JAX,
+  plus an open-source local MCP server.
+- FreshBooks, BILL, NetSuite/Rillet etc. appear in ChatGPT accounting plugins.
+- Saldima's credible differentiators: GnuCash-compatible `.gnucash` files with
+  real exports, full double-entry accounting/invoicing for $5/month,
+  write-with-preview/dry-run tools and full audit logging, and the optional
+  zero-knowledge vault. Don't compete on enterprise breadth; compete on
+  "your GnuCash books + AI, cheap and portable."
+
+## Generic connector architecture (recommended build)
+
+Goal: `https://mcp.saldima.com/mcp` is a universal MCP endpoint independent
+of book hostname. It must preserve existing per-book tenant isolation and
+migrate existing books to be reachable through the root-domain per-customer
+login without moving or losing their data.
+
+### 1. Front door + OAuth gateway (implemented design)
+
+- Root Worker (`saldima-dev`, in place) routes host `mcp.saldima.com` to the
+  `McpGateway` Durable Object (new SQLite DO class via additive migration
+  `v2`; `v1` `Book` history untouched). Public routes:
+  - `GET /.well-known/oauth-protected-resource` and
+    `/.well-known/oauth-authorization-server`
+  - `POST /oauth/register` (DCR with per-IP SQLite rate limit),
+    `POST /oauth/token`, `GET/POST /oauth/authorize`,
+    `POST /oauth/authorize/decision`
+  - `GET/POST /oauth/userinfo` (proxied to tenant `/oauth/userinfo`)
+  - `POST /mcp` (JSON-RPC tenant proxy)
+  - `GET /.well-known/openai-apps-challenge` (exact `OPENAI_APPS_CHALLENGE_TOKEN`
+    plain text when configured)
+  - Public landing/docs remain on the apex `https://saldima.com/mcp`; tenant
+    hosts return 404 for `/mcp`, `/oauth/*`, and `/.well-known/*`.
+- Root-domain per-customer login:
+  1. Assistant opens `https://mcp.saldima.com/oauth/authorize?...`; gateway
+     renders a login form on the root domain (no per-tenant redirect).
+  2. User enters email (and optional book address if multiple books), password
+     and 6-digit code. Gateway resolves existing tenants via `email:<email>`
+     (`hostsForEmail`), scans legacy `tenant:<id>` records if the index is
+     missing (covers existing production books), lazily backfills the index,
+     and resolves book address/name through `host:<host>`/tenant records.
+  3. Gateway calls the chosen tenant's own `Book` DO internal
+     `/internal/mcp-gateway/authenticate` over the in-process binding with the
+     provision secret; the tenant verifies PBKDF2 password + TOTP
+     lockout/replay entirely inside its own DO. Gateway holds no passwords or
+     TOTP secrets. The reviewer demo host (`REVIEWER_DEMO_HOST`) skips only TOTP
+     for that isolated demo tenant.
+  4. On approval, gateway calls tenant `/internal/mcp-gateway/issue-token` to
+     mint the tenant's own OAuth token row with a deterministic tenant client
+     id (`saldima-mcp-gateway:<gateway client id>`), so Settings → MCP
+     connections lists/revokes each assistant separately.
+- Isolation and tokens:
+  - Gateway stores no long-lived tokens. It stores only DCR clients, pending
+    authorization rows, and short-lived (60s) OAuth code rows whose transient
+    tenant token pair is encrypted with `MASTER_KEY` + `gateway:<tenantId>`.
+  - Access/refresh tokens returned to MCP clients are tenant-prefixed wrappers
+    (`smp1.<base64url tenantId>.<tenantToken>`). Gateway `/mcp` parses the
+    tenant id, resolves `tenant:<id>` KV, and forwards only that tenant's
+    opaque token to that tenant's `Book` DO `/mcp`; the target tenant DO hashes
+    and verifies its own token, so prefix forgery fails (cross-tenant test).
+  - Refresh parses the tenant prefix and calls that tenant DO `/oauth/token`
+    with the deterministic tenant client id; tenant rotates tokens and returns
+    `invalid_grant` after revocation. Revoking in Settings invalidates the next
+    `/mcp` call (401) and refresh (400).
+  - `mcp-gateway.ts` imports no `book.ts`, XML/domain packages, R2 or primary
+    book store code (test-enforced) and stores no book data/passwords/TOTP
+    secrets. Tenant `Book` DOs remain the sole credential/token authority.
+- Support both **DCR** and optionally **CIMD**; register
+  `https://claude.ai/api/mcp/auth_callback` and OpenAI's dynamic redirect via
+  DCR. For a high-traffic universal listing, add an Anthropic-held OAuth client
+  (confidential client, secret stored in portal) later if DCR volume grows.
+  OAuth metadata must advertise `code_challenge_methods_supported: ["S256"]`,
+  `scopes_supported` including `openid`/`email` (and `offline_access` so
+  Claude receives refresh tokens), `token_endpoint_auth_methods_supported`
+  including `none`, and exact resource matching. Keep endpoints well under
+  10s latency (gateway Durable Object calls should be fast; avoid extra
+  network loops on discovery/registration).
+- `serverInfo.name` stays `Saldima`; add concise MCP `instructions` describing
+  the safe workflow ("read-only by default; writes use preview/dry-run; confirm
+  before posting") without promotional/prompt-injection language.
+
+### 2. Tool metadata for directory review
+
+- Extend `McpToolDefinition` with optional `title` and
+  `annotations: { readOnlyHint, destructiveHint, openWorldHint }`, and populate
+  every one of the 30 tools:
+  - Read-only tools (`list_*`, `find_account`, `search_transactions`,
+    `get_*`, reports, `convert_money`): `readOnlyHint: true`,
+    `destructiveHint: false`, `openWorldHint: false`; add human-readable
+    `title`s.
+  - Additive/create tools (`create_account`, `create_transaction`,
+    `create_budget`, `set_budget_amount`, `create_price`,
+    `create_scheduled_transaction`, `create_book`, `create_statement`,
+    `import_transaction`): `readOnlyHint: false`, `openWorldHint: false`;
+    choose `destructiveHint` carefully (OpenAI: false only for additive writes
+    without irreversible effects; Claude: destructiveHint for modification
+    tools; if a write can overwrite/change existing state or auto-post, mark
+    destructive true and explain safeguards/preview/dry-run in the submission).
+  - State-changing/irreversible-feeling actions (`check_due_scheduled_transactions`
+    because it can auto-post, `approve_scheduled_instance`,
+    `skip_scheduled_instance`, `complete_statement_reconciliation`,
+    `reconcile_split`, `switch_book` if treated as state change): annotate
+    accurately and audit with a test that every tool has title + all three
+    booleans.
+  - Audit descriptions for prompt-injection-review wording (e.g. phrases that
+    tell the model how to behave or prefer a tool). Keep descriptions factual:
+    what it does, inputs, limits, side effects.
+- Add tests asserting every tool has `title`, `description`, annotations, and
+  that read/write classification matches the actual dispatch side effects.
+
+### 3. Reviewer/demo tenant
+
+- Create a dedicated isolated reviewer/demo book (sample chart of accounts,
+  invoices, transactions, reports; no real customer data), exposed as a
+  normal book URL for reviewer sign-in. Provide login URL, credentials, and
+  sample data only in the marketplace review portal / secure email.
+- Because OpenAI's guidelines reject reviewer accounts requiring MFA approval
+  or other inaccessible steps, add a narrowly scoped, environment-gated
+  **reviewer demo login** for that one allowlisted demo tenant (TOTP
+  requirement bypassed only for this env-configured demo tenant, no billing
+  gate, strict rate limits, never enabled for real tenants; audit every use).
+  Document this as a deliberate security tradeoff and test that real tenants
+  still require TOTP. If the owner rejects any MFA bypass, the fallback is a
+  pre-enrolled TOTP seed/QR shared with reviewers — but assume OpenAI review
+  will reject that path and plan for the allowlisted demo tenant.
+- Prepare 5 positive test cases and 3 negative cases, a 2–3 minute video
+  walkthrough, and ensure every one runs against the demo tenant.
+
+### 4. Public web surface and production prerequisites
+
+- Public `https://saldima.com/mcp` (or `https://saldima.com/connect-ai`) landing
+  page with: what it does, example prompts, Claude/ChatGPT connection steps,
+  privacy/security (encrypted at rest, export anytime, approval before writes),
+  docs, FAQ, link to sign up on the website (not a checkout link inside the
+  plugin), and `llms.txt`/robots/sitemap updates.
+- Finish launch prerequisites that directory review will exercise: canonical
+  `saldima.com`/`www` and `mcp.saldima.com` DNS/TLS; clean production
+  Stripe/SMTP config and legal pages (attorney review remains owner/legal
+  work); remove `-dev` suffix/`APP_ORIGIN` from customer-facing new signups
+  while preserving existing tenant host aliases; privacy policy explicitly
+  describes AI connector data flows and reviewer demo data.
+- Public docs page should include exact `https://mcp.saldima.com/mcp` URL,
+  compatible clients (Claude web/Desktop/mobile/Code, ChatGPT/Codex), and
+  troubleshooting equivalents to the in-app guide.
+- OpenAI plugin package: prepare a minimal portable plugin (`plugin.json` +
+  `mcp.json`, optional onboarding skill for "connect your Saldima book"; no
+  lifecycle hooks, no bundled app references for public submission) and
+  submit; add skills (e.g., month-end close checklist) only after the base
+  connector is approved if review friction is high.
+
+## Four GTM plans (pick one primary, run the others as channels)
+
+### Plan A — Recommended: "MCP marketplace launch + GnuCash community wedge"
+
+**Audience:** existing ChatGPT/Claude business users who want AI over their
+books (including GnuCash users), plus GnuCash's community as the credibility
+and early-adopter wedge.
+
+1. **Pre-launch (now → readiness):** build generic gateway + tool annotations
+   - reviewer demo tenant + public `/mcp` landing/docs; complete production
+     launch checklist; publish the official MCP Registry `server.json` once
+     universal URL is live.
+2. **Submit in parallel:** Claude Connectors Directory submission (universal
+   URL, DCR/CIMD, Community listing; prepare Verified test access), OpenAI
+   Plugins Directory submission (verified identity, domain challenge, ZIP,
+   test cases/video/reviewer credentials, 5–8 week review buffer), MCP
+   Registry publish; then secondary directories.
+3. **Launch content:** Show HN / r/GnuCash / gnucash-user / r/selfhosted post
+   with the honest hook: "Your GnuCash books, now answerable in ChatGPT and
+   Claude — export your .gnucash file any time; $5/month hosted, AGPL
+   self-host free." Add a public demo video using the reviewer sample book.
+   Publish search pages: "GnuCash MCP", "Ask Claude about your GnuCash
+   books", "ChatGPT accounting connector for GnuCash", "GnuCash vs
+   QuickBooks AI connector"; comparison page against QuickBooks/Xero hosted
+   connectors (cite their real limits honestly).
+4. **Activation funnel:** directory listing → public `/mcp` docs page →
+   existing-customer OAuth connect or website signup → connect → sample
+   prompts. Keep ChatGPT/Claude listing copy informational and compliant (no
+   subscription sales/checkout). Offer existing money-back guarantee, same
+   $5/$50 pricing across channels (OpenAI prohibits ChatGPT-specific
+   surcharges).
+5. **Metrics without app analytics:** use OpenAI plugin analytics and Claude
+   portal usage/health stats, Stripe subscription counts, and a lightweight
+   signup question "How did you hear about Saldima?"; respect the no-analytics
+   product rule.
+
+**Why primary:** zero ad spend, high-intent discovery, aligns with the
+product's existing MCP capability, and produces a referenceable customer story
+for the vertical plan.
+
+### Plan B — GnuCash community-led (run as launch channel alongside A)
+
+- Directly lead with the free AGPL self-host/free local product and the
+  compatibility promise; MCP is the "wow" demo.
+- Own GnuCash search terms and the "GnuCash online / on iPhone / with AI"
+  content cluster; publish a local `saldima-mcp` guide for developers who
+  keep `.gnucash` files locally and want to try MCP without a cloud account
+  (the separate `saldima-mcp` repo is already a local file-based MCP server —
+  use it as an open-source/free wedge and registry/directory listing for
+  local users, with hosted Saldima as the always-connected/backup/convenience
+  upgrade).
+- Recruit 10–20 beta testers from r/GnuCash/gnucash-user with 6 months free
+  for feedback and testimonials; answer every question personally.
+
+### Plan C — Vertical/agency wedge (30–90 days after Plan A)
+
+- Target insurance agencies (existing Saldima trust-accounting template and
+  trust-balance check) and small bookkeeping firms managing several books.
+- Offer a guided onboarding + agency template + case study; later evaluate a
+  private/enterprise MCP path (Claude Enterprise Managed Auth or a dedicated
+  URL/client) and custom web domains if customers demand them. Do not build
+  custom domains/white-label before evidence; keep canonical MCP URL under
+  Saldima's domain even for agency customers.
+- Messaging: purpose-built starter books + AI-readable books at a fraction
+  of QuickBooks/Xero pricing; no listing claims about compliance certifications
+  unless true.
+
+### Plan D — Custom-domain / enterprise connector (defer; not launch)
+
+- If a customer insists their MCP URL be on their own domain, support it as a
+  paid/enterprise deployment rather than the default: CNAME/custom hostname to
+  Saldima's edge (Cloudflare for SaaS custom hostnames + certificate
+  management + KV host mapping), per-host OAuth discovery, wildcard cookie and
+  redirect-URI review, and domain verification by that customer. Marketplace
+  listings cannot verify arbitrary customer domains, and Claude/OpenAI
+  per-customer URL paths are Verified/template-only; keep the standard Saldima
+  universal URL as the product default in all cases.
+- This plan is intentionally deferred; revisit only if two or more paying
+  prospects make a custom domain a purchase requirement.
+
+## Submission checklists (owner-only / owner-authorized actions)
+
+### Claude Connectors Directory
+
+- [ ] Register/confirm paid Claude plan can submit at
+      `https://claude.ai/directory/manage`.
+- [ ] Harden/test OAuth: `401` + `WWW-Authenticate resource_metadata` on
+      unauthenticated `/mcp`; protected resource metadata `resource` equals
+      exact URL; authorization server metadata with S256 and registration;
+      callback `https://claude.ai/api/mcp/auth_callback`; loopback ports for
+      Claude Code.
+- [x] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
+      and test them (done for all 30 tools).
+- [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
+      promotion), use cases, company/contact, seven compliance attestations.
+- [ ] Test every tool as a custom connector in Claude; owner prepares Verified
+      test account (isolated demo tenant) using the implemented demo-login
+      support.
+- [ ] Submit; monitor portal/health; optionally add Anthropic-held OAuth
+      client for universal URL.
+
+### OpenAI ChatGPT/Codex Plugins Directory
+
+- [ ] Complete individual/business verification in OpenAI Platform Dashboard;
+      confirm `api.apps.write` permission.
+- [ ] Prepare plugin ZIP (`plugin.json`, `mcp.json` with HTTPS universal URL +
+      OAuth DCR/CIMD endpoints, icon/logo, listing metadata, default prompts,
+      optional onboarding skill).
+- [x] Gateway serves exact domain challenge token at
+      `https://mcp.saldima.com/.well-known/openai-apps-challenge` when
+      `OPENAI_APPS_CHALLENGE_TOKEN` is configured; owner enters portal token and
+      verifies domain in portal.
+- [ ] Test custom MCP in ChatGPT/Codex; scan tools; add explicit annotations
+      and justifications; fix any description/schema findings.
+- [x] Code support for isolated reviewer demo host password-only login
+      (`REVIEWER_DEMO_HOST`, tested; real tenants still require TOTP).
+- [ ] Owner creates reviewer demo tenant with sample data, sets
+      `REVIEWER_DEMO_HOST`, and provides login URL/credentials; write 5
+      positive + 3 negative test cases, record video, provide release
+      notes/countries.
+- [x] Add UserInfo endpoint with `email`/`email_verified` + `openid`/`email`
+      scopes for workspace restrictions (recommended for Enterprise).
+- [ ] Submit; expect continuous tool scans and maintain published schema
+      compatibility.
+
+### Official MCP Registry / secondary
+
+- [ ] Verify `saldima.com` DNS namespace (or GitHub namespace) for
+      `mcp-publisher`.
+- [ ] Create `server.json`: name, title, ≤100-char description, version,
+      `remotes: [{ type: "streamable-http", url: "https://mcp.saldima.com/mcp" }]`,
+      optional `server.websiteURL`/icons.
+- [ ] Run `mcp-publisher validate`, login, publish; verify with registry query.
+- [ ] After core listings: submit to Smithery/Glama/mcp.so/PulseMCP/etc. and
+      submit open-source/local `saldima-mcp` entry separately if eligible.
+
+## Sequencing and rough effort
+
+1. **Now → 2 weeks:** product/infra prep — generic gateway (existing Worker,
+   additive DO migration), tool annotations + tests, public `/mcp` landing and
+   docs, reviewer demo tenant, production naming/Stripe/legal readiness,
+   domain/TLS verification endpoint.
+2. **Week 2–3:** submit Claude connector (Community scan), OpenAI plugin
+   (allow review queue time; 5–8 weeks is plausible and not guaranteed), MCP
+   Registry publish; publish `llms.txt` and public docs.
+3. **Weeks 3–8:** iterate on review feedback, run community launch on approval
+   or with custom-connector URL in the meantime (users can add
+   `https://mcp.saldima.com/mcp` as a custom connector even before directory
+   approval — this is a good pre-launch audience test!). Do not use custom
+   per-tenant URLs as the main CTA; universal URL works today once gateway is
+   live.
+4. **Month 3+:** vertical agency case study; optional Claude plugin/skills
+   pairing (`month-end close`, `reconcile statement`, `categorize
+   transactions`) and OpenAI onboarding skill; evaluate custom domains only if
+   demand proves it.
+
+## Implementation audit log (2026-12-17)
+
+- Universal gateway implemented in `apps/web/src/mcp-gateway.ts` +
+  `mcp-gateway-shared.ts` + `data-access/mcp-gateway.ts`; wired in `index.ts`
+  (`McpGateway` export) and `wrangler.jsonc`/`wrangler.test.jsonc` (bindings +
+  additive `v2` migration; production `MCP_HOST=mcp.saldima.com`,
+  `MCP_PUBLIC_URL=https://mcp.saldima.com/mcp`).
+- Root Worker routes `mcp.saldima.com` gateway paths and blocks tenant-host
+  `/mcp`, `/oauth/*`, `/.well-known/*`; public apex `/mcp` serves landing/docs.
+- Tenant Book DO adds internal gateway authenticate/issue-token, `/oauth/userinfo`,
+  and `REVIEWER_DEMO_HOST` allowlisted password-only login; no changes to book
+  tables/data.
+- Existing production KV email indexes backfilled for 7 tenants / 3 distinct
+  customer emails; gateway fallback scans `tenant:<id>` records; test3-dev
+  existing book covered by workerd test and manual KV migration.
+- Tool annotations/titles added for all 30 tools; descriptions adjusted to
+  remove model-instruction wording.
+- Tests added: `apps/web/src/mcp-gateway.test.ts`,
+  `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
+  annotation assertions; existing guide/SEO/runtime expectations updated.
+- Remaining owner-only marketplace actions (not code gaps): complete live
+  Stripe/legal/attorney review, create isolated reviewer demo tenant and set
+  `REVIEWER_DEMO_HOST`, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
+  portal, submit to Claude/OpenAI/MCP Registry directories.
+
+## Risks and open questions
+
+- **Reviewer demo login vs TOTP security:** OpenAI's no-MFA reviewer rule
+  conflicts with "TOTP on every book"; needs explicit owner approval for an
+  isolated, env-gated demo-tenant exception (or acceptance that OpenAI listing
+  may be blocked). Do not weaken real customer TOTP.
+- **Generic gateway security:** per-tenant token isolation, revocation
+  propagation, refresh-token rotation, audit logging, DCR abuse/rate limits,
+  and API latency must be tested in workerd before listing; no cross-tenant
+  data path may exist.
+- **Marketplace commerce restrictions:** OpenAI plugins cannot sell
+  subscriptions/promote upgrades/link checkout. Keep pricing/signup on the
+  website; the plugin is for existing paid accounts and informational links
+  only. Claude has its own directory terms/policies to verify before launch.
+- **Production naming/keys:** current live Worker still preserves `-dev`
+  suffix/app origin and test Stripe publishable/price vars from the dev setup;
+  the owner must decide/approve production naming and live billing before
+  directory review. Preserve existing tenant host aliases and books while
+  introducing new canonical names.
+- **Review timelines and enhanced placement:** neither directory guarantees
+  top placement or review time; build community/content channels so launch
+  does not depend on approval timing.
+- **MCP spec evolution:** keep Streamable HTTP and current OAuth discovery
+  metadata; avoid legacy SSE-only paths; monitor directory tool-scan changes.
+- **Tool count/quality:** 30 tools is manageable but every tool must have
+  narrow descriptions and accurate side-effect annotations; consider grouping
+  or hiding rarely used write tools only if review feedback shows confusion.
+- **Custom domains:** not worth blocking launch; future Cloudflare for SaaS
+  custom-hostname work is a separate paid feature and never changes the
+  canonical `mcp.saldima.com` URL.
+- **Attribution/privacy:** no third-party analytics in the app; rely on
+  directory analytics, Stripe subscription counts, and a voluntary signup
+  source question; keep privacy policy accurate about AI connector data
+  processing and demo-account data.

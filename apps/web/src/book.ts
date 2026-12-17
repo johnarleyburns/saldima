@@ -240,6 +240,7 @@ import {
 } from "./data-access/totp-resets.ts";
 import { designCss } from "./design.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
+import { isAllowedOauthRedirectUri } from "./mcp-gateway-shared.ts";
 import {
   MCP_TOOL_DEFINITIONS,
   toolBalanceSheet,
@@ -619,6 +620,13 @@ export interface BookEnv {
   R2: R2BucketLike;
   /** Regular rotating encrypted book backup bucket; only `put` is used here. */
   BOOK_BACKUPS?: WriteOnlyR2BucketLike;
+  /** Canonical universal MCP URL shown in the app's Connect AI UI. */
+  MCP_PUBLIC_URL?: string;
+  /**
+   * Isolated reviewer/demo tenant hostname allowed to complete gateway
+   * password-only login for marketplace review (never a real customer host).
+   */
+  REVIEWER_DEMO_HOST?: string;
   SMTP_HOST?: string;
   SMTP_PORT?: string;
   SMTP_USER?: string;
@@ -1325,22 +1333,7 @@ export function oauthContinueTarget(raw: string | null | undefined): string {
   return raw.startsWith("/oauth/authorize?") && !raw.includes("\n") ? raw : "";
 }
 
-/** MCP/OAuth public clients: https always, loopback http for local tools only. */
-export function isAllowedOauthRedirectUri(value: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
-  if (url.protocol === "https:") return true;
-  if (url.protocol !== "http:") return false;
-  return (
-    url.hostname === "localhost" ||
-    url.hostname === "127.0.0.1" ||
-    url.hostname === "[::1]"
-  );
-}
+export { isAllowedOauthRedirectUri };
 
 export function oauthErrorRedirect(
   redirectUri: string,
@@ -2212,6 +2205,12 @@ export class Book {
     app.post("/internal/provision", (c) => this.internalProvision(c));
     app.post("/internal/claim-host", (c) => this.internalClaimHost(c));
     app.post("/internal/billing", (c) => this.internalBilling(c));
+    app.post("/internal/mcp-gateway/authenticate", (c) =>
+      this.internalMcpGatewayAuthenticate(c),
+    );
+    app.post("/internal/mcp-gateway/issue-token", (c) =>
+      this.internalMcpGatewayIssueToken(c),
+    );
     app.get("/internal/audit-log", (c) => this.internalAuditLog(c));
     // Secret-gated, same convention as `internalProvision`/`internalAuditLog`
     // above -- exists only so a runtime test can make a real request throw
@@ -2482,6 +2481,7 @@ export class Book {
     app.post("/oauth/authorize", (c) => this.oauthAuthorizeDecision(c));
     app.post("/oauth/register", (c) => this.oauthRegisterClient(c));
     app.post("/oauth/token", (c) => this.oauthToken(c));
+    app.all("/oauth/userinfo", (c) => this.oauthUserinfo(c));
     app.all("/mcp", (c) => this.mcp(c));
     return app;
   }
@@ -2845,6 +2845,175 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
   private dummyLoginHash(): Promise<string> {
     this.dummyLoginHashPromise ??= dummyPasswordHash();
     return this.dummyLoginHashPromise;
+  }
+
+  /**
+   * Verifies a customer's email/password/TOTP for the universal MCP gateway
+   * entirely inside this tenant's own Book DO. No gateway code ever holds
+   * password hashes or TOTP secrets. Secret-gated because only the gateway
+   * Worker/DO calls it over the in-process DO binding.
+   */
+  private async internalMcpGatewayAuthenticate(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ error: "invalid_json" }, 400);
+    }
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    const totpCode = typeof body.totpCode === "string" ? body.totpCode.trim() : "";
+    if (!email || !password) {
+      return c.json({ error: "invalid_credentials" }, 401);
+    }
+    const host = new URL(c.req.url).hostname.toLowerCase();
+    const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
+    const ipKey = `ip:${ip}`;
+    const emailKey = `email:${email}`;
+    const totpKey = `mcp-totp:${email}`;
+    if (
+      this.loginLocked(ipKey) ||
+      this.loginLocked(emailKey) ||
+      this.loginLocked(totpKey)
+    ) {
+      return c.json({ error: "locked" }, 429);
+    }
+    const user = this.userByEmail(email);
+    let passwordOk: boolean;
+    if (user) {
+      passwordOk = await verifyPassword(password, user.password_hash);
+    } else {
+      await verifyPassword(password, await this.dummyLoginHash());
+      passwordOk = false;
+    }
+    if (!user || !passwordOk) {
+      this.recordLoginFailure(ipKey);
+      this.recordLoginFailure(emailKey);
+      return c.json({ error: "invalid_credentials" }, 401);
+    }
+    this.clearLoginFailures(ipKey);
+    this.clearLoginFailures(emailKey);
+    const reviewerDemo =
+      typeof this.env.REVIEWER_DEMO_HOST === "string" &&
+      this.env.REVIEWER_DEMO_HOST.toLowerCase() === host;
+    if (!reviewerDemo) {
+      const credential = this.credential(user.id);
+      if (!credential) return c.json({ error: "totp_not_enrolled" }, 409);
+      if (!isValidMasterKey(this.env.MASTER_KEY)) {
+        return c.text("Server is not configured for TOTP.", 503);
+      }
+      if (!/^\d{6}$/.test(totpCode)) {
+        this.recordLoginFailure(totpKey);
+        return c.json({ error: "invalid_totp" }, 401);
+      }
+      const secret = await decryptTotpSecret(
+        this.env.MASTER_KEY,
+        c.get("tenantId"),
+        credential.secret,
+      );
+      const matchedCounter = await totpMatchedCounter(secret, totpCode, epochMs());
+      const replayed =
+        matchedCounter !== null &&
+        credential.totp_last_counter !== null &&
+        matchedCounter <= credential.totp_last_counter;
+      if (matchedCounter === null || replayed) {
+        this.recordLoginFailure(totpKey);
+        return c.json({ error: "invalid_totp" }, 401);
+      }
+      this.sql.exec(
+        "UPDATE gcw_credentials SET totp_last_counter = ? WHERE user_id = ? AND kind = 'totp'",
+        matchedCounter,
+        user.id,
+      );
+      this.clearLoginFailures(totpKey);
+    }
+    const book = this.rows<{ name: string }>(
+      "SELECT name FROM gcw_books ORDER BY created_at, id LIMIT 1",
+    )[0];
+    return c.json({
+      ok: true,
+      user: { id: user.id, email: user.email, name: user.name },
+      bookName: book?.name ?? "My book",
+    });
+  }
+
+  /**
+   * Issues a tenant-scoped OAuth token pair for an already-authenticated
+   * gateway user. The tenant-side client row uses a deterministic id derived
+   * from the gateway's DCR client id, so Settings -> MCP connections lists
+   * and revokes each assistant separately and the gateway never holds
+   * long-lived tokens.
+   */
+  private async internalMcpGatewayIssueToken(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ error: "invalid_json" }, 400);
+    }
+    const userId = typeof body.userId === "string" ? body.userId : "";
+    const clientId =
+      typeof body.clientId === "string" ? body.clientId.slice(0, 200) : "";
+    const clientName =
+      typeof body.clientName === "string" && body.clientName.trim()
+        ? body.clientName.trim().slice(0, 200)
+        : "Saldima MCP client";
+    const scope =
+      typeof body.scope === "string" && body.scope.trim()
+        ? body.scope.trim().slice(0, 200)
+        : "mcp";
+    if (!userId || !clientId) return c.json({ error: "invalid_request" }, 400);
+    if (!this.userById(userId)) return c.json({ error: "unknown_user" }, 404);
+    const existing = this.oauthClientById(clientId);
+    if (!existing) {
+      const now = nowIso();
+      this.sql.exec(
+        `INSERT INTO gcw_oauth_clients
+         (client_id, client_name, redirect_uris, created_at, authorized_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        clientId,
+        clientName,
+        "[]",
+        now,
+        now,
+      );
+    } else {
+      markOauthClientAuthorized(this.sql, clientId, nowIso());
+    }
+    return this.issueOauthTokens(c, clientId, userId, scope, null);
+  }
+
+  private async oauthUserinfo(c: BookContext): Promise<Response> {
+    const match = /^Bearer\s+(.+)$/i.exec(c.req.header("authorization") ?? "");
+    const token = match?.[1]?.trim() ?? "";
+    if (!token) return c.json({ error: "invalid_token" }, 401);
+    const tokenHash = await sha256Hex(token);
+    const row = this.rows<{ id: string; email: string; name: string }>(
+      `SELECT u.id AS id, u.email AS email, u.name AS name
+       FROM gcw_oauth_tokens t
+       JOIN gcw_users u ON u.id = t.user_id
+       WHERE t.access_token_hash = ? AND t.access_expires_at > ?
+       LIMIT 1`,
+      tokenHash,
+      nowIso(),
+    )[0];
+    if (!row) return c.json({ error: "invalid_token" }, 401);
+    return c.json({
+      sub: row.id,
+      email: row.email,
+      email_verified: true,
+      name: row.name,
+    });
   }
 
   private async internalProvision(c: BookContext): Promise<Response> {
@@ -8374,9 +8543,12 @@ ${topics.map(([title, body]) => `<div class="card" style="margin-bottom:1rem"><h
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
-    const mcpUrl = `${new URL(c.req.url).origin}/mcp`;
     return c.html(
-      this.appPage(c, "Connect an AI assistant", connectAiGuideBody(mcpUrl)),
+      this.appPage(
+        c,
+        "Connect an AI assistant",
+        connectAiGuideBody(this.mcpPublicUrl()),
+      ),
       200,
     );
   }
@@ -10175,13 +10347,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
    * Books' and Xero's own feature taxonomies (sales-side items grouped
    * together, purchases/expenses grouped together, reporting separate).
    */
+  private mcpPublicUrl(): string {
+    return this.env.MCP_PUBLIC_URL ?? "https://mcp.saldima.com/mcp";
+  }
+
   private appPage(
-    c: BookContext,
+    _c: BookContext,
     title: string,
     body: string,
     options: { htmx?: boolean } = {},
   ): string {
-    const mcpUrl = `${new URL(c.req.url).origin}/mcp`;
+    const mcpUrl = this.mcpPublicUrl();
     return page(
       title,
       `<header class="appbar">

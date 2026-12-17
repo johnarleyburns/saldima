@@ -13,6 +13,7 @@ import { sendSmtpEmail } from "./email/smtp.ts";
 import { bookAddressEmailText, hostsForEmail } from "./email-lookup.ts";
 import { guidePage } from "./guide.ts";
 import { legalFooter, privacyPage, termsPage } from "./legal.ts";
+import { llmsTxt, mcpLandingPage } from "./mcp-landing.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { type ProvisionEmail, provisionTenant } from "./provision.ts";
@@ -37,6 +38,14 @@ export interface AppBindings {
   KV: Pick<KvNamespaceLike, "get" | "put">;
   R2: R2BucketLike;
   BOOK: BookNamespaceLike;
+  MCP_GATEWAY?: {
+    idFromName(name: string): unknown;
+    get(id: unknown): { fetch(request: Request): Promise<Response> };
+  };
+  /** Hostname serving the universal MCP gateway (default mcp.saldima.com). */
+  MCP_HOST?: string;
+  MCP_PUBLIC_URL?: string;
+  OPENAI_APPS_CHALLENGE_TOKEN?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_PRICE_MONTHLY?: string;
@@ -61,6 +70,7 @@ export interface AppBindings {
 interface AppVariables {
   tenantId: string | null;
   host: string;
+  gatewayHost: boolean;
 }
 
 type AppEnv = { Bindings: AppBindings; Variables: AppVariables };
@@ -138,13 +148,12 @@ function hostOf(request: Request): string {
 // policy headers (`default-src 'none'` here would be too strict for the
 // book app's own fetches). `isForwardedPath` is the one place that knows
 // which paths this Worker never renders itself.
-function isForwardedPath(pathname: string): boolean {
+function isForwardedPath(pathname: string, gatewayHost = false): boolean {
+  if (pathname === "/mcp") return gatewayHost;
+  if (pathname === "/app" || pathname.startsWith("/app/")) return true;
   return (
-    pathname === "/mcp" ||
-    pathname === "/app" ||
-    pathname.startsWith("/app/") ||
-    pathname.startsWith("/oauth/") ||
-    pathname.startsWith("/.well-known/")
+    gatewayHost &&
+    (pathname.startsWith("/oauth/") || pathname.startsWith("/.well-known/"))
   );
 }
 
@@ -728,7 +737,7 @@ export function createApp(): Hono<AppEnv> {
   // `isForwardedPath`) the Book DO's own Response, untouched.
   app.use("*", async (c, next) => {
     await next();
-    if (!isForwardedPath(new URL(c.req.url).pathname)) {
+    if (!isForwardedPath(new URL(c.req.url).pathname, c.get("gatewayHost"))) {
       c.header("X-Content-Type-Options", "nosniff");
       c.header("X-Frame-Options", "DENY");
       c.header("Content-Security-Policy", APP_TS_CSP);
@@ -738,6 +747,14 @@ export function createApp(): Hono<AppEnv> {
   app.use("*", async (c, next) => {
     const host = hostOf(c.req.raw);
     c.set("host", host);
+    c.set("gatewayHost", false);
+    const mcpHost = (c.env.MCP_HOST ?? "mcp.saldima.com").toLowerCase();
+    if (host === mcpHost) {
+      c.set("tenantId", null);
+      c.set("gatewayHost", true);
+      await next();
+      return;
+    }
     if (APEX_HOSTS.has(host)) {
       c.set("tenantId", null);
       await next();
@@ -779,6 +796,7 @@ export function createApp(): Hono<AppEnv> {
   app.get("/sitemap.xml", (c) =>
     c.body(sitemapXml(), 200, { "content-type": "application/xml; charset=utf-8" }),
   );
+  app.get("/llms.txt", (c) => c.text(llmsTxt(), 200));
 
   app.get("/signup", (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);
@@ -1154,14 +1172,30 @@ export function createApp(): Hono<AppEnv> {
   app.all("/app", forwardToBook);
   app.all("/app/*", forwardToBook);
 
-  // The MCP connector's OAuth 2.1 authorization server and MCP endpoint
-  // live inside the same per-tenant Book DO (its own login/TOTP session
-  // machinery is the identity-proving step) -- same forwarding pattern as
-  // /app/*, just a different route group so it reads as a distinct surface.
-  app.all("/oauth/*", forwardToBook);
-  app.all("/mcp", forwardToBook);
-  app.get("/.well-known/oauth-authorization-server", forwardToBook);
-  app.get("/.well-known/oauth-protected-resource", forwardToBook);
+  const forwardToGateway = async (c: Context<AppEnv>) => {
+    if (!c.env.MCP_GATEWAY) return c.text("MCP gateway is not configured", 503);
+    const stub = c.env.MCP_GATEWAY.get(c.env.MCP_GATEWAY.idFromName("global"));
+    return stub.fetch(c.req.raw);
+  };
+  const gatewayOnly = async (c: Context<AppEnv>) => {
+    if (!c.get("gatewayHost")) {
+      return c.text("MCP connectors are served at https://mcp.saldima.com/mcp", 404);
+    }
+    return forwardToGateway(c);
+  };
+  app.get("/mcp", (c) => {
+    if (c.get("gatewayHost")) return forwardToGateway(c);
+    if (c.get("tenantId")) {
+      return c.text("MCP connectors are served at https://mcp.saldima.com/mcp", 404);
+    }
+    return c.html(
+      mcpLandingPage(c.env.MCP_PUBLIC_URL ?? "https://mcp.saldima.com/mcp"),
+      200,
+    );
+  });
+  app.all("/mcp", gatewayOnly);
+  app.all("/oauth/*", gatewayOnly);
+  app.all("/.well-known/*", gatewayOnly);
 
   return app;
 }

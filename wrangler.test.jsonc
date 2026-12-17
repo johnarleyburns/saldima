@@ -12,10 +12,22 @@
     "STRIPE_SECRET_KEY": "sk_test_runtime_fake",
     "STRIPE_PRICE_MONTHLY": "price_test_runtime_monthly",
     "STRIPE_PRICE_YEARLY": "price_test_runtime_yearly",
-    "MASTER_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+    "MASTER_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+    "MCP_HOST": "mcp.localhost",
+    "MCP_PUBLIC_URL": "https://mcp.saldima.com/mcp",
+    "REVIEWER_DEMO_HOST": "reviewer.localhost",
+    "OPENAI_APPS_CHALLENGE_TOKEN": "test-openai-apps-challenge"
   },
   "kv_namespaces": [{ "binding": "KV", "id": "saldima-test-kv" }],
   "r2_buckets": [{ "binding": "R2", "bucket_name": "saldima-test-r2" }],
-  "durable_objects": { "bindings": [{ "name": "BOOK", "class_name": "Book" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Book"] }]
+  "durable_objects": {
+    "bindings": [
+      { "name": "BOOK", "class_name": "Book" },
+      { "name": "MCP_GATEWAY", "class_name": "McpGateway" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Book"] },
+    { "tag": "v2", "new_sqlite_classes": ["McpGateway"] }
+  ]
 }

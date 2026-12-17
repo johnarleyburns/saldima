@@ -27,6 +27,14 @@ migration history in a non-additive way, or rotate `MASTER_KEY`.
 - Existing Worker secrets: `MASTER_KEY`, `PROVISION_SECRET`, `SETUP_TOKEN`,
   `SMTP_PASS`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`. Deploys do not
   remove existing Worker secrets.
+- Universal MCP gateway at `https://mcp.saldima.com/mcp` (root-domain
+  per-customer login, no per-tenant MCP URLs; public docs at
+  `https://saldima.com/mcp`). Existing books stay in place and are reachable
+  via their email/book address; production `email:` KV indexes were backfilled
+  for all current tenants (and gateway falls back to scanning `tenant:`
+  records). Check after deploy:
+  `curl -fsS https://mcp.saldima.com/.well-known/oauth-protected-resource`
+  and `curl -fsS https://saldima.com/mcp`.
 - GitHub:
   - Repository `johnarleyburns/saldima`; only collaborator is
     `johnarleyburns` (public account email `johnarleyburns@gmail.com`).
