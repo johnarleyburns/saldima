@@ -12,6 +12,15 @@
  * `<trn:currency>`/`<trn:date-posted>`/`<trn:date-entered>`/
  * `<trn:description>` child, plus its own descendants).
  *
+ * `guid` is stored in a `UniqueGuidColumn`, not a `GuidPool`: every
+ * transaction's own guid is, by definition, never repeated, so
+ * `GuidPool`'s dedup map would hold 102,429 entries that never produce a
+ * single cache hit -- `indexByGuid` below already does the real
+ * guid -> row lookup this table needs, so a second string-keyed map
+ * buying no dedup would be pure overhead (see `SplitTable`'s module
+ * doc, which carries the measured before/after for this change across
+ * both tables together).
+ *
  * Unlike `AccountTable`'s fields, every column here is **write-once**:
  * confirmed this session by reading every mutator in `xml-document.ts`
  * (`setSplitReconcileState`, `setTransactionDocLink`,
@@ -36,8 +45,8 @@
  * invalidating any index a caller still holds.
  */
 
-import { GuidPool } from "./guid-pool.ts";
 import { StringPool } from "./string-pool.ts";
+import { UniqueGuidColumn } from "./unique-guid-column.ts";
 
 export interface CommodityRef {
   readonly space: string;
@@ -55,7 +64,7 @@ export interface TransactionRecord {
 }
 
 export class TransactionTable {
-  private readonly guids = new GuidPool();
+  private readonly guids = new UniqueGuidColumn();
   private readonly strings = new StringPool();
   private readonly guidId: number[] = [];
   private readonly currencySpaceId: (number | null)[] = [];
@@ -83,7 +92,7 @@ export class TransactionTable {
       throw new RangeError(`duplicate transaction guid: ${record.guid}`);
     }
     const index = this.guidId.length;
-    this.guidId.push(this.guids.intern(record.guid));
+    this.guidId.push(this.guids.push(record.guid));
     this.currencySpaceId.push(
       record.currency === null ? null : this.strings.intern(record.currency.space),
     );
