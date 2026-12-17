@@ -3735,4 +3735,278 @@ describe("readBookDocument", () => {
       expectMatchesGroundTruth(reparsed, BANK);
     });
   });
+
+  describe("transactionsMatching", () => {
+    /**
+     * The ground truth `transactionsMatching` is an optimization over:
+     * filter `transactions()` (the full, always-correct-by-construction
+     * read path) by `accountGuid`/`from`/`to` and sort newest-first, the
+     * exact rule `apps/web/src/transaction-search.ts`'s `searchTransactions`
+     * applies (minus its free-text `query`, which `transactionsMatching`
+     * does not support -- see that method's own doc for why). Every test
+     * below cross-checks against this independent computation, not just
+     * against its own expectations.
+     */
+    function groundTruthMatching(
+      doc: GncXmlDocument,
+      options: { accountGuid?: string; from?: string; to?: string } = {},
+    ): string[] {
+      return doc
+        .transactions()
+        .filter((tx) => {
+          if (
+            options.accountGuid &&
+            !tx.splits.some((split) => split.accountGuid === options.accountGuid)
+          ) {
+            return false;
+          }
+          const day = tx.datePosted.slice(0, 10);
+          if (options.from && day < options.from) return false;
+          if (options.to && day > options.to) return false;
+          return true;
+        })
+        .sort((left, right) =>
+          left.datePosted === right.datePosted
+            ? left.guid.localeCompare(right.guid)
+            : right.datePosted.localeCompare(left.datePosted),
+        )
+        .map((tx) => tx.guid);
+    }
+
+    function guids(page: { transactions: readonly { guid: string }[] }): string[] {
+      return page.transactions.map((tx) => tx.guid);
+    }
+
+    it("with no filters, matches every transaction, newest-first", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      expect(guids(doc.transactionsMatching())).toEqual(groundTruthMatching(doc));
+    });
+
+    it("filters by account", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const page = doc.transactionsMatching({ accountGuid: BANK });
+      expect(guids(page)).toEqual(groundTruthMatching(doc, { accountGuid: BANK }));
+      expect(page.totalMatched).toBe(page.transactions.length);
+      for (const tx of page.transactions) {
+        expect(tx.splits.some((split) => split.accountGuid === BANK)).toBe(true);
+      }
+    });
+
+    it("filters by date range, inclusive on both ends", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const page = doc.transactionsMatching({ from: "2025-01-01", to: "2025-12-31" });
+      expect(guids(page)).toEqual(
+        groundTruthMatching(doc, { from: "2025-01-01", to: "2025-12-31" }),
+      );
+      for (const tx of page.transactions) {
+        const day = tx.datePosted.slice(0, 10);
+        expect(day >= "2025-01-01" && day <= "2025-12-31").toBe(true);
+      }
+    });
+
+    it("combines account and date filters", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const options = { accountGuid: BANK, from: "2025-01-01", to: "2025-12-31" };
+      expect(guids(doc.transactionsMatching(options))).toEqual(
+        groundTruthMatching(doc, options),
+      );
+    });
+
+    it("limit caps the page without changing totalMatched, and paging via cursor reconstructs the full result", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const full = groundTruthMatching(doc);
+      const firstPage = doc.transactionsMatching({ limit: 1 });
+      expect(firstPage.totalMatched).toBe(full.length);
+      expect(guids(firstPage)).toEqual(full.slice(0, 1));
+
+      const collected: string[] = [];
+      let cursor: number | undefined;
+      for (;;) {
+        const page = doc.transactionsMatching({
+          limit: 1,
+          ...(cursor !== undefined ? { cursor } : {}),
+        });
+        collected.push(...guids(page));
+        if (page.nextCursor === undefined) break;
+        cursor = page.nextCursor;
+      }
+      expect(collected).toEqual(full);
+    });
+
+    it("an unknown account matches nothing", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const page = doc.transactionsMatching({ accountGuid: guidFrom("9".repeat(32)) });
+      expect(page).toEqual({ transactions: [], totalMatched: 0 });
+    });
+
+    it("reflects a backdated transaction inserted into the middle of existing history", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-03-01 00:00:00 +0000",
+          dateEntered: "2026-03-01 00:00:00 +0000",
+          description: "March",
+          splits: [
+            { accountGuid: BANK, value: money(-100n, 100n) },
+            { accountGuid: SALARY, value: money(100n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("1".repeat(32)),
+          splits: [guidFrom("2".repeat(32)), guidFrom("3".repeat(32))],
+        },
+      );
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-05-01 00:00:00 +0000",
+          dateEntered: "2026-05-01 00:00:00 +0000",
+          description: "May",
+          splits: [
+            { accountGuid: BANK, value: money(-200n, 100n) },
+            { accountGuid: SALARY, value: money(200n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("4".repeat(32)),
+          splits: [guidFrom("5".repeat(32)), guidFrom("6".repeat(32))],
+        },
+      );
+      // Backdated: posted after the two above, but dated between them.
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-04-01 00:00:00 +0000",
+          dateEntered: "2026-04-01 00:00:00 +0000",
+          description: "April (backdated)",
+          splits: [
+            { accountGuid: BANK, value: money(-50n, 100n) },
+            { accountGuid: SALARY, value: money(50n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("7".repeat(32)),
+          splits: [guidFrom("8".repeat(32)), guidFrom("9".repeat(32))],
+        },
+      );
+
+      expect(guids(doc.transactionsMatching({ accountGuid: BANK }))).toEqual(
+        groundTruthMatching(doc, { accountGuid: BANK }),
+      );
+      // Specifically: May, then the backdated April, then March -- newest first.
+      expect(
+        guids(doc.transactionsMatching({ accountGuid: BANK })).slice(0, 3),
+      ).toEqual([
+        guidFrom("4".repeat(32)),
+        guidFrom("7".repeat(32)),
+        guidFrom("1".repeat(32)),
+      ]);
+    });
+
+    it("reflects deleteTransaction, including deleting one dated earlier than others that remain", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const earlyId = guidFrom("1".repeat(32));
+      const lateId = guidFrom("2".repeat(32));
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-03-01 00:00:00 +0000",
+          dateEntered: "2026-03-01 00:00:00 +0000",
+          description: "Early",
+          splits: [
+            { accountGuid: BANK, value: money(-100n, 100n) },
+            { accountGuid: SALARY, value: money(100n, 100n) },
+          ],
+        },
+        {
+          transaction: earlyId,
+          splits: [guidFrom("3".repeat(32)), guidFrom("4".repeat(32))],
+        },
+      );
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-05-01 00:00:00 +0000",
+          dateEntered: "2026-05-01 00:00:00 +0000",
+          description: "Late",
+          splits: [
+            { accountGuid: BANK, value: money(-200n, 100n) },
+            { accountGuid: SALARY, value: money(200n, 100n) },
+          ],
+        },
+        {
+          transaction: lateId,
+          splits: [guidFrom("5".repeat(32)), guidFrom("6".repeat(32))],
+        },
+      );
+
+      doc.deleteTransaction(earlyId);
+
+      const bankGuids = guids(doc.transactionsMatching({ accountGuid: BANK }));
+      expect(bankGuids).toEqual(groundTruthMatching(doc, { accountGuid: BANK }));
+      expect(bankGuids).not.toContain(earlyId);
+      expect(bankGuids).toContain(lateId);
+    });
+
+    it("keeps a voided transaction's exact position and still returns it (readTransaction shows the void marker, not this index)", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const middleId = guidFrom("1".repeat(32));
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-04-01 00:00:00 +0000",
+          dateEntered: "2026-04-01 00:00:00 +0000",
+          description: "Middle",
+          splits: [
+            { accountGuid: BANK, value: money(-50n, 100n) },
+            { accountGuid: SALARY, value: money(50n, 100n) },
+          ],
+        },
+        {
+          transaction: middleId,
+          splits: [guidFrom("2".repeat(32)), guidFrom("3".repeat(32))],
+        },
+      );
+      const before = guids(doc.transactionsMatching({ accountGuid: BANK }));
+
+      doc.voidTransaction(middleId, "Entered in error", "2026-05-10 00:00:00 +0000");
+      const afterVoid = doc.transactionsMatching({ accountGuid: BANK });
+      expect(guids(afterVoid)).toEqual(before);
+      expect(afterVoid.transactions.find((tx) => tx.guid === middleId)?.voided).toBe(
+        true,
+      );
+
+      doc.unvoidTransaction(middleId);
+      const afterUnvoid = doc.transactionsMatching({ accountGuid: BANK });
+      expect(guids(afterUnvoid)).toEqual(before);
+      expect(afterUnvoid.transactions.find((tx) => tx.guid === middleId)?.voided).toBe(
+        false,
+      );
+    });
+
+    it("rebuilds correctly from scratch after serialize + reparse", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      doc.postTransaction(
+        {
+          currency: USD,
+          datePosted: "2026-03-01 00:00:00 +0000",
+          dateEntered: "2026-03-01 00:00:00 +0000",
+          description: "Pre-reparse",
+          splits: [
+            { accountGuid: BANK, value: money(-100n, 100n) },
+            { accountGuid: SALARY, value: money(100n, 100n) },
+          ],
+        },
+        {
+          transaction: guidFrom("1".repeat(32)),
+          splits: [guidFrom("2".repeat(32)), guidFrom("3".repeat(32))],
+        },
+      );
+      const reparsed = GncXmlDocument.parse(doc.serialize());
+      expect(guids(reparsed.transactionsMatching({ accountGuid: BANK }))).toEqual(
+        groundTruthMatching(reparsed, { accountGuid: BANK }),
+      );
+    });
+  });
 });

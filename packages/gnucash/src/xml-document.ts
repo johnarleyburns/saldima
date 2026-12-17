@@ -47,6 +47,10 @@ import {
   type WeekendAdjust,
 } from "./recurrence.ts";
 import { type SplitRecord, SplitTable } from "./split-table.ts";
+import {
+  TransactionDateIndex,
+  type TransactionIndexEntry,
+} from "./transaction-date-index.ts";
 import { type TransactionRecord, TransactionTable } from "./transaction-table.ts";
 
 export class GncXmlError extends Error {
@@ -144,6 +148,30 @@ export interface XmlTransaction {
   readonly voidReason: string | null;
   /** `YYYY-MM-DD HH:MM:SS +ZZZZ`, set only while voided. */
   readonly voidTime: string | null;
+}
+
+/** See {@linkcode GncXmlDocument.transactionsMatching}. */
+export interface TransactionQueryOptions {
+  /** Only transactions with a split touching this account. */
+  readonly accountGuid?: string;
+  /** Inclusive lower bound, `YYYY-MM-DD`. */
+  readonly from?: string;
+  /** Inclusive upper bound, `YYYY-MM-DD`. */
+  readonly to?: string;
+  /** Materialize at most this many transactions (newest-first within the matched range). Omit for every match. */
+  readonly limit?: number;
+  /** Resume after a previous page's {@linkcode TransactionQueryPage.nextCursor}. */
+  readonly cursor?: number;
+}
+
+/** See {@linkcode GncXmlDocument.transactionsMatching}. */
+export interface TransactionQueryPage {
+  /** Newest-first, capped at `limit` if given -- the same order `transactions()` filtered/sorted the same way would produce. */
+  readonly transactions: readonly XmlTransaction[];
+  /** How many transactions matched `accountGuid`/`from`/`to` in total, independent of `limit`. */
+  readonly totalMatched: number;
+  /** Present iff there are older matching transactions beyond this page -- pass back as `cursor` for the next page. */
+  readonly nextCursor?: number;
 }
 
 /** One leg of a scheduled transaction's template. Signed: positive debits, negative credits. */
@@ -1206,6 +1234,20 @@ export class GncXmlDocument {
    * `transactions()`/`accounts()`, which still read every split fresh.
    */
   private accountBalanceIndex = new AccountBalanceIndex();
+  /**
+   * Rebuilt wholesale by `reindex()` (via `TransactionDateIndex.build`'s
+   * fast O(n log n) path, for the same reason `accountBalanceIndex` above
+   * uses its own `build`), then kept in sync incrementally by
+   * `postTransaction`/`deleteTransaction`. Serves `transactionsMatching` --
+   * the list-shaped call sites (Journal/register, Transaction Report/GL
+   * export, Cash Flow Statement, QIF/CSV register export, reconcile,
+   * bank-import duplicate detection) that need actual transactions back,
+   * not just a total. Unlike `accountBalanceIndex`, `voidTransaction`/
+   * `unvoidTransaction` never touch this: voiding zeroes a split's value in
+   * place without moving its date, guid, or account (confirmed by reading
+   * both mutators), so a voided transaction keeps its exact position here.
+   */
+  private transactionIndex = new TransactionDateIndex();
   private readonly customerNodes = new Map<string, XmlNode>();
   private readonly invoiceNodes = new Map<string, XmlNode>();
   private readonly vendorNodes = new Map<string, XmlNode>();
@@ -1257,6 +1299,7 @@ export class GncXmlDocument {
       replaceChildren(accountNode, extras);
     }
     const balanceEntries: BuildEntry[] = [];
+    const transactionIndexEntries: TransactionIndexEntry[] = [];
     for (const transactionNode of children(this.book, "transaction")) {
       const guid = decoded(first(transactionNode, "id"));
       if (!guid) continue;
@@ -1271,6 +1314,7 @@ export class GncXmlDocument {
       const day = transactionRecord.datePosted.slice(0, 10);
 
       const splitIndices: number[] = [];
+      const accountGuids: string[] = [];
       for (const splitNode of splitSourceNodes) {
         const splitRecord = this.readSplitScalars(splitNode);
         const splitIndex = this.splitTable.push(splitRecord);
@@ -1279,6 +1323,7 @@ export class GncXmlDocument {
         if (slots) this.splitSlotsNode.set(splitIndex, slots);
         if (other.length > 0) this.splitOtherExtras.set(splitIndex, other);
         splitIndices.push(splitIndex);
+        accountGuids.push(splitRecord.accountGuid);
         balanceEntries.push({
           accountGuid: splitRecord.accountGuid,
           splitIndex,
@@ -1287,11 +1332,18 @@ export class GncXmlDocument {
         });
       }
       this.transactionSplitIndices[txIndex] = splitIndices;
+      transactionIndexEntries.push({
+        txIndex,
+        guid: transactionRecord.guid,
+        datePosted: transactionRecord.datePosted,
+        accountGuids,
+      });
 
       const extras = collectTransactionExtras(transactionNode, splitsWrapped);
       replaceChildren(transactionNode, extras);
     }
     this.accountBalanceIndex = AccountBalanceIndex.build(balanceEntries);
+    this.transactionIndex = TransactionDateIndex.build(transactionIndexEntries);
     for (const customerNode of children(this.book, "GncCustomer")) {
       const guid = decoded(first(customerNode, "guid"));
       if (guid) this.customerNodes.set(guid, customerNode);
@@ -1642,6 +1694,32 @@ export class GncXmlDocument {
   }
 
   /**
+   * The matching transactions for `options`, newest-first -- the same order
+   * and filter semantics as calling `transactions()` and then filtering by
+   * `accountGuid`/`from`/`to` and sorting newest-first in JS, but without
+   * ever materializing a transaction this call doesn't return. It finds the
+   * matching row range from `transactionIndex` first (binary search to
+   * locate the range, then a walk of only `limit` rows, or every matching
+   * row if `limit` is omitted), and only then calls `readTransaction` on
+   * that subset -- never the whole book, unlike `transactions()`.
+   *
+   * There is no free-text search here (unlike `apps/web`'s own
+   * `searchTransactions`, which also matches a query string against
+   * description/memo/account name): a free-text query has no sorted index
+   * to narrow against and must scan every transaction's text fields
+   * regardless, so callers that need it still call `transactions()`.
+   */
+  transactionsMatching(options: TransactionQueryOptions = {}): TransactionQueryPage {
+    const { txIndices, totalMatched, nextCursor } =
+      this.transactionIndex.query(options);
+    return {
+      transactions: txIndices.map((index) => this.readTransaction(index)),
+      totalMatched,
+      ...(nextCursor !== undefined ? { nextCursor } : {}),
+    };
+  }
+
+  /**
    * `accountGuid`'s cumulative balance as of `asOf` (inclusive,
    * `YYYY-MM-DD`; a longer timestamp's first 10 characters are used,
    * matching every other date comparison in this class), or its
@@ -1780,6 +1858,12 @@ export class GncXmlDocument {
       );
       return splitIndex;
     });
+    this.transactionIndex.insert({
+      txIndex,
+      guid: ids.transaction,
+      datePosted: input.datePosted,
+      accountGuids: splitRecords.map((record) => record.accountGuid),
+    });
 
     return this.readTransaction(txIndex);
   }
@@ -1789,10 +1873,13 @@ export class GncXmlDocument {
     if (index === undefined) return;
     const transactionNode = this.transactionNode[index];
     if (transactionNode) removeChild(this.book, transactionNode);
+    const accountGuids: string[] = [];
     for (const splitIndex of this.transactionSplitIndices[index] ?? []) {
       const { accountGuid } = this.splitTable.get(splitIndex);
       this.accountBalanceIndex.removeSplit(accountGuid, splitIndex);
+      accountGuids.push(accountGuid);
     }
+    this.transactionIndex.remove(index, accountGuids);
     this.transactionTable.delete(index);
   }
 
