@@ -74,14 +74,97 @@ pnpm test:unit
 `pnpm dev` starts the local Workers runtime at `http://alice.localhost:8787`
 and `http://bob.localhost:8787`.
 
-Deployments use the same script. Local development plus the full local e2e
-suite is the real pre-production gate; production is the only hosted
-environment, and only the owner deploys it:
+Local development plus the full local e2e suite is the real pre-production
+gate; production is the only hosted environment.
 
 ```sh
-pnpm deploy:production  # owner approval required: -- --yes
-pnpm e2e                # Playwright setup/login journey on an isolated local state
+pnpm e2e                       # Playwright setup/login journey on isolated local state
+pnpm deploy:production -- --yes # manual owner deploy (requires confirmation)
 ```
+
+## Production deployment and backups
+
+### Layout
+
+| Path / resource                              | Purpose                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wrangler.jsonc`                             | Worker config. `env.production` targets the existing live Worker `saldima-dev` with its real KV, R2, DO namespace and routes. **Do not rename `saldima-dev` or replace its bindings** — the current customer books live in that Worker's DO and R2.                                      |
+| `.github/workflows/ci.yml`                   | Runs typecheck, lint, gates, SPDX, licences, actionlint, docs, unit/coverage and workerd runtime tests. Its `PR author guard (owner only)` job rejects any PR not authored by `johnarleyburns` / `johnarleyburns@gmail.com`.                                                             |
+| `.github/workflows/deploy-production.yml`    | Runs after a successful `ci` run on `main`. Its `authorize` job verifies the merged PR author and commit email are `johnarleyburns@gmail.com`, then checks out that exact commit, builds the client, deploys `wrangler deploy --env production`, smoke-tests, and rolls back on failure. |
+| `.github/workflows/release.yml`              | Tag-triggered (`v*`) release path; also builds the client before deploying and publishes a GitHub Release.                                                                                                                                                                               |
+| `scripts/deploy.sh`                          | Manual deploy script (`production` builds client, runs local checks, deploys and smoke-tests `$PRODUCTION_URL`, default `https://www.saldima.com`).                                                                                                                                      |
+| `scripts/smoke.sh`                           | Polls `$SMOKE_URL/health` until `{"ok":true}`.                                                                                                                                                                                                                                           |
+| `apps/web/src/book-backups.ts`               | Pure backup logic: daily rotating copies + 30-day rotation, and monthly write-only archive copies.                                                                                                                                                                                       |
+| `apps/web/src/index.ts`                      | Worker `fetch` + `scheduled` handlers; crons are `0 3 * * *` (daily rotating) and `0 4 1 * *` (monthly archive), both UTC.                                                                                                                                                               |
+| `apps/web/src/book-xml-store.ts`             | Primary encrypted versioned book storage; every save also mirrors the encrypted bytes to the regular rotating backup bucket.                                                                                                                                                             |
+| `docs/plans/PRODUCTION-DEPLOY-AND-BACKUP.md` | Implementation plan, safety constraints and audit log.                                                                                                                                                                                                                                   |
+| `docs/environments.md`                       | Local/production environment reference.                                                                                                                                                                                                                                                  |
+| `docs/ops/LAUNCH-RUNBOOK.md`                 | Step-by-step production deployment, GitHub/Cloudflare setup and backup/restore runbook.                                                                                                                                                                                                  |
+
+### Cloudflare resources kept for production data
+
+| Binding               | Cloudflare resource                | Notes                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker                | `saldima-dev`                      | Existing live Worker; `wrangler deploy --env production` updates this Worker in place. Routes include `dev.saldima.com`, `www.saldima.com` via the existing `*.saldima.com/*` wildcard route, and the written tenant hosts.                                                                                                                               |
+| `BOOK` Durable Object | Existing `Book` namespace          | Holds `gcw_*` tables (users, sessions, TOTP, billing, imports, MCP/OAuth, audit log). Keep the existing `v1` SQLite migration history; only add additive migrations.                                                                                                                                                                                      |
+| `KV`                  | `354373cf643b456c8a58a8e69460bb2b` | Host → tenant mappings and signup/billing counters.                                                                                                                                                                                                                                                                                                       |
+| `R2`                  | `saldima-dev-snapshots`            | Primary encrypted, versioned GnuCash XML book snapshots (`tenants/<tenantId>/books/<bookId>/<versionId>.gnucash.gz.enc`), pruned to the 30 newest primary versions per book.                                                                                                                                                                              |
+| `BOOK_BACKUPS`        | `saldima-book-backups`             | Daily rotating encrypted backup copies; **erasable** to bound size. Key: `daily/<YYYY-MM-DD>/tenants/<tenantId>/books/<bookId>/book.gnucash.gz.enc`. Written on every save (same day overwrites) and by the daily cron for every book. Rotation keeps 30 daily folders; R2 lifecycle rule `daily-expire` (`daily/`, expire 30 days) is an extra failsafe. |
+| `BOOK_ARCHIVE`        | `saldima-book-archive`             | Monthly write-only encrypted archive; app receives only a `put`-only adapter, and there is no delete/expiry code path or lifecycle expiry. Key: `monthly/<YYYY-MM>/tenants/<tenantId>/books/<bookId>/book.gnucash.gz.enc`; one object per book per month retained indefinitely.                                                                           |
+
+Backup objects are byte-for-byte copies of the encrypted primary snapshots
+(same AES-256-GCM format and `MASTER_KEY`-derived per-tenant key), never
+plaintext. The first production deploy was preceded by copying the two
+existing live books from `saldima-dev-snapshots` into both new backup buckets
+for the current day/month.
+
+### Deployment steps
+
+1. Make a branch and open a PR authored by `johnarleyburns@gmail.com`.
+2. Wait for CI (`typecheck, lint, gates, unit`, `PR author guard (owner only)`,
+   workerd runtime) to pass.
+3. Squash-merge the PR into `main`. The `deploy-production` workflow starts
+   automatically after `ci` completes successfully on `main`:
+   - `authorize` confirms the merged PR author/login/email and commit author
+     email are `johnarleyburns@gmail.com`; otherwise the deploy job is skipped.
+   - `deploy` uses the GitHub `production` Environment, checks out the exact
+     successful CI commit, runs `pnpm build:client`, then
+     `wrangler deploy --env production`.
+   - `scripts/smoke.sh` checks `$PRODUCTION_URL/health`
+     (`https://www.saldima.com` by default), and `wrangler rollback --env
+     production` runs if deploy or smoke fails.
+4. Verify with `gh run list --repo johnarleyburns/saldima` and
+   `curl -fsS https://www.saldima.com/health`.
+5. Optional release tags: `git tag vX.Y.Z && git push origin vX.Y.Z` runs
+   `release.yml` (also build client, deploy, smoke, GitHub Release).
+
+One-time GitHub/Cloudflare wiring (already configured for this repo): the
+GitHub `production` Environment has secrets `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` and variable `PRODUCTION_URL`; the `main` ruleset
+requires pull requests and the owner guard; only `johnarleyburns` is a
+repository collaborator. Manual deploys are `pnpm deploy:production -- --yes`
+(with `CLOUDFLARE_API_TOKEN` from the environment or `~/.salima-cf-token`).
+
+### Backup scheduling and restore
+
+- **Daily rotating backup:** Worker cron `0 3 * * *` copies each book's latest
+  encrypted primary version to `saldima-book-backups` under today's
+  `daily/YYYY-MM-DD/` folder, then deletes `daily/` folders older than 30
+  days. Every save also writes the just-saved encrypted bytes to the current
+  day's key (overwriting that day's copy), so recent saves are protected
+  between cron runs. The bucket is intentionally erasable/rotating.
+- **Monthly archive:** Worker cron `0 4 1 * *` copies each book's latest
+  encrypted primary version to `saldima-book-archive` under
+  `monthly/YYYY-MM/`. The app has only a write-only adapter for this bucket and
+  no code path can list, read, or delete archive objects. There is no expiry.
+- **Restore:** list/read the desired backup object (for the write-only archive,
+  use the Cloudflare dashboard/API directly rather than application code),
+  download it, and copy it back as a **new** primary version key
+  `tenants/<tenantId>/books/<bookId>/<new-ISO-timestamp>_<new-uuid>.gnucash.gz.enc`
+  in `saldima-dev-snapshots` — never overwrite or delete existing primary
+  versions. The bytes are already encrypted for that tenant and decrypt with
+  the same `MASTER_KEY`; keep `MASTER_KEY` unchanged. See
+  `docs/ops/LAUNCH-RUNBOOK.md` for the concrete commands.
 
 ## Encryption
 

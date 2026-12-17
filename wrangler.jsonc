@@ -9,24 +9,53 @@
   "vars": { "ENVIRONMENT": "local" },
   "assets": { "directory": "apps/web/static", "binding": "ASSETS" },
   "kv_namespaces": [{ "binding": "KV", "id": "saldima-local-kv" }],
-  "r2_buckets": [{ "binding": "R2", "bucket_name": "saldima-local-snapshots" }],
+  "r2_buckets": [
+    { "binding": "R2", "bucket_name": "saldima-local-snapshots" },
+    { "binding": "BOOK_BACKUPS", "bucket_name": "saldima-local-book-backups" },
+    { "binding": "BOOK_ARCHIVE", "bucket_name": "saldima-local-book-archive" }
+  ],
   "durable_objects": {
     "bindings": [{ "name": "BOOK", "class_name": "Book" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Book"] }],
+  "triggers": { "crons": ["0 3 * * *", "0 4 1 * *"] },
   "env": {
     "production": {
-      "name": "saldima-production",
-      "vars": { "ENVIRONMENT": "production" },
+      // This is the existing live Worker that holds every current customer
+      // book. Do not rename it or replace its DO/KV/R2 bindings: doing so
+      // would create an empty service disconnected from production data.
+      "name": "saldima-dev",
+      "vars": {
+        "ENVIRONMENT": "production",
+        "TENANT_DOMAIN": "saldima.com",
+        "TENANT_SUFFIX": "-dev",
+        "APP_ORIGIN": "https://dev.saldima.com",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_51UewTVDB7RpIiDncX30Wdn66MkGuyhNl3dNZP69HaxneL5P8tLcCjZwDJuGlvg5pDVMitKl5YVJdfeTIt4bIFQbC00pqRDImb5",
+        "STRIPE_PRICE_MONTHLY": "price_1Uf0HWDB7RpIiDncuKOj0OdF",
+        "STRIPE_PRICE_YEARLY": "price_1Uf0IRDB7RpIiDncCrAOpNCb",
+        "SMTP_HOST": "smtp.zoho.com",
+        "SMTP_PORT": "587",
+        "SMTP_USER": "arley@arleyxu.com",
+        "FROM_EMAIL": "arley@arleyxu.com"
+      },
       "assets": { "directory": "apps/web/static", "binding": "ASSETS" },
-      "kv_namespaces": [{ "binding": "KV", "id": "REPLACE_WITH_PRODUCTION_KV_ID" }],
+      "routes": [
+        { "pattern": "dev.saldima.com", "custom_domain": true },
+        { "pattern": "alice-dev.saldima.com", "custom_domain": true },
+        { "pattern": "bob-dev.saldima.com", "custom_domain": true },
+        { "pattern": "*.saldima.com/*", "zone_name": "saldima.com" }
+      ],
+      "kv_namespaces": [{ "binding": "KV", "id": "354373cf643b456c8a58a8e69460bb2b" }],
       "r2_buckets": [
-        { "binding": "R2", "bucket_name": "saldima-production-snapshots" }
+        { "binding": "R2", "bucket_name": "saldima-dev-snapshots" },
+        { "binding": "BOOK_BACKUPS", "bucket_name": "saldima-book-backups" },
+        { "binding": "BOOK_ARCHIVE", "bucket_name": "saldima-book-archive" }
       ],
       "durable_objects": {
         "bindings": [{ "name": "BOOK", "class_name": "Book" }]
       },
-      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Book"] }]
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Book"] }],
+      "triggers": { "crons": ["0 3 * * *", "0 4 1 * *"] }
     }
   }
 }

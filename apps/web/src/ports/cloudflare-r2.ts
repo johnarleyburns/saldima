@@ -18,7 +18,11 @@ export interface R2BucketLike {
   ): Promise<R2ObjectLike | null>;
   get(key: string): Promise<R2ObjectLike | null>;
   delete(key: string): Promise<void>;
-  list(options: { prefix: string }): Promise<{ objects: Array<{ key: string }> }>;
+  list(options: { prefix: string; cursor?: string }): Promise<{
+    objects: Array<{ key: string }>;
+    truncated?: boolean;
+    cursor?: string;
+  }>;
 }
 
 function toStoredObject(object: R2ObjectLike, bytes: Uint8Array): StoredObject {

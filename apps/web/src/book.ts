@@ -139,6 +139,11 @@ import {
   parseBillingUpdate,
   subscriptionGrantsAccess,
 } from "./billing.ts";
+import {
+  BookBackupWriter,
+  type WriteOnlyR2BucketLike,
+  writeOnlyBucket,
+} from "./book-backups.ts";
 import { BookXmlStore } from "./book-xml-store.ts";
 import {
   BOOK_COOKIE,
@@ -612,6 +617,8 @@ export interface BookEnv {
   STRIPE_PRICE_YEARLY?: string;
   FETCH?: typeof fetch;
   R2: R2BucketLike;
+  /** Regular rotating encrypted book backup bucket; only `put` is used here. */
+  BOOK_BACKUPS?: WriteOnlyR2BucketLike;
   SMTP_HOST?: string;
   SMTP_PORT?: string;
   SMTP_USER?: string;
@@ -1678,10 +1685,14 @@ export class Book {
     private readonly env: BookEnv,
   ) {
     this.migrate();
+    const regularBackup = this.env.BOOK_BACKUPS
+      ? new BookBackupWriter(writeOnlyBucket(this.env.BOOK_BACKUPS))
+      : undefined;
     this.store = new BookXmlStore(
       this.env.R2,
       this.state.id.toString(),
       this.env.MASTER_KEY ?? "",
+      regularBackup,
     );
     this.receipts = new ReceiptStore(
       this.env.R2,
