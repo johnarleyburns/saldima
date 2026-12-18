@@ -233,11 +233,20 @@ import {
   upsertPasswordResetAttempt,
 } from "./data-access/password-resets.ts";
 import {
+  insertStatementImport,
+  markStatementImportCommitted,
+  type StatementImportRow,
+} from "./data-access/statement-imports.ts";
+import {
   clearTotpCredential,
   insertTotpResetToken,
   markTotpResetTokenUsed,
   upsertTotpResetAttempt,
 } from "./data-access/totp-resets.ts";
+import {
+  insertTransactionProvenance,
+  type TransactionProvenanceRow,
+} from "./data-access/transaction-provenance.ts";
 import { designCss } from "./design.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
 import { isAllowedOauthRedirectUri } from "./mcp-gateway-shared.ts";
@@ -299,6 +308,7 @@ import {
   trialBalanceFromTotals,
 } from "./reports.ts";
 import type { SignupPlan } from "./signup.ts";
+import { StatementStore } from "./statement-store.ts";
 import {
   epochMs,
   epochMsOf,
@@ -1696,6 +1706,7 @@ export class Book {
   private readonly app: BookApp;
   private readonly store: BookXmlStore;
   private readonly receipts: ReceiptStore;
+  private readonly statements: StatementStore;
   private readonly vault: VaultStore;
 
   constructor(
@@ -1713,6 +1724,11 @@ export class Book {
       regularBackup,
     );
     this.receipts = new ReceiptStore(
+      this.env.R2,
+      this.state.id.toString(),
+      this.env.MASTER_KEY ?? "",
+    );
+    this.statements = new StatementStore(
       this.env.R2,
       this.state.id.toString(),
       this.env.MASTER_KEY ?? "",
@@ -1915,6 +1931,43 @@ export class Book {
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS import_batches_book_idx ON gcw_import_batches(book_id)",
     );
+    // Original uploaded statement files and committed imports are retained
+    // after the staging row is deleted, so every imported transaction can
+    // link back to its source statement/account/file from the journal.
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_statement_imports (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL,
+        target_account_guid TEXT NOT NULL,
+        source TEXT NOT NULL,
+        original_filename TEXT,
+        file_path TEXT,
+        created_at TEXT NOT NULL,
+        committed_at TEXT
+      )`,
+    );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS statement_imports_book_idx ON gcw_statement_imports(book_id)",
+    );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_transaction_provenance (
+        book_id TEXT NOT NULL,
+        transaction_guid TEXT NOT NULL,
+        source_kind TEXT NOT NULL,
+        source_label TEXT NOT NULL,
+        source_ref TEXT,
+        statement_import_id TEXT,
+        entered_at TEXT NOT NULL,
+        entered_by_kind TEXT NOT NULL,
+        entered_by_label TEXT NOT NULL,
+        entered_by_user_id TEXT,
+        entered_by_client_id TEXT,
+        PRIMARY KEY (book_id, transaction_guid)
+      )`,
+    );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS transaction_provenance_book_idx ON gcw_transaction_provenance(book_id)",
+    );
     this.sql.exec(
       // A QuickBooks Desktop `.iif` upload staged between the upload and
       // preview/confirm screens (`/app/import/quickbooks`) -- see
@@ -2106,6 +2159,9 @@ export class Book {
     );
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS audit_log_book_created_idx ON gcw_audit_log(book_id, created_at DESC)",
+    );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS audit_log_ref_idx ON gcw_audit_log(book_id, ref_guid)",
     );
     // Write-only, enforced at the SQL layer, not just by convention: no
     // code path in this app ever issues UPDATE/DELETE against this table
@@ -2443,10 +2499,14 @@ export class Book {
     app.get("/app/audit/export/csv", (c) => this.auditExportCsv(c));
     app.get("/app/journal", (c) => this.journalPage(c));
     app.get("/app/journal/new", (c) => this.newTransactionPage(c));
+    app.get("/app/journal/:guid", (c) =>
+      this.transactionDetailPage(c, c.req.param("guid") ?? ""),
+    );
     app.post("/app/journal", (c) => this.createTransaction(c));
     app.post("/app/journal/:guid/void", (c) => this.voidTransactionRoute(c));
     app.post("/app/journal/:guid/unvoid", (c) => this.unvoidTransactionRoute(c));
     app.get("/app/journal/:guid/print-check", (c) => this.printCheckPage(c));
+    app.get("/app/statements/:importId/file", (c) => this.statementFile(c));
     app.get("/app/scheduled", (c) => this.scheduledTransactionsPage(c));
     app.get("/app/scheduled/new", (c) => this.newScheduledTransactionPage(c));
     app.post("/app/scheduled", (c) => this.createScheduledTransactionRoute(c));
@@ -2744,11 +2804,94 @@ export class Book {
     actor?: string;
     action?: string;
     text?: string;
+    refGuid?: string;
     limit?: number;
     offset?: number;
   }): AuditLogRow[] {
     const { sql, bindings } = buildAuditLogQuery(options);
     return this.rows<AuditLogRow>(sql, ...bindings);
+  }
+
+  private statementImportById(id: string, bookId: string): StatementImportRow | null {
+    return (
+      this.rows<StatementImportRow>(
+        `SELECT id, book_id, target_account_guid, source, original_filename,
+                file_path, created_at, committed_at
+         FROM gcw_statement_imports
+         WHERE id = ? AND book_id = ? LIMIT 1`,
+        id,
+        bookId,
+      )[0] ?? null
+    );
+  }
+
+  private transactionProvenance(
+    transactionGuid: string,
+    bookId: string,
+  ): TransactionProvenanceRow | null {
+    return (
+      this.rows<TransactionProvenanceRow>(
+        `SELECT book_id, transaction_guid, source_kind, source_label, source_ref,
+                statement_import_id, entered_at, entered_by_kind, entered_by_label,
+                entered_by_user_id, entered_by_client_id
+         FROM gcw_transaction_provenance
+         WHERE book_id = ? AND transaction_guid = ? LIMIT 1`,
+        bookId,
+        transactionGuid,
+      )[0] ?? null
+    );
+  }
+
+  private statementImportMap(bookId: string): Map<string, StatementImportRow> {
+    const rows = this.rows<StatementImportRow>(
+      `SELECT id, book_id, target_account_guid, source, original_filename,
+              file_path, created_at, committed_at
+       FROM gcw_statement_imports
+       WHERE book_id = ?`,
+      bookId,
+    );
+    return new Map(rows.map((row) => [row.id, row]));
+  }
+
+  private transactionProvenanceMap(
+    bookId: string,
+  ): Map<string, TransactionProvenanceRow> {
+    const rows = this.rows<TransactionProvenanceRow>(
+      `SELECT book_id, transaction_guid, source_kind, source_label, source_ref,
+              statement_import_id, entered_at, entered_by_kind, entered_by_label,
+              entered_by_user_id, entered_by_client_id
+       FROM gcw_transaction_provenance
+       WHERE book_id = ?`,
+      bookId,
+    );
+    return new Map(rows.map((row) => [row.transaction_guid, row]));
+  }
+
+  private recordTransactionProvenance(
+    bookId: string,
+    transactionGuid: string,
+    actor: AuditActor,
+    source: {
+      kind: string;
+      label: string;
+      ref?: string | null;
+      statementImportId?: string | null;
+      enteredAt?: string;
+    },
+  ): void {
+    insertTransactionProvenance(this.sql, {
+      bookId,
+      transactionGuid,
+      sourceKind: source.kind,
+      sourceLabel: source.label,
+      sourceRef: source.ref ?? null,
+      statementImportId: source.statementImportId ?? null,
+      enteredAt: source.enteredAt ?? nowIso(),
+      enteredByKind: actor.kind,
+      enteredByLabel: actor.label,
+      enteredByUserId: actor.userId,
+      enteredByClientId: actor.kind === "mcp" ? actor.clientId : null,
+    });
   }
 
   /**
@@ -5182,7 +5325,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const splits = splitArgs(args, "splits");
         const visible = await this.visibleAccountRows(bookId);
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
-        return this.mcpWrite(
+        const result = await this.mcpWrite(
           bookId,
           document,
           dryRun,
@@ -5212,6 +5355,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 : null,
           },
         );
+        if (
+          !dryRun &&
+          "transaction_id" in result &&
+          typeof result.transaction_id === "string"
+        ) {
+          this.recordTransactionProvenance(bookId, result.transaction_id, actor, {
+            kind: "mcp",
+            label: "MCP connector (create_transaction)",
+          });
+        }
+        return result;
       }
       case "import_transaction": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
@@ -5223,7 +5377,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const splits = splitArgs(args, "splits");
         const visible = await this.visibleAccountRows(bookId);
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
-        return this.mcpWrite(
+        const result = await this.mcpWrite(
           bookId,
           document,
           dryRun,
@@ -5254,6 +5408,18 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 : null,
           },
         );
+        if (
+          !dryRun &&
+          "transaction_id" in result &&
+          typeof result.transaction_id === "string"
+        ) {
+          this.recordTransactionProvenance(bookId, result.transaction_id, actor, {
+            kind: "mcp_statement",
+            label: `MCP statement import (statement ${statementId})`,
+            ref: statementId,
+          });
+        }
+        return result;
       }
       case "reconcile_split": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
@@ -5544,7 +5710,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "scheduled_transaction_id",
         );
         const date = requiredStringArg(args, "date");
-        return this.mcpWrite(
+        const scheduledName =
+          document.scheduledTransaction(scheduledTransactionId)?.name ??
+          scheduledTransactionId;
+        const result = await this.mcpWrite(
           bookId,
           document,
           dryRun,
@@ -5562,6 +5731,18 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             }),
           },
         );
+        if (
+          !dryRun &&
+          "transaction_id" in result &&
+          typeof result.transaction_id === "string"
+        ) {
+          this.recordTransactionProvenance(bookId, result.transaction_id, actor, {
+            kind: "scheduled",
+            label: `Scheduled transaction "${scheduledName}"`,
+            ref: scheduledTransactionId,
+          });
+        }
+        return result;
       }
       case "skip_scheduled_instance": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
@@ -6853,9 +7034,18 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         bookId,
       );
     }
+    const actor = this.actorForSession(session);
+    const enteredAt = nowIso();
+    for (const transaction of document.transactions()) {
+      this.recordTransactionProvenance(bookId, transaction.guid, actor, {
+        kind: "book_import",
+        label: `Imported from GnuCash file "${file.name}"`,
+        enteredAt,
+      });
+    }
     this.logAudit(
       bookId,
-      this.actorForSession(session),
+      actor,
       "import_book",
       `Imported book "${file.name}" (${accountCount} accounts)`,
       null,
@@ -6924,9 +7114,11 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
         `That file is larger than ${megabytes(MAX_STATEMENT_IMPORT_BYTES)}, the most Saldima can import at once. Export a shorter date range from your bank and import it in parts.`,
       );
     }
+    let bytes: Uint8Array;
     let text: string;
     try {
-      text = await file.text();
+      bytes = new Uint8Array(await file.arrayBuffer());
+      text = new TextDecoder().decode(bytes);
     } catch {
       return this.importTransactionsPage(c, "That file could not be read as text.");
     }
@@ -6951,6 +7143,38 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
     const id = newGuid();
     const createdAt = nowIso();
     deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
+    const safeFilename = (file.name || `statement.${parsed.source}`)
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .slice(0, 160);
+    const extension =
+      (safeFilename.includes(".")
+        ? (safeFilename.split(".").pop() ?? "")
+        : parsed.source
+      )
+        .replace(/[^a-z0-9]/gi, "")
+        .slice(0, 12) || "txt";
+    let filePath: string;
+    try {
+      filePath = await this.statements.save(bookId, bytes, extension);
+    } catch (error) {
+      console.error(
+        "statement_file_save_failed",
+        error instanceof Error ? error.message : String(error),
+      );
+      return this.importTransactionsPage(
+        c,
+        "Could not store the statement file. Try again.",
+      );
+    }
+    insertStatementImport(this.sql, {
+      id,
+      bookId,
+      targetAccountGuid: target.guid,
+      source: parsed.source,
+      originalFilename: safeFilename,
+      filePath,
+      createdAt,
+    });
     insertImportBatch(this.sql, {
       id,
       bookId,
@@ -7144,7 +7368,13 @@ ${
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
     const currency = this.bookById(bookId)?.currency ?? "USD";
+    const posted: Array<{
+      guid: string;
+      description: string;
+      date: string;
+    }> = [];
     for (const transaction of planned) {
+      const txGuid = newGuid();
       document.postTransaction(
         {
           currency: { space: "CURRENCY", id: currency },
@@ -7157,20 +7387,59 @@ ${
           })),
         },
         {
-          transaction: newGuid(),
+          transaction: txGuid,
           splits: transaction.splits.map(() => newGuid()),
         },
       );
+      posted.push({
+        guid: txGuid,
+        description: transaction.description,
+        date: transaction.date,
+      });
     }
     await this.store.save(bookId, document, nowIso());
-    deleteImportBatch(this.sql, batch.id, bookId);
+    const committedAt = nowIso();
+    if (!this.statementImportById(batch.id, bookId)) {
+      insertStatementImport(this.sql, {
+        id: batch.id,
+        bookId,
+        targetAccountGuid: batch.targetAccountGuid,
+        source: batch.source,
+        originalFilename: null,
+        filePath: null,
+        createdAt: batch.createdAt,
+      });
+    }
+    markStatementImportCommitted(this.sql, batch.id, bookId, committedAt);
+    const actor = this.actorForSession(session);
+    const sourceLabel =
+      batch.source === "simplefin"
+        ? `SimpleFIN bank sync for "${target.name}"`
+        : `${batch.source.toUpperCase()} statement import for "${target.name}"`;
     this.logAudit(
       bookId,
-      this.actorForSession(session),
+      actor,
       "commit_import",
       `Committed ${planned.length} transactions from a ${batch.source.toUpperCase()} import into "${target.name}"`,
       batch.id,
     );
+    for (const entry of posted) {
+      this.recordTransactionProvenance(bookId, entry.guid, actor, {
+        kind: batch.source === "simplefin" ? "bank_link" : "statement_import",
+        label: sourceLabel,
+        ref: batch.id,
+        statementImportId: batch.id,
+        enteredAt: committedAt,
+      });
+      this.logAudit(
+        bookId,
+        actor,
+        "import_transaction",
+        `Imported transaction "${entry.description}" on ${entry.date} from ${sourceLabel}`,
+        entry.guid,
+      );
+    }
+    deleteImportBatch(this.sql, batch.id, bookId);
     return c.redirect("/app/journal");
   }
 
@@ -7425,6 +7694,11 @@ ${
     const document = GncXmlDocument.parse(live.serialize());
     const currency = this.bookById(bookId)?.currency ?? "USD";
     const pathToGuid = existingIifAccountPaths(document);
+    const postedTransactions: Array<{
+      guid: string;
+      description: string;
+      date: string;
+    }> = [];
 
     try {
       for (const [index, account] of plan.newAccounts.entries()) {
@@ -7463,6 +7737,7 @@ ${
           }
           return { accountGuid: guid, value: split.value, memo: split.memo };
         });
+        const txGuid = newGuid();
         document.postTransaction(
           {
             currency: { space: "CURRENCY", id: currency },
@@ -7473,10 +7748,15 @@ ${
             splits,
           },
           {
-            transaction: newGuid(),
+            transaction: txGuid,
             splits: splits.map(() => newGuid()),
           },
         );
+        postedTransactions.push({
+          guid: txGuid,
+          description: transaction.description,
+          date: transaction.date,
+        });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Import failed.";
@@ -7484,14 +7764,31 @@ ${
     }
 
     await this.store.save(bookId, document, nowIso());
+    const committedAt = nowIso();
+    const actor = this.actorForSession(session);
     deleteIifImportBatch(this.sql, batch.id, bookId);
     this.logAudit(
       bookId,
-      this.actorForSession(session),
+      actor,
       "commit_iif_import",
       `Imported ${plan.newAccounts.length} accounts and ${plan.transactions.length} transactions from a QuickBooks IIF file`,
       batch.id,
     );
+    for (const entry of postedTransactions) {
+      this.recordTransactionProvenance(bookId, entry.guid, actor, {
+        kind: "quickbooks_iif",
+        label: "QuickBooks Desktop (.IIF) import",
+        ref: batch.id,
+        enteredAt: committedAt,
+      });
+      this.logAudit(
+        bookId,
+        actor,
+        "import_transaction",
+        `Imported transaction "${entry.description}" on ${entry.date} from a QuickBooks Desktop (.IIF) import`,
+        entry.guid,
+      );
+    }
     return c.redirect("/app/accounts");
   }
 
@@ -8803,7 +9100,12 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
     const due = document.dueScheduledInstances(today);
     let autoPosted = 0;
     const review: DueScheduledInstance[] = [];
-    const posted: Array<{ name: string; date: string; guid: string }> = [];
+    const posted: Array<{
+      name: string;
+      date: string;
+      guid: string;
+      scheduledGuid: string;
+    }> = [];
     for (const instance of due) {
       if (instance.action === "autoPost" || instance.action === "autoPostNotify") {
         const sx = document.scheduledTransaction(instance.scheduledTransactionGuid);
@@ -8816,7 +9118,12 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
             splits: sx.templateSplits.map(() => newGuid()),
           },
         );
-        posted.push({ name: sx.name, date: instance.date, guid: result.guid });
+        posted.push({
+          name: sx.name,
+          date: instance.date,
+          guid: result.guid,
+          scheduledGuid: instance.scheduledTransactionGuid,
+        });
         autoPosted += 1;
         if (instance.action === "autoPostNotify") review.push(instance);
       } else {
@@ -8825,7 +9132,14 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
     }
     if (autoPosted > 0 && !options?.dryRun) {
       await this.store.save(bookId, document, nowIso());
+      const enteredAt = nowIso();
       for (const entry of posted) {
+        this.recordTransactionProvenance(bookId, entry.guid, actor, {
+          kind: "scheduled",
+          label: `Scheduled transaction "${entry.name}"`,
+          ref: entry.scheduledGuid,
+          enteredAt,
+        });
         this.logAudit(
           bookId,
           actor,
@@ -8885,6 +9199,8 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
         })
       : { transactions: [], totalMatched: 0 };
     const txs = searchResult.transactions;
+    const provenanceByTx = this.transactionProvenanceMap(bookId);
+    const statementImports = this.statementImportMap(bookId);
     const items = txs
       .map((tx) => {
         const rows = tx.splits
@@ -8911,7 +9227,30 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
           !tx.voided && touchesBank
             ? `<p><a href="/app/journal/${escapeHtml(tx.guid)}/print-check">Print check</a></p>`
             : "";
-        return `<div class="card" style="margin-bottom:1rem"><h2 style="margin:0">${escapeHtml(tx.description)}${tx.voided ? ` <span class="chip">VOID</span>` : ""}</h2><p class="muted">${escapeHtml(tx.datePosted.slice(0, 10))}</p><ul class="journal">${rows}</ul>${printCheckLink}${voidControls}</div>`;
+        const provenance = provenanceByTx.get(tx.guid);
+        const sourceLine = provenance
+          ? `<p class="muted">Source: ${escapeHtml(provenance.source_label)} · Entered ${escapeHtml(provenance.entered_at.replace("T", " ").slice(0, 16))} by ${escapeHtml(provenance.entered_by_label)}</p>`
+          : `<p class="muted">Source: not recorded at entry time (entered ${escapeHtml(tx.dateEntered.slice(0, 10))}) · open details for any linked audit history.</p>`;
+        const receiptLink = tx.docLink?.startsWith("receipts/")
+          ? ` · <a href="/app/receipts/${escapeHtml(tx.guid)}">View receipt</a>`
+          : "";
+        const statementImport = provenance?.statement_import_id
+          ? statementImports.get(provenance.statement_import_id)
+          : null;
+        const statementLink = statementImport?.file_path
+          ? ` · <a href="/app/statements/${escapeHtml(statementImport.id)}/file">Attached statement${statementImport.original_filename ? ` (${escapeHtml(statementImport.original_filename)})` : ""}</a>`
+          : statementImport?.source === "simplefin"
+            ? ` · <a href="/app/settings/bank-accounts">Bank link</a>`
+            : "";
+        const sourceLink =
+          provenance?.source_ref && provenance.source_kind === "invoice"
+            ? ` · <a href="/app/invoices/${escapeHtml(provenance.source_ref)}">View invoice</a>`
+            : provenance?.source_ref && provenance.source_kind === "bill"
+              ? ` · <a href="/app/bills/${escapeHtml(provenance.source_ref)}">View bill</a>`
+              : provenance?.source_kind === "scheduled"
+                ? ` · <a href="/app/scheduled">Scheduled transactions</a>`
+                : "";
+        return `<div class="card" style="margin-bottom:1rem"><h2 style="margin:0"><a href="/app/journal/${escapeHtml(tx.guid)}">${escapeHtml(tx.description)}</a>${tx.voided ? ` <span class="chip">VOID</span>` : ""}</h2><p class="muted">${escapeHtml(tx.datePosted.slice(0, 10))}</p>${sourceLine}<ul class="journal">${rows}</ul>${printCheckLink}<p><a href="/app/journal/${escapeHtml(tx.guid)}">View source, attachments &amp; audit history</a>${receiptLink}${statementLink}${sourceLink}</p>${voidControls}</div>`;
       })
       .join("");
     const reviewBanner = due.review.length
@@ -9051,6 +9390,189 @@ ${rows}
     );
   }
 
+  private async transactionDetailPage(c: BookContext, guid: string): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const tx = document?.transaction(guid);
+    if (!document || !tx) return c.text("Transaction not found", 404);
+    const accountRows = new Map(
+      document.accounts().map((account) => [account.guid, account]),
+    );
+    const splitsHtml = tx.splits
+      .map((split) => {
+        const account = accountRows.get(split.accountGuid);
+        return `<li><span>${escapeHtml(account?.name ?? "?")}</span><span class="amount">${formatMoney(split.value, 100n)}</span></li>`;
+      })
+      .join("");
+
+    const provenance = this.transactionProvenance(tx.guid, bookId);
+    const auditRows = this.auditLogEntries({
+      bookId,
+      refGuid: tx.guid,
+      limit: 100,
+    });
+    let sourceKind = provenance?.source_kind ?? "";
+    let sourceLabel = provenance?.source_label ?? "";
+    const sourceRef = provenance?.source_ref ?? null;
+    const statementImportId = provenance?.statement_import_id ?? null;
+    let enteredAt = provenance?.entered_at ?? "";
+    let enteredByKind = provenance?.entered_by_kind ?? "";
+    let enteredByLabel = provenance?.entered_by_label ?? "";
+    if (!provenance) {
+      const creationActions = new Set([
+        "create_transaction",
+        "create_receipt",
+        "auto_post_scheduled_transaction",
+        "approve_scheduled_instance",
+        "import_transaction",
+      ]);
+      const creation = [...auditRows]
+        .reverse()
+        .find((row) => creationActions.has(row.action));
+      if (creation) {
+        sourceKind =
+          creation.action === "create_receipt"
+            ? "receipt"
+            : creation.action === "create_transaction"
+              ? "manual"
+              : creation.action === "import_transaction"
+                ? "statement_import"
+                : "scheduled";
+        sourceLabel =
+          creation.action === "create_transaction"
+            ? creation.actor_kind === "mcp"
+              ? "MCP connector (create_transaction)"
+              : "General Journal (web form)"
+            : creation.action === "create_receipt"
+              ? "Receipt expense"
+              : creation.action === "import_transaction"
+                ? "Statement import"
+                : "Scheduled transaction";
+        enteredAt = creation.created_at;
+        enteredByKind = creation.actor_kind;
+        enteredByLabel = creation.actor_label;
+      } else if (tx.statementGuid) {
+        sourceKind = "statement";
+        sourceLabel = `Saldima statement ${tx.statementGuid}`;
+        enteredAt = tx.dateEntered;
+        enteredByKind = "unknown";
+        enteredByLabel = "Not recorded";
+      } else {
+        sourceKind = "legacy";
+        sourceLabel =
+          "No entry source was recorded for this transaction (it predates source tracking or came from an older imported book).";
+        enteredAt = tx.dateEntered;
+        enteredByKind = "unknown";
+        enteredByLabel = "Not recorded";
+      }
+    }
+    const statementImport = statementImportId
+      ? this.statementImportById(statementImportId, bookId)
+      : null;
+    const statementAccount = statementImport
+      ? accountRows.get(statementImport.target_account_guid)
+      : null;
+    const attachments: string[] = [];
+    if (statementImport) {
+      const sourceLabelText =
+        statementImport.source === "simplefin"
+          ? "SimpleFIN bank sync"
+          : `${statementImport.source.toUpperCase()} statement import`;
+      const accountText = statementAccount?.name
+        ? ` for "${statementAccount.name}"`
+        : "";
+      if (statementImport.file_path) {
+        const filename = statementImport.original_filename ?? "statement file";
+        attachments.push(
+          `<li>${escapeHtml(sourceLabelText)}${escapeHtml(accountText)} · <a href="/app/statements/${escapeHtml(statementImport.id)}/file">View attached statement (${escapeHtml(filename)})</a></li>`,
+        );
+      } else if (statementImport.source === "simplefin") {
+        attachments.push(
+          `<li>${escapeHtml(sourceLabelText)}${escapeHtml(accountText)} · <a href="/app/settings/bank-accounts">Linked bank accounts</a> (no statement file for bank-link syncs)</li>`,
+        );
+      } else {
+        attachments.push(
+          `<li>${escapeHtml(sourceLabelText)}${escapeHtml(accountText)}</li>`,
+        );
+      }
+    }
+    if (tx.docLink) {
+      if (tx.docLink.startsWith("receipts/")) {
+        attachments.push(
+          `<li>Receipt attached · <a href="/app/receipts/${escapeHtml(tx.guid)}">View receipt &amp; image</a></li>`,
+        );
+      } else {
+        attachments.push(
+          `<li>Attached document: <code>${escapeHtml(tx.docLink)}</code></li>`,
+        );
+      }
+    }
+    if (tx.statementGuid) {
+      attachments.push(
+        `<li>Saldima statement id: <code>${escapeHtml(tx.statementGuid)}</code></li>`,
+      );
+    }
+    const invoice = document
+      .invoices()
+      .find((candidate) => candidate.postedTransactionGuid === tx.guid);
+    if (invoice) {
+      attachments.push(
+        `<li>Posted from invoice <a href="/app/invoices/${escapeHtml(invoice.guid)}">${escapeHtml(invoice.invoiceNumber)}</a></li>`,
+      );
+    }
+    const bill = document
+      .bills()
+      .find((candidate) => candidate.postedTransactionGuid === tx.guid);
+    if (bill) {
+      attachments.push(
+        `<li>Posted from bill <a href="/app/bills/${escapeHtml(bill.guid)}">${escapeHtml(bill.billNumber)}</a></li>`,
+      );
+    }
+    if (sourceKind === "scheduled" && sourceRef) {
+      attachments.push(`<li><a href="/app/scheduled">Scheduled transactions</a></li>`);
+    }
+    const auditRowsHtml = auditRows
+      .map(
+        (row) =>
+          `<tr><td>${escapeHtml(row.created_at.replace("T", " ").slice(0, 19))}</td><td>${escapeHtml(row.actor_label)} <span class="chip">${escapeHtml(row.actor_kind)}</span></td><td>${escapeHtml(row.action)}</td><td>${escapeHtml(row.description)}</td></tr>`,
+      )
+      .join("");
+    const fallbackAuditRow =
+      auditRows.length === 0 && provenance
+        ? `<tr><td>${escapeHtml(enteredAt.replace("T", " ").slice(0, 19))}</td><td>${escapeHtml(enteredByLabel)} <span class="chip">${escapeHtml(enteredByKind)}</span></td><td>entered</td><td>${escapeHtml(sourceLabel)}</td></tr>`
+        : "";
+    const actorDisplay =
+      enteredByKind === "user"
+        ? `${escapeHtml(enteredByLabel)} <span class="chip">web user</span>`
+        : enteredByKind === "mcp"
+          ? `${escapeHtml(enteredByLabel)} <span class="chip">MCP client</span>`
+          : escapeHtml(enteredByLabel);
+    return c.html(
+      this.appPage(
+        c,
+        "Transaction source",
+        `<h1>${escapeHtml(tx.description)}${tx.voided ? ` <span class="chip">VOID</span>` : ""}</h1>
+<p class="muted">${escapeHtml(tx.datePosted.slice(0, 10))} · <a href="/app/journal">Back to General Journal</a></p>
+<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Splits</h2><ul class="journal">${splitsHtml}</ul></div>
+<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Source &amp; entry</h2>
+<dl>
+<dt>Entered from</dt><dd>${escapeHtml(sourceLabel)}</dd>
+<dt>Entered at</dt><dd>${escapeHtml(enteredAt.replace("T", " ").slice(0, 19))}</dd>
+<dt>Entered by</dt><dd>${actorDisplay}</dd>
+</dl>
+${attachments.length > 0 ? `<h3>Attachments &amp; related records</h3><ul>${attachments.join("")}</ul>` : ""}
+</div>
+<div class="card"><h2 style="margin-top:0">Audit history</h2>
+<table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Description</th></tr></thead><tbody>${fallbackAuditRow}${auditRowsHtml || (fallbackAuditRow ? "" : `<tr><td colspan="4"><span class="muted">No audit history rows are linked to this transaction.</span></td></tr>`)}</tbody></table>
+</div>`,
+      ),
+      200,
+    );
+  }
+
   private async createTransaction(c: BookContext): Promise<Response> {
     if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
     const session = await this.currentSession(c);
@@ -9119,9 +9641,16 @@ ${rows}
       },
     );
     await this.store.save(bookId, document, nowIso());
+    const actor = this.actorForSession(session);
+    const enteredAt = nowIso();
+    this.recordTransactionProvenance(bookId, posted.guid, actor, {
+      kind: "manual",
+      label: "General Journal (web form)",
+      enteredAt,
+    });
     this.logAudit(
       bookId,
-      this.actorForSession(session),
+      actor,
       "create_transaction",
       `Created transaction "${description}" on ${date}`,
       posted.guid,
@@ -9551,9 +10080,15 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           splits: sx.templateSplits.map(() => newGuid()),
         });
         await this.store.save(bookId, document, nowIso());
+        const actor = this.actorForSession(session);
+        this.recordTransactionProvenance(bookId, posted.guid, actor, {
+          kind: "scheduled",
+          label: `Scheduled transaction "${sx.name}"`,
+          ref: guid,
+        });
         this.logAudit(
           bookId,
-          this.actorForSession(session),
+          actor,
           "approve_scheduled_instance",
           `Approved scheduled transaction "${sx.name}" for ${date}`,
           posted.guid,
@@ -13305,9 +13840,15 @@ ${actions}
     );
     document.markInvoicePosted(guid, postedDate, txGuid, receivableAccount);
     await this.store.save(bookId, document, nowIso());
+    const actor = this.actorForSession(session);
+    this.recordTransactionProvenance(bookId, txGuid, actor, {
+      kind: "invoice",
+      label: `Invoice ${invoice.invoiceNumber}`,
+      ref: guid,
+    });
     this.logAudit(
       bookId,
-      this.actorForSession(session),
+      actor,
       "post_invoice",
       `Posted invoice "${invoice.invoiceNumber}" for ${formatMoney(total, 100n)}`,
       guid,
@@ -13910,9 +14451,15 @@ ${actions}
     );
     document.markBillPosted(guid, postedDate, txGuid, payableAccount);
     await this.store.save(bookId, document, nowIso());
+    const actor = this.actorForSession(session);
+    this.recordTransactionProvenance(bookId, txGuid, actor, {
+      kind: "bill",
+      label: `Bill ${bill.billNumber}`,
+      ref: guid,
+    });
     this.logAudit(
       bookId,
-      this.actorForSession(session),
+      actor,
       "post_bill",
       `Posted bill "${bill.billNumber}" for ${formatMoney(total, 100n)}`,
       guid,
@@ -14143,9 +14690,14 @@ ${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
     );
     document.setTransactionDocLink(txGuid, relativePath);
     await this.store.save(bookId, document, nowIso());
+    const actor = this.actorForSession(session);
+    this.recordTransactionProvenance(bookId, txGuid, actor, {
+      kind: "receipt",
+      label: "Receipt expense",
+    });
     this.logAudit(
       bookId,
-      this.actorForSession(session),
+      actor,
       "create_receipt",
       `Created receipt expense "${description}" for ${formatMoney(amount, 100n)}`,
       txGuid,
@@ -14172,6 +14724,40 @@ ${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
       { append: true },
     );
     return c.redirect("/app/receipts");
+  }
+
+  private async statementFile(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const importId = c.req.param("importId") ?? "";
+    const statementImport = this.statementImportById(importId, bookId);
+    if (!statementImport?.file_path) return c.text("Statement not found", 404);
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await this.statements.load(bookId, statementImport.file_path);
+    } catch (error) {
+      console.error(
+        "statement_file_load_failed",
+        error instanceof Error ? error.message : String(error),
+      );
+      bytes = null;
+    }
+    if (!bytes) return c.text("Statement not found", 404);
+    const filename = (statementImport.original_filename ?? "statement.txt").replaceAll(
+      '"',
+      "",
+    );
+    const copy = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(copy).set(bytes);
+    return new Response(copy, {
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "content-disposition": `inline; filename="${filename}"`,
+        "x-content-type-options": "nosniff",
+      },
+    });
   }
 
   private async receiptImage(c: BookContext): Promise<Response> {

@@ -13,6 +13,8 @@ interface ExecLike {
  */
 export function deleteBook(sql: ExecLike, bookId: string): void {
   sql.exec("DELETE FROM gcw_import_batches WHERE book_id = ?", bookId);
+  sql.exec("DELETE FROM gcw_statement_imports WHERE book_id = ?", bookId);
+  sql.exec("DELETE FROM gcw_transaction_provenance WHERE book_id = ?", bookId);
   sql.exec("DELETE FROM gcw_bank_links WHERE book_id = ?", bookId);
   sql.exec(
     `DELETE FROM gcw_simplefin_connections

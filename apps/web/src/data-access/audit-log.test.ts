@@ -119,6 +119,15 @@ describe("buildAuditLogQuery", () => {
     expect(bindings).toEqual(["book-1", "%Checking%", 100, 0]);
   });
 
+  it("adds an exact ref_guid filter for one transaction's audit history", () => {
+    const { sql, bindings } = buildAuditLogQuery({
+      bookId: "book-1",
+      refGuid: "tx-guid-1",
+    });
+    expect(sql).toContain("ref_guid = ?");
+    expect(bindings).toEqual(["book-1", "tx-guid-1", 100, 0]);
+  });
+
   it("escapes literal %, _ and \\ in a free-text filter so they match literally", () => {
     const { bindings } = buildAuditLogQuery({ bookId: "book-1", text: "50%_off" });
     expect(bindings).toEqual(["book-1", "%50\\%\\_off%", 100, 0]);

@@ -171,6 +171,8 @@ export interface AuditLogQueryOptions {
   readonly action?: string;
   /** Case-insensitive substring match against the description. */
   readonly text?: string;
+  /** Exact match against `ref_guid` (e.g. one transaction's full history). */
+  readonly refGuid?: string;
   readonly limit?: number;
   readonly offset?: number;
 }
@@ -199,6 +201,10 @@ export function buildAuditLogQuery(options: AuditLogQueryOptions): {
   if (options.text) {
     clauses.push("description LIKE ? ESCAPE '\\'");
     bindings.push(`%${escapeLike(options.text)}%`);
+  }
+  if (options.refGuid) {
+    clauses.push("ref_guid = ?");
+    bindings.push(options.refGuid);
   }
   const limit = options.limit ?? 100;
   const offset = options.offset ?? 0;
