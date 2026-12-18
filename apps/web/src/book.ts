@@ -1313,18 +1313,13 @@ const OAUTH_REGISTER_WINDOW_SECONDS = 60 * 60;
  * never affected, short enough to actually bound abuse.
  */
 const OAUTH_CLIENT_UNAUTHORIZED_EXPIRY_SECONDS = 48 * 60 * 60;
-// This server implements only the classic initialize-handshake MCP surface
-// (initialize/tools-list/tools-call/notifications-initialized/ping) -- the
-// "legacy" era per the spec's own terminology (modelcontextprotocol.io/
-// specification/2026-07-28/basic/versioning). "2026-07-28" is the current
-// spec revision overall, but it replaced initialize-handshake negotiation
-// with per-request `_meta` versioning and a mandatory `server/discover` RPC
-// this server doesn't implement, so it is never a legacy-negotiable version:
-// offering it in an `initialize` response breaks real handshake-based
-// clients (confirmed against both ChatGPT and Claude Code's MCP clients),
-// since they correctly reject a protocolVersion they don't recognize as
-// legacy-compatible. "2025-11-25" is the newest version that still uses the
-// handshake, so it's our fallback/latest-supported value.
+// This server is dual-era: it answers the classic initialize-handshake MCP
+// surface (legacy: 2024-11-05 through 2025-11-25) and also serves modern
+// 2026-07-28 stateless requests (server/discover + per-request `_meta`
+// version/capabilities), which ChatGPT's connector probes first and does
+// not fall back from. Legacy `initialize` must keep answering with a legacy
+// supported version (never 2026-07-28), because handshake clients reject a
+// protocolVersion they do not recognize as legacy-compatible.
 const MCP_PROTOCOL_VERSION = "2025-11-25";
 const MCP_PROTOCOL_VERSIONS = new Set([
   "2024-11-05",
@@ -1332,6 +1327,30 @@ const MCP_PROTOCOL_VERSIONS = new Set([
   "2025-06-18",
   "2025-11-25",
 ]);
+const MCP_MODERN_PROTOCOL_VERSION = "2026-07-28";
+const MCP_SERVER_INFO = { name: "Saldima", version: "1.0.0" } as const;
+const MCP_SERVER_META = {
+  "io.modelcontextprotocol/serverInfo": MCP_SERVER_INFO,
+} as const;
+const MCP_SERVER_INSTRUCTIONS =
+  "Saldima is a GnuCash-compatible accounting book. Read-only tools are safe to call freely; write tools support dry_run where available, and destructive or irreversible changes should be confirmed with the user first.";
+
+function modernMcpRequest(c: BookContext, request: JsonRpcRequest): boolean {
+  if (request.method === "server/discover") return true;
+  const paramsMeta = request.params?._meta;
+  if (typeof paramsMeta === "object" && paramsMeta !== null) {
+    const version = (paramsMeta as Record<string, unknown>)[
+      "io.modelcontextprotocol/protocolVersion"
+    ];
+    if (typeof version === "string" && version.startsWith("2026-")) return true;
+  }
+  const headerVersion = c.req.header("mcp-protocol-version");
+  return typeof headerVersion === "string" && headerVersion.startsWith("2026-");
+}
+
+function modernMcpResult(result: Record<string, unknown>): Record<string, unknown> {
+  return { resultType: "complete", ...result, _meta: MCP_SERVER_META };
+}
 
 /** Only a same-host `/oauth/authorize?...` target may ride the `continue` param. */
 export function oauthContinueTarget(raw: string | null | undefined): string {
@@ -4796,6 +4815,24 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const request = message as JsonRpcRequest;
     const method = request.method as string;
     const hasId = request.id !== undefined && request.id !== null;
+    const modern = modernMcpRequest(c, request);
+
+    if (method === "server/discover") {
+      if (!hasId) return new Response(null, { status: 202 });
+      return c.json({
+        jsonrpc: "2.0",
+        id: request.id ?? null,
+        result: {
+          resultType: "complete",
+          supportedVersions: [MCP_MODERN_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION],
+          capabilities: { tools: {} },
+          instructions: MCP_SERVER_INSTRUCTIONS,
+          ttlMs: 0,
+          cacheScope: "private",
+          _meta: MCP_SERVER_META,
+        },
+      });
+    }
 
     if (method === "initialize") {
       const requested =
@@ -4811,7 +4848,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: "Saldima", version: "1.0.0" },
+          serverInfo: MCP_SERVER_INFO,
         },
       });
     }
@@ -4823,14 +4860,24 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       // a connection is alive; a method-not-found error here reads as a
       // dead/broken server even though every real method works fine.
       if (!hasId) return new Response(null, { status: 202 });
-      return c.json({ jsonrpc: "2.0", id: request.id, result: {} });
+      return c.json({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: modern ? modernMcpResult({}) : {},
+      });
     }
 
     if (method === "tools/list") {
       return c.json({
         jsonrpc: "2.0",
         id: request.id ?? null,
-        result: { tools: MCP_TOOL_DEFINITIONS },
+        result: modern
+          ? modernMcpResult({
+              tools: MCP_TOOL_DEFINITIONS,
+              ttlMs: 0,
+              cacheScope: "private",
+            })
+          : { tools: MCP_TOOL_DEFINITIONS },
       });
     }
 
@@ -4861,7 +4908,11 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         return c.json({
           jsonrpc: "2.0",
           id: request.id,
-          result: { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] },
+          result: modern
+            ? modernMcpResult({
+                content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+              })
+            : { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] },
         });
       } catch (error) {
         if (error instanceof UnknownMcpToolError) {
@@ -4881,13 +4932,15 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             error instanceof Error ? error.message : String(error),
           );
         }
+        const errorContent = [
+          { type: "text", text: `Error: ${mcpToolErrorMessage(error)}` },
+        ];
         return c.json({
           jsonrpc: "2.0",
           id: request.id,
-          result: {
-            content: [{ type: "text", text: `Error: ${mcpToolErrorMessage(error)}` }],
-            isError: true,
-          },
+          result: modern
+            ? modernMcpResult({ content: errorContent, isError: true })
+            : { content: errorContent, isError: true },
         });
       }
     }
