@@ -483,9 +483,13 @@ for the vertical plan.
 
 - [ ] Complete individual/business verification in OpenAI Platform Dashboard;
       confirm `api.apps.write` permission.
-- [ ] Prepare plugin ZIP (`plugin.json`, `mcp.json` with HTTPS universal URL +
-      OAuth DCR/CIMD endpoints, icon/logo, listing metadata, default prompts,
-      optional onboarding skill).
+- [x] Prepare plugin package source at `marketplace/openai/saldima/` and built
+      ZIP `~/saldima-openai-plugin-1.0.0.zip`: portable `plugin.json` with
+      listing metadata, default prompts, 5 positive + 3 negative review cases,
+      commerce/release notes; `mcp.json` with HTTPS universal URL + OAuth DCR;
+      square SVG icons. The submission UI uses **Submit a plugin → Upload new
+      or existing plugin**; domain challenge token is shown after upload in
+      **MCPs → Connect**.
 - [x] Gateway serves exact domain challenge token at
       `https://mcp.saldima.com/.well-known/openai-apps-challenge` when
       `OPENAI_APPS_CHALLENGE_TOKEN` is configured; owner enters portal token and
@@ -497,8 +501,9 @@ for the vertical plan.
 - [x] Owner creates reviewer demo tenant with sample data, sets
       `REVIEWER_DEMO_HOST`, and provides login URL/credentials; production
       `reviewer-demo.saldima.com` is live and tested (password-only MCP login).
-- [ ] Write 5 positive + 3 negative test cases, record video, provide release
-      notes/countries.
+- [x] Write 5 positive + 3 negative test cases and release notes (in
+      `marketplace/openai/saldima/plugin.json`). [ ] Record video and set
+      country availability in the portal Review details.
 - [x] Add UserInfo endpoint with `email`/`email_verified` + `openid`/`email`
       scopes for workspace restrictions (recommended for Enterprise).
 - [ ] Submit; expect continuous tool scans and maintain published schema

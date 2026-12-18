@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "saldima": {
+      "type": "streamable-http",
+      "url": "https://mcp.saldima.com/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://mcp.saldima.com/oauth/authorize",
+            "tokenUrl": "https://mcp.saldima.com/oauth/token",
+            "registrationUrl": "https://mcp.saldima.com/oauth/register",
+            "client": {
+              "mode": "dcr"
+            },
+            "resource": "https://mcp.saldima.com/mcp",
+            "defaultScopes": ["mcp", "openid", "email", "offline_access"]
+          }
+        }
+      }
+    }
+  }
+}

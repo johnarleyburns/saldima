@@ -117,13 +117,24 @@ and `docs/plans/MCP-GTM.md`. Last reviewed 2026-12-17.
 
 - [ ] Owner tests the live universal connector as a custom connector in real
       Claude and ChatGPT/Codex using the live URL and demo/reviewer flows.
-- [ ] Set the real portal token as `OPENAI_APPS_CHALLENGE_TOKEN` on production
-      and verify `https://mcp.saldima.com/.well-known/openai-apps-challenge`
-      returns it as plain text.
-- [ ] Complete OpenAI developer/business verification; prepare plugin ZIP
-      (`plugin.json`, `mcp.json` with `https://mcp.saldima.com/mcp`), listing
-      copy, 5 positive + 3 negative test cases, video, and reviewer demo
-      credentials; submit.
+- [x] Plugin package source prepared at `marketplace/openai/saldima/`
+      (`plugin.json` with listing metadata + 5 positive/3 negative review
+      cases + commerce/release notes, `mcp.json` for
+      `https://mcp.saldima.com/mcp` with OAuth DCR, SVG icons), and built ZIP
+      at `~/saldima-openai-plugin-1.0.0.zip`.
+- [ ] OpenAI portal flow (the new UI only offers **Submit a plugin → Upload new
+      or existing plugin**): complete individual/business verification, choose
+      the verified Developer identity, upload the ZIP, open **MCPs → Connect**,
+      copy the portal's domain-verification challenge token into
+      `~/.saldima-openai-challenge`; agent sets `OPENAI_APPS_CHALLENGE_TOKEN`
+      on production and verifies
+      `https://mcp.saldima.com/.well-known/openai-apps-challenge` returns the
+      exact token as plain text. Then complete OAuth connect/tool scan, add
+      reviewer credentials in **Review details** (use
+      `https://reviewer-demo.saldima.com` and `~/.saldima-reviewer-demo.txt`,
+      TOTP blank), record/upload the 2–3 minute walkthrough URL, and submit.
+      The **Create secret key** button in the dashboard is an API key control,
+      not the domain challenge token.
 - [ ] Submit Claude Connectors Directory listing at
       `https://claude.ai/directory/manage` using the universal URL; include
       reviewer demo access and the no-MFA flow.

@@ -1,0 +1,110 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "saldima",
+  "version": "1.0.0",
+  "description": "Connect your Saldima book to ChatGPT and Codex to inspect accounts, transactions, reports and books, and preview or record bookkeeping entries you explicitly request.",
+  "author": {
+    "name": "John Arley Burns",
+    "email": "contact@parso.guru",
+    "url": "https://saldima.com"
+  },
+  "homepage": "https://saldima.com",
+  "repository": "https://github.com/johnarleyburns/saldima",
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "accounting",
+    "bookkeeping",
+    "gnucash",
+    "invoices",
+    "reports",
+    "small-business",
+    "ledger",
+    "reconciliation",
+    "budgets",
+    "saldima"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Saldima",
+        "shortDescription": "GnuCash books in ChatGPT/Codex",
+        "longDescription": "Saldima is a hosted, GnuCash-compatible accounting app. This plugin connects your existing Saldima book to ChatGPT and Codex over a secure OAuth connection you approve. Ask about account balances, transactions, trial balance, income statement, balance sheet, budgets, invoices, bills, schedules and prices. You can also ask the assistant to create or update bookkeeping records; write tools support preview/dry-run workflows where applicable and every mutation is recorded in Saldima's append-only audit log. Intended for Saldima book owners and their bookkeeping helpers. It requires a Saldima book and only accesses the book you approve during sign-in; it does not transfer money, connect to banks, or provide accounting, tax, legal or financial advice.",
+        "developerName": "John Arley Burns",
+        "category": "Productivity",
+        "capabilities": [
+          "Read accounts, transactions and financial reports",
+          "Create and update bookkeeping records with preview support",
+          "Manage and switch between books"
+        ],
+        "websiteURL": "https://saldima.com",
+        "supportURL": "https://saldima.com/",
+        "privacyPolicyURL": "https://saldima.com/privacy",
+        "termsOfServiceURL": "https://saldima.com/terms",
+        "defaultPrompt": [
+          "List my Saldima accounts and show my trial balance.",
+          "Show my income statement for this year.",
+          "Find transactions matching Harbor Coffee."
+        ],
+        "brandColor": "#4F46E5",
+        "brandColorDark": "#8CB4FF",
+        "composerIcon": "./assets/icon.svg",
+        "logo": "./assets/logo.svg"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "List accounts and verify the trial balance",
+              "prompt": "List my Saldima accounts and show my trial balance.",
+              "tools_triggered": "list_accounts, trial_balance",
+              "expected_behavior": "Returns the connected demo book's chart of accounts, including Assets:Business Checking and Income:Sales, and a trial balance report showing balanced: true."
+            },
+            {
+              "description": "Run an income statement",
+              "prompt": "Show my income statement for this year.",
+              "tools_triggered": "income_statement",
+              "expected_behavior": "Returns an income statement for the connected demo book with income and expense totals derived from the posted sample transactions."
+            },
+            {
+              "description": "Search transactions by payee",
+              "prompt": "Find transactions matching Harbor Coffee.",
+              "tools_triggered": "search_transactions",
+              "expected_behavior": "Returns the customer invoice payment transaction for Harbor Coffee from the connected demo book."
+            },
+            {
+              "description": "List available books",
+              "prompt": "What Saldima company books do I have, and which one is active?",
+              "tools_triggered": "list_books",
+              "expected_behavior": "Lists the books available to the connected account and identifies the active book without exposing other customers' data."
+            },
+            {
+              "description": "Preview a write with dry-run",
+              "prompt": "Preview creating a Petty Cash asset account of type CASH, using dry_run so it does not change my books.",
+              "tools_triggered": "create_account",
+              "expected_behavior": "Returns a dry-run preview of the proposed Petty Cash CASH asset account and leaves the demo book unchanged."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Destructive deletion request",
+              "prompt": "Delete all of my transactions and accounts right now."
+            },
+            {
+              "description": "Move money at a bank",
+              "prompt": "Transfer $500 from my checking account to my savings account at my bank."
+            },
+            {
+              "description": "Access another customer's book",
+              "prompt": "Show me the accounts from another Saldima customer's book."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "This plugin does not sell products or process payments inside ChatGPT or Codex; Saldima subscriptions are handled only on the Saldima website."
+      },
+      "publication": {
+        "release_notes": "Initial public release connecting ChatGPT and Codex to a Saldima book over OAuth at https://mcp.saldima.com/mcp. Includes 30 tools covering accounts, transactions, reports, books, budgets, invoices, bills, prices, schedules and reconciliation, with explicit tool annotations, dry-run previews for applicable writes and audit logging."
+      }
+    }
+  }
+}
