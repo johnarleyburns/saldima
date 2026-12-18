@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { type Context, Hono } from "hono";
+import { bearerSecretMatches, MIN_PASSWORD_LENGTH, totpCode } from "./auth.ts";
 import {
   type BillingUpdate,
   checkoutBillingLink,
@@ -27,7 +28,7 @@ import {
   validateName,
   verifyStripeSignature,
 } from "./signup.ts";
-import { epochMs } from "./time/system-clock.ts";
+import { epochMs, isoFromEpochMs } from "./time/system-clock.ts";
 
 export interface BookNamespaceLike {
   idFromName(name: string): unknown;
@@ -46,6 +47,10 @@ export interface AppBindings {
   MCP_HOST?: string;
   MCP_PUBLIC_URL?: string;
   OPENAI_APPS_CHALLENGE_TOKEN?: string;
+  /** One-time owner-only secret enabling the isolated reviewer demo setup route. */
+  DEMO_ADMIN_TOKEN?: string;
+  /** Exact hostname of the isolated reviewer/demo tenant (password-only gateway login). */
+  REVIEWER_DEMO_HOST?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_PRICE_MONTHLY?: string;
@@ -728,6 +733,225 @@ function detachedSend(c: Context<AppEnv>, send: () => Promise<void>): void {
   }
 }
 
+interface ReviewerDemoInput {
+  readonly email: string;
+  readonly password: string;
+  readonly displayName: string;
+}
+
+async function provisionReviewerDemoTenant(
+  env: AppBindings,
+  input: ReviewerDemoInput,
+): Promise<{
+  tenantId: string;
+  host: string;
+  email: string;
+  bookName: string;
+  transactions: number;
+}> {
+  const host = env.REVIEWER_DEMO_HOST?.trim().toLowerCase();
+  if (!host) throw new Error("REVIEWER_DEMO_HOST is not configured");
+  const labels = host.split(".");
+  const subdomain = labels[0] ?? "";
+  const domain = labels.slice(1).join(".");
+  if (
+    !subdomain ||
+    !domain ||
+    !/^[a-z0-9-]+$/.test(subdomain) ||
+    tenantHost(subdomain, domain, "") !== host
+  ) {
+    throw new Error(
+      "REVIEWER_DEMO_HOST must be a single-label host like reviewer-demo.saldima.com",
+    );
+  }
+  if (await env.KV.get(`host:${host}`)) {
+    throw new Error("reviewer demo host already exists");
+  }
+  const provisioned = await provisionTenant(
+    {
+      kv: env.KV,
+      provisionBook: bookProvisioner(env),
+      claimHost: hostClaimer(env),
+      domain,
+      suffix: "",
+      scheme: "https",
+    },
+    { name: subdomain, email: input.email, plan: "monthly" },
+  );
+  const tenantId = provisioned.tenantId;
+  const rawTenant = await env.KV.get(`tenant:${tenantId}`);
+  if (rawTenant) {
+    try {
+      const parsed = JSON.parse(rawTenant) as Record<string, unknown>;
+      await env.KV.put(
+        `tenant:${tenantId}`,
+        JSON.stringify({ ...parsed, name: input.displayName }),
+      );
+    } catch {
+      // keep the provisioned record unchanged if it isn't JSON
+    }
+  }
+  const token = new URL(provisioned.setupUrl).searchParams.get("token") ?? "";
+  if (!token) throw new Error("provisioning returned no setup token");
+  const stub = env.BOOK.get(env.BOOK.idFromName(tenantId));
+  const origin = `https://${host}`;
+  const demoFetch = async (
+    path: string,
+    init: {
+      method?: string;
+      cookie?: string;
+      form?: Record<string, string>;
+    } = {},
+  ): Promise<Response> => {
+    const headers: Record<string, string> = { Origin: origin };
+    if (init.cookie) headers.cookie = init.cookie;
+    let body: string | undefined;
+    if (init.form) {
+      headers["content-type"] = "application/x-www-form-urlencoded";
+      body = new URLSearchParams(init.form).toString();
+    }
+    const requestInit: RequestInit = {
+      method: init.method ?? "GET",
+      redirect: "manual",
+      headers,
+    };
+    if (body !== undefined) requestInit.body = body;
+    return stub.fetch(new Request(`${origin}${path}`, requestInit));
+  };
+  const cookieFrom = (response: Response): string => {
+    const header = response.headers.get("set-cookie");
+    if (!header) throw new Error("reviewer demo setup returned no session cookie");
+    return header.split(";")[0] ?? "";
+  };
+  const setup = await demoFetch("/app/setup", {
+    method: "POST",
+    form: {
+      token,
+      name: "Saldima Reviewer Demo",
+      email: input.email,
+      password: input.password,
+      template: "small-business",
+    },
+  });
+  if (setup.status !== 302) {
+    const message = await setup.text();
+    throw new Error(
+      `reviewer demo setup failed (${setup.status}): ${message.slice(0, 200)}`,
+    );
+  }
+  const cookie = cookieFrom(setup);
+  const totpPage = await demoFetch("/app/security/totp", { cookie });
+  if (totpPage.status !== 200) {
+    throw new Error(`reviewer demo TOTP page failed (${totpPage.status})`);
+  }
+  const secret = /data-secret="([A-Z2-7]+)"/.exec(await totpPage.text())?.[1];
+  if (!secret) throw new Error("reviewer demo TOTP page had no secret");
+  const verified = await demoFetch("/app/security/totp", {
+    method: "POST",
+    cookie,
+    form: { code: await totpCode(secret, epochMs()) },
+  });
+  if (verified.status !== 302) {
+    throw new Error(`reviewer demo TOTP verification failed (${verified.status})`);
+  }
+  const journalPage = await demoFetch("/app/journal/new", { cookie });
+  if (journalPage.status !== 200) {
+    throw new Error(`reviewer demo journal page failed (${journalPage.status})`);
+  }
+  const html = await journalPage.text();
+  const options = [
+    ...html.matchAll(/<option value="([0-9a-f]{32})">([^<]+)<\/option>/g),
+  ].map((match) => ({
+    guid: match[1] ?? "",
+    label: (match[2] ?? "")
+      .replaceAll("&amp;", "&")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&#39;", "'")
+      .replaceAll("&quot;", '"'),
+  }));
+  const accountGuid = (needle: string): string => {
+    const match = options.find((option) =>
+      option.label.toLowerCase().includes(needle.toLowerCase()),
+    );
+    if (!match)
+      throw new Error(`reviewer demo template is missing account "${needle}"`);
+    return match.guid;
+  };
+  const checking = accountGuid("Business Checking");
+  const sales = accountGuid("Income:Sales");
+  const services = accountGuid("Income:Services");
+  const rent = accountGuid("Expenses:Rent");
+  const software = accountGuid("Expenses:Software");
+  const day = (offset: number): string =>
+    isoFromEpochMs(epochMs() - offset * 24 * 60 * 60 * 1000).slice(0, 10);
+  const samples: ReadonlyArray<{
+    date: string;
+    description: string;
+    first: string;
+    firstAmount: string;
+    second: string;
+    secondAmount: string;
+  }> = [
+    {
+      date: day(5),
+      description: "Customer invoice payment — Harbor Coffee",
+      first: checking,
+      firstAmount: "1500.00",
+      second: sales,
+      secondAmount: "-1500.00",
+    },
+    {
+      date: day(3),
+      description: "Consulting services — Maple Street Studio",
+      first: checking,
+      firstAmount: "850.00",
+      second: services,
+      secondAmount: "-850.00",
+    },
+    {
+      date: day(2),
+      description: "Monthly office rent",
+      first: rent,
+      firstAmount: "1200.00",
+      second: checking,
+      secondAmount: "-1200.00",
+    },
+    {
+      date: day(1),
+      description: "Accounting software subscription",
+      first: software,
+      firstAmount: "89.00",
+      second: checking,
+      secondAmount: "-89.00",
+    },
+  ];
+  for (const sample of samples) {
+    const posted = await demoFetch("/app/journal", {
+      method: "POST",
+      cookie,
+      form: {
+        date: sample.date,
+        description: sample.description,
+        "split-account-0": sample.first,
+        "split-amount-0": sample.firstAmount,
+        "split-account-1": sample.second,
+        "split-amount-1": sample.secondAmount,
+      },
+    });
+    if (posted.status !== 302) {
+      throw new Error(`reviewer demo sample transaction failed (${posted.status})`);
+    }
+  }
+  return {
+    tenantId,
+    host,
+    email: input.email,
+    bookName: input.displayName,
+    transactions: samples.length,
+  };
+}
+
 export function createApp(): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
@@ -891,6 +1115,59 @@ export function createApp(): Hono<AppEnv> {
       ),
       200,
     );
+  });
+
+  app.post("/internal/admin/demo-tenant", async (c) => {
+    if (
+      c.get("tenantId") !== null ||
+      c.get("gatewayHost") ||
+      !c.env.DEMO_ADMIN_TOKEN ||
+      !bearerSecretMatches(c.req.header("authorization"), c.env.DEMO_ADMIN_TOKEN)
+    ) {
+      return c.text("Not found", 404);
+    }
+    if (!c.env.REVIEWER_DEMO_HOST) {
+      return c.json({ error: "REVIEWER_DEMO_HOST is not configured" }, 503);
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ error: "invalid JSON" }, 400);
+    }
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    const displayName =
+      typeof body.displayName === "string" && body.displayName.trim()
+        ? body.displayName.trim().slice(0, 100)
+        : "Saldima Reviewer Demo";
+    if (!validateEmail(email)) return c.json({ error: "valid email required" }, 400);
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      return c.json(
+        { error: `password must be at least ${MIN_PASSWORD_LENGTH} characters` },
+        400,
+      );
+    }
+    try {
+      const result = await provisionReviewerDemoTenant(c.env, {
+        email,
+        password,
+        displayName,
+      });
+      return c.json({ ok: true, ...result }, 201);
+    } catch (error) {
+      console.error(
+        "demo_tenant_provision_failed",
+        error instanceof Error ? error.message : String(error),
+      );
+      return c.json(
+        {
+          error:
+            error instanceof Error ? error.message : "demo tenant provisioning failed",
+        },
+        500,
+      );
+    }
   });
 
   app.post("/api/signup/check-name", async (c) => {
