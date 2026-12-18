@@ -501,6 +501,143 @@ describe("GncXmlDocument", () => {
     expect(() => doc.unvoidTransaction(guidFrom("f".repeat(32)))).toThrow(GncXmlError);
   });
 
+  it("reverses a transaction GnuCash-style: negated splits, reconcile n, and a reversed-by link", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    const txId = guidFrom("2".repeat(32));
+    const splitIds = [guidFrom("3".repeat(32)), guidFrom("4".repeat(32))];
+    const baseBank = doc.accountBalanceAsOf(BANK, "2026-03-01");
+    doc.postTransaction(
+      {
+        currency: USD,
+        datePosted: "2026-02-01 10:59:00 +0000",
+        dateEntered: "2026-02-02 10:59:00 +0000",
+        description: "Rent payment",
+        num: "101",
+        splits: [
+          {
+            accountGuid: BANK,
+            value: money(-500n, 100n),
+            memo: "rent",
+            action: "BUY",
+            reconcileState: "c",
+          },
+          { accountGuid: SALARY, value: money(500n, 100n) },
+        ],
+      },
+      { transaction: txId, splits: splitIds },
+    );
+    const reversal = doc.reverseTransaction(
+      txId,
+      {},
+      {
+        transaction: guidFrom("5".repeat(32)),
+        splits: [guidFrom("6".repeat(32)), guidFrom("7".repeat(32))],
+      },
+    );
+
+    expect(reversal.guid).toBe("5".repeat(32));
+    expect(reversal).toMatchObject({
+      description: "Rent payment",
+      num: "101",
+      currency: USD,
+      datePosted: "2026-02-01 10:59:00 +0000",
+      dateEntered: "2026-02-02 10:59:00 +0000",
+      voided: false,
+      reversedBy: null,
+    });
+    expect(reversal.splits).toMatchObject([
+      {
+        accountGuid: BANK,
+        memo: "rent",
+        action: "BUY",
+        reconcileState: "n",
+        value: money(500n, 100n),
+        quantity: money(500n, 100n),
+      },
+      {
+        accountGuid: SALARY,
+        reconcileState: "n",
+        value: money(-500n, 100n),
+        quantity: money(-500n, 100n),
+      },
+    ]);
+    expect(doc.transaction(txId)?.reversedBy).toBe(reversal.guid);
+    // Original + reversal net to zero.
+    expect(doc.accountBalanceAsOf(BANK, "2026-03-01")).toEqual(baseBank);
+
+    const serialized = doc.serialize();
+    expect(serialized).toContain("<slot:key>reversed-by</slot:key>");
+    expect(serialized).toContain(
+      `<slot:value type="guid">${reversal.guid}</slot:value>`,
+    );
+    const reparsed = GncXmlDocument.parse(serialized);
+    expect(reparsed.transaction(txId)?.reversedBy).toBe(reversal.guid);
+    expect(reparsed.transaction(reversal.guid)?.splits[0]?.value).toEqual(
+      money(500n, 100n),
+    );
+  });
+
+  it("supports reversal date/description overrides and refuses unknown or voided transactions", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    const txId = guidFrom("2".repeat(32));
+    doc.postTransaction(
+      {
+        currency: USD,
+        datePosted: "2026-02-01 10:59:00 +0000",
+        dateEntered: "2026-02-01 10:59:00 +0000",
+        description: "Original",
+        splits: [
+          { accountGuid: BANK, value: money(-500n, 100n) },
+          { accountGuid: SALARY, value: money(500n, 100n) },
+        ],
+      },
+      {
+        transaction: txId,
+        splits: [guidFrom("3".repeat(32)), guidFrom("4".repeat(32))],
+      },
+    );
+    expect(() =>
+      doc.reverseTransaction(
+        guidFrom("f".repeat(32)),
+        {},
+        {
+          transaction: guidFrom("5".repeat(32)),
+          splits: [guidFrom("e".repeat(32)), guidFrom("f0".repeat(16))],
+        },
+      ),
+    ).toThrow(/unknown transaction/);
+
+    const withOverride = doc.reverseTransaction(
+      txId,
+      {
+        datePosted: "2026-03-05 10:59:00 +0000",
+        dateEntered: "2026-03-05 10:59:00 +0000",
+        description: "Reversal of Original",
+      },
+      {
+        transaction: guidFrom("8".repeat(32)),
+        splits: [guidFrom("9".repeat(32)), guidFrom("a".repeat(32))],
+      },
+    );
+    expect(withOverride).toMatchObject({
+      description: "Reversal of Original",
+      datePosted: "2026-03-05 10:59:00 +0000",
+      dateEntered: "2026-03-05 10:59:00 +0000",
+    });
+
+    doc.voidTransaction(txId, "Entered in error", "2026-02-10 00:00:00 +0000");
+    expect(() =>
+      doc.reverseTransaction(
+        txId,
+        {},
+        {
+          transaction: guidFrom("b".repeat(32)),
+          splits: [guidFrom("c".repeat(32)), guidFrom("d".repeat(32))],
+        },
+      ),
+    ).toThrow(/voided and cannot be reversed/);
+  });
+
   it("does not invent a notes slot when voiding/unvoiding a transaction that never had one", async () => {
     const doc = GncXmlDocument.parse(await loadFixtureXml());
     const txId = guidFrom("2".repeat(32));

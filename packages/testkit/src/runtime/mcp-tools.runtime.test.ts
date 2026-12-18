@@ -488,6 +488,259 @@ describe("MCP write tools (workerd)", () => {
     ).toBe(true);
   });
 
+  it("updates/enables/disables/deletes schedules and voids/unvoids/reverses transactions with dry_run support over MCP", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-write-tools-advanced"));
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
+    const checkingGuid = await accountGuid(stub, cookie, "Assets:Bank:Checking");
+    const rentGuid = await accountGuid(stub, cookie, "Expenses:Rent");
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+
+    const created = await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-06-01",
+      description: "June rent original",
+      splits: [
+        { account_id: rentGuid, amount: "100.00" },
+        { account_id: checkingGuid, amount: "-100.00" },
+      ],
+    });
+    const txId: string = created.transaction_id;
+
+    // reverse_transaction dry_run reports the reversal without posting it.
+    const reverseDry = await callTool(stub, accessToken, "reverse_transaction", {
+      transaction_id: txId,
+      dry_run: true,
+    });
+    expect(reverseDry).toMatchObject({
+      dry_run: true,
+      reverses_transaction_id: txId,
+      date: "2026-06-01",
+      description: "June rent original",
+    });
+    expect(
+      (
+        await callTool(stub, accessToken, "search_transactions", {
+          query: "June rent original",
+        })
+      ).transactions,
+    ).toHaveLength(1);
+
+    const reversed = await callTool(stub, accessToken, "reverse_transaction", {
+      transaction_id: txId,
+      date: "2026-06-15",
+      description: "Reversal entry",
+    });
+    expect(reversed).toMatchObject({
+      dry_run: false,
+      reverses_transaction_id: txId,
+      date: "2026-06-15",
+      description: "Reversal entry",
+    });
+    expect(reversed.transaction_id).not.toBe(txId);
+    const reversalSearch = await callTool(stub, accessToken, "search_transactions", {
+      query: "Reversal entry",
+    });
+    expect(reversalSearch.transactions).toHaveLength(1);
+    expect(
+      reversalSearch.transactions[0].splits.map(
+        (split: { accountPath: string; amount: string }) => [
+          split.accountPath,
+          split.amount,
+        ],
+      ),
+    ).toEqual([
+      ["Expenses:Rent", "-100.00"],
+      ["Assets:Bank:Checking", "100.00"],
+    ]);
+    // Original + reversal net to zero.
+    expect(
+      (
+        await callTool(stub, accessToken, "get_account_balance", {
+          account_id: checkingGuid,
+        })
+      ).balance,
+    ).toBe("0.00");
+
+    // void_transaction: dry_run leaves the original active, real void zeroes it.
+    const voidDry = await callTool(stub, accessToken, "void_transaction", {
+      transaction_id: txId,
+      reason: "Entered in error",
+      dry_run: true,
+    });
+    expect(voidDry).toMatchObject({ dry_run: true, voided: true });
+    let originalSearch = await callTool(stub, accessToken, "search_transactions", {
+      query: "June rent original",
+    });
+    expect(originalSearch.transactions[0].voided).toBe(false);
+
+    const voided = await callTool(stub, accessToken, "void_transaction", {
+      transaction_id: txId,
+      reason: "Entered in error",
+    });
+    expect(voided).toMatchObject({ dry_run: false, voided: true });
+    originalSearch = await callTool(stub, accessToken, "search_transactions", {
+      query: "June rent original",
+    });
+    expect(originalSearch.transactions[0].voided).toBe(true);
+    expect(
+      (
+        await callTool(stub, accessToken, "get_account_balance", {
+          account_id: checkingGuid,
+        })
+      ).balance,
+    ).toBe("100.00");
+
+    // unvoid_transaction: dry_run leaves it voided, real unvoid restores it.
+    const unvoidDry = await callTool(stub, accessToken, "unvoid_transaction", {
+      transaction_id: txId,
+      dry_run: true,
+    });
+    expect(unvoidDry).toMatchObject({ dry_run: true, voided: false });
+    originalSearch = await callTool(stub, accessToken, "search_transactions", {
+      query: "June rent original",
+    });
+    expect(originalSearch.transactions[0].voided).toBe(true);
+
+    const unvoided = await callTool(stub, accessToken, "unvoid_transaction", {
+      transaction_id: txId,
+    });
+    expect(unvoided).toMatchObject({ dry_run: false, voided: false });
+    originalSearch = await callTool(stub, accessToken, "search_transactions", {
+      query: "June rent original",
+    });
+    expect(originalSearch.transactions[0].voided).toBe(false);
+    expect(
+      (
+        await callTool(stub, accessToken, "get_account_balance", {
+          account_id: checkingGuid,
+        })
+      ).balance,
+    ).toBe("0.00");
+
+    // Scheduled transaction update/enable/disable/delete, each with dry_run.
+    const scheduled = await callTool(
+      stub,
+      accessToken,
+      "create_scheduled_transaction",
+      {
+        name: "Rent schedule",
+        description: "Monthly rent schedule",
+        start: "2026-07-01",
+        period_type: "month",
+        splits: [
+          { account_id: rentGuid, amount: "50.00" },
+          { account_id: checkingGuid, amount: "-50.00" },
+        ],
+      },
+    );
+    const scheduleId: string = scheduled.scheduled_transaction_id;
+
+    const updateDry = await callTool(
+      stub,
+      accessToken,
+      "update_scheduled_transaction",
+      {
+        scheduled_transaction_id: scheduleId,
+        name: "Ghost schedule",
+        advance_create_days: 2,
+        dry_run: true,
+      },
+    );
+    expect(updateDry).toMatchObject({
+      dry_run: true,
+      name: "Ghost schedule",
+      advance_create_days: 2,
+    });
+    const listSchedules = async () =>
+      (await callTool(stub, accessToken, "list_scheduled_transactions", {}))
+        .scheduled_transactions as Array<{
+        scheduled_transaction_id: string;
+        name: string;
+        enabled: boolean;
+      }>;
+    let schedules = await listSchedules();
+    expect(schedules[0]).toMatchObject({ name: "Rent schedule", enabled: true });
+
+    const updated = await callTool(stub, accessToken, "update_scheduled_transaction", {
+      scheduled_transaction_id: scheduleId,
+      name: "Rent schedule updated",
+      auto_create: true,
+      advance_create_days: 3,
+      advance_remind_days: 4,
+    });
+    expect(updated).toMatchObject({
+      dry_run: false,
+      scheduled_transaction_id: scheduleId,
+      name: "Rent schedule updated",
+      enabled: true,
+      auto_create: true,
+      advance_create_days: 3,
+      advance_remind_days: 4,
+    });
+
+    const disableDry = await callTool(
+      stub,
+      accessToken,
+      "disable_scheduled_transaction",
+      { scheduled_transaction_id: scheduleId, dry_run: true },
+    );
+    expect(disableDry).toMatchObject({ dry_run: true, enabled: false });
+    schedules = await listSchedules();
+    expect(schedules[0]?.enabled).toBe(true);
+
+    const disabled = await callTool(
+      stub,
+      accessToken,
+      "disable_scheduled_transaction",
+      { scheduled_transaction_id: scheduleId },
+    );
+    expect(disabled).toMatchObject({ dry_run: false, enabled: false });
+    schedules = await listSchedules();
+    expect(schedules[0]?.enabled).toBe(false);
+
+    const enableDry = await callTool(
+      stub,
+      accessToken,
+      "enable_scheduled_transaction",
+      { scheduled_transaction_id: scheduleId, dry_run: true },
+    );
+    expect(enableDry).toMatchObject({ dry_run: true, enabled: true });
+    schedules = await listSchedules();
+    expect(schedules[0]?.enabled).toBe(false);
+
+    const enabled = await callTool(stub, accessToken, "enable_scheduled_transaction", {
+      scheduled_transaction_id: scheduleId,
+    });
+    expect(enabled).toMatchObject({ dry_run: false, enabled: true });
+    schedules = await listSchedules();
+    expect(schedules[0]?.enabled).toBe(true);
+
+    const deleteDry = await callTool(
+      stub,
+      accessToken,
+      "delete_scheduled_transaction",
+      { scheduled_transaction_id: scheduleId, dry_run: true },
+    );
+    expect(deleteDry).toMatchObject({
+      dry_run: true,
+      scheduled_transaction_id: scheduleId,
+      name: "Rent schedule updated",
+      deleted: true,
+    });
+    schedules = await listSchedules();
+    expect(schedules).toHaveLength(1);
+
+    const deleted = await callTool(stub, accessToken, "delete_scheduled_transaction", {
+      scheduled_transaction_id: scheduleId,
+    });
+    expect(deleted).toMatchObject({
+      dry_run: false,
+      scheduled_transaction_id: scheduleId,
+      deleted: true,
+    });
+    schedules = await listSchedules();
+    expect(schedules).toEqual([]);
+  });
+
   it("rejects an unauthenticated create_account call the same way it rejects every read tool", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-write-tools-auth-gate"));
 

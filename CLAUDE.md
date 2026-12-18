@@ -253,6 +253,11 @@ asked for that in the current conversation; see **Hard limits for agents**.
 - Tests never sleep, poll or read wall time. Use the manual clock and scheduler;
   script races step by step (two uploads, write during merge, alarm during
   import).
+- **All integration and end-to-end testing must use separate, disposable
+  accounting books and NEVER real books or production books.** Provision a
+  fresh isolated tenant/book for each test run; never point tests, scripts,
+  MCP clients or manual verification at a customer's real book or any
+  production book.
 - Mix target: unit with fakes and workerd runtime in hosted CI; Playwright
   journeys run locally only (`pnpm e2e`). Do not add browser installs to
   hosted workflows.

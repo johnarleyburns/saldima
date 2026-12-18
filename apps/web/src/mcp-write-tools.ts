@@ -47,6 +47,7 @@ import {
   parseMoneyHalfUp,
   subtractMoney,
   type WeekendAdjust,
+  type XmlScheduledTransaction,
 } from "@saldima/gnucash";
 import { accountPathOrGuid, hasDuplicateAccountPath } from "./account-view.ts";
 import type { AccountRowLike } from "./mcp-tools.ts";
@@ -739,4 +740,234 @@ export function toolSkipScheduledInstance(
 ): { scheduled_transaction_id: string; date: string } {
   document.skipScheduledInstance(args.scheduled_transaction_id, args.date);
   return { scheduled_transaction_id: args.scheduled_transaction_id, date: args.date };
+}
+
+// MARK: - update/delete/enable/disable scheduled transaction
+
+export interface ScheduledTransactionSettingsView {
+  readonly scheduled_transaction_id: string;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly auto_create: boolean;
+  readonly auto_create_notify: boolean;
+  readonly advance_create_days: number;
+  readonly advance_remind_days: number;
+}
+
+function scheduledSettingsView(
+  sx: XmlScheduledTransaction,
+): ScheduledTransactionSettingsView {
+  return {
+    scheduled_transaction_id: sx.guid,
+    name: sx.name,
+    enabled: sx.enabled,
+    auto_create: sx.autoCreate,
+    auto_create_notify: sx.autoCreateNotify,
+    advance_create_days: sx.advanceCreateDays,
+    advance_remind_days: sx.advanceRemindDays,
+  };
+}
+
+function requireScheduledTransaction(
+  document: GncXmlDocument,
+  scheduledTransactionId: string,
+): XmlScheduledTransaction {
+  const sx = document.scheduledTransaction(scheduledTransactionId);
+  if (!sx) {
+    throw new GncXmlError(`unknown scheduled transaction ${scheduledTransactionId}`);
+  }
+  return sx;
+}
+
+function requireNonNegativeInteger(label: string, value: number): number {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new GncXmlError(`${label} must be a whole number of 0 or more`);
+  }
+  return value;
+}
+
+export interface UpdateScheduledTransactionArgs {
+  readonly scheduled_transaction_id: string;
+  readonly name?: string;
+  readonly description?: string;
+  readonly enabled?: boolean;
+  readonly auto_create?: boolean;
+  readonly auto_create_notify?: boolean;
+  readonly advance_create_days?: number;
+  readonly advance_remind_days?: number;
+}
+
+export function toolUpdateScheduledTransaction(
+  document: GncXmlDocument,
+  args: UpdateScheduledTransactionArgs,
+): ScheduledTransactionSettingsView {
+  requireScheduledTransaction(document, args.scheduled_transaction_id);
+  const patch: {
+    name?: string;
+    description?: string;
+    enabled?: boolean;
+    autoCreate?: boolean;
+    autoCreateNotify?: boolean;
+    advanceCreateDays?: number;
+    advanceRemindDays?: number;
+  } = {};
+  if (args.name !== undefined) {
+    const name = args.name.trim();
+    if (!name || name.length > 200) throw new GncXmlError("Enter a name.");
+    patch.name = name;
+  }
+  if (args.description !== undefined) {
+    const description = args.description.trim();
+    if (!description || description.length > 200) {
+      throw new GncXmlError("Enter a description.");
+    }
+    patch.description = description;
+  }
+  if (args.enabled !== undefined) patch.enabled = args.enabled;
+  if (args.auto_create !== undefined) patch.autoCreate = args.auto_create;
+  if (args.auto_create_notify !== undefined) {
+    patch.autoCreateNotify = args.auto_create_notify;
+  }
+  if (args.advance_create_days !== undefined) {
+    patch.advanceCreateDays = requireNonNegativeInteger(
+      "advance_create_days",
+      args.advance_create_days,
+    );
+  }
+  if (args.advance_remind_days !== undefined) {
+    patch.advanceRemindDays = requireNonNegativeInteger(
+      "advance_remind_days",
+      args.advance_remind_days,
+    );
+  }
+  if (Object.keys(patch).length === 0) {
+    throw new GncXmlError("Provide at least one field to update.");
+  }
+  const updated = document.updateScheduledTransaction(
+    args.scheduled_transaction_id,
+    patch,
+  );
+  return scheduledSettingsView(updated);
+}
+
+export function toolEnableScheduledTransaction(
+  document: GncXmlDocument,
+  args: { readonly scheduled_transaction_id: string },
+): ScheduledTransactionSettingsView {
+  return toolUpdateScheduledTransaction(document, {
+    scheduled_transaction_id: args.scheduled_transaction_id,
+    enabled: true,
+  });
+}
+
+export function toolDisableScheduledTransaction(
+  document: GncXmlDocument,
+  args: { readonly scheduled_transaction_id: string },
+): ScheduledTransactionSettingsView {
+  return toolUpdateScheduledTransaction(document, {
+    scheduled_transaction_id: args.scheduled_transaction_id,
+    enabled: false,
+  });
+}
+
+export interface DeleteScheduledTransactionArgs {
+  readonly scheduled_transaction_id: string;
+}
+
+export function toolDeleteScheduledTransaction(
+  document: GncXmlDocument,
+  args: DeleteScheduledTransactionArgs,
+): {
+  scheduled_transaction_id: string;
+  name: string;
+  deleted: true;
+} {
+  const sx = requireScheduledTransaction(document, args.scheduled_transaction_id);
+  document.deleteScheduledTransaction(sx.guid);
+  return { scheduled_transaction_id: sx.guid, name: sx.name, deleted: true };
+}
+
+// MARK: - void/unvoid/reverse transaction
+
+export interface VoidTransactionArgs {
+  readonly transaction_id: string;
+  readonly reason: string;
+}
+
+export function toolVoidTransaction(
+  document: GncXmlDocument,
+  voidTime: string,
+  args: VoidTransactionArgs,
+): { transaction_id: string; voided: true; reason: string } {
+  if (!document.transaction(args.transaction_id)) {
+    throw new GncXmlError(`unknown transaction_id "${args.transaction_id}"`);
+  }
+  const reason = args.reason.trim();
+  if (!reason) {
+    throw new GncXmlError("a reason is required to void a transaction");
+  }
+  document.voidTransaction(args.transaction_id, reason, voidTime);
+  return { transaction_id: args.transaction_id, voided: true, reason };
+}
+
+export function toolUnvoidTransaction(
+  document: GncXmlDocument,
+  args: { readonly transaction_id: string },
+): { transaction_id: string; voided: false } {
+  if (!document.transaction(args.transaction_id)) {
+    throw new GncXmlError(`unknown transaction_id "${args.transaction_id}"`);
+  }
+  document.unvoidTransaction(args.transaction_id);
+  return { transaction_id: args.transaction_id, voided: false };
+}
+
+export interface ReverseTransactionArgs {
+  readonly transaction_id: string;
+  readonly date?: string;
+  readonly description?: string;
+}
+
+export function toolReverseTransaction(
+  document: GncXmlDocument,
+  args: ReverseTransactionArgs,
+): {
+  transaction_id: string;
+  reverses_transaction_id: string;
+  date: string;
+  description: string;
+} {
+  const original = document.transaction(args.transaction_id);
+  if (!original) {
+    throw new GncXmlError(`unknown transaction_id "${args.transaction_id}"`);
+  }
+  if (args.date !== undefined) requireIsoDate("date", args.date);
+  let descriptionOverride: string | undefined;
+  if (args.description !== undefined) {
+    descriptionOverride = args.description.trim();
+    if (!descriptionOverride) throw new GncXmlError("Enter a description.");
+  }
+  const reversed = document.reverseTransaction(
+    args.transaction_id,
+    {
+      ...(args.date !== undefined
+        ? {
+            datePosted: gncTimestamp(args.date),
+            dateEntered: gncTimestamp(args.date),
+          }
+        : {}),
+      ...(descriptionOverride !== undefined
+        ? { description: descriptionOverride }
+        : {}),
+    },
+    {
+      transaction: newGuid(),
+      splits: original.splits.map(() => newGuid()),
+    },
+  );
+  return {
+    transaction_id: reversed.guid,
+    reverses_transaction_id: args.transaction_id,
+    date: reversed.datePosted.slice(0, 10),
+    description: reversed.description,
+  };
 }

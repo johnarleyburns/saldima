@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      pull-requests: read
     environment:
       name: production
       url: ${{ vars.PRODUCTION_URL }}
@@ -42,6 +43,28 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Require release commit from a PR authored and merged by johnarleyburns@gmail.com
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pr_number="$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq '[.[] | select(.merged_at != null)][0].number // empty')"
+          test -n "$pr_number"
+          author_login="$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.user.login // empty')"
+          merged_by="$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.merged_by.login // empty')"
+          merged_at="$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.merged_at // empty')"
+          merge_sha="$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.merge_commit_sha // empty')"
+          test "$author_login" = "johnarleyburns"
+          test "$merged_by" = "johnarleyburns"
+          test -n "$merged_at"
+          test "$merge_sha" = "$SHA"
+          author_email="$(gh api "users/${author_login}" --jq .email)"
+          test "$author_email" = "johnarleyburns@gmail.com"
+          merger_email="$(gh api "users/${merged_by}" --jq .email)"
+          test "$merger_email" = "johnarleyburns@gmail.com"
+          echo "authorized release: PR #${pr_number} by ${author_login} <${author_email}>, merged by ${merged_by} <${merger_email}>"
       - name: Build client bundle
         run: pnpm build:client
       - name: Deploy production

@@ -277,10 +277,17 @@ import {
   toolCreateScheduledTransaction,
   toolCreateStatement,
   toolCreateTransaction,
+  toolDeleteScheduledTransaction,
+  toolDisableScheduledTransaction,
+  toolEnableScheduledTransaction,
   toolImportTransaction,
   toolReconcileSplit,
+  toolReverseTransaction,
   toolSetBudgetAmount,
   toolSkipScheduledInstance,
+  toolUnvoidTransaction,
+  toolUpdateScheduledTransaction,
+  toolVoidTransaction,
 } from "./mcp-write-tools.ts";
 import {
   confirmPasswordReset,
@@ -5421,6 +5428,87 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         }
         return result;
       }
+      case "void_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const transactionId = requiredStringArg(args, "transaction_id");
+        const reason = requiredStringArg(args, "reason");
+        const voidTime = nowIso();
+        const description =
+          document.transaction(transactionId)?.description ?? transactionId;
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolVoidTransaction(doc, voidTime, {
+              transaction_id: transactionId,
+              reason,
+            }),
+          {
+            actor,
+            action: "void_transaction",
+            describe: (result) => ({
+              description: `Voided transaction "${description}" (${result.reason})`,
+              refGuid: transactionId,
+            }),
+          },
+        );
+      }
+      case "unvoid_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const transactionId = requiredStringArg(args, "transaction_id");
+        const description =
+          document.transaction(transactionId)?.description ?? transactionId;
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolUnvoidTransaction(doc, { transaction_id: transactionId }),
+          {
+            actor,
+            action: "unvoid_transaction",
+            describe: () => ({
+              description: `Unvoided transaction "${description}"`,
+              refGuid: transactionId,
+            }),
+          },
+        );
+      }
+      case "reverse_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const transactionId = requiredStringArg(args, "transaction_id");
+        const date = stringArg(args, "date");
+        const description = stringArg(args, "description");
+        const originalDescription =
+          document.transaction(transactionId)?.description ?? transactionId;
+        const result = await this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolReverseTransaction(doc, {
+              transaction_id: transactionId,
+              ...(date !== undefined ? { date } : {}),
+              ...(description !== undefined ? { description } : {}),
+            }),
+          {
+            actor,
+            action: "reverse_transaction",
+            describe: (result) => ({
+              description: `Reversed transaction "${originalDescription}" by posting ${result.transaction_id} on ${result.date}`,
+              refGuid: result.transaction_id,
+            }),
+          },
+        );
+        if (!dryRun) {
+          this.recordTransactionProvenance(bookId, result.transaction_id, actor, {
+            kind: "reversal",
+            label: `Reversal of transaction "${originalDescription}"`,
+            ref: transactionId,
+          });
+        }
+        return result;
+      }
       case "reconcile_split": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const transactionId = requiredStringArg(args, "transaction_id");
@@ -5677,6 +5765,122 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             action: "create_scheduled_transaction",
             describe: (result) => ({
               description: `Created scheduled transaction "${name}"`,
+              refGuid: result.scheduled_transaction_id,
+            }),
+          },
+        );
+      }
+      case "update_scheduled_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const scheduledTransactionId = requiredStringArg(
+          args,
+          "scheduled_transaction_id",
+        );
+        const name = stringArg(args, "name");
+        const description = stringArg(args, "description");
+        const enabled = booleanArg(args, "enabled");
+        const autoCreate = booleanArg(args, "auto_create");
+        const autoCreateNotify = booleanArg(args, "auto_create_notify");
+        const advanceCreateDays = numberArg(args, "advance_create_days");
+        const advanceRemindDays = numberArg(args, "advance_remind_days");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolUpdateScheduledTransaction(doc, {
+              scheduled_transaction_id: scheduledTransactionId,
+              ...(name !== undefined ? { name } : {}),
+              ...(description !== undefined ? { description } : {}),
+              ...(enabled !== undefined ? { enabled } : {}),
+              ...(autoCreate !== undefined ? { auto_create: autoCreate } : {}),
+              ...(autoCreateNotify !== undefined
+                ? { auto_create_notify: autoCreateNotify }
+                : {}),
+              ...(advanceCreateDays !== undefined
+                ? { advance_create_days: advanceCreateDays }
+                : {}),
+              ...(advanceRemindDays !== undefined
+                ? { advance_remind_days: advanceRemindDays }
+                : {}),
+            }),
+          {
+            actor,
+            action: "update_scheduled_transaction",
+            describe: (result) => ({
+              description: `Updated scheduled transaction "${result.name}"`,
+              refGuid: result.scheduled_transaction_id,
+            }),
+          },
+        );
+      }
+      case "delete_scheduled_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const scheduledTransactionId = requiredStringArg(
+          args,
+          "scheduled_transaction_id",
+        );
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolDeleteScheduledTransaction(doc, {
+              scheduled_transaction_id: scheduledTransactionId,
+            }),
+          {
+            actor,
+            action: "delete_scheduled_transaction",
+            describe: (result) => ({
+              description: `Deleted scheduled transaction "${result.name}"`,
+              refGuid: result.scheduled_transaction_id,
+            }),
+          },
+        );
+      }
+      case "enable_scheduled_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const scheduledTransactionId = requiredStringArg(
+          args,
+          "scheduled_transaction_id",
+        );
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolEnableScheduledTransaction(doc, {
+              scheduled_transaction_id: scheduledTransactionId,
+            }),
+          {
+            actor,
+            action: "update_scheduled_transaction",
+            describe: (result) => ({
+              description: `Enabled scheduled transaction "${result.name}"`,
+              refGuid: result.scheduled_transaction_id,
+            }),
+          },
+        );
+      }
+      case "disable_scheduled_transaction": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const scheduledTransactionId = requiredStringArg(
+          args,
+          "scheduled_transaction_id",
+        );
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolDisableScheduledTransaction(doc, {
+              scheduled_transaction_id: scheduledTransactionId,
+            }),
+          {
+            actor,
+            action: "update_scheduled_transaction",
+            describe: (result) => ({
+              description: `Disabled scheduled transaction "${result.name}"`,
               refGuid: result.scheduled_transaction_id,
             }),
           },

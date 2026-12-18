@@ -49,7 +49,7 @@ What already exists in this repo:
   logging of MCP writes. Tenant `Book` DOs retain isolated per-book data and
   remain the credential/token authority; the gateway only routes tenant-scoped
   tokens.
-- 30 tools (`apps/web/src/mcp-tools.ts`):
+- 37 tools (`apps/web/src/mcp-tools.ts`):
   - read/query: `list_accounts`, `find_account`, `search_transactions`,
     `get_account_balance`, `trial_balance`, `balance_sheet`,
     `income_statement`, `list_statements`, `get_statement`, `list_budgets`,
@@ -60,7 +60,10 @@ What already exists in this repo:
     `import_transaction`, `complete_statement_reconciliation`,
     `create_budget`, `set_budget_amount`, `create_price`,
     `create_scheduled_transaction`, `check_due_scheduled_transactions`,
-    `approve_scheduled_instance`, `skip_scheduled_instance`.
+    `approve_scheduled_instance`, `skip_scheduled_instance`,
+    `void_transaction`, `unvoid_transaction`, `reverse_transaction`,
+    `update_scheduled_transaction`, `delete_scheduled_transaction`,
+    `enable_scheduled_transaction`, `disable_scheduled_transaction`.
 - Read/write tools are already separate tools (no catch-all API request tool),
   which matches directory review requirements.
 - OAuth metadata currently exposes `issuer`, `authorization_endpoint`,
@@ -83,7 +86,7 @@ MCP universal gateway branch):
    production `email:` indexes, including `test3-dev.saldima.com`).
 2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
    `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
-   `openWorldHint: false`) for all 30 tools; tests assert every tool has them.
+   `openWorldHint: false`) for all 37 tools; tests assert every tool has them.
 3. **[Closed] No reviewer-friendly login path.** Book DO internal gateway
    auth honors `REVIEWER_DEMO_HOST` for the isolated reviewer demo tenant so
    password-only login works there, and `DEMO_HOST` powers a public one-click
@@ -309,7 +312,7 @@ login without moving or losing their data.
 
 - Extend `McpToolDefinition` with optional `title` and
   `annotations: { readOnlyHint, destructiveHint, openWorldHint }`, and populate
-  every one of the 30 tools:
+  every one of the 37 tools:
   - Read-only tools (`list_*`, `find_account`, `search_transactions`,
     `get_*`, reports, `convert_money`): `readOnlyHint: true`,
     `destructiveHint: false`, `openWorldHint: false`; add human-readable
@@ -466,7 +469,7 @@ for the vertical plan.
       callback `https://claude.ai/api/mcp/auth_callback`; loopback ports for
       Claude Code.
 - [x] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
-      and test them (done for all 30 tools).
+      and test them (done for all 37 tools).
 - [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
       promotion), use cases, company/contact, seven compliance attestations.
 - [x] Isolated public demo (`https://demo.saldima.com`) and reviewer demo
@@ -555,7 +558,7 @@ for the vertical plan.
 - Existing production KV email indexes backfilled for 7 tenants / 3 distinct
   customer emails; gateway fallback scans `tenant:<id>` records; test3-dev
   existing book covered by workerd test and manual KV migration.
-- Tool annotations/titles added for all 30 tools; descriptions adjusted to
+- Tool annotations/titles added for all 37 tools; descriptions adjusted to
   remove model-instruction wording.
 - Tests added: `apps/web/src/mcp-gateway.test.ts`,
   `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
@@ -603,7 +606,7 @@ for the vertical plan.
   does not depend on approval timing.
 - **MCP spec evolution:** keep Streamable HTTP and current OAuth discovery
   metadata; avoid legacy SSE-only paths; monitor directory tool-scan changes.
-- **Tool count/quality:** 30 tools is manageable but every tool must have
+- **Tool count/quality:** 37 tools is manageable but every tool must have
   narrow descriptions and accurate side-effect annotations; consider grouping
   or hiding rarely used write tools only if review feedback shows confusion.
 - **Custom domains:** not worth blocking launch; future Cloudflare for SaaS

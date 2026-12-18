@@ -148,6 +148,11 @@ export interface XmlTransaction {
   readonly voidReason: string | null;
   /** `YYYY-MM-DD HH:MM:SS +ZZZZ`, set only while voided. */
   readonly voidTime: string | null;
+  /**
+   * GUID of the reversing transaction created by {@linkcode reverseTransaction}
+   * (`reversed-by` KVP, desktop GnuCash's `xaccTransGetReversedBy`), or null.
+   */
+  readonly reversedBy: string | null;
 }
 
 /** See {@linkcode GncXmlDocument.transactionsMatching}. */
@@ -229,6 +234,7 @@ export interface CreateScheduledTransactionInput {
 
 export interface UpdateScheduledTransactionInput {
   readonly name?: string;
+  readonly description?: string;
   readonly enabled?: boolean;
   readonly autoCreate?: boolean;
   readonly autoCreateNotify?: boolean;
@@ -598,6 +604,16 @@ export interface PostTransactionIds {
   readonly splits: readonly Guid[];
 }
 
+/** Optional overrides for {@linkcode GncXmlDocument.reverseTransaction}. */
+export interface ReverseTransactionInput {
+  /** Full timestamp; defaults to the original transaction's own date-posted. */
+  readonly datePosted?: string;
+  /** Full timestamp; defaults to the original transaction's own date-entered. */
+  readonly dateEntered?: string;
+  /** Defaults to the original transaction's own description. */
+  readonly description?: string;
+}
+
 const ENTITIES: Record<string, string> = {
   "&amp;": "&",
   "&lt;": "<",
@@ -762,6 +778,21 @@ function setStringSlot(slots: XmlNode, key: string, value: string | null): void 
     node("slot", {}, [
       leaf("slot:key", key),
       leaf("slot:value", value, { type: "string" }),
+    ]),
+  );
+}
+
+/** Writes a `guid`-typed transaction/split KVP slot (e.g. GnuCash's `reversed-by`). */
+function setGuidSlot(slots: XmlNode, key: string, value: string): void {
+  const existing = findSlot(slots, key);
+  if (existing) {
+    setLeafText(existing, "slot:value", value);
+    return;
+  }
+  slots.children.push(
+    node("slot", {}, [
+      leaf("slot:key", key),
+      leaf("slot:value", value, { type: "guid" }),
     ]),
   );
 }
@@ -1846,6 +1877,9 @@ export class GncXmlDocument {
         ? readStringSlot(transactionNode, "void-reason")
         : null,
       voidTime: transactionNode ? readStringSlot(transactionNode, "void-time") : null,
+      reversedBy: transactionNode
+        ? readStringSlot(transactionNode, "reversed-by")
+        : null,
     };
   }
 
@@ -2148,6 +2182,60 @@ export class GncXmlDocument {
     }
   }
 
+  /**
+   * Reverses a posted transaction the way desktop GnuCash's `xaccTransReverse`
+   * does: clones it into a new transaction (same currency, dates, number,
+   * description and notes), negates every split's value/quantity, copies the
+   * split memos/actions, sets reconciliation to `"n"`, and links the original
+   * to the new transaction with a `reversed-by` GUID slot. Both transactions
+   * remain posted and net to zero. Refuses unknown or voided transactions.
+   */
+  reverseTransaction(
+    transactionGuid: string,
+    overrides: ReverseTransactionInput,
+    ids: PostTransactionIds,
+  ): XmlTransaction {
+    const original = this.transaction(transactionGuid);
+    if (!original) throw new GncXmlError(`unknown transaction ${transactionGuid}`);
+    if (original.voided) {
+      throw new GncXmlError(
+        `transaction ${transactionGuid} is voided and cannot be reversed`,
+      );
+    }
+    if (!original.currency) {
+      throw new GncXmlError(`transaction ${transactionGuid} has no currency`);
+    }
+    const originalNode = this.resolveTransactionNode(transactionGuid);
+    const originalNotes = readStringSlot(originalNode, "notes");
+    const reversed = this.postTransaction(
+      {
+        currency: original.currency,
+        datePosted: overrides.datePosted ?? original.datePosted,
+        dateEntered: overrides.dateEntered ?? original.dateEntered,
+        description: overrides.description ?? original.description,
+        ...(original.num ? { num: original.num } : {}),
+        splits: original.splits.map((split) => ({
+          accountGuid: split.accountGuid,
+          value: negateMoney(split.value),
+          quantity: negateMoney(split.quantity),
+          memo: split.memo,
+          action: split.action,
+          reconcileState: "n",
+        })),
+      },
+      ids,
+    );
+    const originalSlots = findOrCreateSlots(originalNode, "trn");
+    setGuidSlot(originalSlots, "reversed-by", reversed.guid);
+    if (originalNotes !== null) {
+      const reversedNode = this.resolveTransactionNode(reversed.guid);
+      const reversedSlots = findOrCreateSlots(reversedNode, "trn");
+      setStringSlot(reversedSlots, "notes", originalNotes);
+      if (reversedSlots.children.length === 0) removeChild(reversedNode, reversedSlots);
+    }
+    return this.readTransaction(this.transactionTable.indexOf(reversed.guid) as number);
+  }
+
   // MARK: scheduled transactions
 
   private findTemplateTransactionsNode(): XmlNode | undefined {
@@ -2446,6 +2534,17 @@ export class GncXmlDocument {
     const sxNode = this.scheduledTransactionNodes.get(guid);
     if (!sxNode) throw new GncXmlError(`unknown scheduled transaction ${guid}`);
     if (patch.name !== undefined) setLeafText(sxNode, "sx:name", patch.name);
+    if (patch.description !== undefined) {
+      const templateAccountGuid = decoded(first(sxNode, "templ-acct"));
+      const templateTransactionNode =
+        this.findTemplateTransactionNode(templateAccountGuid);
+      if (!templateTransactionNode) {
+        throw new GncXmlError(
+          `scheduled transaction ${guid} has no template transaction to update`,
+        );
+      }
+      setLeafText(templateTransactionNode, "trn:description", patch.description);
+    }
     if (patch.enabled !== undefined) {
       setLeafText(sxNode, "sx:enabled", patch.enabled ? "y" : "n");
     }
