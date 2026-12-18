@@ -337,6 +337,72 @@ describe("universal MCP gateway (workerd)", () => {
     expect(refreshAfterRevoke.status).toBe(400);
   });
 
+  it("offers the book chooser when one email owns multiple indexed books, then signs in to the selected book", async () => {
+    const email = "multi-book@example.test";
+    const firstHost = "first-multi-dev.saldima.com";
+    const secondHost = "second-multi-dev.saldima.com";
+    await seedTenant(
+      "tenant-gateway-multi-first",
+      firstHost,
+      email,
+      "First multi book",
+    );
+    const second = await seedTenant(
+      "tenant-gateway-multi-second",
+      secondHost,
+      email,
+      "Second multi book",
+    );
+    // Production's email lookup index lists every host owned by the email.
+    // The old resolver returned only the first host, silently trying that
+    // tenant's password/TOTP and saying "Email, password or code is
+    // incorrect." even though explicitly entering the second book worked.
+    await env.KV.put(`email:${email}`, JSON.stringify([firstHost, secondHost]));
+    const gateway = env.MCP_GATEWAY.get(
+      env.MCP_GATEWAY.idFromName("global-multi-book"),
+    );
+    const clientId = await registerGatewayClient(gateway);
+    const verifier = "multi-book-verifier-0123456789abcdefghijkl";
+    const challenge = await sha256Base64Url(verifier);
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: "https://client.example/callback",
+      scope: "mcp",
+      state: "multi-state",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    }).toString();
+    const code = await totpCode(second.secret, Date.now() + 30_000);
+
+    // Leaving the optional book field blank must not guess the first book.
+    const selector = await formRequest(gateway, `/oauth/authorize?${query}`, {
+      email,
+      password: PASSWORD,
+      totp: code,
+      book: "",
+    });
+    expect(selector.status).toBe(200);
+    const selectorHtml = await selector.text();
+    expect(selectorHtml).toContain(
+      "That email has more than one Saldima book. Choose the book and sign in again.",
+    );
+    expect(selectorHtml).toContain(`<option value="${firstHost}"`);
+    expect(selectorHtml).toContain(`<option value="${secondHost}"`);
+
+    // Choosing the matching book with the same credentials succeeds.
+    const chosen = await formRequest(gateway, `/oauth/authorize?${query}`, {
+      email,
+      password: PASSWORD,
+      totp: code,
+      book: secondHost,
+    });
+    expect(chosen.status).toBe(200);
+    const chosenHtml = await chosen.text();
+    expect(chosenHtml).toContain("Approve MCP access");
+    expect(chosenHtml).toContain(email);
+  });
+
   it("allows password-only gateway login only for the configured isolated reviewer demo host", async () => {
     const tenantId = "tenant-gateway-reviewer";
     const host = "reviewer.localhost";
