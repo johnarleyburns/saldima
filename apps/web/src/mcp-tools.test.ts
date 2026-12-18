@@ -504,7 +504,7 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(30);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(37);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);
@@ -535,11 +535,36 @@ describe("MCP tool titles and annotations", () => {
           .readOnlyHint,
       ).toBe(true);
     }
-    for (const writeName of ["create_account", "create_transaction", "switch_book"]) {
+    for (const writeName of [
+      "create_account",
+      "create_transaction",
+      "switch_book",
+      "void_transaction",
+      "unvoid_transaction",
+      "reverse_transaction",
+      "update_scheduled_transaction",
+      "delete_scheduled_transaction",
+      "enable_scheduled_transaction",
+      "disable_scheduled_transaction",
+    ]) {
       expect(
         MCP_TOOL_DEFINITIONS.find((tool) => tool.name === writeName)?.annotations
           .readOnlyHint,
       ).toBe(false);
+    }
+    for (const dryRunToolName of [
+      "void_transaction",
+      "unvoid_transaction",
+      "reverse_transaction",
+      "update_scheduled_transaction",
+      "delete_scheduled_transaction",
+      "enable_scheduled_transaction",
+      "disable_scheduled_transaction",
+    ]) {
+      expect(
+        MCP_TOOL_DEFINITIONS.find((tool) => tool.name === dryRunToolName)?.inputSchema
+          .properties.dry_run,
+      ).toBeDefined();
     }
   });
 });

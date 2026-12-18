@@ -103,7 +103,7 @@
         "commerce_description": "This plugin does not sell products or process payments inside ChatGPT or Codex; Saldima subscriptions are handled only on the Saldima website."
       },
       "publication": {
-        "release_notes": "Initial public release connecting ChatGPT and Codex to a Saldima book over OAuth at https://mcp.saldima.com/mcp. Includes 30 tools covering accounts, transactions, reports, books, budgets, invoices, bills, prices, schedules and reconciliation, with explicit tool annotations, dry-run previews for applicable writes and audit logging."
+        "release_notes": "Initial public release connecting ChatGPT and Codex to a Saldima book over OAuth at https://mcp.saldima.com/mcp. Includes 37 tools covering accounts, transactions, reports, books, budgets, invoices, bills, prices, schedules and reconciliation, including transaction void/unvoid/reverse and scheduled-transaction update/delete/enable/disable, with explicit tool annotations, dry-run previews for applicable writes and audit logging."
       }
     }
   }

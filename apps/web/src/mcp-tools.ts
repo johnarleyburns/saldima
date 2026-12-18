@@ -522,6 +522,75 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "void_transaction",
+    description:
+      "Voids a posted transaction the way desktop GnuCash's Void Transaction does: preserves the original splits and values for audit, zeroes their effect on balances and marks the transaction void. Reversible with unvoid_transaction.",
+    inputSchema: schema(
+      {
+        transaction_id: {
+          type: "string",
+          description: "The transaction's guid (see search_transactions).",
+        },
+        reason: {
+          type: "string",
+          description: 'Why this transaction is being voided, e.g. "Entered in error".',
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without voiding. Default false.",
+        },
+      },
+      ["transaction_id", "reason"],
+    ),
+  },
+  {
+    name: "unvoid_transaction",
+    description:
+      "Restores a voided transaction (desktop GnuCash's Unvoid), bringing back its original split values and clearing the void reason/time. Refuses transactions that are not voided.",
+    inputSchema: schema(
+      {
+        transaction_id: {
+          type: "string",
+          description: "The voided transaction's guid (see search_transactions).",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without changing anything. Default false.",
+        },
+      },
+      ["transaction_id"],
+    ),
+  },
+  {
+    name: "reverse_transaction",
+    description:
+      'Posts a reversing journal entry for a posted transaction, the way desktop GnuCash\'s Reverse Transaction does: clones the transaction with every split amount negated, reconciliation reset to "n", and links the original to the reversal with a reversed-by slot. Both transactions remain posted and net to zero; the original is neither deleted nor voided. Rejects voided transactions.',
+    inputSchema: schema(
+      {
+        transaction_id: {
+          type: "string",
+          description: "The transaction to reverse (see search_transactions).",
+        },
+        date: {
+          type: "string",
+          description:
+            "Optional reversal posting date, YYYY-MM-DD; defaults to the original transaction's posted date.",
+        },
+        description: {
+          type: "string",
+          description:
+            "Optional description for the reversal transaction; defaults to the original description.",
+        },
+        dry_run: {
+          type: "boolean",
+          description:
+            "If true, build the reversal on a disposable copy and report it without posting. Default false.",
+        },
+      },
+      ["transaction_id"],
+    ),
+  },
+  {
     name: "complete_statement_reconciliation",
     description:
       "Reconciles a recorded statement (see create_statement): if the account's live balance as of the statement's period_end matches the statement's ending_balance exactly, marks every split of every transaction imported under it (see import_transaction) reconciled and marks the statement itself reconciled. If the balances don't match, returns the difference and reconciles nothing -- never a partial reconciliation.",
@@ -786,6 +855,113 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "update_scheduled_transaction",
+    description:
+      "Updates a scheduled transaction's editable settings (name, enabled, auto-create/notify flags, advance days). The recurrence, start/end, description and template splits are not editable here -- delete the schedule and create a new one for those. Provide at least one field to update.",
+    inputSchema: schema(
+      {
+        scheduled_transaction_id: {
+          type: "string",
+          description:
+            "The scheduled transaction's guid (see list_scheduled_transactions).",
+        },
+        name: {
+          type: "string",
+          description: 'A short name for the schedule, e.g. "Rent".',
+        },
+        description: {
+          type: "string",
+          description: "Description each posted transaction will carry.",
+        },
+        enabled: {
+          type: "boolean",
+          description: "Whether this schedule is active.",
+        },
+        auto_create: {
+          type: "boolean",
+          description: "Post each due instance automatically with no review.",
+        },
+        auto_create_notify: {
+          type: "boolean",
+          description:
+            "Only with auto_create: still flag the posted instance for review.",
+        },
+        advance_create_days: {
+          type: "integer",
+          minimum: 0,
+          description: "Create this many days before due.",
+        },
+        advance_remind_days: {
+          type: "integer",
+          minimum: 0,
+          description: "Show as a reminder this many days before that.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["scheduled_transaction_id"],
+    ),
+  },
+  {
+    name: "delete_scheduled_transaction",
+    description:
+      "Permanently deletes a scheduled transaction and its template. Transactions it already posted remain untouched; this is the only way to remove/change its recurrence or template splits.",
+    inputSchema: schema(
+      {
+        scheduled_transaction_id: {
+          type: "string",
+          description:
+            "The scheduled transaction's guid (see list_scheduled_transactions).",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without deleting. Default false.",
+        },
+      },
+      ["scheduled_transaction_id"],
+    ),
+  },
+  {
+    name: "enable_scheduled_transaction",
+    description:
+      "Enables a scheduled transaction so due instances are surfaced and (if auto_create is on) posted again.",
+    inputSchema: schema(
+      {
+        scheduled_transaction_id: {
+          type: "string",
+          description:
+            "The scheduled transaction's guid (see list_scheduled_transactions).",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["scheduled_transaction_id"],
+    ),
+  },
+  {
+    name: "disable_scheduled_transaction",
+    description:
+      "Disables a scheduled transaction so no further instances are surfaced or posted, preserving its definition and history.",
+    inputSchema: schema(
+      {
+        scheduled_transaction_id: {
+          type: "string",
+          description:
+            "The scheduled transaction's guid (see list_scheduled_transactions).",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["scheduled_transaction_id"],
+    ),
+  },
+  {
     name: "check_due_scheduled_transactions",
     description:
       'Desktop GnuCash\'s "check on open": finds due scheduled transactions, posting the ones set to auto-create (optionally flagged for review) and returning the rest for manual approve or skip.',
@@ -886,6 +1062,17 @@ const TOOL_METADATA = {
   switch_book: { title: "Switch active book", readOnly: false, destructive: false },
   create_account: { title: "Create account", readOnly: false, destructive: false },
   create_transaction: { title: "Post transaction", readOnly: false, destructive: true },
+  void_transaction: { title: "Void transaction", readOnly: false, destructive: true },
+  unvoid_transaction: {
+    title: "Unvoid transaction",
+    readOnly: false,
+    destructive: true,
+  },
+  reverse_transaction: {
+    title: "Reverse transaction",
+    readOnly: false,
+    destructive: true,
+  },
   reconcile_split: { title: "Reconcile split", readOnly: false, destructive: true },
   create_statement: { title: "Create statement", readOnly: false, destructive: false },
   import_transaction: {
@@ -903,6 +1090,26 @@ const TOOL_METADATA = {
   create_price: { title: "Create price", readOnly: false, destructive: false },
   create_scheduled_transaction: {
     title: "Create scheduled transaction",
+    readOnly: false,
+    destructive: false,
+  },
+  update_scheduled_transaction: {
+    title: "Update scheduled transaction",
+    readOnly: false,
+    destructive: false,
+  },
+  delete_scheduled_transaction: {
+    title: "Delete scheduled transaction",
+    readOnly: false,
+    destructive: true,
+  },
+  enable_scheduled_transaction: {
+    title: "Enable scheduled transaction",
+    readOnly: false,
+    destructive: false,
+  },
+  disable_scheduled_transaction: {
+    title: "Disable scheduled transaction",
     readOnly: false,
     destructive: false,
   },
@@ -986,6 +1193,7 @@ export interface TransactionView {
   readonly num: string;
   readonly currency: string | null;
   readonly voided: boolean;
+  readonly reversedBy: string | null;
   readonly splits: readonly TransactionSplitView[];
 }
 
@@ -1013,6 +1221,7 @@ export function toolSearchTransactions(
     num: tx.num,
     currency: tx.currency?.id ?? null,
     voided: tx.voided,
+    reversedBy: tx.reversedBy,
     splits: tx.splits.map((split) => ({
       accountGuid: split.accountGuid,
       accountPath: accountPathOrGuid(document, split.accountGuid),
@@ -1287,6 +1496,8 @@ export function toolListScheduledTransactions(document: GncXmlDocument): {
     enabled: boolean;
     auto_create: boolean;
     auto_create_notify: boolean;
+    advance_create_days: number;
+    advance_remind_days: number;
     start: string;
     last_occurred: string | null;
     recurrence: unknown;
@@ -1307,6 +1518,8 @@ export function toolListScheduledTransactions(document: GncXmlDocument): {
       enabled: sx.enabled,
       auto_create: sx.autoCreate,
       auto_create_notify: sx.autoCreateNotify,
+      advance_create_days: sx.advanceCreateDays,
+      advance_remind_days: sx.advanceRemindDays,
       start: sx.start,
       last_occurred: sx.lastOccurred,
       recurrence: sx.recurrence,

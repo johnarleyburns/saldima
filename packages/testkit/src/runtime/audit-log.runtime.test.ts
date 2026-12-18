@@ -836,6 +836,152 @@ describe("gcw_audit_log (workerd)", () => {
     expect(byAction.has("complete_statement_reconciliation")).toBe(false);
   });
 
+  it("logs new scheduled/transaction lifecycle MCP tools, with no audit rows for their dry runs", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-audit-log-mcp-tool-lifecycle"),
+    );
+    const now = Date.now();
+    const cookie = await setUpVerifiedOwner(
+      stub,
+      "mcp-lifecycle-owner@example.test",
+      now,
+    );
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const checkingGuid = accountGuid(accountsHtml, "Checking");
+    await form(stub, "/app/accounts", cookie, {
+      name: "Lifecycle Expense",
+      type: "EXPENSE",
+      parent: "",
+    });
+    const withExpense = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const expenseGuid = accountGuid(withExpense, "Lifecycle Expense");
+    const accessToken = await mintTokenForCookie(stub, cookie);
+
+    const transaction = await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-02-01",
+      description: "Lifecycle transaction",
+      splits: [
+        { account_id: checkingGuid, amount: "-30.00" },
+        { account_id: expenseGuid, amount: "30.00" },
+      ],
+    });
+    const scheduled = await callTool(
+      stub,
+      accessToken,
+      "create_scheduled_transaction",
+      {
+        name: "Lifecycle schedule",
+        description: "Lifecycle monthly schedule",
+        start: "2026-03-01",
+        period_type: "month",
+        splits: [
+          { account_id: checkingGuid, amount: "-15.00" },
+          { account_id: expenseGuid, amount: "15.00" },
+        ],
+      },
+    );
+    const txId: string = transaction.transaction_id;
+    const scheduleId: string = scheduled.scheduled_transaction_id;
+    const rowsNow = () =>
+      auditLogEntries(stub, { bookId: DEFAULT_BOOK_ID, limit: 100 });
+    const baselineCount = (await rowsNow()).length;
+
+    for (const [name, args] of [
+      [
+        "update_scheduled_transaction",
+        { scheduled_transaction_id: scheduleId, name: "Ghost", dry_run: true },
+      ],
+      [
+        "enable_scheduled_transaction",
+        { scheduled_transaction_id: scheduleId, dry_run: true },
+      ],
+      [
+        "disable_scheduled_transaction",
+        { scheduled_transaction_id: scheduleId, dry_run: true },
+      ],
+      [
+        "delete_scheduled_transaction",
+        { scheduled_transaction_id: scheduleId, dry_run: true },
+      ],
+      ["void_transaction", { transaction_id: txId, reason: "Dry", dry_run: true }],
+      ["reverse_transaction", { transaction_id: txId, dry_run: true }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const result = await callTool(stub, accessToken, name, args);
+      expect(result.dry_run).toBe(true);
+    }
+    expect((await rowsNow()).length).toBe(baselineCount);
+
+    const reversed = await callTool(stub, accessToken, "reverse_transaction", {
+      transaction_id: txId,
+    });
+    const voided = await callTool(stub, accessToken, "void_transaction", {
+      transaction_id: txId,
+      reason: "Entered in error",
+    });
+    expect(voided.voided).toBe(true);
+    const beforeUnvoidDry = (await rowsNow()).length;
+    const unvoidDry = await callTool(stub, accessToken, "unvoid_transaction", {
+      transaction_id: txId,
+      dry_run: true,
+    });
+    expect(unvoidDry.dry_run).toBe(true);
+    expect((await rowsNow()).length).toBe(beforeUnvoidDry);
+    const unvoided = await callTool(stub, accessToken, "unvoid_transaction", {
+      transaction_id: txId,
+    });
+    expect(unvoided.voided).toBe(false);
+
+    await callTool(stub, accessToken, "update_scheduled_transaction", {
+      scheduled_transaction_id: scheduleId,
+      name: "Lifecycle schedule updated",
+      advance_create_days: 2,
+    });
+    const disabled = await callTool(
+      stub,
+      accessToken,
+      "disable_scheduled_transaction",
+      { scheduled_transaction_id: scheduleId },
+    );
+    expect(disabled.enabled).toBe(false);
+    const enabled = await callTool(stub, accessToken, "enable_scheduled_transaction", {
+      scheduled_transaction_id: scheduleId,
+    });
+    expect(enabled.enabled).toBe(true);
+    const deleted = await callTool(stub, accessToken, "delete_scheduled_transaction", {
+      scheduled_transaction_id: scheduleId,
+    });
+    expect(deleted.deleted).toBe(true);
+
+    const rows = (await rowsNow()).filter((row) => row.action !== "create_account");
+    for (const row of rows) {
+      expect(row.actor_kind).toBe("mcp");
+    }
+    const byAction = new Map(rows.map((row) => [row.action, row]));
+    expect(byAction.get("reverse_transaction")?.ref_guid).toBe(reversed.transaction_id);
+    expect(byAction.get("void_transaction")?.ref_guid).toBe(txId);
+    expect(byAction.get("unvoid_transaction")?.ref_guid).toBe(txId);
+    expect(byAction.get("delete_scheduled_transaction")?.ref_guid).toBe(scheduleId);
+    const updates = rows.filter((row) => row.action === "update_scheduled_transaction");
+    expect(updates).toHaveLength(3);
+    expect(updates.every((row) => row.ref_guid === scheduleId)).toBe(true);
+    expect(updates.map((row) => row.description).join(" | ")).toContain(
+      "Updated scheduled transaction",
+    );
+    expect(updates.map((row) => row.description).join(" | ")).toContain(
+      "Disabled scheduled transaction",
+    );
+    expect(updates.map((row) => row.description).join(" | ")).toContain(
+      "Enabled scheduled transaction",
+    );
+    expect(
+      rows.filter((row) => row.action === "update_scheduled_transaction"),
+    ).toHaveLength(3);
+  });
+
   it("logs complete_statement_reconciliation only when it actually reconciles something", async () => {
     const stub = env.BOOK.get(
       env.BOOK.idFromName("tenant-audit-log-mcp-statement-reconciled"),

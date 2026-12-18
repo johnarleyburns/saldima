@@ -28,20 +28,32 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - name: Require merged PR authored by johnarleyburns@gmail.com
+      - name: Require PR authored and merged by johnarleyburns@gmail.com
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          login="$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq '[.[] | select(.merged_at != null)][0].user.login // empty')"
-          test "$login" = "johnarleyburns"
-          email="$(gh api "users/${login}" --jq .email)"
-          test "$email" = "johnarleyburns@gmail.com"
-          author_email="$(gh api "repos/${REPO}/commits/${SHA}" --jq .commit.author.email)"
+          pr_number="$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq '[.[] | select(.merged_at != null)][0].number // empty')"
+          test -n "$pr_number"
+          author_login="$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.user.login // empty')"
+          merged_by="$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.merged_by.login // empty')"
+          merged_at="$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.merged_at // empty')"
+          merge_sha="$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.merge_commit_sha // empty')"
+          base_ref="$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.base.ref // empty')"
+          test "$author_login" = "johnarleyburns"
+          test "$merged_by" = "johnarleyburns"
+          test -n "$merged_at"
+          test "$merge_sha" = "$SHA"
+          test "$base_ref" = "main"
+          author_email="$(gh api "users/${author_login}" --jq .email)"
           test "$author_email" = "johnarleyburns@gmail.com"
-          echo "authorized production deploy: PR by ${login} <${email}>"
+          merger_email="$(gh api "users/${merged_by}" --jq .email)"
+          test "$merger_email" = "johnarleyburns@gmail.com"
+          author_commit_email="$(gh api "repos/${REPO}/commits/${SHA}" --jq .commit.author.email)"
+          test "$author_commit_email" = "johnarleyburns@gmail.com"
+          echo "authorized production deploy: PR #${pr_number} by ${author_login} <${author_email}>, merged by ${merged_by} <${merger_email}>"
 
   deploy:
     name: deploy production

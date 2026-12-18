@@ -56,6 +56,8 @@ interface TransactionSplitView {
 interface TransactionView {
   readonly guid: string;
   readonly description: string;
+  readonly voided: boolean;
+  readonly reversedBy: string | null;
   readonly splits: readonly TransactionSplitView[];
 }
 
@@ -313,6 +315,189 @@ test("create_account, create_transaction, reconcile_split, statements: every wri
   expect(listed.statements.map((s) => s.statement_id)).toEqual([
     statement.statement_id,
   ]);
+});
+
+// biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
+test("void_transaction, unvoid_transaction and reverse_transaction: dry-run, state changes and balances are verified via read tools", async ({}, testInfo) => {
+  const book = `mcp-wr-lifecycle-${testInfo.project.name}`.toLowerCase();
+  const { accessToken: token } = await mintAccessToken(
+    book,
+    `owner-${book}@example.test`,
+    totp,
+    "personal",
+  );
+  const checkingGuid = await findGuid(book, token, "checking");
+  const groceriesGuid = await findGuid(book, token, "groceries");
+
+  const created = await callTool<{ transaction_id: string }>(
+    book,
+    token,
+    "create_transaction",
+    {
+      date: "2026-02-01",
+      description: "Lifecycle original",
+      splits: [
+        { account_id: checkingGuid, amount: "-25.00" },
+        { account_id: groceriesGuid, amount: "25.00" },
+      ],
+    },
+  );
+
+  const reverseDry = await callTool<{
+    dry_run: boolean;
+    reverses_transaction_id: string;
+  }>(book, token, "reverse_transaction", {
+    transaction_id: created.transaction_id,
+    dry_run: true,
+  });
+  expect(reverseDry).toMatchObject({
+    dry_run: true,
+    reverses_transaction_id: created.transaction_id,
+  });
+  expect(
+    (
+      await callTool<{ transactions: TransactionView[] }>(
+        book,
+        token,
+        "search_transactions",
+        { query: "Lifecycle original" },
+      )
+    ).transactions,
+  ).toHaveLength(1);
+
+  const reversed = await callTool<{
+    transaction_id: string;
+    reverses_transaction_id: string;
+    date: string;
+    description: string;
+    dry_run: boolean;
+  }>(book, token, "reverse_transaction", {
+    transaction_id: created.transaction_id,
+    date: "2026-02-05",
+    description: "Lifecycle reversal",
+  });
+  expect(reversed).toMatchObject({
+    dry_run: false,
+    reverses_transaction_id: created.transaction_id,
+    date: "2026-02-05",
+    description: "Lifecycle reversal",
+  });
+  const reversalSearch = await callTool<{ transactions: TransactionView[] }>(
+    book,
+    token,
+    "search_transactions",
+    { query: "Lifecycle reversal" },
+  );
+  expect(reversalSearch.transactions).toHaveLength(1);
+  expect(
+    reversalSearch.transactions[0]?.splits.map((s) => [s.accountGuid, s.amount]),
+  ).toEqual([
+    [checkingGuid, "25.00"],
+    [groceriesGuid, "-25.00"],
+  ]);
+  expect(
+    (
+      await callTool<{ balance: string }>(book, token, "get_account_balance", {
+        account_id: checkingGuid,
+      })
+    ).balance,
+  ).toBe("0.00");
+
+  const voidDry = await callTool<{ dry_run: boolean; voided: boolean }>(
+    book,
+    token,
+    "void_transaction",
+    {
+      transaction_id: created.transaction_id,
+      reason: "Entered in error",
+      dry_run: true,
+    },
+  );
+  expect(voidDry).toMatchObject({ dry_run: true, voided: true });
+  expect(
+    (
+      await callTool<{ transactions: TransactionView[] }>(
+        book,
+        token,
+        "search_transactions",
+        { query: "Lifecycle original" },
+      )
+    ).transactions[0]?.voided,
+  ).toBe(false);
+
+  const voided = await callTool<{ dry_run: boolean; voided: boolean }>(
+    book,
+    token,
+    "void_transaction",
+    {
+      transaction_id: created.transaction_id,
+      reason: "Entered in error",
+    },
+  );
+  expect(voided).toMatchObject({ dry_run: false, voided: true });
+  expect(
+    (
+      await callTool<{ transactions: TransactionView[] }>(
+        book,
+        token,
+        "search_transactions",
+        { query: "Lifecycle original" },
+      )
+    ).transactions[0]?.voided,
+  ).toBe(true);
+  expect(
+    (
+      await callTool<{ balance: string }>(book, token, "get_account_balance", {
+        account_id: checkingGuid,
+      })
+    ).balance,
+  ).toBe("25.00");
+
+  const unvoidDry = await callTool<{ dry_run: boolean; voided: boolean }>(
+    book,
+    token,
+    "unvoid_transaction",
+    {
+      transaction_id: created.transaction_id,
+      dry_run: true,
+    },
+  );
+  expect(unvoidDry).toMatchObject({ dry_run: true, voided: false });
+  expect(
+    (
+      await callTool<{ transactions: TransactionView[] }>(
+        book,
+        token,
+        "search_transactions",
+        { query: "Lifecycle original" },
+      )
+    ).transactions[0]?.voided,
+  ).toBe(true);
+
+  const unvoided = await callTool<{ dry_run: boolean; voided: boolean }>(
+    book,
+    token,
+    "unvoid_transaction",
+    { transaction_id: created.transaction_id },
+  );
+  expect(unvoided).toMatchObject({ dry_run: false, voided: false });
+  expect(
+    (
+      await callTool<{ transactions: TransactionView[] }>(
+        book,
+        token,
+        "search_transactions",
+        { query: "Lifecycle original" },
+      )
+    ).transactions[0]?.voided,
+  ).toBe(false);
+  expect(
+    (
+      await callTool<{ balance: string }>(book, token, "get_account_balance", {
+        account_id: checkingGuid,
+      })
+    ).balance,
+  ).toBe("0.00");
 });
 
 /**
@@ -612,6 +797,150 @@ test("create_budget/set_budget_amount, create_price/convert_money, and the sched
   );
   expect(finalCheck.auto_posted).toBe(0);
   expect(finalCheck.needs_review).toEqual([]);
+
+  // MARK: update/enable/disable/delete a schedule (all verified via list)
+  const maintenanceSx = await callTool<{ scheduled_transaction_id: string }>(
+    book,
+    token,
+    "create_scheduled_transaction",
+    {
+      name: "Maintenance",
+      description: "Future maintenance",
+      start: "2030-01-01",
+      period_type: "month",
+      splits: [
+        { account_id: checkingGuid, amount: "-10.00" },
+        { account_id: utilitiesGuid, amount: "10.00" },
+      ],
+    },
+  );
+  interface ListedSchedule {
+    readonly scheduled_transaction_id: string;
+    readonly name: string;
+    readonly enabled: boolean;
+  }
+  const schedules = async (): Promise<ListedSchedule[]> =>
+    (
+      await callTool<{ scheduled_transactions: ListedSchedule[] }>(
+        book,
+        token,
+        "list_scheduled_transactions",
+      )
+    ).scheduled_transactions;
+  const findSchedule = async (): Promise<ListedSchedule> => {
+    const found = (await schedules()).find(
+      (sx) => sx.scheduled_transaction_id === maintenanceSx.scheduled_transaction_id,
+    );
+    if (!found) throw new Error("maintenance schedule missing");
+    return found;
+  };
+
+  const updateDry = await callTool<{
+    dry_run: boolean;
+    name: string;
+    advance_create_days: number;
+  }>(book, token, "update_scheduled_transaction", {
+    scheduled_transaction_id: maintenanceSx.scheduled_transaction_id,
+    name: "Ghost Maintenance",
+    advance_create_days: 2,
+    dry_run: true,
+  });
+  expect(updateDry).toMatchObject({
+    dry_run: true,
+    name: "Ghost Maintenance",
+    advance_create_days: 2,
+  });
+  expect((await findSchedule()).name).toBe("Maintenance");
+
+  const updatedSchedule = await callTool<{
+    dry_run: boolean;
+    name: string;
+    auto_create: boolean;
+    advance_create_days: number;
+    advance_remind_days: number;
+  }>(book, token, "update_scheduled_transaction", {
+    scheduled_transaction_id: maintenanceSx.scheduled_transaction_id,
+    name: "Maintenance updated",
+    auto_create: true,
+    advance_create_days: 3,
+    advance_remind_days: 1,
+  });
+  expect(updatedSchedule).toMatchObject({
+    dry_run: false,
+    name: "Maintenance updated",
+    auto_create: true,
+    advance_create_days: 3,
+    advance_remind_days: 1,
+  });
+  expect((await findSchedule()).name).toBe("Maintenance updated");
+
+  const disableDry = await callTool<{ dry_run: boolean; enabled: boolean }>(
+    book,
+    token,
+    "disable_scheduled_transaction",
+    {
+      scheduled_transaction_id: maintenanceSx.scheduled_transaction_id,
+      dry_run: true,
+    },
+  );
+  expect(disableDry).toMatchObject({ dry_run: true, enabled: false });
+  expect((await findSchedule()).enabled).toBe(true);
+  const disabledSchedule = await callTool<{ dry_run: boolean; enabled: boolean }>(
+    book,
+    token,
+    "disable_scheduled_transaction",
+    { scheduled_transaction_id: maintenanceSx.scheduled_transaction_id },
+  );
+  expect(disabledSchedule).toMatchObject({ dry_run: false, enabled: false });
+  expect((await findSchedule()).enabled).toBe(false);
+
+  const enableDry = await callTool<{ dry_run: boolean; enabled: boolean }>(
+    book,
+    token,
+    "enable_scheduled_transaction",
+    {
+      scheduled_transaction_id: maintenanceSx.scheduled_transaction_id,
+      dry_run: true,
+    },
+  );
+  expect(enableDry).toMatchObject({ dry_run: true, enabled: true });
+  expect((await findSchedule()).enabled).toBe(false);
+  const enabledSchedule = await callTool<{ dry_run: boolean; enabled: boolean }>(
+    book,
+    token,
+    "enable_scheduled_transaction",
+    { scheduled_transaction_id: maintenanceSx.scheduled_transaction_id },
+  );
+  expect(enabledSchedule).toMatchObject({ dry_run: false, enabled: true });
+  expect((await findSchedule()).enabled).toBe(true);
+
+  const deleteDry = await callTool<{ dry_run: boolean; deleted: boolean }>(
+    book,
+    token,
+    "delete_scheduled_transaction",
+    {
+      scheduled_transaction_id: maintenanceSx.scheduled_transaction_id,
+      dry_run: true,
+    },
+  );
+  expect(deleteDry).toMatchObject({ dry_run: true, deleted: true });
+  expect(
+    (await schedules()).some(
+      (sx) => sx.scheduled_transaction_id === maintenanceSx.scheduled_transaction_id,
+    ),
+  ).toBe(true);
+  const deletedSchedule = await callTool<{ dry_run: boolean; deleted: boolean }>(
+    book,
+    token,
+    "delete_scheduled_transaction",
+    { scheduled_transaction_id: maintenanceSx.scheduled_transaction_id },
+  );
+  expect(deletedSchedule).toMatchObject({ dry_run: false, deleted: true });
+  expect(
+    (await schedules()).some(
+      (sx) => sx.scheduled_transaction_id === maintenanceSx.scheduled_transaction_id,
+    ),
+  ).toBe(false);
 });
 
 interface BookView {

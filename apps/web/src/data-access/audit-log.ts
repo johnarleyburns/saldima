@@ -41,6 +41,7 @@ export const AUDIT_ACTIONS = [
   "create_transaction",
   "void_transaction",
   "unvoid_transaction",
+  "reverse_transaction",
   "auto_post_scheduled_transaction",
   "reconcile_update",
   "create_customer",

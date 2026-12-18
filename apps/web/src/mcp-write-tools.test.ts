@@ -12,10 +12,17 @@ import {
   toolCreateScheduledTransaction,
   toolCreateStatement,
   toolCreateTransaction,
+  toolDeleteScheduledTransaction,
+  toolDisableScheduledTransaction,
+  toolEnableScheduledTransaction,
   toolImportTransaction,
   toolReconcileSplit,
+  toolReverseTransaction,
   toolSetBudgetAmount,
   toolSkipScheduledInstance,
+  toolUnvoidTransaction,
+  toolUpdateScheduledTransaction,
+  toolVoidTransaction,
 } from "./mcp-write-tools.ts";
 
 const USD = { space: "CURRENCY", id: "USD" };
@@ -841,5 +848,340 @@ describe("toolCreateScheduledTransaction / approve / skip", () => {
         date: "2026-03-01",
       }),
     ).toThrow(/unknown scheduled transaction/);
+  });
+});
+
+function createTestSchedule(
+  document: GncXmlDocument,
+  bankGuid: string,
+  rentGuid: string,
+): string {
+  return toolCreateScheduledTransaction(document, visibleRows(document), "USD", {
+    name: "Rent",
+    description: "Monthly rent",
+    start: "2026-03-01",
+    period_type: "month",
+    splits: [
+      { account_id: rentGuid, amount: "20.00" },
+      { account_id: bankGuid, amount: "-20.00" },
+    ],
+  }).scheduled_transaction_id;
+}
+
+describe("toolUpdateScheduledTransaction / enable / disable / delete", () => {
+  it("partially updates editable settings and toggles enabled from dedicated tools", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const id = createTestSchedule(document, bankGuid, rentGuid);
+
+    const updated = toolUpdateScheduledTransaction(document, {
+      scheduled_transaction_id: id,
+      name: "  Rent Updated  ",
+      description: "Updated description",
+      enabled: false,
+      auto_create: true,
+      auto_create_notify: true,
+      advance_create_days: 2,
+      advance_remind_days: 3,
+    });
+    expect(updated).toEqual({
+      scheduled_transaction_id: id,
+      name: "Rent Updated",
+      enabled: false,
+      auto_create: true,
+      auto_create_notify: true,
+      advance_create_days: 2,
+      advance_remind_days: 3,
+    });
+    expect(document.scheduledTransaction(id)).toMatchObject({
+      name: "Rent Updated",
+      description: "Updated description",
+      enabled: false,
+      autoCreate: true,
+      autoCreateNotify: true,
+      advanceCreateDays: 2,
+      advanceRemindDays: 3,
+    });
+
+    // A partial update leaves every other field alone.
+    const renamed = toolUpdateScheduledTransaction(document, {
+      scheduled_transaction_id: id,
+      name: "Rent Second",
+    });
+    expect(renamed).toMatchObject({
+      name: "Rent Second",
+      enabled: false,
+      auto_create: true,
+      advance_create_days: 2,
+    });
+
+    expect(
+      toolEnableScheduledTransaction(document, { scheduled_transaction_id: id })
+        .enabled,
+    ).toBe(true);
+    expect(document.scheduledTransaction(id)?.enabled).toBe(true);
+    expect(
+      toolDisableScheduledTransaction(document, { scheduled_transaction_id: id })
+        .enabled,
+    ).toBe(false);
+    expect(document.scheduledTransaction(id)?.enabled).toBe(false);
+  });
+
+  it("deletes the schedule and its template, and rejects unknown or empty updates", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const id = createTestSchedule(document, bankGuid, rentGuid);
+    expect(
+      toolDeleteScheduledTransaction(document, { scheduled_transaction_id: id }),
+    ).toEqual({ scheduled_transaction_id: id, name: "Rent", deleted: true });
+    expect(document.scheduledTransaction(id)).toBeUndefined();
+    expect(document.scheduledTransactions()).toEqual([]);
+
+    // Already-deleted schedule is unknown.
+    expect(() =>
+      toolDeleteScheduledTransaction(document, { scheduled_transaction_id: id }),
+    ).toThrow(/unknown scheduled transaction/);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: id,
+        enabled: true,
+      }),
+    ).toThrow(/unknown scheduled transaction/);
+    expect(() =>
+      toolEnableScheduledTransaction(document, { scheduled_transaction_id: id }),
+    ).toThrow(/unknown scheduled transaction/);
+    expect(() =>
+      toolDisableScheduledTransaction(document, { scheduled_transaction_id: id }),
+    ).toThrow(/unknown scheduled transaction/);
+
+    const liveId = createTestSchedule(document, bankGuid, rentGuid);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: liveId,
+      }),
+    ).toThrow(/at least one field/);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: liveId,
+        name: "   ",
+      }),
+    ).toThrow(/Enter a name/);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: liveId,
+        advance_create_days: -1,
+      }),
+    ).toThrow(/whole number/);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: liveId,
+        advance_remind_days: 1.5,
+      }),
+    ).toThrow(/whole number/);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: liveId,
+        description: "   ",
+      }),
+    ).toThrow(/Enter a description/);
+  });
+
+  it("runs safely on a disposable clone for dry_run", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const id = createTestSchedule(document, bankGuid, rentGuid);
+    const clone = cloneOf(document);
+    toolDisableScheduledTransaction(clone, { scheduled_transaction_id: id });
+    toolDeleteScheduledTransaction(clone, { scheduled_transaction_id: id });
+    expect(document.scheduledTransaction(id)?.enabled).toBe(true);
+    expect(document.scheduledTransaction(id)).toBeDefined();
+  });
+});
+
+describe("toolVoidTransaction / toolUnvoidTransaction", () => {
+  it("voids and unvoids a transaction, preserving values and rejecting invalid state", () => {
+    const { document, bankGuid } = buildFixture();
+    const [transaction] = document.transactions();
+    if (!transaction) throw new Error("fixture has no transactions");
+    const originalValues = transaction.splits.map((split) => split.value);
+    const originalBankSplit = transaction.splits.find(
+      (split) => split.accountGuid === bankGuid,
+    );
+    if (!originalBankSplit) throw new Error("fixture transaction has no bank split");
+    document.setSplitReconcileState(transaction.guid, originalBankSplit.guid, "c");
+
+    const result = toolVoidTransaction(document, "2026-02-10 00:00:00 +0000", {
+      transaction_id: transaction.guid,
+      reason: "  Entered in error  ",
+    });
+    expect(result).toEqual({
+      transaction_id: transaction.guid,
+      voided: true,
+      reason: "Entered in error",
+    });
+    const voided = document.transaction(transaction.guid);
+    expect(voided).toMatchObject({ voided: true, voidReason: "Entered in error" });
+    expect(voided?.splits.every((split) => split.reconcileState === "v")).toBe(true);
+    expect(voided?.splits.every((split) => split.value.num === 0n)).toBe(true);
+
+    expect(() =>
+      toolVoidTransaction(document, "2026-02-10 00:00:00 +0000", {
+        transaction_id: transaction.guid,
+        reason: "Again",
+      }),
+    ).toThrow(/already voided/);
+    expect(() =>
+      toolVoidTransaction(document, "2026-02-10 00:00:00 +0000", {
+        transaction_id: "f".repeat(32),
+        reason: "Unknown",
+      }),
+    ).toThrow(/unknown transaction_id/);
+
+    const unvoided = toolUnvoidTransaction(document, {
+      transaction_id: transaction.guid,
+    });
+    expect(unvoided).toEqual({ transaction_id: transaction.guid, voided: false });
+    const restored = document.transaction(transaction.guid);
+    expect(restored).toMatchObject({ voided: false, voidReason: null, voidTime: null });
+    expect(restored?.splits.map((split) => split.value)).toEqual(originalValues);
+    expect(restored?.splits.every((split) => split.reconcileState === "n")).toBe(true);
+
+    expect(() =>
+      toolUnvoidTransaction(document, { transaction_id: transaction.guid }),
+    ).toThrow(/not voided/);
+    expect(() =>
+      toolUnvoidTransaction(document, { transaction_id: "f".repeat(32) }),
+    ).toThrow(/unknown transaction_id/);
+  });
+
+  it("rejects a blank void reason without mutating the transaction", () => {
+    const { document } = buildFixture();
+    const [transaction] = document.transactions();
+    if (!transaction) throw new Error("fixture has no transactions");
+    expect(() =>
+      toolVoidTransaction(document, "2026-02-10 00:00:00 +0000", {
+        transaction_id: transaction.guid,
+        reason: "   ",
+      }),
+    ).toThrow(/reason is required/);
+    expect(document.transaction(transaction.guid)?.voided).toBe(false);
+  });
+});
+
+describe("toolReverseTransaction", () => {
+  it("posts a negated reversal, resets reconcile state, links reversed-by, and nets to zero", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const balanceBefore = document.accountBalanceAsOf(bankGuid, "2026-05-01");
+    const created = toolCreateTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        date: "2026-04-01",
+        description: "Mistake",
+        num: "77",
+        splits: [
+          { account_id: rentGuid, amount: "40.00" },
+          { account_id: bankGuid, amount: "-40.00" },
+        ],
+      },
+      false,
+    );
+    if (!("transaction_id" in created))
+      throw new Error("expected a posted transaction");
+    const tx = document.transaction(created.transaction_id);
+    if (!tx) throw new Error("posted transaction missing");
+    const bankSplit = tx.splits.find((split) => split.accountGuid === bankGuid);
+    if (!bankSplit) throw new Error("posted transaction has no bank split");
+    document.setSplitReconcileState(tx.guid, bankSplit.guid, "c");
+
+    const result = toolReverseTransaction(document, {
+      transaction_id: tx.guid,
+    });
+    expect(result).toEqual({
+      transaction_id: result.transaction_id,
+      reverses_transaction_id: tx.guid,
+      date: "2026-04-01",
+      description: "Mistake",
+    });
+    expect(result.transaction_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(result.transaction_id).not.toBe(tx.guid);
+    const reversal = document.transaction(result.transaction_id);
+    expect(reversal).toMatchObject({
+      description: "Mistake",
+      num: "77",
+      datePosted: "2026-04-01 10:59:00 +0000",
+      dateEntered: "2026-04-01 10:59:00 +0000",
+      voided: false,
+      reversedBy: null,
+    });
+    expect(reversal?.splits.map((split) => [split.accountGuid, split.value])).toEqual([
+      [rentGuid, money(-4_000n, 100n)],
+      [bankGuid, money(4_000n, 100n)],
+    ]);
+    expect(reversal?.splits.every((split) => split.reconcileState === "n")).toBe(true);
+    expect(document.transaction(tx.guid)?.reversedBy).toBe(result.transaction_id);
+    expect(document.accountBalanceAsOf(bankGuid, "2026-05-01")).toEqual(balanceBefore);
+  });
+
+  it("supports date/description overrides and rejects unknown or voided transactions", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const [transaction] = document.transactions();
+    if (!transaction) throw new Error("fixture has no transactions");
+    const result = toolReverseTransaction(document, {
+      transaction_id: transaction.guid,
+      date: "2026-05-15",
+      description: "Correcting entry",
+    });
+    expect(result).toMatchObject({
+      reverses_transaction_id: transaction.guid,
+      date: "2026-05-15",
+      description: "Correcting entry",
+    });
+    expect(document.transaction(result.transaction_id)).toMatchObject({
+      datePosted: "2026-05-15 10:59:00 +0000",
+      description: "Correcting entry",
+    });
+
+    expect(() =>
+      toolReverseTransaction(document, { transaction_id: "f".repeat(32) }),
+    ).toThrow(/unknown transaction_id/);
+    expect(() =>
+      toolReverseTransaction(document, {
+        transaction_id: transaction.guid,
+        date: "not-a-date",
+      }),
+    ).toThrow(/YYYY-MM-DD/);
+
+    const created = toolCreateTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        date: "2026-04-02",
+        description: "Will be voided",
+        splits: [
+          { account_id: rentGuid, amount: "5.00" },
+          { account_id: bankGuid, amount: "-5.00" },
+        ],
+      },
+      false,
+    );
+    if (!("transaction_id" in created))
+      throw new Error("expected a posted transaction");
+    toolVoidTransaction(document, "2026-04-03 00:00:00 +0000", {
+      transaction_id: created.transaction_id,
+      reason: "Entered in error",
+    });
+    expect(() =>
+      toolReverseTransaction(document, { transaction_id: created.transaction_id }),
+    ).toThrow(/voided and cannot be reversed/);
+  });
+
+  it("runs safely on a disposable clone for dry_run", () => {
+    const { document } = buildFixture();
+    const [transaction] = document.transactions();
+    if (!transaction) throw new Error("fixture has no transactions");
+    const clone = cloneOf(document);
+    toolReverseTransaction(clone, { transaction_id: transaction.guid });
+    expect(document.transaction(transaction.guid)?.reversedBy).toBeNull();
+    expect(document.transactions()).toHaveLength(clone.transactions().length - 1);
   });
 });

@@ -182,6 +182,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "01839b29e389ee46c26ad510102431ca",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -237,6 +238,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "02267e419c2f89c163406cc2e8d57e22",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -292,6 +294,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "027bb810b21eb7c3e31fed3545726c4e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -347,6 +350,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "051f29433515145ad7ac7d58f7cb3f4d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -402,6 +406,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "055585e9d4fce466ad043caba6da8a87",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -457,6 +462,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "09f7012a15b73783282d20c87d21d335",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -512,6 +518,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "0b88d9ae090bf46f1c7ec500ba209272",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -567,6 +574,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "0bb7be69fc5599e1f9698bc82819aed0",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -622,6 +630,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "0d13e967483bc809aa0511349a969496",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -677,6 +686,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "0e08cc5ceb4577ba7029ba96e0f7c98d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -732,6 +742,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "0ed78c785d0b58bf3cdb1c92e59e91fc",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -787,6 +798,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "0edf7f556316fb98a5f99b083e21fa81",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -842,6 +854,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "1046fe2a3f5b256fd8d0c52412b62f40",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -897,6 +910,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "1132f463c000fe842ed9ba7fcda36218",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -988,6 +1002,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "14085ec434ab6f81646347882e099710",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1043,6 +1058,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "157f97030565b6fdf1ba3abf196fb504",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1098,6 +1114,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "17059f1cc4533dc67e8f948e9fbaf3bc",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1153,6 +1170,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "188191d6e20cc1f969633245c409c2ae",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1208,6 +1226,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "18c749d3583f4159e914092196c1fec7",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1263,6 +1282,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "1945ba05b1e227d83bfc0e76136ba58f",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1318,6 +1338,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "1bf36376af077d6713badb8b22d7dd7a",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1373,6 +1394,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "1cd1ec821d094f1dd12a070bc8f97f85",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1428,6 +1450,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "1d80389f08af2ac31105f9bd2f2340a1",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1483,6 +1506,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "1f07f2057b14e331af9b95decb3101b9",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1538,6 +1562,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "1f25881d8d272fa46b679281aad77313",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1593,6 +1618,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "211718cb65d66c1bf32913681b5b4adb",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1648,6 +1674,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "215921b116a1dc939115ca485be6ac41",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1703,6 +1730,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "220b2ce828b508d422ffcb77235353e0",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1758,6 +1786,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "221cd6f3f2c0eec9fee2ddbef9d20854",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1813,6 +1842,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "2389a98b7fa62b1b97e325055bbb6709",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1868,6 +1898,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "24c137605ef148a3cbcca21c7ab09480",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1923,6 +1954,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "271fe705b8af963678126905f14d5195",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -1978,6 +2010,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "27636734b7e54321c0a5a74e671132b9",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2033,6 +2066,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "2832ddb7a6ffadef054392029b33cc9d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2088,6 +2122,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "2a227ea3ad582a885e619ab351245961",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2143,6 +2178,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "2a6ab5ed5e4f7d51f8be14057a3d638d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2198,6 +2234,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "2aac6170a6febefd177a1675fa692337",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2253,6 +2290,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "2b71c10fa636ce6a42ac960837864455",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2308,6 +2346,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "2cfec3c9e6eea5fe26b058aebc2e32fe",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2363,6 +2402,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "2e6f3e2494e223a920b29e473533a1e2",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2418,6 +2458,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "2ffbd6ea6492b23facb25c50a7042024",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2473,6 +2514,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "31547f180c631ce63a4594965d1f5980",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2528,6 +2570,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "334d8afac7011cdc7dc9ad79846c864d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2583,6 +2626,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "371bbfb4d13b67f486c63c349b299019",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2638,6 +2682,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "37b1bd574ed47a00e5dde6e2703016aa",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2729,6 +2774,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "385e9e146d68c5edc4e8313334bd5767",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2784,6 +2830,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "3ac1786dc5b9c73a603fc7dc86580fa0",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2839,6 +2886,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "3de381931b3a570e900cae4f9c842fcd",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2894,6 +2942,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "40e86b02337e2222864817ae15c98a19",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -2949,6 +2998,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "414d740637e05c715cee5b718c240092",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3004,6 +3054,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "42f5b1444c6721b16f0fc85f45591f91",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3059,6 +3110,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "43658301734aa405e3b76472cd54d792",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3114,6 +3166,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "44ceae25d0683c9d751128ce04a72f8b",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3169,6 +3222,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "44e6c006e99563a3027c482874227107",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3224,6 +3278,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "45c731465be1317026f7395788bc3f6b",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3279,6 +3334,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "4654f3d736975592ac2893b2074e2d5e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3334,6 +3390,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "48b7d3e72c8f743fbcdc9439082d1a6e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3389,6 +3446,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "4dd2cf9e4558f4748b52edb1707745c7",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3444,6 +3502,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "50cf393c72b82e5cbf713f29cd787af4",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3499,6 +3558,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "51c4b6573ecfa28e797e4e5f990d347f",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3554,6 +3614,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "575f229c78c19cfcade9bdc12edda831",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3609,6 +3670,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "57f8b146ffadfc9dff8a356462d6ea22",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3664,6 +3726,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "583ca026db4cff63442fed92c48832aa",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3719,6 +3782,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "58af7e9df9b1f756cfac93a7e0acc9f5",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3774,6 +3838,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "58bd88129a0768be12d4ee4119c5b5ee",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3829,6 +3894,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "5a9ff4ff3e4415863a9c27def3925276",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3884,6 +3950,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "5c467132a9584e1196d37479a9e48e32",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3939,6 +4006,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "5cfb1935c43eec73d0e5cb4617bdd35e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -3994,6 +4062,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "5d81a02aef283f0a095ea47b01d01aee",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4085,6 +4154,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "5ee2ab877c41e423602404f7ef4cdd42",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4140,6 +4210,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "6467a62f7029c9040386604a6baf9b13",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4195,6 +4266,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "65f73168d21cd57852c06980180ad5c1",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4250,6 +4322,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "68f7cfa8252a0fdcdbc2b20695c8fa5d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4305,6 +4378,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "693c2a32d6d381fdddec9e090b0a72fb",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4360,6 +4434,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "69c816dd1eeb75122dc92f5df60d5126",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4415,6 +4490,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "69f63309a709aeece6ed4471f5349966",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4470,6 +4546,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "6b076ff0adb94e50d71eefa1bd63214e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4525,6 +4602,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "6c54f7bb2c4e75d484f16d87e0b3f39e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4580,6 +4658,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "6cfb70f1d9c95d8086c96a10a5ebc0f6",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4635,6 +4714,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "6dc4e7b88ca84300f1489032ba9c76dd",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4690,6 +4770,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "6e4eef5c73d1b10396aed6396759e4ec",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4745,6 +4826,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "6e8fa30d27b9128bfd052ed1a2c63f46",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4800,6 +4882,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "70ba0275d7934757466eb7c3cc3deb8b",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4855,6 +4938,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "715fab4b9bded5b7137839510bff0929",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4910,6 +4994,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "726d3726e7f9970e9a964bfa57e584ce",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -4965,6 +5050,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "73e8f02ac90e71c1eabc83fd38a8a393",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5020,6 +5106,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "750bc12c43a951d4f443e7e78fb82290",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5075,6 +5162,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "764b53099a409d1b8ac182174d144662",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5130,6 +5218,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "76dbe29619aefce4b4a802d9d58d7fd4",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5185,6 +5274,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "76fb9a0a3dc2b38e977b06025c88c9ff",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5240,6 +5330,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "78bc0898ab7897118de78393ab08364f",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5295,6 +5386,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "80192b8e31e78da84d5945c7afcdc450",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5350,6 +5442,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "80ff8d42a614fab4ceb69f9edae9b76d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5405,6 +5498,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "818670c87486639e269bceb94318bb37",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5460,6 +5554,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "828c66f59b7b850773bd62792dd676ee",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5515,6 +5610,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "843ebb543898dbe7adfe34e80099c0c3",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5570,6 +5666,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "84bbcbd9f93d909c2e530e7ea9f05309",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5625,6 +5722,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "85251ba11fdeb2bfabc65550db5385d4",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5680,6 +5778,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "85e71568de7194443c73e6fc19558746",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5735,6 +5834,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "86e774800bf996c799a5281657f00968",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5790,6 +5890,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "87acf646be07be6864b52192fda93f8a",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5845,6 +5946,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "8b8da682c254386b71ec2250e99abee5",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5900,6 +6002,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "8bbdc9c1811ef964f7be31e4afd36984",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -5955,6 +6058,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "8bf041166ecfe7ca18511f820855fdb4",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6010,6 +6114,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "8bf78ae13cee17ce5b5555651314cbb2",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6065,6 +6170,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "8d9e28e7af2fd7695b1761e73f87c37e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6120,6 +6226,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "8d9f7546f7fd6f579f87828b67cb30c2",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6175,6 +6282,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "8e86eab83e4b524d2356a4b66895fd94",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6230,6 +6338,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "8e9c27ebc162099400b2f9650e9327f8",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6285,6 +6394,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "8f2e371c867a467db83262e5e585c288",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6340,6 +6450,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "910a88d1a4d2a01fbf47fb34c7d1315b",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6395,6 +6506,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "9284c812b1d3b97d947dc1858deb0b4f",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6450,6 +6562,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "94d666b7843e1fcd5e78034d9e2c7c1a",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6505,6 +6618,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "95254decf802d9de16f303bdc8e51b92",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6560,6 +6674,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "95ad312e862e2e158e37e8f79090eb08",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6615,6 +6730,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "95c78432a42e15a3322fecc3edded0e6",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6670,6 +6786,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "962497cf9c8e9df43ed079dc4aa68387",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6725,6 +6842,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "96e2cd315fc183c6dff4024082c66f25",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6780,6 +6898,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "9757abfa202208f04c67cbdb0ba9bb0a",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6835,6 +6954,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "97faece71c0ba452acb70d50382d263d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6890,6 +7010,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "9a1e280bcec3b23ea187c6a6b664373e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -6945,6 +7066,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "9a6f0e8aa5efcac40c4bc4d0bbb9317d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7000,6 +7122,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "9afc576021089a7a73703da29f49ce23",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7055,6 +7178,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "9fbd5df2d08c2a14833252e5787bae66",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7110,6 +7234,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "a14467156512d9ad8cae00055ec343e2",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7165,6 +7290,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "a32b73f904dbb37328c5480c352c25fa",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7220,6 +7346,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "a65db97b50818a48c31e3b6d4421ca9d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7275,6 +7402,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "a979718399fe3541c6f08fed28e21e28",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7330,6 +7458,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "a9850b30e1ca65fcb71554fd56a22ede",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7385,6 +7514,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "a9bf7782b692584ef1532a3ca5819936",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7440,6 +7570,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "aa2cc50f29991d1b1caafcbb4f719e5b",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7495,6 +7626,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "ab4d1cddd3346a83edb69ef35563df9c",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7550,6 +7682,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "ab902e1645af656b032573bf910dea5b",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7605,6 +7738,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "ae8afc94c87129f06dcb9fb5c0f70230",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7660,6 +7794,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "af51a0258cea889fa6e6296f7bf55b3a",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7715,6 +7850,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "af746aa80a0fa91134b07f63f7bc0d7f",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7770,6 +7906,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "b092ff076c1ab3c419f09c9574c56e7e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7825,6 +7962,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "b4981fafb101192fec2b091e1b1bbe8a",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7880,6 +8018,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "b79c48e2669f00e6e4634cf4391b2381",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7935,6 +8074,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "b95403b08a18e0610f139026c3f00021",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -7990,6 +8130,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "b992b623eff8d57d2b05c02f537dfcd4",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8045,6 +8186,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "bbf404d33463ec8faf377024d0f7a47b",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8100,6 +8242,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "bc74d827505abf5c8edeb8f9e2c7c072",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8155,6 +8298,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "bd0b47f870c8c62a49504e648198a0be",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8210,6 +8354,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "becef23f50557a160f39738850e5821c",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8265,6 +8410,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c116613d1ff041c53400b41bc7c1a49b",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8356,6 +8502,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c1fdedda315c7c1ea7b707912eac0844",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8411,6 +8558,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c4205d0919c8a2401f492b1cf4b70c37",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8466,6 +8614,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c4364e4c3f56d18c53b4f2476a74ff9c",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8521,6 +8670,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c52ec7a1628f0fcc106abf978f05be24",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8576,6 +8726,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c696986ea58b72714fabe6235e61fe46",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8631,6 +8782,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c976e52cc4bfc6b4f6834705c1bd0a6d",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8686,6 +8838,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c98d23f0bcf3986d87115c359397baea",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8741,6 +8894,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c99f55850ee26905c34dad1eed3cdb2c",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8796,6 +8950,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "c9a02898384b6b52c267336a97db1dd3",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8851,6 +9006,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "ca55e87a5e82f134fb62551c81a0522e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8906,6 +9062,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "ccb40cf5f66cce27f0cc9cc97cae5dd7",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -8961,6 +9118,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "ce4c587bc29a14f9af4c27842c8f2a4f",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9016,6 +9174,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "cef71231be443a9351ada15536837d55",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9071,6 +9230,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "cf509f46ab82f8ceda70cc3b76c54d0e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9126,6 +9286,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "cf6b09248a67fdf0c4c72cebcff4ec1f",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9181,6 +9342,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "d46b5105c54024065e996840930cab8e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9236,6 +9398,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "d52a8614d353f89bdf33c4bf484c69a9",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9291,6 +9454,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "d884f8808894ddbae898bf0dab7f9142",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9346,6 +9510,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "d9f7038ae8b10b0fa6f58ef801f30f88",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9401,6 +9566,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "db3d90b237ef37f3d119600f7dbb96cc",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9456,6 +9622,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "dc0892b1c9bdd3316090e841c6d69c4a",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9511,6 +9678,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "e0674f92e8a3c3485383d9a52466aab0",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9566,6 +9734,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "e0f7c618274040c89830030ba3ef2061",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9621,6 +9790,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "e25378ce19a0f6a9a6783dc1692dec33",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9676,6 +9846,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "e25f128e6d878958b5ea7e4011859b9e",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9731,6 +9902,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "e2853596e3fcf911c57f0a7d2afe0a47",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9786,6 +9958,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "e3e077e94c60335952af3a51fb8cd0b0",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9841,6 +10014,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "e56fc3afe1b1dfcd0a15e4e589fe3977",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9896,6 +10070,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "e5a44f169042d87cbe3294af93506934",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -9951,6 +10126,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "ebca35b670496eb79f0dc72bef9d50fa",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10006,6 +10182,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "ed6d25c91ce6ef172866ca1bf204c9ef",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10061,6 +10238,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "edf507d9daf15d3014e41bf3d56a31a5",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10116,6 +10294,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "f4617d0e13eb71e487f541fbce90e813",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10171,6 +10350,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "f7171439952787ba2a7fcb35a989d4ca",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10262,6 +10442,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "f7c048965674f230de20de3d9a4d7968",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10317,6 +10498,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "f834df00329f742f4f107dba2b2a7394",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10372,6 +10554,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "fce0307a00e35d1f8e93de3a7b28ae06",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10427,6 +10610,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "fd7b3378e6f1814b660498de3c22b860",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10482,6 +10666,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "fdfee2be922c739ba88e7972c380ea43",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10537,6 +10722,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "fe5dc51a420119a14d6700adc405ba41",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -10592,6 +10778,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
       "docLink": null,
       "guid": "ffcd50607d8974a30ed3e7b8be7049ca",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11398,6 +11585,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "03ba0f6d69094409863b0ce347fdd1b9",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11453,6 +11641,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "3b1c09bfbca84ce39f2360b6228f6813",
       "num": "1002",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11508,6 +11697,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "49e3bbd2ab64407b918954623696d7b8",
       "num": "INV-1",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11581,6 +11771,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "4f50d8a4646e440fa27769b9a3e5477b",
       "num": "DEP-77",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11636,6 +11827,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": "https://example.test/receipt?id=1&x=2",
       "guid": "51383da7e0044bc29b0fb656087c5f52",
       "num": "1004",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11709,6 +11901,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "5c8b3cb2140f4512843ca44b19bda3d6",
       "num": "CHK-9",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11764,6 +11957,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "823c244eef1c40e7bd4ba863b0cd5ab3",
       "num": "1003",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11831,6 +12025,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "91e8b4fae50c40ea9fecfffcdccd63cb",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11886,6 +12081,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "9d88a01bb3364820a54122da0856ec87",
       "num": "",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -11941,6 +12137,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "a87ccfebc227495ca42f08e2c63e91c0",
       "num": "BILL-1",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
@@ -12014,6 +12211,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "docLink": null,
       "guid": "c7b8f20c752a490da6143a05487dc802",
       "num": "1001",
+      "reversedBy": null,
       "simplefinId": null,
       "splits": [
         {
