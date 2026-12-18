@@ -80,9 +80,9 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
   `DEMO_HOST=demo.saldima.com`; optional `OPENAI_APPS_CHALLENGE_TOKEN`.
   All 30 MCP tools carry `title` and explicit annotations.
 - Legal/email: Terms and Privacy are served at `/terms` and `/privacy` for
-  ArleyXu Financial Services LLC, a Texas corporation, with Zoho Mail
-  confirmed as the production SMTP provider; generated legal text still merits
-  owner/attorney review before relying on it.
+  John Arley Burns, a sole proprietor, 5606 Hazen St, Houston, TX 77081, USA,
+  with Zoho Mail confirmed as the production SMTP provider; generated legal
+  text still merits owner/attorney review before relying on it.
 - Cloudflare Worker routes are only `saldima.com/*` and `*.saldima.com/*`; the
   old per-book custom domains (`alice-dev.saldima.com`,
   `bob-dev.saldima.com`, `dev.saldima.com`) are removed from config and

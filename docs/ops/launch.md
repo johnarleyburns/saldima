@@ -47,17 +47,25 @@ and `docs/plans/MCP-GTM.md`. Last reviewed 2026-12-17.
       `DEMO_ADMIN_TOKEN` provisioning secret was deleted after creation.
 - [x] Production SMTP confirmed: Zoho Mail SMTP is the production provider
       (`smtp.zoho.com:587`, existing `saldima-dev` vars + `SMTP_PASS` secret).
-- [ ] Switch Stripe to live mode: create the live `$5/mo` and `$50/yr`
-      prices, copy the live secret/publishable keys, add the live webhook
-      endpoint (`checkout.session.completed`,
-      `customer.subscription.updated`, `customer.subscription.deleted`),
-      and save the live-mode Customer Portal configuration (Manage billing
-      fails with "No configuration provided" until this is saved once).
-      Current `env.production` still preserves the existing test-mode
-      publishable key/price IDs so existing links/behavior don't break.
-- [ ] Set live Stripe secret/webhook secrets as **Cloudflare Worker secrets**
-      on the existing `saldima-dev` Worker (`wrangler secret put ... --env
-      production`) and update `STRIPE_PUBLISHABLE_KEY`/price vars.
+- [x] Live Stripe configured: live product/prices exist for **$5/month**
+      (`price_1Uo47XRijVz07xdGJX9e42Ck`) and **$50/year**
+      (`price_1Uo47XRijVz07xdGzsHB9tYA`); live webhook endpoint
+      (`we_1Uo4WERijVz07xdGyq72Pcam`) targets
+      `https://saldima.com/stripe/webhook` for
+      `checkout.session.completed`, `customer.subscription.updated` and
+      `customer.subscription.deleted`; live Customer Portal default
+      configuration (`bpc_1Uo49ERijVz07xdGZyFXvvCj`) has Saldima branding,
+      privacy/terms links, invoice history, payment-method update, customer
+      update, cancel-at-period-end with reason feedback, and subscription
+      pause disabled.
+- [x] Live Stripe secrets set as **Cloudflare Worker secrets** on the existing
+      `saldima-dev` Worker: `STRIPE_SECRET_KEY` (owner-provided restricted
+      live key) and `STRIPE_WEBHOOK_SECRET`, plus live price IDs in
+      `wrangler.jsonc`. The unused `STRIPE_PUBLISHABLE_KEY` env var can be
+      updated to `pk_live_...` later if desired; no code reads it.
+- [ ] Optional final live-money smoke test: complete one real live checkout
+      with an owner-controlled card/email after deploy; verify the webhook
+      provisions the book and links billing, then cancel via Stripe API.
 - [ ] Tag and push `v0.1.0` if a tagged GitHub Release is wanted
       (`release.yml` builds client, deploys, smoke-tests, auto-rolls-back on
       failure, publishes the GitHub Release).
@@ -68,10 +76,10 @@ and `docs/plans/MCP-GTM.md`. Last reviewed 2026-12-17.
 
 ## 2. Legal pages (`/terms`, `/privacy`)
 
-- [x] Operator details filled in: **ArleyXu Financial Services LLC, a Texas
-      corporation, 5606 Hazen St, Houston, TX 77081, USA**; contact
-      `contact@parso.guru`; Texas law; Harris County / Southern District of
-      Texas, Houston Division venue; no refunds; 18+; 7-year retention.
+- [x] Operator details filled in: **John Arley Burns, a sole proprietor,
+      5606 Hazen St, Houston, TX 77081, USA**; contact `contact@parso.guru`;
+      Texas law; Harris County / Southern District of Texas, Houston Division
+      venue; no refunds; 18+; 7-year retention.
 - [x] Warranty disclaimer (Terms §11) and limitation of liability (Terms §12)
       filled with standard AS-IS/AS-AVAILABLE and 12-month-fees/US$50 cap
       wording, with non-excludable-liability carve-outs.

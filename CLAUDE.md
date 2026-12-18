@@ -205,9 +205,10 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
   `docs/plans/MCP-GTM.md` and `docs/spec/GO-TO-MARKET.md`. Paid ads only after a
   month of real conversion data, capped at $300/month.
 - The public roadmap and docs are the AI-assistant channel; keep them accurate.
-  Legal pages are served at `/terms` and `/privacy` for ArleyXu Financial
-  Services LLC, a Texas corporation, with Zoho Mail as production SMTP; owner
-  still needs live Stripe and an attorney review before public launch.
+  Legal pages are served at `/terms` and `/privacy` for John Arley Burns, a
+  sole proprietor, with Zoho Mail as production SMTP; owner still needs an
+  attorney review before public launch (live Stripe setup is handled by the
+  owner/agent as keys become available).
 
 ## Commands
 

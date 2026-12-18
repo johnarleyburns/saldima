@@ -49,11 +49,11 @@ early-stage foundation. As of this writing, the app has:
   `https://reviewer-demo.saldima.com` remains password-only for reviewers; real
   customer tenants always require TOTP.
 - **Terms of Service and Privacy Policy pages** (`/terms`, `/privacy`) for
-  ArleyXu Financial Services LLC, a Texas corporation, with the owner's
-  business facts, Zoho Mail as the production SMTP provider, and standard
-  warranty, liability, retention and consumer-privacy-rights wording filled in.
-  They are drafted from the real code and owner facts, not a substitute for an
-  actual attorney review.
+  John Arley Burns, a sole proprietor, 5606 Hazen St, Houston, TX 77081, USA,
+  with the owner's business facts, Zoho Mail as the production SMTP provider,
+  and standard warranty, liability, retention and consumer-privacy-rights
+  wording filled in. They are drafted from the real code and owner facts, not
+  a substitute for an actual attorney review.
 
 ### Backup policy (prominent summary)
 

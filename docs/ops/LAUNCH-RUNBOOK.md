@@ -49,9 +49,9 @@ migration history in a non-additive way, or rotate `MASTER_KEY`.
   (`REVIEWER_DEMO_HOST`). Both are isolated from real customers, who always
   require TOTP. `/internal/admin/demo-tenant` is fail-closed without a
   temporary `DEMO_ADMIN_TOKEN` Worker secret; no admin secret is currently set.
-- Legal pages state the operator (ArleyXu Financial Services LLC, a Texas
-  corporation, 5606 Hazen St, Houston, TX 77081, USA), Zoho Mail production
-  SMTP provider, Cloudflare Workers Logs maximum 7-day retention, standard
+- Legal pages state the operator (John Arley Burns, a sole proprietor,
+  5606 Hazen St, Houston, TX 77081, USA), Zoho Mail production SMTP provider,
+  Cloudflare Workers Logs maximum 7-day retention, standard
   warranty/liability/consumer-privacy-rights wording, and no visible
   placeholders. Attorney review is still recommended.
 - GitHub:

@@ -203,9 +203,10 @@ describe("Terms of Service and Privacy Policy", () => {
     const terms = await (
       await createApp().request("http://localhost/terms", {}, env())
     ).text();
-    expect(terms).toContain("ArleyXu Financial Services LLC");
-    expect(terms).toContain("a Texas corporation");
+    expect(terms).toContain("John Arley Burns");
+    expect(terms).toContain("a sole proprietor");
     expect(terms).toContain("5606 Hazen St, Houston, TX 77081, USA");
+    expect(terms).not.toContain("ArleyXu Financial Services");
     expect(terms).toContain("laws of the State of Texas");
     expect(terms).toContain("Harris County, Texas");
     expect(terms).toContain("Southern District of Texas, Houston Division");
