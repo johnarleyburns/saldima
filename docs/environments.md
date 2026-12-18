@@ -34,15 +34,27 @@ runtime) plus the owner-only PR author guard on every PR and push.
 
 The one hosted, live environment, bound to the existing `saldima-dev` Worker:
 
-- URL: `https://www.saldima.com` (and existing `dev.saldima.com`/tenant
-  hostnames; the bare apex `saldima.com` still has no DNS record).
+- URLs: `https://saldima.com` (apex Worker route + DNS fixed) and
+  `https://www.saldima.com`, plus existing tenant hosts still reachable via
+  the `*.saldima.com/*` wildcard route. There are no per-book custom-domain
+  entries anymore; new signups have no `-dev` suffix (`TENANT_SUFFIX` removed,
+  `APP_ORIGIN=https://saldima.com`). Existing books/KV mappings are preserved
+  untouched. The public marketing redesign lives on the apex: home, `/guide` with
+  real screenshots, `/mcp`, `/llms.txt`, `/compare/wave`, `/terms`, `/privacy`,
+  `/signup`, `/signin`, and a prominent backup-policy section.
+- Public demo Saldima: `https://demo.saldima.com` — one-click `/app/demo`
+  login into an isolated sample tenant, no account or password needed.
+  Marketplace reviewer demo: `https://reviewer-demo.saldima.com` — isolated
+  sample tenant with password-only gateway login. Both are env-gated
+  (`DEMO_HOST` / `REVIEWER_DEMO_HOST`); real tenants always require TOTP.
 - Universal MCP connector: `https://mcp.saldima.com/mcp` (root Worker route
   handled by the `McpGateway` Durable Object; public landing/docs at
   `https://saldima.com/mcp` and `/llms.txt`). Per-tenant MCP/OAuth URLs on book
   hosts are retired publicly; the gateway logs customers in by email + password
   - TOTP on the root domain and routes tenant-prefixed tokens to each isolated
     `Book` DO, which remains the authority for credentials, TOTP, tokens and
-    revocation. Existing books (including legacy hosts such as
+    revocation. The login page also offers "Try the demo book" for the isolated
+    `DEMO_HOST` tenant. Existing books (including legacy hosts such as
     `test3-dev.saldima.com`) stay in place and are findable by their existing
     email/book address; `email:<email>` indexes were backfilled additively.
 - Durable Object `Book`: existing namespace (holds `gcw_*` tables); keep the
@@ -63,10 +75,26 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
   `STRIPE_WEBHOOK_SECRET`. Never rotate `MASTER_KEY` without re-encrypting the
   primary and backup copies.
 - MCP gateway config: `MCP_HOST=mcp.saldima.com`,
-  `MCP_PUBLIC_URL=https://mcp.saldima.com/mcp`; optional
-  `OPENAI_APPS_CHALLENGE_TOKEN` and `REVIEWER_DEMO_HOST` (isolated reviewer
-  demo tenant password-only login; unset in production until the demo tenant
-  is created). All 30 MCP tools carry `title` and explicit annotations.
+  `MCP_PUBLIC_URL=https://mcp.saldima.com/mcp`,
+  `REVIEWER_DEMO_HOST=reviewer-demo.saldima.com` and
+  `DEMO_HOST=demo.saldima.com`; optional `OPENAI_APPS_CHALLENGE_TOKEN`.
+  All 30 MCP tools carry `title` and explicit annotations.
+- Legal/email: Terms and Privacy are served at `/terms` and `/privacy` for
+  ArleyXu Financial Services LLC, a Texas corporation, with Zoho Mail
+  confirmed as the production SMTP provider; generated legal text still merits
+  owner/attorney review before relying on it.
+- Cloudflare Worker routes are only `saldima.com/*` and `*.saldima.com/*`; the
+  old per-book custom domains (`alice-dev.saldima.com`,
+  `bob-dev.saldima.com`, `dev.saldima.com`) are removed from config and
+  Cloudflare. Book data and KV mappings for existing books were **not**
+  deleted.
+- Backup policy: every save writes encrypted versioned snapshots (30 newest
+  primary versions per book); every save + `0 3 * * *` cron mirror encrypted
+  bytes to `saldima-book-backups` with 30-day rotation/lifecycle; `0 4 1 * *`
+  writes to write-only `saldima-book-archive` retained indefinitely. Backups
+  are never plaintext; restore writes a new primary version. The marketing
+  site, `/mcp` docs, `/guide`, `/terms`, `/privacy` and README all state this
+  policy.
 
 ### Deploy flow
 

@@ -13,9 +13,15 @@ migration history in a non-additive way, or rotate `MASTER_KEY`.
 
 ## What exists (verified)
 
-- Live Worker `saldima-dev` with routes/custom domains for
-  `dev.saldima.com`, `alice-dev.saldima.com`, `bob-dev.saldima.com`, and the
-  `*.saldima.com/*` zone route (`www.saldima.com` health check returns 200).
+- Live Worker `saldima-dev` with Worker routes for apex `saldima.com/*` and
+  wildcard `*.saldima.com/*` (apex/`www`/tenant/MCP/demo hosts resolve through
+  these). The old per-book custom domains (`dev.saldima.com`,
+  `alice-dev.saldima.com`, `bob-dev.saldima.com`) were removed from
+  `wrangler.jsonc` and Cloudflare; existing book hosts/data remain untouched.
+- Production canonical origin is `https://saldima.com` (`APP_ORIGIN`);
+  new signups use `<name>.saldima.com` with no `-dev` suffix. Existing
+  `*-dev.saldima.com` hosts still work through the wildcard route for their
+  existing books.
 - Durable Object `Book` namespace `846516d7e2f04284ae38379a339f383f`.
 - KV namespace `354373cf643b456c8a58a8e69460bb2b` with host/tenant mappings.
 - Primary R2 bucket `saldima-dev-snapshots` with encrypted book versions.
@@ -35,6 +41,19 @@ migration history in a non-additive way, or rotate `MASTER_KEY`.
   records). Check after deploy:
   `curl -fsS https://mcp.saldima.com/.well-known/oauth-protected-resource`
   and `curl -fsS https://saldima.com/mcp`.
+- Isolated demo surfaces: `https://demo.saldima.com` public one-click demo
+  (sample small-business accounts + transactions; `/app/demo` starts a
+  verified session only on `DEMO_HOST`), plus the MCP gateway login page's
+  "Try the demo book" button. `https://reviewer-demo.saldima.com` is the
+  marketplace reviewer tenant with password-only gateway login
+  (`REVIEWER_DEMO_HOST`). Both are isolated from real customers, who always
+  require TOTP. `/internal/admin/demo-tenant` is fail-closed without a
+  temporary `DEMO_ADMIN_TOKEN` Worker secret; no admin secret is currently set.
+- Legal pages state the operator (ArleyXu Financial Services LLC, a Texas
+  corporation, 5606 Hazen St, Houston, TX 77081, USA), Zoho Mail production
+  SMTP provider, Cloudflare Workers Logs maximum 7-day retention, standard
+  warranty/liability/consumer-privacy-rights wording, and no visible
+  placeholders. Attorney review is still recommended.
 - GitHub:
   - Repository `johnarleyburns/saldima`; only collaborator is
     `johnarleyburns` (public account email `johnarleyburns@gmail.com`).
@@ -160,6 +179,17 @@ pnpm exec wrangler r2 bucket lifecycle list saldima-book-archive
 
 Cron runs are visible in Cloudflare Workers → `saldima-dev` → Logs/Triggers
 and any binding/cron failure is logged by the Worker.
+
+### Demo tenant operations
+
+`POST https://saldima.com/internal/admin/demo-tenant` is the one-time,
+owner-only provisioning path for isolated demo tenants. It returns 404 unless
+both `DEMO_ADMIN_TOKEN` (temporary Cloudflare Worker secret) and the relevant
+host variable are configured, and refuses to overwrite an existing
+`host:<host>` mapping. After provisioning a demo tenant, delete the temporary
+secret (`wrangler secret delete DEMO_ADMIN_TOKEN --env production`). Never
+point `DEMO_HOST` or `REVIEWER_DEMO_HOST` at a customer host. To keep the
+public demo clean, use demo-only content; never import real customer data.
 
 ### Restoring a book from backup
 

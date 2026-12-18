@@ -9,6 +9,18 @@ Nov 20, 2026 · @j
 > format is GnuCash XML, not SQLite tables, and the cloud component holds
 > ciphertext in R2 only — no Durable Object accounting store. Everything
 > else in this spec (product, pricing, phases) still applies.
+>
+> **Current product/GTM deltas (2026-12-17):** live production is the existing
+> `saldima-dev` Worker at `https://saldima.com` with auto-deploy after owner
+> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp`, public
+> demo at `https://demo.saldima.com`, reviewer demo at
+> `https://reviewer-demo.saldima.com`, and automatic encrypted backups
+> (30 recent versions + 30-day rotating daily copies + write-only monthly
+> archive retained indefinitely). Refunds are not offered (all payments final),
+> and inactive data retention is seven years rather than seven-day deletion.
+> Legal pages are finalized for ArleyXu Financial Services LLC, a Texas
+> corporation. This tab remains a historical export; see `README.md`,
+> `docs/ops/launch.md`, and `docs/plans/STATUS.md` for current state.
 
 ## Summary
 

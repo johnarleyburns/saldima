@@ -2,8 +2,16 @@
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
-P1 needs Stripe **test mode** for signup and transactional email for the
-welcome/one-time sign-in link. Neither is used by the current auth slice.
+Current status (2026-12-17): **Zoho Mail SMTP is confirmed as the production
+email provider** on the existing `saldima-dev` Worker (`smtp.zoho.com:587`,
+`SMTP_USER=arley@arleyxu.com`, `FROM_EMAIL=arley@arleyxu.com`, `SMTP_PASS`
+Worker secret), and the Privacy Policy states that as fact. Production billing
+still uses the existing Stripe test-mode publishable key/price IDs until the
+owner creates live prices, webhook endpoint and Customer Portal config and
+switches the vars/secrets; see `docs/ops/launch.md` §1.
+
+The original checklist below still applies for the live-mode switch and for
+local Stripe testing.
 
 ## Stripe: step by step
 
@@ -150,7 +158,7 @@ production, they are Worker secrets:
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 
-# production (live-mode keys; see docs/ops/LAUNCH-RUNBOOK.md §3)
+# production (live-mode keys; see docs/ops/launch.md and LAUNCH-RUNBOOK.md)
 printf '%s' 'sk_live_...' | pnpm exec wrangler secret put STRIPE_SECRET_KEY --env production
 printf '%s' 'whsec_...'   | pnpm exec wrangler secret put STRIPE_WEBHOOK_SECRET --env production
 ```
@@ -223,9 +231,11 @@ printf '%s' "$(tr -d ' \t\r\n' < ~/.zoho-app-password)" \
 The existing app password in `~/.zoho-app-password` is the Zoho app password
 used by the website form worker. Do not commit it.
 
-The Saldima `EmailPort` implementation should call `connect()` and SMTP exactly
-like the form worker, behind the injected port. Unit tests use `FakeEmail`;
-a nightly contract test may send one message through Zoho.
+The Saldima `EmailPort` implementation calls `connect()` and SMTP like the form
+worker behind the injected port. Unit tests use `FakeEmail`; production uses
+the Zoho SMTP config + `SMTP_PASS` secret on the existing `saldima-dev`
+Worker. The privacy policy and README now state Zoho Mail as the production
+provider.
 
 ## What to hand over
 

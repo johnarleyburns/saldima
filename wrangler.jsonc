@@ -9,7 +9,8 @@
   "vars": {
     "ENVIRONMENT": "local",
     "MCP_HOST": "mcp.localhost",
-    "MCP_PUBLIC_URL": "http://mcp.localhost:8787/mcp"
+    "MCP_PUBLIC_URL": "http://mcp.localhost:8787/mcp",
+    "DEMO_HOST": "demo.localhost"
   },
   "assets": { "directory": "apps/web/static", "binding": "ASSETS" },
   "kv_namespaces": [{ "binding": "KV", "id": "saldima-local-kv" }],
@@ -40,9 +41,9 @@
         "MCP_HOST": "mcp.saldima.com",
         "MCP_PUBLIC_URL": "https://mcp.saldima.com/mcp",
         "REVIEWER_DEMO_HOST": "reviewer-demo.saldima.com",
+        "DEMO_HOST": "demo.saldima.com",
         "TENANT_DOMAIN": "saldima.com",
-        "TENANT_SUFFIX": "-dev",
-        "APP_ORIGIN": "https://dev.saldima.com",
+        "APP_ORIGIN": "https://saldima.com",
         "STRIPE_PUBLISHABLE_KEY": "pk_test_51UewTVDB7RpIiDncX30Wdn66MkGuyhNl3dNZP69HaxneL5P8tLcCjZwDJuGlvg5pDVMitKl5YVJdfeTIt4bIFQbC00pqRDImb5",
         "STRIPE_PRICE_MONTHLY": "price_1Uf0HWDB7RpIiDncuKOj0OdF",
         "STRIPE_PRICE_YEARLY": "price_1Uf0IRDB7RpIiDncCrAOpNCb",
@@ -53,9 +54,7 @@
       },
       "assets": { "directory": "apps/web/static", "binding": "ASSETS" },
       "routes": [
-        { "pattern": "dev.saldima.com", "custom_domain": true },
-        { "pattern": "alice-dev.saldima.com", "custom_domain": true },
-        { "pattern": "bob-dev.saldima.com", "custom_domain": true },
+        { "pattern": "saldima.com/*", "zone_name": "saldima.com" },
         { "pattern": "*.saldima.com/*", "zone_name": "saldima.com" }
       ],
       "kv_namespaces": [{ "binding": "KV", "id": "354373cf643b456c8a58a8e69460bb2b" }],

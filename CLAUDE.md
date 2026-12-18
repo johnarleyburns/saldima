@@ -168,12 +168,25 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
   failure). `release.yml` (`v*` tags) and an explicit owner-requested
   `pnpm deploy:production -- --yes` remain additional paths — see **Hard
   limits for agents**.
-- **Backups** — every save mirrors encrypted bytes to the erasable rotating
+- **Backups** — the primary R2 bucket retains the 30 newest encrypted versions
+  per book; every save mirrors encrypted bytes to the erasable rotating
   `BOOK_BACKUPS` bucket (`daily/YYYY-MM-DD/...`, 30-day rotation + lifecycle
-  failsafe); cron `0 4 1 * *` writes monthly copies to the write-only,
-  non-expiring `BOOK_ARCHIVE` bucket (`monthly/YYYY-MM/...`, app has only a
-  `put` adapter). Never rotate `MASTER_KEY` or delete primary/backup user data;
-  see `README.md`, `docs/environments.md`, and `docs/ops/LAUNCH-RUNBOOK.md`.
+  failsafe); cron `0 3 * * *` writes daily copies and `0 4 1 * *` writes
+  monthly copies to the write-only, non-expiring `BOOK_ARCHIVE` bucket
+  (`monthly/YYYY-MM/...`, app has only a `put` adapter). Never rotate
+  `MASTER_KEY` or delete primary/backup user data; see `README.md`,
+  `docs/environments.md`, and `docs/ops/LAUNCH-RUNBOOK.md`. Keep the public
+  website's `#backups` section/FAQ and README backup policy in sync with the
+  real code.
+- **Demo hosts** — `demo.saldima.com` (`DEMO_HOST`) is the public one-click
+  sample demo (web `/app/demo` and MCP "Try the demo book"); `reviewer-demo.saldima.com`
+  (`REVIEWER_DEMO_HOST`) is the isolated marketplace reviewer demo with
+  password-only gateway login. Real customer hosts always require TOTP; never
+  point either env var at a customer host.
+- **Canonical production web surface** — `https://saldima.com` (and `www`);
+  Worker routes are only apex `saldima.com/*` + wildcard `*.saldima.com/*`;
+  new signups use `<name>.saldima.com` (`APP_ORIGIN=https://saldima.com`, no
+  `TENANT_SUFFIX`). Existing `*-dev` book hosts/mappings stay intact.
 
 ## Product and launch constraints (Go-to-market)
 
@@ -184,17 +197,24 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
   name. Say "compatible with GnuCash".
 - No analytics, third-party scripts, fonts or ads in the app. The marketing
   site is static and self-hosted.
-- The AGPL source offer is in the web footer (and the iPhone About screen).
-- Before launch: a one-page site with a waitlist, then 10–20 beta testers. Paid
-  ads only after a month of real conversion data, capped at $300/month.
+- The AGPL source offer is in the web footer. The redesigned marketing site is
+  live at `https://saldima.com` with real screenshots, `/guide`, `/compare/wave`,
+  `/mcp`, live one-click demo, and prominent backup policy.
+- Go-to-market plan: universal MCP marketplace listings (Claude, ChatGPT/Codex,
+  Official MCP Registry) plus the GnuCash community wedge; see
+  `docs/plans/MCP-GTM.md` and `docs/spec/GO-TO-MARKET.md`. Paid ads only after a
+  month of real conversion data, capped at $300/month.
 - The public roadmap and docs are the AI-assistant channel; keep them accurate.
+  Legal pages are served at `/terms` and `/privacy` for ArleyXu Financial
+  Services LLC, a Texas corporation, with Zoho Mail as production SMTP; owner
+  still needs live Stripe and an attorney review before public launch.
 
 ## Commands
 
 | Command                  | Purpose                                                                                                                                                     |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm install`           | install the workspace (Node 22+, pnpm 11+)                                                                                                                  |
-| `pnpm dev`               | `scripts/dev.sh`; `http://alice.localhost:8787`, `http://bob.localhost:8787`                                                                                |
+| `pnpm dev`               | `scripts/dev.sh`; `http://alice.localhost:8787`, `http://bob.localhost:8787`, `http://demo.localhost:8787`                                                  |
 | `pnpm deploy:local`      | same as `pnpm dev`                                                                                                                                          |
 | `pnpm deploy:production` | requires `-- --yes` or `CONFIRM_PRODUCTION=DEPLOY`; run it only when the owner explicitly asks for a deploy in that conversation                            |
 | `pnpm reset`             | wipe `.wrangler/state`, seed two demo tenants from fixtures                                                                                                 |

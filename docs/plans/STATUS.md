@@ -1,73 +1,46 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# Project status — 2026-11-28
+# Project status — 2026-12-17
 
-Snapshot for resuming. Canonical plans: `P1.md`, `P2.md`,
-`mobile-parity.md`, `web-multi-company.md`. Android: `saldima-android/docs/plans/P0.md`.
-iOS: `saldima-ios/docs/plans/P1-MOBILE.md`.
+Snapshot for resuming. This supersedes the 2026-11-28 snapshot, which predated
+the universal MCP gateway, production auto-deploy/backups, public demo
+surfaces, the marketing-site redesign and the finalized legal pages.
 
-## Where each track stands
+## Where the product stands
 
-| Capability                                               | Web                           | iOS                      | Android                        |
-| -------------------------------------------------------- | ----------------------------- | ------------------------ | ------------------------------ |
-| Exact money, posting rules, TB/BS/P&L, verifyLedger      | yes                           | yes                      | core yes                       |
-| Read GnuCash XML                                         | yes                           | yes                      | yes                            |
-| Read GnuCash SQLite                                      | yes (Worker parser)           | yes                      | yes (row port)                 |
-| Import a book                                            | both formats                  | file picker              | system picker                  |
-| Write / post                                             | post; XML export              | post into SQLite         | post into SQLite               |
-| Journal / register                                       | General Journal page          | Register tab             | Register tab                   |
-| Rolled account totals, net assets, profit                | yes                           | yes                      | yes                            |
-| Reports                                                  | yes                           | yes                      | yes                            |
-| Help topics                                              | yes                           | yes                      | yes                            |
-| Multiple companies                                       | yes (library + switcher)      | yes (library + wizard)   | yes (switcher)                 |
-| QIF / CSV / OFX import                                   | yes (mapping, dupes)          | in progress (#ios-recon) | yes (+PDF, Reconcile tab, #57) |
-| QIF/CSV export                                           | no (#52 open)                 | yes                      | yes                            |
-| XML export on mobile                                     | n/a                           | yes (gzip XML)           | yes (gzip XML)                 |
-| Scheduled/recurring transactions                         | yes (#98)                     | yes (#79)                | yes (#51)                      |
-| Budgets                                                  | yes (#102/#103)               | yes (#81/#82)            | yes (#53)                      |
-| Multi-currency price database / manual conversion        | yes (#104/#107)               | yes (#84)                | yes (#55)                      |
-| Reconcile as a top-level nav item                        | yes                           | in progress (#ios-recon) | yes, tab bar (#57)             |
-| Statement-PDF import                                     | no (not planned)              | in progress (#ios-recon) | yes (pdfbox-android, #57)      |
-| Check printing                                           | yes, one preset (#108/#109)   | no (web-only, by design) | no (web-only, by design)       |
-| Zero-knowledge vault backup (opt-in, backup/verify only) | Milestone 1 shipped (#88–#91) | n/a                      | n/a                            |
-| Supporter one-time purchase                              | n/a                           | StoreKit                 | Play adapter                   |
-| Design theme                                             | yes                           | yes (accent palette)     | yes (Material 3 indigo)        |
-| Auth, billing, TOTP, tenant routing                      | yes                           | n/a                      | n/a                            |
+| Area             | Current state                                                                                                                                                                                                                                                                           |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hosted app       | Live on the existing `saldima-dev` Worker at `https://saldima.com` / `https://www.saldima.com`; new signups use `<name>.saldima.com` (no `-dev` suffix). Existing `*-dev` book hosts/data remain untouched and reachable via the wildcard route.                                        |
+| Accounting core  | Accounts/transactions/splits, reconciliation, void/unvoid, scheduled transactions, multi-currency prices, invoices/bills/customers/vendors/receipts, GnuCash XML/SQLite and QuickBooks IIF import, lossless `.gnucash` export.                                                          |
+| Reports/exports  | Trial balance, balance sheet, income statement, cash flow, account summary, transaction report; CSV/Excel, QuickBooks IIF, Schedule C/E, audit CSV, print/PDF views.                                                                                                                    |
+| Multi-company    | Several books per tenant with book switcher and strict `book_id` scoping; books/versions in encrypted R2, `gcw_*` metadata in the `Book` DO.                                                                                                                                            |
+| Billing          | Stripe Checkout, signed webhooks, Customer Portal, resubscribe, cancellation pauses access without deleting data. Production still uses test-mode publishable key/price IDs until the owner switches to live Stripe.                                                                    |
+| Encryption/vault | Server-held-key AES-256-GCM encrypted versioned books and receipts (not zero-knowledge for live use); optional browser-encrypted zero-knowledge Backup vault (backup/verify only).                                                                                                      |
+| Backups          | 30 newest primary versions per book; encrypted save mirror + daily `0 3 * * *` cron to `saldima-book-backups` (30-day rotation + lifecycle); monthly `0 4 1 * *` cron to write-only `saldima-book-archive` retained indefinitely. Prominently documented on website + README + runbook. |
+| Universal MCP    | `https://mcp.saldima.com/mcp` — single OAuth 2.1/DCR gateway with per-customer root-domain login, `/oauth/userinfo`, 30 annotated tools, tenant-prefixed token isolation, revocation, audit logging. Per-tenant public MCP URLs return 404.                                             |
+| Demo surfaces    | Public one-click demo at `https://demo.saldima.com` (`/app/demo`) and "Try the demo book" on MCP sign-in; isolated reviewer demo at `https://reviewer-demo.saldima.com` with password-only gateway login. Real tenants always require TOTP.                                             |
+| Legal/email      | `/terms` and `/privacy` finalized for ArleyXu Financial Services LLC, a Texas corporation (5606 Hazen St, Houston, TX 77081, USA), with Zoho Mail as production SMTP and no visible placeholders; attorney review still recommended.                                                    |
+| Website/GTM      | Redesigned self-hosted marketing site at `https://saldima.com`: live demo CTA, real product screenshots, `/guide`, `/compare/wave`, `/mcp`, `/llms.txt`, backup policy, FAQ, terms/privacy.                                                                                             |
+| Deploy/security  | Merge-to-main production deploy after CI, owner-only PR/commit guards, required checks/ruleset, production GitHub Environment, login/TOTP throttling, OAuth/DCR hardening, CSP/nosniff, secret scanning/CI gates.                                                                       |
+| Verification     | Unit tests with coverage, workerd runtime tests (including universal gateway/demo isolation), local Playwright e2e gate, actionlint/SPDX/license/docs checks.                                                                                                                           |
 
-"in progress (#ios-recon)" = the Reconcile tab + QIF/OFX/CSV/PDF statement
-importer, dispatched to the iOS track on 2026-11-28, mirroring Android #57;
-not yet merged as of this snapshot.
+The old iOS/Android phase notes in this repo are historical; README records
+that the iPhone track was deprecated on 2026-12-05 and development is web +
+MCP only. For the current architecture see `docs/architecture/TECHNICAL-DESIGN.md`
+and `README.md`; for launch/marketplace tasks see `docs/ops/launch.md` and
+`docs/plans/MCP-GTM.md`.
 
-Deployed: web dev auto-deploys every merge. iOS releases every owner-authored
-merge to TestFlight (latest build includes the price database, #84). Android
-builds on CI; Play Console still awaits owner approval.
+## Remaining work, in order
 
-## Web multi-company landed
-
-The migration in `docs/plans/web-multi-company.md` is implemented: several
-companies per tenant, each book scoped by `book_id`, with import/export touching
-only the active company. Every query is scoped, and the workerd suite proves two
-books cannot leak into each other.
-
-## Next work, in order
-
-1. QIF/CSV export on web (remaining #52).
-2. iOS Reconcile tab + statement importer (in progress, see table above).
-3. 100 industry templates and country overlays (`P2.md` track 2) -- 9 more
-   real US-shaped templates shipped via the existing simple registry
-   (12 of ~100, no registry schema/country overlays yet).
-4. GnuCash locale set with machine-marked translations (`P2.md` track 3).
-5. Interface parity remainders: register columns/reconcile, report options,
-   keyboard shortcuts, Actions/Business/Tools menus.
-6. Zero-knowledge vault, Milestone 2+ (live client-side editing, multi-device
-   key distribution, snapshot-DAG merge) — not started, see `P0.md` risks.
-
-## Resuming
-
-```sh
-cd ~/github/saldima   && pnpm install && pnpm test && pnpm typecheck
-cd ~/github/saldima-ios && docker run --rm -v "$PWD":/w -w /w swift:6.2-noble \
-  bash -lc 'apt-get update -qq && apt-get install -y -qq libsqlite3-dev zlib1g-dev && swift test -Xswiftc -warnings-as-errors'
-cd ~/github/saldima-android && ./gradlew :core:test :app:assembleDebug
-```
-Rules unchanged: PRs only, squash, owner-authored merges release iOS; never
-upload to Play; AGPL-3.0-only; no GnuCash code or help text copied.
+1. **Owner: live Stripe mode** — create live prices, webhook endpoint and
+   Customer Portal config; set live secrets/vars on `saldima-dev`; run an
+   end-to-end signup → cancel → export → resubscribe check.
+2. **Owner/legal: attorney review** of finalized `/terms` and `/privacy`.
+3. **Owner: marketplace submissions** — configure `OPENAI_APPS_CHALLENGE_TOKEN`,
+   test real Claude/ChatGPT connectors, submit Claude/OpenAI/MCP Registry
+   listings using the live demo/reviewer flows, then run the GTM launch plan.
+4. **Optional cleanup** — decommission orphaned `saldima-staging` resources
+   and old `stage` custom domains only after confirming no data needs backing
+   up; never touch `saldima-dev` or its current books.
+5. **Optional docs re-export** — refresh the checked-in
+   `docs/spec/SPEC.md`/`DESIGN.md` tabs from their source tool so they match
+   the current product (both already carry superseded banners).

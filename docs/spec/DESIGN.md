@@ -16,6 +16,16 @@ High-level and low-level design behind the spec. TypeScript on Cloudflare Worker
 > "one Durable Object per book" means one Durable Object per **tenant**,
 > scoped internally by `book_id`; the R2 key layout, routes and queries are
 > all `book_id`-scoped accordingly.
+>
+> **Current production deltas (2026-12-17):** one existing `saldima-dev`
+> Worker serves apex `saldima.com/*` + wildcard `*.saldima.com/*`; new signups
+> use `<name>.saldima.com` (no `-dev` suffix) while old hosts remain intact.
+> Universal MCP at `https://mcp.saldima.com/mcp` uses a separate additive
+> `McpGateway` DO that never stores book data/passwords and routes only
+> tenant-prefixed tokens to isolated `Book` DOs. Encrypted book versions are
+> backed up to rotating daily (30-day) and write-only monthly archive buckets
+> as documented in README/runbook. This tab remains a historical export; see
+> `docs/architecture/TECHNICAL-DESIGN.md` and `README.md` for current design.
 
 ## High-level design
 
