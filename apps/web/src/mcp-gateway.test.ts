@@ -109,6 +109,34 @@ describe("public MCP landing and gateway host routing", () => {
     expect(await llms.text()).toContain("https://mcp.saldima.com/mcp");
   });
 
+  it("fails closed on the reviewer demo admin route without the configured secret", async () => {
+    const { env } = fakeEnv();
+    const app = createApp();
+    const withoutSecret = await app.request(
+      "http://www.saldima.com/internal/admin/demo-tenant",
+      { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+      env,
+    );
+    expect(withoutSecret.status).toBe(404);
+    const wrongSecret = await app.request(
+      "http://www.saldima.com/internal/admin/demo-tenant",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: "Bearer wrong",
+        },
+        body: "{}",
+      },
+      {
+        ...env,
+        DEMO_ADMIN_TOKEN: "right-secret",
+        REVIEWER_DEMO_HOST: "reviewer-demo.example",
+      },
+    );
+    expect(wrongSecret.status).toBe(404);
+  });
+
   it("routes the universal MCP host to the gateway and blocks per-tenant MCP/OAuth URLs", async () => {
     const { env } = fakeEnv();
     const app = createApp();

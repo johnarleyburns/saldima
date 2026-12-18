@@ -39,6 +39,7 @@
         "ENVIRONMENT": "production",
         "MCP_HOST": "mcp.saldima.com",
         "MCP_PUBLIC_URL": "https://mcp.saldima.com/mcp",
+        "REVIEWER_DEMO_HOST": "reviewer-demo.saldima.com",
         "TENANT_DOMAIN": "saldima.com",
         "TENANT_SUFFIX": "-dev",
         "APP_ORIGIN": "https://dev.saldima.com",
