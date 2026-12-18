@@ -454,6 +454,116 @@ describe("universal MCP gateway (workerd)", () => {
     expect(tools.status).toBe(200);
     expect(await tools.text()).toContain("list_accounts");
   });
+
+  it("serves modern 2026-07-28 MCP discovery and tools through the gateway", async () => {
+    const host = "demo.localhost";
+    const email = "modern@example.test";
+    await seedTenant("tenant-gateway-modern", host, email, "Saldima modern");
+    const gateway = env.MCP_GATEWAY.get(env.MCP_GATEWAY.idFromName("global-modern"));
+    const clientId = await registerGatewayClient(gateway);
+    const verifier = "modern-verifier-0123456789abcdefghijklmn";
+    const challenge = await sha256Base64Url(verifier);
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: "https://client.example/callback",
+      scope: "mcp",
+      state: "modern-state",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    }).toString();
+    const demo = await formRequest(gateway, `/oauth/authorize?${query}`, {
+      demo: "1",
+    });
+    const consentHtml = await demo.text();
+    expect(consentHtml).toContain("Approve MCP access");
+    const handle = /name="handle" value="([^"]+)"/.exec(consentHtml)?.[1] ?? "";
+    const decision = await formRequest(gateway, "/oauth/authorize/decision", {
+      handle,
+      decision: "approve",
+    });
+    expect(decision.status).toBe(302);
+    const code = new URL(decision.headers.get("location") ?? "").searchParams.get(
+      "code",
+    );
+    expect(code).toBeTruthy();
+    const tokenResponse = await formRequest(gateway, "/oauth/token", {
+      grant_type: "authorization_code",
+      code: code ?? "",
+      redirect_uri: "https://client.example/callback",
+      client_id: clientId,
+      code_verifier: verifier,
+    });
+    expect(tokenResponse.status).toBe(200);
+    const tokens = (await tokenResponse.json()) as { access_token?: string };
+    const access = tokens.access_token ?? "";
+    expect(access).not.toBe("");
+
+    const meta = {
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+          name: "openai-mcp",
+          version: "1.1.1",
+        },
+        "io.modelcontextprotocol/clientCapabilities": {},
+      },
+    };
+    const modernRequest = (
+      method: string,
+      params: Record<string, unknown>,
+      id: string = "1",
+      extraHeaders: Record<string, string> = {},
+    ) =>
+      gatewayRequest(gateway, "/mcp", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${access}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2026-07-28",
+          "mcp-method": method,
+          ...extraHeaders,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      });
+
+    const discover = await modernRequest("server/discover", meta, "discover-1");
+    expect(discover.status).toBe(200);
+    const discoverBody = (await discover.json()) as {
+      result?: {
+        supportedVersions?: string[];
+        resultType?: string;
+        capabilities?: { tools?: unknown };
+      };
+    };
+    expect(discoverBody.result?.resultType).toBe("complete");
+    expect(discoverBody.result?.supportedVersions).toContain("2026-07-28");
+    expect(discoverBody.result?.capabilities?.tools).toEqual({});
+
+    const list = await modernRequest("tools/list", meta, "list-1");
+    expect(list.status).toBe(200);
+    const listBody = (await list.json()) as {
+      result?: { resultType?: string; tools?: Array<{ name?: string }> };
+    };
+    expect(listBody.result?.resultType).toBe("complete");
+    expect(listBody.result?.tools?.some((tool) => tool.name === "list_accounts")).toBe(
+      true,
+    );
+
+    const call = await modernRequest(
+      "tools/call",
+      { ...meta, name: "trial_balance", arguments: {} },
+      "call-1",
+      { "mcp-name": "trial_balance" },
+    );
+    expect(call.status).toBe(200);
+    const callBody = (await call.json()) as {
+      result?: { resultType?: string; content?: Array<{ text?: string }> };
+    };
+    expect(callBody.result?.resultType).toBe("complete");
+    expect(callBody.result?.content?.[0]?.text).toContain('"balanced": true');
+  });
 });
 
 describe("one-click demo web login (workerd)", () => {
