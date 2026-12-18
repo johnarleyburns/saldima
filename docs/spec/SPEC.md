@@ -18,8 +18,8 @@ Nov 20, 2026 · @j
 > (30 recent versions + 30-day rotating daily copies + write-only monthly
 > archive retained indefinitely). Refunds are not offered (all payments final),
 > and inactive data retention is seven years rather than seven-day deletion.
-> Legal pages are finalized for ArleyXu Financial Services LLC, a Texas
-> corporation. This tab remains a historical export; see `README.md`,
+> Legal pages are finalized for John Arley Burns, a sole proprietor. This tab
+> remains a historical export; see `README.md`,
 > `docs/ops/launch.md`, and `docs/plans/STATUS.md` for current state.
 
 ## Summary

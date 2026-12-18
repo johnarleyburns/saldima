@@ -9,15 +9,15 @@ import { designCss } from "./design.ts";
  * rests on is noted beside it, so a change to that behaviour can update
  * the page in the same PR.
  *
- * The operator supplied the real entity details (ArleyXu Financial
- * Services LLC, a Texas corporation, 5606 Hazen St, Houston, TX 77081,
- * USA), contact email, refund policy, data-retention period, minimum age,
- * governing law/venue and Zoho Mail as the production SMTP provider, and
- * asked for the draft banner and visible placeholders to be filled in with
- * reasonable standard wording. The warranty disclaimer, limitation of
- * liability and consumer-privacy-rights sections are drafted in line with
- * those facts and current Cloudflare Workers Logs retention (up to seven
- * days), not the product of an actual attorney review.
+ * The operator supplied the real entity details (John Arley Burns, a sole
+ * proprietor, 5606 Hazen St, Houston, TX 77081, USA), contact email, refund
+ * policy, data-retention period, minimum age, governing law/venue and Zoho
+ * Mail as the production SMTP provider, and asked for the draft banner and
+ * visible placeholders to be filled in with reasonable standard wording.
+ * The warranty disclaimer, limitation of liability and
+ * consumer-privacy-rights sections are drafted in line with those facts and
+ * current Cloudflare Workers Logs retention (up to seven days), not the
+ * product of an actual attorney review.
  */
 
 const LEGAL_CSS = `
@@ -30,9 +30,9 @@ const LEGAL_CSS = `
 `;
 
 const OPERATOR =
-  "ArleyXu Financial Services LLC, a Texas corporation, 5606 Hazen St, Houston, TX 77081, USA";
+  "John Arley Burns, a sole proprietor, 5606 Hazen St, Houston, TX 77081, USA";
 const CONTACT = '<a href="mailto:contact@parso.guru">contact@parso.guru</a>';
-const EFFECTIVE = "December 14, 2026";
+const EFFECTIVE = "December 18, 2026";
 
 function legalPage(title: string, description: string, body: string): string {
   return `<!doctype html>
@@ -131,7 +131,7 @@ export function termsPage(): string {
 <p>To the maximum extent permitted by applicable law, the hosted service is provided &ldquo;as is&rdquo; and &ldquo;as available,&rdquo; with all faults and without warranties of any kind, whether express, implied or statutory. We disclaim all implied warranties, including merchantability, fitness for a particular purpose, title, non-infringement, accuracy and any warranty arising from course of dealing or usage of trade. We do not warrant that the service will be uninterrupted, timely, secure or error-free, that it will preserve or recover any particular data, or that any file will be compatible with any particular version of GnuCash or other software. Some jurisdictions do not allow the exclusion of certain warranties, so some of the exclusions above may not apply to you; in that case they apply to the greatest extent permitted by law.</p>
 
 <h2 id="liability">12. Limitation of liability</h2>
-<p>To the maximum extent permitted by applicable law, in no event will ${OPERATOR}, its members, officers, employees, agents or suppliers be liable for any indirect, incidental, special, consequential, exemplary or punitive damages, or for any loss of profits, revenue, goodwill, business, opportunity, data or data use, arising out of or relating to these terms or the hosted service, whether based in contract, tort (including negligence), strict liability or otherwise, even if advised of the possibility of such damages. To the same extent, our total aggregate liability for all claims arising out of or relating to these terms or the hosted service will not exceed the greater of (a) the total amount you paid to us for the hosted service during the twelve (12) months immediately before the event giving rise to the claim, or (b) fifty US dollars (US$50). Nothing in these terms limits or excludes liability that cannot be limited or excluded under applicable law, including liability for fraud, willful misconduct, gross negligence, death or personal injury caused by negligence, or any statutory consumer rights that cannot be waived. Some jurisdictions do not allow certain limitations, so some of the limits above may not apply to you; in that case our liability is limited to the greatest extent permitted by law.</p>
+<p>To the maximum extent permitted by applicable law, in no event will ${OPERATOR}, together with his agents and suppliers, be liable for any indirect, incidental, special, consequential, exemplary or punitive damages, or for any loss of profits, revenue, goodwill, business, opportunity, data or data use, arising out of or relating to these terms or the hosted service, whether based in contract, tort (including negligence), strict liability or otherwise, even if advised of the possibility of such damages. To the same extent, our total aggregate liability for all claims arising out of or relating to these terms or the hosted service will not exceed the greater of (a) the total amount you paid to us for the hosted service during the twelve (12) months immediately before the event giving rise to the claim, or (b) fifty US dollars (US$50). Nothing in these terms limits or excludes liability that cannot be limited or excluded under applicable law, including liability for fraud, willful misconduct, gross negligence, death or personal injury caused by negligence, or any statutory consumer rights that cannot be waived. Some jurisdictions do not allow certain limitations, so some of the limits above may not apply to you; in that case our liability is limited to the greatest extent permitted by law.</p>
 
 <h2 id="law">13. Governing law and disputes</h2>
 <p>These terms are governed by the laws of the State of Texas, without regard to its conflict-of-laws rules. Any dispute arising out of or relating to these terms or the service will be brought exclusively in the state courts of Harris County, Texas, or the United States District Court for the Southern District of Texas, Houston Division, and you consent to the personal jurisdiction of those courts.</p>

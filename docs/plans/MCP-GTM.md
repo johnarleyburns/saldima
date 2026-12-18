@@ -101,9 +101,10 @@ MCP universal gateway branch):
    `APP_ORIGIN=https://saldima.com`, `TENANT_SUFFIX` is removed for new
    signups, apex DNS/routes are fixed, and legacy per-book custom domains were
    removed from Cloudflare config without deleting book data. Legal pages have
-   all visible placeholders filled for ArleyXu Financial Services LLC and Zoho
-   Mail is confirmed as production SMTP. Owner still needs live Stripe,
-   attorney review and marketplace submissions.
+   all visible placeholders filled for John Arley Burns (sole proprietor) and
+   Zoho Mail is confirmed as production SMTP. Live Stripe setup is completed
+   via the owner-provided restricted live key; owner still needs attorney
+   review and marketplace submissions.
 6. **[Closed] No public `/mcp` marketing/docs page.** Added public
    `https://saldima.com/mcp` landing/docs page, `/llms.txt`, sitemap/robots
    updates and OpenAI domain-challenge endpoint
@@ -563,9 +564,9 @@ for the vertical plan.
   wildcard `*.saldima.com/*` with apex DNS fixed; `APP_ORIGIN` switched to
   `https://saldima.com` and `TENANT_SUFFIX` removed without deleting any
   existing book data or KV mappings. Legal pages have no visible placeholders
-  left (ArleyXu Financial Services LLC, Texas corporation, Zoho Mail
-  production SMTP, 7-day Cloudflare log retention, standard warranty/liability
-  and consumer-privacy-rights wording). Website marketing redesign, backup
+  left (John Arley Burns, sole proprietor, Zoho Mail production SMTP, 7-day
+  Cloudflare log retention, standard warranty/liability and
+  consumer-privacy-rights wording). Website marketing redesign, backup
   policy and `/guide`/`/mcp` docs updated to match.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
@@ -589,8 +590,9 @@ for the vertical plan.
 - **Production naming/keys:** canonical production web origin is now
   `https://saldima.com` (`www` also resolves) and new signups use
   `<name>.saldima.com`; existing tenant host aliases/books remain untouched.
-  Live Stripe publishable key/price IDs are still the remaining pre-submission
-  owner item (current production vars preserve test-mode IDs until switched).
+  Live Stripe product/prices, webhook endpoint, Customer Portal config and live
+  Worker secrets are configured; one real-card checkout smoke test and the
+  (unused) `pk_live_` publishable-key var update remain optional.
 - **Review timelines and enhanced placement:** neither directory guarantees
   top placement or review time; build community/content channels so launch
   does not depend on approval timing.

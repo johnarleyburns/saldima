@@ -2,16 +2,20 @@
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
-Current status (2026-12-17): **Zoho Mail SMTP is confirmed as the production
+Current status (2026-12-18): **Zoho Mail SMTP is confirmed as the production
 email provider** on the existing `saldima-dev` Worker (`smtp.zoho.com:587`,
 `SMTP_USER=arley@arleyxu.com`, `FROM_EMAIL=arley@arleyxu.com`, `SMTP_PASS`
 Worker secret), and the Privacy Policy states that as fact. Production billing
-still uses the existing Stripe test-mode publishable key/price IDs until the
-owner creates live prices, webhook endpoint and Customer Portal config and
-switches the vars/secrets; see `docs/ops/launch.md` §1.
+is configured for **live Stripe**: live $5/mo + $50/yr prices, live webhook
+endpoint at `https://saldima.com/stripe/webhook` (checkout completed,
+subscription updated/deleted), live Customer Portal default config, and
+`STRIPE_SECRET_KEY`/`STRIPE_WEBHOOK_SECRET` set as Worker secrets from an
+owner-provided restricted live key. The unused `STRIPE_PUBLISHABLE_KEY` var may
+be updated to `pk_live_...` later; no code reads it. One real-card live
+checkout smoke test remains optional. See `docs/ops/launch.md` §1.
 
-The original checklist below still applies for the live-mode switch and for
-local Stripe testing.
+The original checklist below still applies for local Stripe testing and for
+any future live-mode rotations.
 
 ## Stripe: step by step
 
