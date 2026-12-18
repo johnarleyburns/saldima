@@ -480,7 +480,7 @@ ${options.bookOptions
   )
   .join("")}
 </select>`
-      : `<label for="book">Book address (optional)</label>
+      : `<label for="book">Book address (optional if your email has one book)</label>
 <input id="book" name="book" value="${escapeHtml(options.book)}" placeholder="your-book.saldima.com">`;
     const demoHost =
       typeof this.env.DEMO_HOST === "string"
@@ -701,33 +701,45 @@ ${demoForm}
     const email = emailInput.trim().toLowerCase();
     if (!email) return [];
     const rawHosts = await this.env.KV.get(`email:${email}`);
-    const hosts: string[] = [];
+    const indexedHosts: string[] = [];
     if (rawHosts) {
       try {
         const parsed = JSON.parse(rawHosts) as unknown;
         if (Array.isArray(parsed)) {
           for (const item of parsed) {
-            if (typeof item === "string") hosts.push(item.toLowerCase());
+            if (typeof item === "string") indexedHosts.push(item.toLowerCase());
           }
         }
       } catch {
         // fall back to scanning tenant records below
       }
     }
-    for (const host of hosts) {
+    // One Saldima account email can own more than one book (for example an
+    // older test book plus the customer's current book). Resolve EVERY
+    // indexed host instead of stopping at the first one -- otherwise the
+    // gateway silently tries to authenticate against the wrong tenant and
+    // reports "Email, password or code is incorrect." even when the chosen
+    // book's credentials are valid.
+    const records = new Map<string, TenantRecord>();
+    for (const host of indexedHosts) {
       const tenantId = await this.env.KV.get(`host:${host}`);
       if (!tenantId) continue;
       const record = await this.tenantRecordById(tenantId);
-      if (record) return [record];
+      if (record && record.email === email) {
+        records.set(record.tenantId, record);
+      }
     }
     // Existing books created before email-index writes (including current
     // production tenants) are still discoverable from `tenant:<id>` records.
-    const records = await this.allTenantRecords();
-    const matched = records.filter((record) => record.email === email);
-    for (const record of matched) {
-      await indexEmailForHost(this.env.KV, email, record.host);
+    const all = await this.allTenantRecords();
+    for (const record of all) {
+      if (record.email !== email || records.has(record.tenantId)) continue;
+      records.set(record.tenantId, record);
+      if (!indexedHosts.includes(record.host)) {
+        await indexEmailForHost(this.env.KV, email, record.host);
+      }
     }
-    return matched;
+    return [...records.values()];
   }
 
   private async tenantFetch(
