@@ -109,6 +109,31 @@ describe("public MCP landing and gateway host routing", () => {
     expect(await llms.text()).toContain("https://mcp.saldima.com/mcp");
   });
 
+  it("routes the demo host root to one-click demo login and shows demo links on marketing pages", async () => {
+    const { kv, env } = fakeEnv();
+    const demoEnv = { ...env, DEMO_HOST: "demo.saldima.com" };
+    await kv.put("host:demo.saldima.com", "tenant-demo");
+    const app = createApp();
+
+    const root = await app.request("http://demo.saldima.com/", {}, demoEnv);
+    expect(root.status).toBe(302);
+    expect(root.headers.get("location")).toBe("/app/demo");
+
+    const normalRoot = await app.request("http://alice.localhost/", {}, demoEnv);
+    expect(normalRoot.status).toBe(302);
+    expect(normalRoot.headers.get("location")).toBe("/app");
+
+    const landing = await app.request("http://localhost/", {}, demoEnv);
+    expect(landing.status).toBe(200);
+    expect(await landing.text()).toContain("Try the live demo");
+
+    const mcp = await app.request("http://localhost/mcp", {}, demoEnv);
+    expect(mcp.status).toBe(200);
+    const mcpHtml = await mcp.text();
+    expect(mcpHtml).toContain("Try the demo book");
+    expect(mcpHtml).toContain("Open the demo Saldima book");
+  });
+
   it("fails closed on the reviewer demo admin route without the configured secret", async () => {
     const { env } = fakeEnv();
     const app = createApp();

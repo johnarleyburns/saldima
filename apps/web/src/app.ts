@@ -47,10 +47,12 @@ export interface AppBindings {
   MCP_HOST?: string;
   MCP_PUBLIC_URL?: string;
   OPENAI_APPS_CHALLENGE_TOKEN?: string;
-  /** One-time owner-only secret enabling the isolated reviewer demo setup route. */
+  /** One-time owner-only secret enabling the isolated reviewer/demo setup route. */
   DEMO_ADMIN_TOKEN?: string;
   /** Exact hostname of the isolated reviewer/demo tenant (password-only gateway login). */
   REVIEWER_DEMO_HOST?: string;
+  /** Exact hostname of the isolated public one-click demo tenant. */
+  DEMO_HOST?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_PRICE_MONTHLY?: string;
@@ -206,7 +208,7 @@ async function tenantFor(host: string, kv: AppBindings["KV"]): Promise<string | 
   return null;
 }
 
-function signupPage(error = ""): string {
+function signupPage(error = "", exampleHost = "acme.saldima.com"): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Start Saldima</title>
 <style>${designCss}</style></head>
@@ -218,7 +220,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <div class="card">
 <form method="post" action="/api/signup/checkout">
 <label for="name">Book address</label>
-<input id="name" name="name" required pattern="[a-z0-9][a-z0-9-]{1,28}[a-z0-9]" placeholder="acme"><p class="muted">Will be acme-dev.saldima.com</p>
+<input id="name" name="name" required pattern="[a-z0-9][a-z0-9-]{1,28}[a-z0-9]" placeholder="acme"><p class="muted">Will be ${escapeHtml(exampleHost)}</p>
 <label for="email">Email</label>
 <input id="email" name="email" type="email" autocomplete="email" required>
 <label for="plan">Plan</label>
@@ -441,6 +443,7 @@ function trustStrip(): string {
   return `<div class="trust-strip">
 <span class="trust-badge">AGPL-3.0-only — <a href="https://github.com/johnarleyburns/saldima">source on GitHub</a></span>
 <span class="trust-badge">Real, verified GnuCash compatibility</span>
+<span class="trust-badge">Automatic encrypted backups</span>
 <span class="trust-badge">No analytics, no ads, no trackers</span>
 <span class="trust-badge">Built by <a href="https://parso.guru">parso.guru</a></span>
 </div>`;
@@ -467,6 +470,11 @@ const FAQ_ITEMS: ReadonlyArray<{ question: string; answer: string }> = [
     question: "Is my data really encrypted?",
     answer:
       "Every saved version of your book is encrypted at rest with AES-256-GCM. To show and let you edit it, the server decrypts your book in memory while you're using it — so today it's not zero-knowledge for everyday use, the same as most hosted accounting software. The optional Backup vault is different: it's encrypted in your own browser with your own passphrase and recovery code, and we genuinely can't read it.",
+  },
+  {
+    question: "Are my books backed up?",
+    answer:
+      "Yes, automatically. Every save keeps the 30 most recent encrypted versions of each company under Settings → Backups for rollback. Every save and a daily cron also write an encrypted copy to a separate rotating backup bucket kept for 30 days, and a monthly cron writes one encrypted copy per book per month to a separate write-only archive bucket retained indefinitely. Backups are encrypted copies of the same book files, never plaintext, and restoring one creates a new version instead of overwriting existing data. You can also export a complete .gnucash file at any time.",
   },
   {
     question: "What does $5 a month actually include?",
@@ -516,7 +524,38 @@ ${items}
 </section>`;
 }
 
-function landingPage(): string {
+function demoUrlFor(
+  env: Pick<AppBindings, "DEMO_HOST">,
+  requestUrl: string,
+  appOrigin?: string,
+): string | null {
+  const host = env.DEMO_HOST?.trim().toLowerCase();
+  if (!host) return null;
+  const originSource = appOrigin ?? requestUrl;
+  let protocol = "https:";
+  let port = "";
+  try {
+    const origin = new URL(originSource);
+    protocol = origin.protocol;
+    if (
+      origin.port &&
+      !(
+        (origin.protocol === "https:" && origin.port === "443") ||
+        (origin.protocol === "http:" && origin.port === "80")
+      )
+    ) {
+      port = `:${origin.port}`;
+    }
+  } catch {
+    // fall back to default https origin
+  }
+  return `${protocol}//${host}${port}/`;
+}
+
+function landingPage(demoUrl: string | null = null): string {
+  const demoCta = demoUrl
+    ? `<a class="cta secondary" href="${escapeHtml(demoUrl)}">Try the live demo</a>`
+    : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${LANDING_TITLE}</title>
@@ -550,6 +589,7 @@ function landingPage(): string {
 <p class="lede">Saldima is a hosted, GnuCash-compatible accounting app: upload the .gnucash file you already have, keep working in any browser or on your phone, and export a real, 100% compatible .gnucash file back out any time you like. Nothing to migrate, nothing locking you in.</p>
 <a class="cta" href="/signup">Start your book — $5/month</a>
 <a class="cta secondary" href="/signin">Sign in</a>
+${demoCta}
 <p class="muted">$5 a month or $50 a year (2 months free). Cancel any time from Settings, no hidden fees.</p>
 <p class="muted">New here? <a href="/guide">Read the real, step-by-step getting-started guide</a> — every screen is a real screenshot of the actual app.</p>
 ${trustStrip()}
@@ -588,6 +628,12 @@ ${mobileShotFigures()}
 <p class="section-lede">Every version of your .gnucash file is encrypted at rest on our servers (AES-256-GCM) in Cloudflare R2, never sitting around as a plain file on a disk. We're working toward fully end-to-end, zero-knowledge encryption; today, opening and editing your book happens server-side, the same as most hosted accounting software.</p>
 </section>
 
+<section class="marketing" id="backups">
+<h2>Automatic backups — and more than one copy</h2>
+<p class="section-lede">Saldima backs up your books automatically, without you having to remember. Every save keeps the 30 most recent encrypted versions of each company under Settings → Backups for rollback. Every save and a daily cron also write an encrypted copy to a separate rotating backup bucket kept for 30 days, and a monthly cron writes one encrypted copy per book per month to a separate write-only archive bucket retained indefinitely — the app has no read, list or delete path into that archive. Backups are encrypted copies of the same book files, never plaintext, and restoring a backup writes a new version rather than overwriting existing data. Your .gnucash export is always one click away too.</p>
+<p class="muted">See the <a href="/privacy#retention">Privacy Policy</a> for complete retention details. A backup is not a substitute for keeping your own copy of your books.</p>
+</section>
+
 <section class="marketing">
 <h2>$5 a month. Cancel any time.</h2>
 <p class="section-lede">One plan, every feature included — accounts, the general journal, reports, invoicing, bank-statement import and the AI connector below. No hidden fees, no contracts.</p>
@@ -616,6 +662,7 @@ ${faqSection()}
 <p class="section-lede">Already running GnuCash on the desktop? Bring the file you have. New to double-entry books? Start fresh with a chart of accounts for your situation.</p>
 <a class="cta" href="/signup">Start your book — $5/month</a>
 <a class="cta secondary" href="/signin">Sign in to your book</a>
+${demoCta}
 <p class="muted">Prefer to self-host instead? Saldima is AGPL-3.0-only — see the source link below.</p>
 </section>
 
@@ -737,6 +784,7 @@ interface ReviewerDemoInput {
   readonly email: string;
   readonly password: string;
   readonly displayName: string;
+  readonly kind?: "reviewer" | "public";
 }
 
 async function provisionReviewerDemoTenant(
@@ -749,8 +797,14 @@ async function provisionReviewerDemoTenant(
   bookName: string;
   transactions: number;
 }> {
-  const host = env.REVIEWER_DEMO_HOST?.trim().toLowerCase();
-  if (!host) throw new Error("REVIEWER_DEMO_HOST is not configured");
+  const kind = input.kind === "public" ? "public" : "reviewer";
+  const hostVar = kind === "public" ? env.DEMO_HOST : env.REVIEWER_DEMO_HOST;
+  const host = hostVar?.trim().toLowerCase();
+  if (!host) {
+    throw new Error(
+      `${kind === "public" ? "DEMO_HOST" : "REVIEWER_DEMO_HOST"} is not configured`,
+    );
+  }
   const labels = host.split(".");
   const subdomain = labels[0] ?? "";
   const domain = labels.slice(1).join(".");
@@ -761,11 +815,11 @@ async function provisionReviewerDemoTenant(
     tenantHost(subdomain, domain, "") !== host
   ) {
     throw new Error(
-      "REVIEWER_DEMO_HOST must be a single-label host like reviewer-demo.saldima.com",
+      `${kind === "public" ? "DEMO_HOST" : "REVIEWER_DEMO_HOST"} must be a single-label host like demo.saldima.com`,
     );
   }
   if (await env.KV.get(`host:${host}`)) {
-    throw new Error("reviewer demo host already exists");
+    throw new Error("demo host already exists");
   }
   const provisioned = await provisionTenant(
     {
@@ -827,7 +881,7 @@ async function provisionReviewerDemoTenant(
     method: "POST",
     form: {
       token,
-      name: "Saldima Reviewer Demo",
+      name: input.displayName,
       email: input.email,
       password: input.password,
       template: "small-business",
@@ -883,6 +937,9 @@ async function provisionReviewerDemoTenant(
   const services = accountGuid("Income:Services");
   const rent = accountGuid("Expenses:Rent");
   const software = accountGuid("Expenses:Software");
+  const supplies = accountGuid("Expenses:Supplies");
+  const payroll = accountGuid("Expenses:Payroll");
+  const equity = accountGuid("Owner's Equity");
   const day = (offset: number): string =>
     isoFromEpochMs(epochMs() - offset * 24 * 60 * 60 * 1000).slice(0, 10);
   const samples: ReadonlyArray<{
@@ -893,6 +950,30 @@ async function provisionReviewerDemoTenant(
     second: string;
     secondAmount: string;
   }> = [
+    {
+      date: day(30),
+      description: "Owner investment — opening capital",
+      first: checking,
+      firstAmount: "5000.00",
+      second: equity,
+      secondAmount: "-5000.00",
+    },
+    {
+      date: day(12),
+      description: "Office supplies — Paper Trail Co.",
+      first: supplies,
+      firstAmount: "240.00",
+      second: checking,
+      secondAmount: "-240.00",
+    },
+    {
+      date: day(8),
+      description: "Staff payroll",
+      first: payroll,
+      firstAmount: "900.00",
+      second: checking,
+      secondAmount: "-900.00",
+    },
     {
       date: day(5),
       description: "Customer invoice payment — Harbor Coffee",
@@ -1007,7 +1088,9 @@ export function createApp(): Hono<AppEnv> {
   // Same every-host convention: a logged-out visitor reaches it from the
   // marketing page below, and a signed-in owner reaches the identical page
   // from Help (`book.ts`'s `helpPage`) without leaving their own book's host.
-  app.get("/guide", (c) => c.html(guidePage(), 200));
+  app.get("/guide", (c) =>
+    c.html(guidePage(demoUrlFor(c.env, c.req.url, c.env.APP_ORIGIN)), 200),
+  );
   // Same every-host convention: a real, sourced comparison page linked
   // prominently from the marketing homepage (see landingPage()'s "Thinking
   // about Wave instead?" section) as well as reachable directly.
@@ -1024,7 +1107,12 @@ export function createApp(): Hono<AppEnv> {
 
   app.get("/signup", (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);
-    return c.html(signupPage(), 200);
+    const exampleHost = tenantHost(
+      "acme",
+      c.env.TENANT_DOMAIN ?? "saldima.com",
+      c.env.TENANT_SUFFIX ?? "",
+    );
+    return c.html(signupPage("", exampleHost), 200);
   });
 
   app.get("/signin", (c) => {
@@ -1126,21 +1214,29 @@ export function createApp(): Hono<AppEnv> {
     ) {
       return c.text("Not found", 404);
     }
-    if (!c.env.REVIEWER_DEMO_HOST) {
-      return c.json({ error: "REVIEWER_DEMO_HOST is not configured" }, 503);
-    }
     let body: Record<string, unknown>;
     try {
       body = (await c.req.json()) as Record<string, unknown>;
     } catch {
       return c.json({ error: "invalid JSON" }, 400);
     }
+    const kind = body.kind === "public" ? "public" : "reviewer";
+    if (!(kind === "public" ? c.env.DEMO_HOST : c.env.REVIEWER_DEMO_HOST)) {
+      return c.json(
+        {
+          error: `${kind === "public" ? "DEMO_HOST" : "REVIEWER_DEMO_HOST"} is not configured`,
+        },
+        503,
+      );
+    }
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = typeof body.password === "string" ? body.password : "";
     const displayName =
       typeof body.displayName === "string" && body.displayName.trim()
         ? body.displayName.trim().slice(0, 100)
-        : "Saldima Reviewer Demo";
+        : kind === "public"
+          ? "Saldima Demo Book"
+          : "Saldima Reviewer Demo";
     if (!validateEmail(email)) return c.json({ error: "valid email required" }, 400);
     if (password.length < MIN_PASSWORD_LENGTH) {
       return c.json(
@@ -1153,6 +1249,7 @@ export function createApp(): Hono<AppEnv> {
         email,
         password,
         displayName,
+        kind,
       });
       return c.json({ ok: true, ...result }, 201);
     } catch (error) {
@@ -1436,8 +1533,12 @@ export function createApp(): Hono<AppEnv> {
 
   app.get("/", (c) => {
     const tenantId = c.get("tenantId");
-    if (tenantId) return c.redirect("/app");
-    return c.html(landingPage());
+    if (tenantId) {
+      const demoHost = c.env.DEMO_HOST?.trim().toLowerCase();
+      if (demoHost && c.get("host") === demoHost) return c.redirect("/app/demo");
+      return c.redirect("/app");
+    }
+    return c.html(landingPage(demoUrlFor(c.env, c.req.url, c.env.APP_ORIGIN)));
   });
 
   const forwardToBook = async (c: Context<AppEnv>) => {
@@ -1466,7 +1567,10 @@ export function createApp(): Hono<AppEnv> {
       return c.text("MCP connectors are served at https://mcp.saldima.com/mcp", 404);
     }
     return c.html(
-      mcpLandingPage(c.env.MCP_PUBLIC_URL ?? "https://mcp.saldima.com/mcp"),
+      mcpLandingPage(
+        c.env.MCP_PUBLIC_URL ?? "https://mcp.saldima.com/mcp",
+        demoUrlFor(c.env, c.req.url, c.env.APP_ORIGIN),
+      ),
       200,
     );
   });

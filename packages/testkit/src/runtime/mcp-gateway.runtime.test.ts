@@ -11,6 +11,7 @@ import {
 import type { KvNamespaceLike } from "../../../../apps/web/src/ports/cloudflare-kv.ts";
 import {
   request as bookRequest,
+  cookieFrom,
   setUpVerifiedOwnerWithSecret,
 } from "./mcp-oauth-helpers.ts";
 
@@ -381,5 +382,118 @@ describe("universal MCP gateway (workerd)", () => {
     });
     expect(reviewer.status).toBe(200);
     expect(await reviewer.text()).toContain("Approve MCP access");
+  });
+
+  it("supports one-click gateway demo login only for the configured demo host", async () => {
+    const host = "demo.localhost";
+    const email = "demo-oauth@example.test";
+    await seedTenant("tenant-gateway-demo-oauth", host, email, "Saldima demo");
+    await seedTenant(
+      "tenant-gateway-demo-other",
+      "alice.localhost",
+      "alice-demo-check@example.test",
+      "Alice book",
+    );
+    const gateway = env.MCP_GATEWAY.get(env.MCP_GATEWAY.idFromName("global-demo"));
+    const clientId = await registerGatewayClient(gateway);
+    const verifier = "demo-verifier-0123456789abcdefghijklmn";
+    const challenge = await sha256Base64Url(verifier);
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: "https://client.example/callback",
+      scope: "mcp",
+      state: "demo-state",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    }).toString();
+
+    const loginPage = await gatewayRequest(gateway, `/oauth/authorize?${query}`);
+    expect(loginPage.status).toBe(200);
+    expect(await loginPage.text()).toContain("Try the demo book");
+
+    // The demo button needs no email/password and resolves only DEMO_HOST.
+    const demo = await formRequest(gateway, `/oauth/authorize?${query}`, {
+      demo: "1",
+    });
+    expect(demo.status).toBe(200);
+    const consentHtml = await demo.text();
+    expect(consentHtml).toContain("Approve MCP access");
+    expect(consentHtml).toContain(email);
+    expect(consentHtml).not.toContain("alice-demo-check@example.test");
+    const handle = /name="handle" value="([^"]+)"/.exec(consentHtml)?.[1] ?? "";
+    expect(handle).not.toBe("");
+
+    const decision = await formRequest(gateway, "/oauth/authorize/decision", {
+      handle,
+      decision: "approve",
+    });
+    expect(decision.status).toBe(302);
+    const code = new URL(decision.headers.get("location") ?? "").searchParams.get(
+      "code",
+    );
+    expect(code).toBeTruthy();
+    const tokenResponse = await formRequest(gateway, "/oauth/token", {
+      grant_type: "authorization_code",
+      code: code ?? "",
+      redirect_uri: "https://client.example/callback",
+      client_id: clientId,
+      code_verifier: verifier,
+    });
+    expect(tokenResponse.status).toBe(200);
+    const tokens = (await tokenResponse.json()) as { access_token?: string };
+    expect(tokens.access_token).toBeTruthy();
+    const tools = await gatewayRequest(gateway, "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokens.access_token ?? ""}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(tools.status).toBe(200);
+    expect(await tools.text()).toContain("list_accounts");
+  });
+});
+
+describe("one-click demo web login (workerd)", () => {
+  it("starts a verified session only on the configured demo host", async () => {
+    const host = "demo.localhost";
+    await seedTenant(
+      "tenant-gateway-demo-web",
+      host,
+      "demo-web@example.test",
+      "Saldima demo",
+    );
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-gateway-demo-web"));
+
+    const loginPage = await bookRequest(stub, "/app/login", {}, host);
+    expect(loginPage.status).toBe(200);
+    expect(await loginPage.text()).toContain("Open the demo book");
+
+    const demo = await bookRequest(stub, "/app/demo", {}, host);
+    expect(demo.status).toBe(302);
+    expect(demo.headers.get("location")).toBe("/app");
+    const cookie = cookieFrom(demo);
+    const books = await bookRequest(stub, "/app/books", { headers: { cookie } }, host);
+    expect(books.status).toBe(200);
+
+    const denied = await bookRequest(stub, "/app/demo", {}, "alice.localhost");
+    expect(denied.status).toBe(404);
+
+    const internalDenied = await bookRequest(
+      stub,
+      "/internal/mcp-gateway/demo-authenticate",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-provision-secret",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      },
+      "alice.localhost",
+    );
+    expect(internalDenied.status).toBe(404);
   });
 });

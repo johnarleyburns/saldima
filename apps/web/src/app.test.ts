@@ -199,25 +199,31 @@ describe("Terms of Service and Privacy Policy", () => {
     expect(html).toContain('href="https://github.com/johnarleyburns/saldima"');
   });
 
-  it("states the real operating entity, governing law/venue, refund policy and minimum age; still marks the handful of decisions needing the owner's own account facts or real legal analysis as owner input instead of inventing them", async () => {
+  it("states the real operating entity, governing law/venue, refund policy, minimum age and finalized warranty/liability terms with no visible placeholders", async () => {
     const terms = await (
       await createApp().request("http://localhost/terms", {}, env())
     ).text();
     expect(terms).toContain("ArleyXu Financial Services LLC");
-    expect(terms).toContain("5606 Hazen St, Houston, TX 77081");
+    expect(terms).toContain("a Texas corporation");
+    expect(terms).toContain("5606 Hazen St, Houston, TX 77081, USA");
     expect(terms).toContain("laws of the State of Texas");
     expect(terms).toContain("Harris County, Texas");
     expect(terms).toContain("Southern District of Texas, Houston Division");
     expect(terms).toContain("All payments are final");
     expect(terms).toContain("at least 18 years old");
     expect(terms).toContain(
-      "[owner and lawyer to finalize. Typical wording: the service is provided",
+      "provided &ldquo;as is&rdquo; and &ldquo;as available,&rdquo;",
     );
+    expect(terms).toContain("disclaim all implied warranties");
+    expect(terms).toContain("twelve (12) months immediately before");
+    expect(terms).toContain("fifty US dollars (US$50)");
     expect(terms).toContain("Settings &rarr; Billing &rarr; Manage billing");
     expect(terms).toContain("Nothing is deleted when a subscription ends");
+    expect(terms).not.toContain("owner-input");
+    expect(terms).not.toContain("[owner and lawyer");
   });
 
-  it("states the real data practices: encryption, the zero-knowledge distinction, third parties, retention", async () => {
+  it("states the real data practices: encryption, the zero-knowledge distinction, third parties, retention and no visible placeholders", async () => {
     const privacy = await (
       await createApp().request("http://localhost/privacy", {}, env())
     ).text();
@@ -239,12 +245,16 @@ describe("Terms of Service and Privacy Policy", () => {
       "AGPL-3.0-only",
       "we'll complete a deletion request within 30 days",
       "We keep your data for seven years after your account becomes inactive",
-      "Zoho Mail",
+      "Our production email provider is Zoho Mail (Zoho Corporation)",
+      "Cloudflare Workers Logs for up to seven days",
+      "the CCPA/CPRA gives you the right",
+      "the GDPR as adopted locally gives you the right",
       "contact@parso.guru",
-      "[owner and lawyer to complete: the rights available under the laws that apply",
     ]) {
       expect(privacy, fact).toContain(fact);
     }
+    expect(privacy).not.toContain("owner-input");
+    expect(privacy).not.toContain("[owner to");
   });
 });
 
@@ -262,6 +272,12 @@ describe("the logged-out marketing page", () => {
     expect(html).toContain("https://www.gnucash.org");
     expect(html).toContain("https://parso.guru");
     expect(html).toContain("Connect Claude or ChatGPT");
+    expect(html).toContain("Automatic backups — and more than one copy");
+    expect(html).toContain("a separate rotating backup bucket kept for 30 days");
+    expect(html).toContain(
+      "a separate write-only archive bucket retained indefinitely",
+    );
+    expect(html).toContain("Are my books backed up?");
     expect(html).toContain("/signup");
     expect(html).toContain("/signin");
   });

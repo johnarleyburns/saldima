@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { escapeHtml } from "./auth.ts";
 import { designCss } from "./design.ts";
 import { legalFooter } from "./legal.ts";
 
@@ -214,7 +215,10 @@ ${mobileFigures ? `<p class="muted" style="margin-top:1.5rem">...and on your pho
 </section>`;
 }
 
-export function guidePage(): string {
+export function guidePage(demoUrl: string | null = null): string {
+  const demoCta = demoUrl
+    ? `<a class="cta secondary" href="${escapeHtml(demoUrl)}">Try the live demo</a>`
+    : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Using Saldima: a real walkthrough — Saldima</title>
@@ -230,6 +234,7 @@ export function guidePage(): string {
 <p class="lede">Every screenshot below is a real Saldima page, not a mockup -- captured from the actual app running against a throwaway demo book (synthetic data only, never a real customer's). This walks through the real first-run journey: create a book, look at Accounts, post a transaction, run a report, then the two ways to skip typing history in by hand.</p>
 <a class="cta" href="/signup">Start your book — $5/month</a>
 <a class="cta secondary" href="/signin">Sign in</a>
+${demoCta}
 </section>
 
 <div class="guide-steps">
@@ -239,8 +244,10 @@ ${STEPS.map(stepSection).join("\n")}
 <section class="marketing">
 <h2>What's next</h2>
 <p class="section-lede">Your book is always yours: Accounts &rarr; Export downloads a complete, lossless <code>.gnucash</code> file (plus per-account QIF and CSV exports) any time, subscribed or not. Once you're signed in, the menu's Connect AI section adds your book to Claude, ChatGPT or Gemini for free, over a connection only you approve -- Help has a full step-by-step setup guide for each. And Help itself (in the menu, on every signed-in page) keeps this same chapter structure, written for whichever screen you're already looking at.</p>
+<p class="section-lede">Saldima also backs up your books automatically: the 30 most recent encrypted versions per company are available in Settings &rarr; Backups, encrypted daily copies rotate in a separate backup bucket for 30 days, and a separate write-only archive keeps one encrypted copy per book per month indefinitely. Restoring a backup creates a new version instead of overwriting existing data.</p>
 <a class="cta" href="/signup">Start your book — $5/month</a>
 <a class="cta secondary" href="/signin">Sign in to your book</a>
+${demoCta}
 </section>
 
 </main>

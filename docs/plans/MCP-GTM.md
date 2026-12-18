@@ -84,20 +84,26 @@ MCP universal gateway branch):
 2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
    `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
    `openWorldHint: false`) for all 30 tools; tests assert every tool has them.
-3. **[Closed in code] No reviewer-friendly login path.** Book DO internal
-   gateway auth honors `REVIEWER_DEMO_HOST` for one isolated demo tenant so
-   password-only reviewer login works there; every real customer host still
-   requires TOTP (tested). Production env var remains unset until the owner
-   creates the sample demo tenant/book.
+3. **[Closed] No reviewer-friendly login path.** Book DO internal gateway
+   auth honors `REVIEWER_DEMO_HOST` for the isolated reviewer demo tenant so
+   password-only login works there, and `DEMO_HOST` powers a public one-click
+   demo on both web (`https://demo.saldima.com/app/demo`) and the gateway
+   sign-in page; every real customer host still requires TOTP (tested). Both
+   demo tenants were provisioned on production with synthetic sample data and
+   the temporary `DEMO_ADMIN_TOKEN` was deleted afterward.
 4. **[Closed] No OpenAI workspace-domain userinfo support.** Gateway serves
    `/oauth/userinfo`, proxies to tenant `/oauth/userinfo`, returns
    `sub`/`email`/`email_verified: true`/`name`, and advertises
    `mcp`/`openid`/`email`/`offline_access` scopes.
-5. **[Code closed; owner business steps remain] Production readiness/naming.**
-   `MCP_HOST=mcp.saldima.com` and `MCP_PUBLIC_URL` are configured in
-   `env.production`; existing book hostnames/data are preserved. Owner still
-   needs to finish live Stripe/legal/attorney review and decide canonical
-   web-host naming (`-dev` suffix cleanup) before marketplace submission.
+5. **[Closed in code/config; owner business steps remain] Production
+   readiness/naming.** `MCP_HOST=mcp.saldima.com` and `MCP_PUBLIC_URL` are
+   configured in `env.production`; existing book hostnames/data are preserved,
+   `APP_ORIGIN=https://saldima.com`, `TENANT_SUFFIX` is removed for new
+   signups, apex DNS/routes are fixed, and legacy per-book custom domains were
+   removed from Cloudflare config without deleting book data. Legal pages have
+   all visible placeholders filled for ArleyXu Financial Services LLC and Zoho
+   Mail is confirmed as production SMTP. Owner still needs live Stripe,
+   attorney review and marketplace submissions.
 6. **[Closed] No public `/mcp` marketing/docs page.** Added public
    `https://saldima.com/mcp` landing/docs page, `/llms.txt`, sitemap/robots
    updates and OpenAI domain-challenge endpoint
@@ -395,9 +401,9 @@ and early-adopter wedge.
 4. **Activation funnel:** directory listing → public `/mcp` docs page →
    existing-customer OAuth connect or website signup → connect → sample
    prompts. Keep ChatGPT/Claude listing copy informational and compliant (no
-   subscription sales/checkout). Offer existing money-back guarantee, same
-   $5/$50 pricing across channels (OpenAI prohibits ChatGPT-specific
-   surcharges).
+   subscription sales/checkout). Keep the same $5/$50 pricing across channels
+   (OpenAI prohibits ChatGPT-specific surcharges); all payments are final with
+   no refunds, and the live demo lets people try before buying.
 5. **Metrics without app analytics:** use OpenAI plugin analytics and Claude
    portal usage/health stats, Stripe subscription counts, and a lightweight
    signup question "How did you hear about Saldima?"; respect the no-analytics
@@ -462,6 +468,10 @@ for the vertical plan.
       and test them (done for all 30 tools).
 - [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
       promotion), use cases, company/contact, seven compliance attestations.
+- [x] Isolated public demo (`https://demo.saldima.com`) and reviewer demo
+      (`https://reviewer-demo.saldima.com`) tenants created with synthetic
+      sample data; one-click web/MCP demo login and reviewer password-only
+      login implemented and tested against production.
 - [ ] Test every tool as a custom connector in Claude; owner prepares Verified
       test account (isolated demo tenant) using the implemented demo-login
       support.
@@ -483,9 +493,10 @@ for the vertical plan.
       and justifications; fix any description/schema findings.
 - [x] Code support for isolated reviewer demo host password-only login
       (`REVIEWER_DEMO_HOST`, tested; real tenants still require TOTP).
-- [ ] Owner creates reviewer demo tenant with sample data, sets
-      `REVIEWER_DEMO_HOST`, and provides login URL/credentials; write 5
-      positive + 3 negative test cases, record video, provide release
+- [x] Owner creates reviewer demo tenant with sample data, sets
+      `REVIEWER_DEMO_HOST`, and provides login URL/credentials; production
+      `reviewer-demo.saldima.com` is live and tested (password-only MCP login).
+- [ ] Write 5 positive + 3 negative test cases, record video, provide release
       notes/countries.
 - [x] Add UserInfo endpoint with `email`/`email_verified` + `openid`/`email`
       scopes for workspace restrictions (recommended for Enterprise).
@@ -543,17 +554,30 @@ for the vertical plan.
 - Tests added: `apps/web/src/mcp-gateway.test.ts`,
   `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
   annotation assertions; existing guide/SEO/runtime expectations updated.
+- Follow-up (2026-12-17): public one-click demo at
+  `https://demo.saldima.com` (`DEMO_HOST`, `/app/demo` + gateway "Try the demo
+  book") and reviewer demo at `https://reviewer-demo.saldima.com`
+  (`REVIEWER_DEMO_HOST`) provisioned with synthetic sample data; one-click
+  web/MCP flows and real-tenant TOTP enforcement covered by unit + workerd
+  tests. Production Cloudflare routes reduced to apex `saldima.com/*` +
+  wildcard `*.saldima.com/*` with apex DNS fixed; `APP_ORIGIN` switched to
+  `https://saldima.com` and `TENANT_SUFFIX` removed without deleting any
+  existing book data or KV mappings. Legal pages have no visible placeholders
+  left (ArleyXu Financial Services LLC, Texas corporation, Zoho Mail
+  production SMTP, 7-day Cloudflare log retention, standard warranty/liability
+  and consumer-privacy-rights wording). Website marketing redesign, backup
+  policy and `/guide`/`/mcp` docs updated to match.
 - Remaining owner-only marketplace actions (not code gaps): complete live
-  Stripe/legal/attorney review, create isolated reviewer demo tenant and set
-  `REVIEWER_DEMO_HOST`, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
+  Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.
 
 ## Risks and open questions
 
-- **Reviewer demo login vs TOTP security:** OpenAI's no-MFA reviewer rule
-  conflicts with "TOTP on every book"; needs explicit owner approval for an
-  isolated, env-gated demo-tenant exception (or acceptance that OpenAI listing
-  may be blocked). Do not weaken real customer TOTP.
+- **Reviewer demo login vs TOTP security (resolved):** OpenAI's no-MFA
+  reviewer rule conflicted with "TOTP on every book"; the owner approved
+  isolated, env-gated demo tenants (`DEMO_HOST` one-click demo and
+  `REVIEWER_DEMO_HOST` password-only reviewer demo). Real customer hosts still
+  enforce TOTP; never point either variable at a customer host.
 - **Generic gateway security:** per-tenant token isolation, revocation
   propagation, refresh-token rotation, audit logging, DCR abuse/rate limits,
   and API latency must be tested in workerd before listing; no cross-tenant
@@ -562,11 +586,11 @@ for the vertical plan.
   subscriptions/promote upgrades/link checkout. Keep pricing/signup on the
   website; the plugin is for existing paid accounts and informational links
   only. Claude has its own directory terms/policies to verify before launch.
-- **Production naming/keys:** current live Worker still preserves `-dev`
-  suffix/app origin and test Stripe publishable/price vars from the dev setup;
-  the owner must decide/approve production naming and live billing before
-  directory review. Preserve existing tenant host aliases and books while
-  introducing new canonical names.
+- **Production naming/keys:** canonical production web origin is now
+  `https://saldima.com` (`www` also resolves) and new signups use
+  `<name>.saldima.com`; existing tenant host aliases/books remain untouched.
+  Live Stripe publishable key/price IDs are still the remaining pre-submission
+  owner item (current production vars preserve test-mode IDs until switched).
 - **Review timelines and enhanced placement:** neither directory guarantees
   top placement or review time; build community/content channels so launch
   does not depend on approval timing.

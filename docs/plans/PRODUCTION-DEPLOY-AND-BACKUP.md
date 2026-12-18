@@ -146,10 +146,17 @@ encrypted and can be restored with the existing `MASTER_KEY`.
       are configured (without printing secrets).
 - [x] Update `docs/environments.md`, `docs/ops/LAUNCH-RUNBOOK.md`,
       `docs/ops/launch.md`, and legal/README storage copy if needed.
-- [ ] Run tests, typecheck, lint, SPDX, licenses, workflow checks, docs check,
+- [x] Run tests, typecheck, lint, SPDX, licenses, workflow checks, docs check,
       client build, and audit against this plan.
-- [ ] Commit, open PR, merge; verify the automatic production deploy runs and
-      production remains healthy with existing books intact.
+- [x] Commit, open PR, merge; verify the automatic production deploy runs and
+      production remains healthy with existing books intact (PR #272, deploy
+      run `50171501792`, production `saldima-dev` version
+      `48f05474-3dbc-477c-90a4-6014ad72a5f8`).
+- [x] Follow-up go-to-market config cleanup: production Worker routes are now
+      only apex `saldima.com/*` + wildcard `*.saldima.com/*` (legacy per-book
+      custom domains removed); `APP_ORIGIN=https://saldima.com`,
+      `TENANT_SUFFIX` removed, and apex DNS fixed. Existing Book data/KV
+      mappings were preserved; no primary or backup object was deleted.
 
 ## Audit log
 
@@ -190,3 +197,7 @@ encrypted and can be restored with the existing `MASTER_KEY`.
   `PROVISION_SECRET`; restored byte-for-byte afterward — CI has no `.dev.vars`).
 - PR/merge and automatic production deploy verification appended in the final
   handoff after merge.
+- 2026-12-17: PR #272 merged and deployed; backup buckets contain the initial
+  encrypted copies plus ongoing daily/monthly writes. Backup policy now
+  prominently stated on the public website (`#backups`, FAQ, trust badge),
+  `/guide`, `/mcp`, `/terms`, `/privacy`, README and the runbook.

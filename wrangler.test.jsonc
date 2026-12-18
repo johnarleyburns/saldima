@@ -16,6 +16,7 @@
     "MCP_HOST": "mcp.localhost",
     "MCP_PUBLIC_URL": "https://mcp.saldima.com/mcp",
     "REVIEWER_DEMO_HOST": "reviewer.localhost",
+    "DEMO_HOST": "demo.localhost",
     "OPENAI_APPS_CHALLENGE_TOKEN": "test-openai-apps-challenge"
   },
   "kv_namespaces": [{ "binding": "KV", "id": "saldima-test-kv" }],

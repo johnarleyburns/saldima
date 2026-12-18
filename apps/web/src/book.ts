@@ -627,6 +627,12 @@ export interface BookEnv {
    * password-only login for marketplace review (never a real customer host).
    */
   REVIEWER_DEMO_HOST?: string;
+  /**
+   * Isolated public demo tenant hostname allowed to start a one-click
+   * (credential-free, TOTP-verified) web session and gateway login. Must be
+   * the exact dedicated demo tenant host, never a customer host.
+   */
+  DEMO_HOST?: string;
   SMTP_HOST?: string;
   SMTP_PORT?: string;
   SMTP_USER?: string;
@@ -2208,6 +2214,9 @@ export class Book {
     app.post("/internal/mcp-gateway/authenticate", (c) =>
       this.internalMcpGatewayAuthenticate(c),
     );
+    app.post("/internal/mcp-gateway/demo-authenticate", (c) =>
+      this.internalMcpGatewayDemoAuthenticate(c),
+    );
     app.post("/internal/mcp-gateway/issue-token", (c) =>
       this.internalMcpGatewayIssueToken(c),
     );
@@ -2235,6 +2244,7 @@ export class Book {
     app.get("/app/login", (c) =>
       this.loginPage(c, "", "", oauthContinueTarget(c.req.query("continue"))),
     );
+    app.get("/app/demo", (c) => this.demoLogin(c));
     app.post("/app/login", (c) => this.login(c));
     app.get("/app/login/forgot", (c) => this.loginForgotPage(c));
     app.post("/app/login/forgot", (c) => this.loginForgotRequest(c));
@@ -2617,7 +2627,11 @@ export class Book {
     return row;
   }
 
-  private async startSession(c: BookContext, userId: string): Promise<void> {
+  private async startSession(
+    c: BookContext,
+    userId: string,
+    totpVerified = false,
+  ): Promise<void> {
     const secure = new URL(c.req.url).protocol === "https:";
     const token = await newSessionToken();
     const hash = await sha256Hex(token);
@@ -2625,10 +2639,11 @@ export class Book {
     this.sql.exec(
       `INSERT INTO gcw_sessions
        (token_hash, user_id, expires_at, totp_verified, pending_totp, created_at, last_active_at)
-       VALUES (?, ?, ?, 0, NULL, ?, ?)`,
+       VALUES (?, ?, ?, ?, NULL, ?, ?)`,
       hash,
       userId,
       isoAfterSeconds(SESSION_SECONDS),
+      totpVerified ? 1 : 0,
       now,
       now,
     );
@@ -2752,6 +2767,33 @@ export class Book {
     return token ? sha256Hex(token) : null;
   }
 
+  /** True only on the exact configured public demo tenant host. */
+  private isConfiguredDemoHost(c: BookContext): boolean {
+    const configured =
+      typeof this.env.DEMO_HOST === "string"
+        ? this.env.DEMO_HOST.trim().toLowerCase()
+        : "";
+    return (
+      configured !== "" && new URL(c.req.url).hostname.toLowerCase() === configured
+    );
+  }
+
+  /**
+   * One-click demo login: starts a TOTP-verified owner session for the
+   * isolated public demo tenant. Rejected on every non-demo host, including
+   * every customer tenant, even if someone invokes the route directly there.
+   */
+  private async demoLogin(c: BookContext): Promise<Response> {
+    if (!this.isConfiguredDemoHost(c)) return c.text("Not found", 404);
+    const user =
+      this.rows<UserRow>(
+        "SELECT id, email, name, role, password_hash FROM gcw_users ORDER BY created_at, id LIMIT 1",
+      )[0] ?? null;
+    if (!user) return c.text("The demo book is not ready yet.", 503);
+    await this.startSession(c, user.id, true);
+    return c.redirect("/app");
+  }
+
   private loginPage(
     c: BookContext,
     error = "",
@@ -2760,12 +2802,18 @@ export class Book {
   ): Response {
     const tenantId = c.get("tenantId");
     const bookName = signInBookName(this.activeBook(c).name, tenantId);
+    const demo = this.isConfiguredDemoHost(c);
     return c.html(
       page(
         "Sign in",
         `<h1>Sign in</h1>
 <p class="muted">Book ${escapeHtml(bookName)}</p>
 <details><summary>Show book ID</summary><code>${escapeHtml(tenantId)}</code></details>
+${
+  demo
+    ? `<div class="card"><h2>Try the demo book</h2><p class="muted">No account needed — open the shared sample book and explore Saldima with sample accounts and transactions.</p><a class="button" href="/app/demo">Open the demo book</a></div>`
+    : ""
+}
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/app/login">
 ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(continueTarget)}">` : ""}
@@ -2932,6 +2980,34 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       );
       this.clearLoginFailures(totpKey);
     }
+    const book = this.rows<{ name: string }>(
+      "SELECT name FROM gcw_books ORDER BY created_at, id LIMIT 1",
+    )[0];
+    return c.json({
+      ok: true,
+      user: { id: user.id, email: user.email, name: user.name },
+      bookName: book?.name ?? "My book",
+    });
+  }
+
+  /**
+   * Gateway-only one-click demo authentication: returns the isolated demo
+   * tenant's owner identity without credentials. Double-gated on both the
+   * provision secret and this DO's exact configured `DEMO_HOST`, so a
+   * misrouted or forged gateway call to any real customer tenant fails 404.
+   */
+  private internalMcpGatewayDemoAuthenticate(c: BookContext): Response {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    if (!this.isConfiguredDemoHost(c)) return c.text("Not found", 404);
+    const user =
+      this.rows<UserRow>(
+        "SELECT id, email, name, role, password_hash FROM gcw_users ORDER BY created_at, id LIMIT 1",
+      )[0] ?? null;
+    if (!user) return c.json({ error: "demo_not_ready" }, 409);
     const book = this.rows<{ name: string }>(
       "SELECT name FROM gcw_books ORDER BY created_at, id LIMIT 1",
     )[0];

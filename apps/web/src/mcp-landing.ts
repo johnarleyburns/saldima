@@ -3,8 +3,11 @@
 import { escapeHtml } from "./auth.ts";
 
 /** Public, self-hosted marketing/docs page for the universal MCP connector. */
-export function mcpLandingPage(mcpUrl: string): string {
+export function mcpLandingPage(mcpUrl: string, demoUrl?: string | null): string {
   const url = escapeHtml(mcpUrl);
+  const demoLink = demoUrl
+    ? `<a class="cta secondary" href="${escapeHtml(demoUrl)}">Open the demo Saldima book</a>`
+    : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -23,6 +26,8 @@ code{background:#f1f1f8;padding:.15rem .35rem;border-radius:6px}
 <p><strong>One connector address for every Saldima book:</strong> <code>${url}</code></p>
 <a class="cta" href="https://saldima.com/signup">Start a Saldima book</a>
 <a class="cta secondary" href="https://saldima.com/signin">Sign in to your book</a>
+${demoLink}
+${demoUrl ? `<p class="muted">Just trying it out? <a href="${escapeHtml(demoUrl)}">Open the demo Saldima book</a>, or choose <strong>Try the demo book</strong> on the Saldima sign-in screen when your assistant connects to <code>${url}</code> — no account or password needed.</p>` : ""}
 <h2>Claude</h2>
 <ol>
 <li>Open Claude's Settings → Connectors.</li>
@@ -42,8 +47,8 @@ code{background:#f1f1f8;padding:.15rem .35rem;border-radius:6px}
 <li>"List transactions at the hardware store last month."</li>
 <li>"Record a $42.50 lunch on May 3 from checking to Meals." (You'll see the proposed entry before approving.)</li>
 </ul>
-<h2>Privacy and isolation</h2>
-<p class="muted">Each Saldima book lives in its own isolated book store. Signing in on the universal connector resolves your book after authentication; the connector routes only that book's scoped token to that book's isolated store. You can revoke any approved assistant at any time in your book under Settings → MCP connections. See our <a href="https://saldima.com/privacy">Privacy Policy</a> and <a href="https://saldima.com/terms">Terms</a>.</p>
+<h2>Privacy, isolation and backups</h2>
+<p class="muted">Each Saldima book lives in its own isolated book store. Signing in on the universal connector resolves your book after authentication; the connector routes only that book's scoped token to that book's isolated store. You can revoke any approved assistant at any time in your book under Settings → MCP connections. Books are encrypted at rest and backed up automatically: the 30 most recent versions per company stay available for rollback, encrypted daily copies rotate in a separate bucket for 30 days, and a separate write-only archive keeps one encrypted copy per book per month indefinitely. See our <a href="https://saldima.com/privacy">Privacy Policy</a> and <a href="https://saldima.com/terms">Terms</a>.</p>
 </main></body></html>`;
 }
 

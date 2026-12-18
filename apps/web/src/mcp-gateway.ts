@@ -74,6 +74,8 @@ export interface McpGatewayEnv {
   TENANT_DOMAIN?: string;
   TENANT_SUFFIX?: string;
   OPENAI_APPS_CHALLENGE_TOKEN?: string;
+  /** Exact isolated public demo tenant hostname for one-click demo login. */
+  DEMO_HOST?: string;
 }
 
 interface GatewayClientRow {
@@ -480,6 +482,17 @@ ${options.bookOptions
 </select>`
       : `<label for="book">Book address (optional)</label>
 <input id="book" name="book" value="${escapeHtml(options.book)}" placeholder="your-book.saldima.com">`;
+    const demoHost =
+      typeof this.env.DEMO_HOST === "string"
+        ? this.env.DEMO_HOST.trim().toLowerCase()
+        : "";
+    const demoForm = demoHost
+      ? `<form method="post" action="/oauth/authorize${escapeHtml(search)}">
+<input type="hidden" name="demo" value="1">
+<div class="actions"><button type="submit" class="secondary">Try the demo book — no sign-in</button></div>
+</form>
+<p class="muted">Or just looking around? Try the shared demo book with sample accounts and transactions.</p>`
+      : "";
     return new Response(
       gatewayPage(
         "Sign in to Saldima MCP",
@@ -496,6 +509,7 @@ ${bookField}
 <input id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" placeholder="Reviewer demo accounts may leave this blank">
 <div class="actions"><button type="submit">Continue</button></div>
 </form>
+${demoForm}
 <p class="muted"><a href="https://saldima.com/">Saldima</a> · your book data stays in your own isolated Saldima book.</p>`,
       ),
       { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
@@ -731,6 +745,9 @@ ${bookField}
     const auth = this.authorizeRequest(url);
     if ("error" in auth) return auth.error;
     const body = await parseFormBody(request);
+    if (formValue(body, "demo") === "1") {
+      return this.submitDemoLogin(auth.value, url, request);
+    }
     const email = formValue(body, "email").trim().toLowerCase();
     const bookInput = formValue(body, "book").trim();
     const password = formValue(body, "password");
@@ -828,12 +845,85 @@ ${bookField}
     if (!userId) {
       return new Response("Invalid gateway authentication response.", { status: 502 });
     }
-    const handle = await newSessionToken();
-    const handleHash = await sha256Hex(handle);
     const bookName =
       typeof result.bookName === "string" && result.bookName
         ? result.bookName
         : record.name;
+    return this.beginPendingAuthorization(auth.value, record, userId, email, bookName);
+  }
+
+  /**
+   * One-click public demo login. Only ever resolves and authenticates the
+   * exact host configured in `DEMO_HOST`; the tenant Book DO independently
+   * checks the same host before returning its demo owner identity. A real
+   * customer tenant is therefore never reachable through this path.
+   */
+  private async submitDemoLogin(
+    auth: AuthorizeRequest,
+    url: URL,
+    request: Request,
+  ): Promise<Response> {
+    const demoHost =
+      typeof this.env.DEMO_HOST === "string"
+        ? this.env.DEMO_HOST.trim().toLowerCase()
+        : "";
+    const unavailable = () =>
+      this.renderLoginPage(auth, url.search, {
+        error: "The demo book is not available right now.",
+        email: "",
+        book: "",
+        bookOptions: [],
+      });
+    if (!demoHost) return unavailable();
+    const tenantId = await this.env.KV.get(`host:${demoHost}`);
+    const record = tenantId ? await this.tenantRecordById(tenantId) : null;
+    if (!tenantId || !record || record.host !== demoHost) return unavailable();
+    if (!this.env.PROVISION_SECRET) {
+      return new Response("Gateway is not configured.", { status: 503 });
+    }
+    const authResponse = await this.tenantFetch(
+      record,
+      "/internal/mcp-gateway/demo-authenticate",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.env.PROVISION_SECRET}`,
+          "content-type": "application/json",
+          "CF-Connecting-IP": clientIp(request),
+        },
+        body: "{}",
+      },
+    );
+    if (!authResponse.ok) {
+      void (await authResponse.text().catch(() => ""));
+      return unavailable();
+    }
+    const result = (await authResponse.json()) as {
+      user?: { id?: unknown; email?: unknown };
+      bookName?: unknown;
+    };
+    const userId = typeof result.user?.id === "string" ? result.user.id : "";
+    if (!userId) return unavailable();
+    const userEmail =
+      typeof result.user?.email === "string" && result.user.email
+        ? result.user.email
+        : (record.email ?? "");
+    const bookName =
+      typeof result.bookName === "string" && result.bookName
+        ? result.bookName
+        : record.name;
+    return this.beginPendingAuthorization(auth, record, userId, userEmail, bookName);
+  }
+
+  private async beginPendingAuthorization(
+    auth: AuthorizeRequest,
+    record: TenantRecord,
+    userId: string,
+    userEmail: string,
+    bookName: string,
+  ): Promise<Response> {
+    const handle = await newSessionToken();
+    const handleHash = await sha256Hex(handle);
     const expiresAt = isoAfterSeconds(GATEWAY_PENDING_AUTHORIZATION_SECONDS);
     this.sql.exec(
       `INSERT INTO mcp_gateway_pending_authorizations
@@ -841,15 +931,15 @@ ${bookField}
         tenant_id, tenant_host, user_id, user_email, book_name, expires_at, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       handleHash,
-      auth.value.client.client_id,
-      auth.value.redirectUri,
-      auth.value.scope,
-      auth.value.state || null,
-      auth.value.codeChallenge,
+      auth.client.client_id,
+      auth.redirectUri,
+      auth.scope,
+      auth.state || null,
+      auth.codeChallenge,
       record.tenantId,
       record.host,
       userId,
-      email,
+      userEmail,
       bookName,
       expiresAt,
       nowIso(),
@@ -862,7 +952,7 @@ ${bookField}
     )[0];
     if (!pending)
       return new Response("Could not start authorization.", { status: 500 });
-    return this.renderConsent(handle, auth.value.client.client_name, pending);
+    return this.renderConsent(handle, auth.client.client_name, pending);
   }
 
   private async encryptTenantTokens(

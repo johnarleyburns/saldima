@@ -7,24 +7,18 @@ import { designCss } from "./design.ts";
  * (`/privacy`). Every factual statement here was checked against this
  * repository's own code and docs when written; the file/function each one
  * rests on is noted beside it, so a change to that behaviour can update
- * the page in the same PR. Anything that is a business or legal decision
- * rather than a fact about the code is left as a visible
- * `ownerInput("...")` placeholder instead of being invented.
+ * the page in the same PR.
  *
- * The owner supplied the real operator entity, contact email, refund
- * policy, data-retention period, minimum age and governing law/venue
- * directly, and asked for the draft banner removed on that basis --
- * not on the basis of an actual attorney review, which has not happened.
- * A few remaining placeholders need either the owner's own account-specific
- * facts (the real Cloudflare log-retention window) or real legal analysis
- * of where customers are located (GDPR/CCPA applicability) and are left as
- * `ownerInput("...")` rather than invented.
+ * The operator supplied the real entity details (ArleyXu Financial
+ * Services LLC, a Texas corporation, 5606 Hazen St, Houston, TX 77081,
+ * USA), contact email, refund policy, data-retention period, minimum age,
+ * governing law/venue and Zoho Mail as the production SMTP provider, and
+ * asked for the draft banner and visible placeholders to be filled in with
+ * reasonable standard wording. The warranty disclaimer, limitation of
+ * liability and consumer-privacy-rights sections are drafted in line with
+ * those facts and current Cloudflare Workers Logs retention (up to seven
+ * days), not the product of an actual attorney review.
  */
-
-/** A business/legal decision the owner still has to make, shown visibly. */
-function ownerInput(text: string): string {
-  return `<mark class="owner-input">[${text}]</mark>`;
-}
 
 const LEGAL_CSS = `
 .legal { max-width: 46rem; }
@@ -33,10 +27,10 @@ const LEGAL_CSS = `
 .legal li { margin: .35rem 0; }
 .legal table { width: 100%; border-collapse: collapse; font-size: .95rem; }
 .legal th, .legal td { text-align: left; vertical-align: top; padding: .5rem .6rem; border-bottom: 1px solid var(--border); }
-mark.owner-input { background: #fde68a; color: #451a03; padding: 0 .2rem; border-radius: 4px; }
 `;
 
-const OPERATOR = "ArleyXu Financial Services LLC, 5606 Hazen St, Houston, TX 77081";
+const OPERATOR =
+  "ArleyXu Financial Services LLC, a Texas corporation, 5606 Hazen St, Houston, TX 77081, USA";
 const CONTACT = '<a href="mailto:contact@parso.guru">contact@parso.guru</a>';
 const EFFECTIVE = "December 14, 2026";
 
@@ -115,7 +109,7 @@ export function termsPage(): string {
 <p>If we reasonably believe you've violated this section, we may suspend or terminate your access to the hosted service. Where practical, we'll tell you what the issue is and give you a chance to fix it before suspending you; for a serious violation (for example, trying to break into another customer's book, or using the service to send malware or spam), or where we're legally required to, we may suspend immediately without advance notice. A suspended or terminated account can still request an export of its data by contacting us at ${CONTACT}, for as long as that data is retained (see <a href="/privacy#retention">Privacy Policy</a>).</p>
 
 <h2 id="accounting">6. Your accounting is your responsibility</h2>
-<p>Saldima is a bookkeeping tool. It isn't accounting, tax, legal or financial advice, and it doesn't replace an accountant. Check your figures and reports before relying on them, and keep your own copies: export a .gnucash file regularly. Settings &rarr; Backups keeps the 30 most recent saved versions of each company for rollback, but that isn't a substitute for your own backups.</p>
+<p>Saldima is a bookkeeping tool. It isn't accounting, tax, legal or financial advice, and it doesn't replace an accountant. Check your figures and reports before relying on them, and keep your own copies: export a .gnucash file regularly. Saldima keeps the 30 most recent saved versions of each company in Settings &rarr; Backups for rollback, writes encrypted daily copies to a separate rotating backup bucket kept for 30 days, and writes an encrypted monthly copy to a separate write-only archive bucket kept indefinitely &mdash; but no backup system is a substitute for your own copies.</p>
 
 <h2 id="third-parties">7. AI assistants, bank links and other third parties</h2>
 <ul>
@@ -134,10 +128,10 @@ export function termsPage(): string {
 <p>You can stop using the hosted service at any time by cancelling your subscription. We may also end or suspend your access for the reasons described in <a href="#acceptable-use">Acceptable use</a>, with notice first where practical. Either way, your data isn't deleted when your access ends: you can still sign in, manage billing and export a complete GnuCash file of each company for as long as your data is retained &mdash; seven years, as described in the <a href="/privacy#retention">Privacy Policy</a> &mdash; even though the interactive app (editing, reports, bank sync, the AI connector) is paused.</p>
 
 <h2 id="warranty">11. Disclaimer of warranties</h2>
-<p>${ownerInput('owner and lawyer to finalize. Typical wording: the service is provided "as is" and "as available", without warranties of any kind to the extent the law allows. The exact wording depends on the governing law below')}</p>
+<p>To the maximum extent permitted by applicable law, the hosted service is provided &ldquo;as is&rdquo; and &ldquo;as available,&rdquo; with all faults and without warranties of any kind, whether express, implied or statutory. We disclaim all implied warranties, including merchantability, fitness for a particular purpose, title, non-infringement, accuracy and any warranty arising from course of dealing or usage of trade. We do not warrant that the service will be uninterrupted, timely, secure or error-free, that it will preserve or recover any particular data, or that any file will be compatible with any particular version of GnuCash or other software. Some jurisdictions do not allow the exclusion of certain warranties, so some of the exclusions above may not apply to you; in that case they apply to the greatest extent permitted by law.</p>
 
 <h2 id="liability">12. Limitation of liability</h2>
-<p>${ownerInput("owner and lawyer to finalize. Typical wording limits liability to the fees you paid in the 12 months before a claim and excludes indirect or consequential losses, to the extent the law allows. The exact wording and any consumer-law carve-outs depend on the governing law below")}</p>
+<p>To the maximum extent permitted by applicable law, in no event will ${OPERATOR}, its members, officers, employees, agents or suppliers be liable for any indirect, incidental, special, consequential, exemplary or punitive damages, or for any loss of profits, revenue, goodwill, business, opportunity, data or data use, arising out of or relating to these terms or the hosted service, whether based in contract, tort (including negligence), strict liability or otherwise, even if advised of the possibility of such damages. To the same extent, our total aggregate liability for all claims arising out of or relating to these terms or the hosted service will not exceed the greater of (a) the total amount you paid to us for the hosted service during the twelve (12) months immediately before the event giving rise to the claim, or (b) fifty US dollars (US$50). Nothing in these terms limits or excludes liability that cannot be limited or excluded under applicable law, including liability for fraud, willful misconduct, gross negligence, death or personal injury caused by negligence, or any statutory consumer rights that cannot be waived. Some jurisdictions do not allow certain limitations, so some of the limits above may not apply to you; in that case our liability is limited to the greatest extent permitted by law.</p>
 
 <h2 id="law">13. Governing law and disputes</h2>
 <p>These terms are governed by the laws of the State of Texas, without regard to its conflict-of-laws rules. Any dispute arising out of or relating to these terms or the service will be brought exclusively in the state courts of Harris County, Texas, or the United States District Court for the Southern District of Texas, Houston Division, and you consent to the personal jurisdiction of those courts.</p>
@@ -179,7 +173,7 @@ export function privacyPage(): string {
 <tr><td>Bank links (optional)</td><td>Only if you link a bank: the SimpleFIN access address that lets Saldima fetch your bank data, stored encrypted, and which Saldima account each bank account feeds.</td></tr>
 <tr><td>AI connections (optional)</td><td>Only if you connect an assistant: its registered name, hashed access tokens, and when you approved it and last used it.</td></tr>
 <tr><td>Security counters</td><td>IP addresses, used only as rate-limit and lockout counters: for starting checkout (kept about an hour), for failed sign-ins (kept until a later successful sign-in from that address), and for registering AI connections. IP addresses aren't recorded in the audit log or with your sessions.</td></tr>
-<tr><td>Error logs</td><td>When something goes wrong, the service logs an error message for us to fix it. An error message can include details from the request it happened in, such as an account name. Logs are kept by Cloudflare's logging service for ${ownerInput("owner to confirm the log retention period on the Cloudflare plan in use")}.</td></tr>
+<tr><td>Error logs</td><td>When something goes wrong, the service logs an error message for us to fix it. An error message can include details from the request it happened in, such as an account name. Logs are kept by Cloudflare Workers Logs for up to seven days (Cloudflare's current maximum retention period); we do not export these error logs to any longer-lived third-party logging service.</td></tr>
 </tbody>
 </table>
 
@@ -205,7 +199,7 @@ export function privacyPage(): string {
 <tbody>
 <tr><td>Cloudflare</td><td>Runs the whole service: Workers (the app), Durable Objects (accounts and sessions), R2 (encrypted books, receipts and vault backups), Workers KV (book-address lookup, signup records and rate-limit counters) and Workers Logs (error logs). Requests, and the in-memory working copy of your book while you use it, are processed on Cloudflare's infrastructure. Your data isn't currently restricted to a particular country or region; an EU-only storage option is planned but not available yet.</td></tr>
 <tr><td>Stripe</td><td>Takes payments and manages your subscription. Stripe receives your email address, your chosen book address and your plan when you check out. You enter card details only on Stripe's own pages (Checkout and the billing page behind Manage billing); Saldima never receives your card number.</td></tr>
-<tr><td>Our email provider</td><td>Sends the four kinds of email Saldima sends: your setup link, a reminder of your book's address, password resets and two-factor resets. It receives your email address and the message. Our email provider is Zoho Mail. ${ownerInput("owner to confirm Zoho Mail is also what's configured for the live production service, not just the development environment")}</td></tr>
+<tr><td>Our email provider</td><td>Sends the four kinds of email Saldima sends: your setup link, a reminder of your book's address, password resets and two-factor resets. It receives your email address and the message. Our production email provider is Zoho Mail (Zoho Corporation), used directly over SMTP for the hosted service.</td></tr>
 <tr><td>SimpleFIN Bridge (only if you link a bank)</td><td>You sign up with SimpleFIN yourself and paste in a one-time token. Saldima then uses it to fetch account balances and transactions &mdash; only when you press Sync or Backfill; nothing syncs on its own. Your relationship with SimpleFIN is under their terms.</td></tr>
 <tr><td>An AI assistant (only if you connect one)</td><td>An assistant you approve can read and change every company in your account. What it reads goes to that assistant's provider under their terms. Saldima itself never sends your data to any AI provider. Revoke a connection at any time in Settings &rarr; MCP connections.</td></tr>
 </tbody>
@@ -228,7 +222,7 @@ export function privacyPage(): string {
 <li>Correct or change anything in your books, and change your password, from the app.</li>
 <li>Disconnect AI assistants and unlink banks whenever you like.</li>
 <li>Ask us for a copy of your data, or for it to be deleted: ${CONTACT}.</li>
-<li>${ownerInput("owner and lawyer to complete: the rights available under the laws that apply (for example GDPR or CCPA) and how to exercise them depend on where Saldima is operated and where its customers are")}</li>
+<li>Depending on where you live, you may have additional privacy rights. If you are a California resident, the CCPA/CPRA gives you the right to know what personal information we collect, use and disclose; to request deletion or correction; to opt out of the sale or sharing of personal information (we do not sell personal information and do not share it for cross-context behavioral advertising); to limit use of sensitive personal information (we do not collect such information for that purpose); and not to be discriminated against for exercising these rights. If you are in the European Economic Area, the United Kingdom or Switzerland, the GDPR as adopted locally gives you the right to access, correct, delete, restrict or object to processing, to data portability, to withdraw consent where processing is based on consent, and to lodge a complaint with your local supervisory authority; we process personal data to perform our contract with you, to comply with law, to protect legitimate interests such as securing the service, and on your consent where required. To exercise any of these rights, contact us at ${CONTACT}; we may need to verify your identity and will respond within the time required by applicable law (generally 30&ndash;45 days). These rights are not absolute and may be limited by law or by our need to retain records such as billing and audit history.</li>
 </ul>
 
 <h2 id="self-host">7. Prefer to keep it all yourself?</h2>

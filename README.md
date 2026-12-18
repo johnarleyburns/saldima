@@ -42,9 +42,37 @@ early-stage foundation. As of this writing, the app has:
   lifecycle that never deletes a book's data: access pauses, but sign-in,
   export and billing stay available, and resubscribing restores the same
   book.
-- Draft Terms of Service and Privacy Policy pages (`/terms`, `/privacy`),
-  filled in with the owner's real business decisions but still pending an
+- **Public demo surfaces**: one-click demo Saldima at `https://demo.saldima.com`
+  (`/app/demo` starts a TOTP-verified session on the isolated demo tenant only)
+  and a "Try the demo book" button on the universal MCP sign-in screen
+  (`https://mcp.saldima.com`). The separate marketplace reviewer demo at
+  `https://reviewer-demo.saldima.com` remains password-only for reviewers; real
+  customer tenants always require TOTP.
+- **Terms of Service and Privacy Policy pages** (`/terms`, `/privacy`) for
+  ArleyXu Financial Services LLC, a Texas corporation, with the owner's
+  business facts, Zoho Mail as the production SMTP provider, and standard
+  warranty, liability, retention and consumer-privacy-rights wording filled in.
+  They are drafted from the real code and owner facts, not a substitute for an
   actual attorney review.
+
+### Backup policy (prominent summary)
+
+- **Every save is a new encrypted version.** Saldima keeps the **30 most recent
+  versions** of each company for one-click rollback under Settings → Backups.
+- **Daily rotating backups:** every save mirrors the encrypted bytes to a
+  separate `BOOK_BACKUPS` R2 bucket, and a `03:00 UTC` cron copies each book's
+  latest version daily. Rotation keeps **30 days** of daily folders, with an R2
+  lifecycle rule (`daily-expire`) as a second failsafe. This bucket is
+  intentionally erasable.
+- **Monthly archive:** a `04:00 UTC` monthly cron copies each book's latest
+  encrypted version to a separate `BOOK_ARCHIVE` R2 bucket. The app receives
+  only a `put`-only adapter (no read/list/delete path), there is no expiry
+  lifecycle rule, and copies are **retained indefinitely**.
+- **Never plaintext:** backups are byte-for-byte copies of the encrypted
+  primary book snapshots (AES-256-GCM, per-tenant `MASTER_KEY`-derived key).
+  Restoring writes a **new** primary version and never overwrites or deletes
+  existing versions. You can also export a complete `.gnucash` file at any
+  time.
 
 The iPhone track, `johnarleyburns/saldima-ios`, existed and reached its own
 early milestones, but it was deprecated on 2026-12-05; development is web and
@@ -114,7 +142,7 @@ pnpm deploy:production -- --yes # manual owner deploy (requires confirmation)
 
 | Binding                      | Cloudflare resource                | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ---------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Worker                       | `saldima-dev`                      | Existing live Worker; `wrangler deploy --env production` updates this Worker in place. Routes include `dev.saldima.com`, `www.saldima.com` via the existing `*.saldima.com/*` wildcard route, and the written tenant hosts.                                                                                                                                                                                                                                                                                  |
+| Worker                       | `saldima-dev`                      | Existing live Worker; `wrangler deploy --env production` updates this Worker in place. Worker routes are apex `saldima.com/*` and wildcard `*.saldima.com/*`; there are no per-book custom-domain entries. Existing book hosts (`*-dev.saldima.com`) remain intact in KV/data and work through the wildcard route, but new signups no longer get a `-dev` suffix (`TENANT_SUFFIX` removed, `APP_ORIGIN=https://saldima.com`).                                                                                |
 | `BOOK` Durable Object        | Existing `Book` namespace          | Holds `gcw_*` tables (users, sessions, TOTP, billing, imports, MCP/OAuth, audit log). Keep the existing `v1` SQLite migration history; `v2` additively adds `McpGateway` without touching `Book`.                                                                                                                                                                                                                                                                                                            |
 | `MCP_GATEWAY` Durable Object | New `McpGateway` class (`v2`)      | Shared OAuth/DCR/consent/login gateway and `/mcp` router for `mcp.saldima.com`; stores only short-lived OAuth state and encrypted transient code token pairs, never book data or passwords. Tenant `Book` DOs remain the authority for credentials, TOTP, tokens and revocation. Existing books are reachable on `mcp.saldima.com` by email (legacy `tenant:` records are scanned and lazily indexed; production `email:` indexes were backfilled for all current books, including `test3-dev.saldima.com`). |
 | `KV`                         | `354373cf643b456c8a58a8e69460bb2b` | Host → tenant mappings, customer email lookup (`email:<email>` → book host list) and signup/billing counters.                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -152,10 +180,13 @@ for the current day/month.
   domain verification token serves from
   `mcp.saldima.com/.well-known/openai-apps-challenge` when
   `OPENAI_APPS_CHALLENGE_TOKEN` is configured.
-- Reviewer/demo marketplace login: `REVIEWER_DEMO_HOST` env var enables
-  password-only gateway login for one isolated demo tenant host (unset in
-  production until the owner creates that demo tenant; real tenants always
-  require TOTP).
+- Demo tenants: `DEMO_HOST=demo.saldima.com` enables the public one-click demo
+  (web `/app/demo` and gateway "Try the demo book"); `REVIEWER_DEMO_HOST=reviewer-demo.saldima.com`
+  enables password-only gateway login for the isolated marketplace reviewer
+  demo. Both are live and isolated from every customer tenant, which always
+  require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
+  is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
+  after provisioning.
 - All 30 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
@@ -189,6 +220,11 @@ repository collaborator. Manual deploys are `pnpm deploy:production -- --yes`
 
 ### Backup scheduling and restore
 
+- **Public demo data:** `demo.saldima.com` and `reviewer-demo.saldima.com` are
+  isolated sample tenants created through the gated provisioning path; they
+  contain only synthetic sample accounts/transactions and are never customer
+  data. The public demo is shared by visitors who click through, while the
+  reviewer demo is credentials-only for marketplace review.
 - **Daily rotating backup:** Worker cron `0 3 * * *` copies each book's latest
   encrypted primary version to `saldima-book-backups` under today's
   `daily/YYYY-MM-DD/` folder, then deletes `daily/` folders older than 30
