@@ -28,9 +28,14 @@ early-stage foundation. As of this writing, the app has:
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly, with read/write
-  tool sets, tool annotations, book management (`list_books`/`create_book`/
-  `switch_book`) and tenant-isolated token routing.
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 73
+  annotated tools covering accounts, transactions/splits, reconciliation,
+  void/unvoid/reverse, scheduled transactions, budgets, prices and currency
+  conversion, statements, customers/vendors, draft/post invoices and bills,
+  book management (`list_books`/`create_book`/`switch_book`), and the six core
+  reports plus Schedule C/E tax schedules. Writes support `dry_run` previews
+  where applicable and are recorded in the audit log, with tenant-isolated
+  token routing.
 - **SimpleFIN bank-linking** with a chunked, month-by-month historical
   backfill.
 - A **security pass** covering login/TOTP brute-force throttling, OAuth/DCR
@@ -74,6 +79,42 @@ early-stage foundation. As of this writing, the app has:
   existing versions. You can also export a complete `.gnucash` file at any
   time.
 
+### Known limitations and import caps
+
+- **Whole-book GnuCash import** is capped at 4 MB of decompressed GnuCash XML
+  (about 3,000 transactions) for XML (plain or gzip) and SQLite uploads. Larger
+  books are refused without changing the current book; export a shorter date
+  range from desktop GnuCash to import in parts. Bank-statement (QIF/CSV/OFX)
+  and QuickBooks IIF imports are capped at 1 MB / 2,000 rows. Importing
+  replaces the active book's accounts and transactions, so create a fresh empty
+  book first if you want to keep existing hand-entered data separate.
+- **Export format:** `.gnucash` export is GnuCash XML (plus per-account QIF/CSV,
+  QuickBooks IIF, and QuickBooks CSV/Excel). SQLite books can be imported and
+  saved as GnuCash XML, but exporting back to SQLite is not offered.
+- **Reports:** the six core reports (trial balance, balance sheet, income
+  statement, cash flow statement, account summary, transaction report) plus
+  Schedule C/E tax schedules are built; budget reports, business/aging reports,
+  Reconciliation Report, Future Scheduled Transactions Summary, saved report
+  configurations, multicolumn reports and TXF export are not built yet. Custom
+  Scheme/Guile reports are not supported.
+- **Business features:** customers, vendors, draft invoices/bills, line items
+  and one-way posting to the ledger are built. Invoice/bill payments applied to
+  specific invoices, lots, credit notes, billing terms, tax tables,
+  employees/jobs, aging reports and PDF invoice layouts are not built yet.
+- **Other desktop GnuCash modules:** investments/securities/lots/capital
+  gains/stock splits/portfolio reports and trading accounts, Close Book, the
+  loan/mortgage assistant, and the financial calculator are not built.
+  Scheduled transactions support recurrence and full in-place editing of
+  dates/currency/description/template splits, but not algebraic formulas or
+  postpone. Budgets support create/edit/delete and per-period amounts, but not
+  recurrence editing, notes or a default budget. Online banking is SimpleFIN
+  only. Multi-currency reports do not convert per commodity; the MCP
+  `convert_money` tool performs single conversions from stored prices.
+- **MCP approvals:** write tools with a `dry_run` field can preview changes, and
+  every applied mutation is audited, but Saldima does not force a second
+  confirmation prompt for every tool call; whether an assistant asks before
+  acting depends on the assistant/client's own approval settings.
+
 The iPhone track, `johnarleyburns/saldima-ios`, existed and reached its own
 early milestones, but it was deprecated on 2026-12-05; development is web and
 MCP only now (see that repo's own README for the exact wording). Don't confuse
@@ -87,8 +128,8 @@ universal `mcp.saldima.com/mcp` gateway, not that project.
   criteria, `P1.md` (signup/accounts), `P2.md` (book formats, templates,
   localisation), and [`MCP-GTM.md`](docs/plans/MCP-GTM.md) for the MCP
   marketplace go-to-market research, generic-connector architecture and
-  recommendation. `docs/plans/STATUS.md` is a cross-repo snapshot dated
-  2026-11-28; it predates most of what's listed above and is due a refresh.
+  recommendation. `docs/plans/STATUS.md` is the current cross-repo snapshot
+  (updated 2026-12-19).
 - Contributions: [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CLA.md`](CLA.md)
 
 ## Development
@@ -118,25 +159,25 @@ pnpm deploy:production -- --yes # manual owner deploy (requires confirmation)
 
 ### Layout
 
-| Path / resource                              | Purpose                                                                                                                                                                                                                                                                                    |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `wrangler.jsonc`                             | Worker config. `env.production` targets the existing live Worker `saldima-dev` with its real KV, R2, DO namespace and routes. **Do not rename `saldima-dev` or replace its bindings** — the current customer books live in that Worker's DO and R2.                                        |
-| `.github/workflows/ci.yml`                   | Runs typecheck, lint, gates, SPDX, licences, actionlint, docs, unit/coverage and workerd runtime tests. Its `PR author guard (owner only)` job rejects any PR not authored by `johnarleyburns` / `johnarleyburns@gmail.com`.                                                               |
-| `.github/workflows/deploy-production.yml`    | Runs after a successful `ci` run on `main`. Its `authorize` job verifies the merged PR author and commit email are `johnarleyburns@gmail.com`, then checks out that exact commit, builds the client, deploys `wrangler deploy --env production`, smoke-tests, and rolls back on failure.   |
-| `.github/workflows/release.yml`              | Tag-triggered (`v*`) release path; also builds the client before deploying and publishes a GitHub Release.                                                                                                                                                                                 |
-| `scripts/deploy.sh`                          | Manual deploy script (`production` builds client, runs local checks, deploys and smoke-tests `$PRODUCTION_URL`, default `https://www.saldima.com`).                                                                                                                                        |
-| `scripts/smoke.sh`                           | Polls `$SMOKE_URL/health` until `{"ok":true}`.                                                                                                                                                                                                                                             |
-| `apps/web/src/book-backups.ts`               | Pure backup logic: daily rotating copies + 30-day rotation, and monthly write-only archive copies.                                                                                                                                                                                         |
-| `apps/web/src/index.ts`                      | Worker `fetch` + `scheduled` handlers; crons are `0 3 * * *` (daily rotating) and `0 4 1 * *` (monthly archive), both UTC.                                                                                                                                                                 |
-| `apps/web/src/book-xml-store.ts`             | Primary encrypted versioned book storage; every save also mirrors the encrypted bytes to the regular rotating backup bucket.                                                                                                                                                               |
-| `apps/web/src/mcp-gateway.ts`                | Universal MCP gateway `McpGateway` Durable Object at `mcp.saldima.com`: OAuth 2.1/DCR, per-customer root-domain login/consent, tenant-prefixed tokens, MCP proxy to tenant `Book` DOs, `/oauth/userinfo`, OpenAI domain challenge. No imports of book/XML/domain code; only routes tokens. |
-| `apps/web/src/mcp-gateway-shared.ts`         | Pure gateway token encode/decode and redirect-URI validation shared with the tenant `Book` DO; tenant-id validation and prefix isolation.                                                                                                                                                  |
-| `apps/web/src/mcp-landing.ts`                | Public `/mcp` docs/landing page and `/llms.txt` content.                                                                                                                                                                                                                                   |
-| `apps/web/src/data-access/mcp-gateway.ts`    | Data-access helpers for gateway ephemeral OAuth rows (raw DELETE stays out of route code).                                                                                                                                                                                                 |
-| `docs/plans/PRODUCTION-DEPLOY-AND-BACKUP.md` | Implementation plan, safety constraints and audit log.                                                                                                                                                                                                                                     |
-| `docs/plans/MCP-GTM.md`                      | MCP marketplace go-to-market research, universal-gateway architecture decision, checklists and audit log.                                                                                                                                                                                  |
-| `docs/environments.md`                       | Local/production environment reference.                                                                                                                                                                                                                                                    |
-| `docs/ops/LAUNCH-RUNBOOK.md`                 | Step-by-step production deployment, GitHub/Cloudflare setup and backup/restore runbook.                                                                                                                                                                                                    |
+| Path / resource                              | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wrangler.jsonc`                             | Worker config. `env.production` targets the existing live Worker `saldima-dev` with its real KV, R2, DO namespace and routes. **Do not rename `saldima-dev` or replace its bindings** — the current customer books live in that Worker's DO and R2.                                                                                                                                                                           |
+| `.github/workflows/ci.yml`                   | Runs typecheck, lint, gates, SPDX, licences, actionlint, docs, unit/coverage and workerd runtime tests. Its `PR author guard (owner only)` job rejects any PR not authored by `johnarleyburns` / `johnarleyburns@gmail.com`.                                                                                                                                                                                                  |
+| `.github/workflows/deploy-production.yml`    | Runs after a successful `ci` run on `main`. Its `authorize` job verifies the merged PR author and merger are `johnarleyburns` (`johnarleyburns@gmail.com`), base is `main`, merged `merge_commit_sha` matches the CI commit, and commit author email is `johnarleyburns@gmail.com`; then checks out that exact commit, builds the client, deploys `wrangler deploy --env production`, smoke-tests, and rolls back on failure. |
+| `.github/workflows/release.yml`              | Tag-triggered (`v*`) release path; also builds the client before deploying and publishes a GitHub Release.                                                                                                                                                                                                                                                                                                                    |
+| `scripts/deploy.sh`                          | Manual deploy script (`production` builds client, runs local checks, deploys and smoke-tests `$PRODUCTION_URL`, default `https://www.saldima.com`).                                                                                                                                                                                                                                                                           |
+| `scripts/smoke.sh`                           | Polls `$SMOKE_URL/health` until `{"ok":true}`.                                                                                                                                                                                                                                                                                                                                                                                |
+| `apps/web/src/book-backups.ts`               | Pure backup logic: daily rotating copies + 30-day rotation, and monthly write-only archive copies.                                                                                                                                                                                                                                                                                                                            |
+| `apps/web/src/index.ts`                      | Worker `fetch` + `scheduled` handlers; crons are `0 3 * * *` (daily rotating) and `0 4 1 * *` (monthly archive), both UTC.                                                                                                                                                                                                                                                                                                    |
+| `apps/web/src/book-xml-store.ts`             | Primary encrypted versioned book storage; every save also mirrors the encrypted bytes to the regular rotating backup bucket.                                                                                                                                                                                                                                                                                                  |
+| `apps/web/src/mcp-gateway.ts`                | Universal MCP gateway `McpGateway` Durable Object at `mcp.saldima.com`: OAuth 2.1/DCR, per-customer root-domain login/consent, tenant-prefixed tokens, MCP proxy to tenant `Book` DOs, `/oauth/userinfo`, OpenAI domain challenge. No imports of book/XML/domain code; only routes tokens.                                                                                                                                    |
+| `apps/web/src/mcp-gateway-shared.ts`         | Pure gateway token encode/decode and redirect-URI validation shared with the tenant `Book` DO; tenant-id validation and prefix isolation.                                                                                                                                                                                                                                                                                     |
+| `apps/web/src/mcp-landing.ts`                | Public `/mcp` docs/landing page and `/llms.txt` content.                                                                                                                                                                                                                                                                                                                                                                      |
+| `apps/web/src/data-access/mcp-gateway.ts`    | Data-access helpers for gateway ephemeral OAuth rows (raw DELETE stays out of route code).                                                                                                                                                                                                                                                                                                                                    |
+| `docs/plans/PRODUCTION-DEPLOY-AND-BACKUP.md` | Implementation plan, safety constraints and audit log.                                                                                                                                                                                                                                                                                                                                                                        |
+| `docs/plans/MCP-GTM.md`                      | MCP marketplace go-to-market research, universal-gateway architecture decision, checklists and audit log.                                                                                                                                                                                                                                                                                                                     |
+| `docs/environments.md`                       | Local/production environment reference.                                                                                                                                                                                                                                                                                                                                                                                       |
+| `docs/ops/LAUNCH-RUNBOOK.md`                 | Step-by-step production deployment, GitHub/Cloudflare setup and backup/restore runbook.                                                                                                                                                                                                                                                                                                                                       |
 
 ### Cloudflare resources kept for production data
 
@@ -187,7 +228,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 37 MCP tools include `title` and explicit `annotations`
+- All 73 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 
@@ -198,8 +239,10 @@ for the current day/month.
    workerd runtime) to pass.
 3. Squash-merge the PR into `main`. The `deploy-production` workflow starts
    automatically after `ci` completes successfully on `main`:
-   - `authorize` confirms the merged PR author/login/email and commit author
-     email are `johnarleyburns@gmail.com`; otherwise the deploy job is skipped.
+   - `authorize` confirms the merged PR author and merger are
+     `johnarleyburns` (`johnarleyburns@gmail.com`), the PR was merged into
+     `main`, the merge commit SHA equals the CI commit, and the commit author
+     email is `johnarleyburns@gmail.com`; otherwise the deploy job is skipped.
    - `deploy` uses the GitHub `production` Environment, checks out the exact
      successful CI commit, runs `pnpm build:client`, then
      `wrangler deploy --env production`.

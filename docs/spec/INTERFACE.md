@@ -1,6 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # GnuCash-familiar interface spec (web, iOS, Android)
 
+> **Historical interface plan:** this was written for a planned web + iOS/Android
+> parity track. Shipped development is web + MCP only (the iPhone track was
+> deprecated 2026-12-05), and the live app uses a grouped navigation menu and
+> responsive pages rather than the menu bar/tabs described here. Some desktop
+> features named below (Business reports, Security Editor, Loan Repayment
+> Calculator, Close Book, Import Map Editor) are not built yet; see `README.md`
+> for current features and known limitations.
+
 Goal: a GnuCash desktop user can move to Saldima with **no retraining**. Same
 vocabulary, same task order, same tree and register behaviours, in-app help that
 answers the same questions. Platform idioms replace desktop chrome only where a

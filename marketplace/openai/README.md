@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # OpenAI ChatGPT/Codex plugin package
 
-Source for the public Saldima plugin ZIP submitted at
-`https://platform.openai.com/plugins`.
+Source for the Saldima plugin package prepared for submission at
+`https://platform.openai.com/plugins` (the owner uploads the ZIP and submits in
+the portal). Rebuild the ZIP after any `plugin.json` metadata edit.
 
 - `saldima/plugin.json` — portable Agent Plugins manifest with OpenAI listing
   metadata, five positive + three negative review test cases, commerce
@@ -44,10 +45,11 @@ pnpm record:demo
   `SALDIMA_PLUGIN_NAME=Saldima`). The signed-in session is also cached at
   `~/.config/saldima-recording-chrome/chatgpt-storage-state.json` (mode 600)
   so later runs do not need to sign in again unless the session expires.
-- Uses the public one-click demo book (`https://demo.saldima.com/app/demo`)
-  read-only; no credentials appear in the recording. For the dry-run prompt the
-  recorder clicks ChatGPT's one-time **Allow once** approval on the Saldima
-  dry-run card (never "Always allow"), so no book changes occur.
+- Uses the shared public one-click demo book (`https://demo.saldima.com/app/demo`)
+  (synthetic sample data only; no credentials appear in the recording). For the
+  dry-run prompt the recorder clicks ChatGPT's one-time **Allow once** approval
+  on the Saldima dry-run card (never "Always allow"), and the prompt asks for a
+  `dry_run` preview, so no book changes occur.
 - Writes `~/Videos/saldima-demo-walkthrough.webm` and, when `ffmpeg` is
   available, `~/Videos/saldima-demo-walkthrough.mp4`. Override the path with
   `DEMO_VIDEO_PATH`; `RECORD_DEMO_WEB_ONLY=1` records just the demo-book intro

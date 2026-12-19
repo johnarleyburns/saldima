@@ -140,7 +140,7 @@ describe("terminology matches real desktop GnuCash, not a paraphrase", () => {
     expect(help.status).toBe(200);
     const helpHtml = await help.text();
     expect(helpHtml).toContain(
-      "Trial balance, balance sheet and income statement all read the same posted splits.",
+      "Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Account Summary and Transaction Report",
     );
     expect(helpHtml).not.toContain("profit and loss");
   });

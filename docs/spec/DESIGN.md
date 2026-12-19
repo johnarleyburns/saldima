@@ -3,12 +3,14 @@
 
 High-level and low-level design behind the spec. TypeScript on Cloudflare Workers end to end; GnuCash's SQLite schema is the data model.
 
-> **Superseded (storage/encryption):** see
-> `docs/architecture/TECHNICAL-DESIGN.md`. GnuCash XML, not a SQLite schema,
-> is the canonical book model; the Durable Object's SQLite is not the
-> accounting store; the cloud holds only encrypted R2 snapshots and
-> coordination metadata, moving toward zero-knowledge client-side encryption
-> instead of the server-held key described below.
+> **Superseded (storage/encryption):** GnuCash XML, not a SQLite schema, is
+> the canonical book model; the Durable Object's SQLite is not the accounting
+> store; the live service holds encrypted R2 snapshots under a server-held key
+> (the optional zero-knowledge vault is backup/verify only), replacing the
+> server-held-key and future client-side-encryption descriptions below. Both
+> this design doc and `docs/architecture/TECHNICAL-DESIGN.md` are historical
+> baselines — see `README.md`, `docs/plans/STATUS.md` and
+> `docs/environments.md` for current production.
 >
 > **Also superseded (single book per tenant):** a tenant's Durable Object
 > now holds *several* companies/books, each identified by a `book_id`
@@ -17,15 +19,18 @@ High-level and low-level design behind the spec. TypeScript on Cloudflare Worker
 > scoped internally by `book_id`; the R2 key layout, routes and queries are
 > all `book_id`-scoped accordingly.
 >
-> **Current production deltas (2026-12-17):** one existing `saldima-dev`
+> **Current production deltas (2026-12-19):** one existing `saldima-dev`
 > Worker serves apex `saldima.com/*` + wildcard `*.saldima.com/*`; new signups
 > use `<name>.saldima.com` (no `-dev` suffix) while old hosts remain intact.
-> Universal MCP at `https://mcp.saldima.com/mcp` uses a separate additive
-> `McpGateway` DO that never stores book data/passwords and routes only
-> tenant-prefixed tokens to isolated `Book` DOs. Encrypted book versions are
-> backed up to rotating daily (30-day) and write-only monthly archive buckets
-> as documented in README/runbook. This tab remains a historical export; see
-> `docs/architecture/TECHNICAL-DESIGN.md` and `README.md` for current design.
+> Universal MCP at `https://mcp.saldima.com/mcp` has 73 annotated tools
+> (including customers/vendors, draft/post invoices and bills, account/budget/
+> price/statement CRUD, six core reports and Schedule C/E tax schedules) and
+> uses a separate additive `McpGateway` DO that never stores book data/passwords
+> and routes only tenant-prefixed tokens to isolated `Book` DOs. Encrypted book
+> versions are backed up to rotating daily (30-day) and write-only monthly
+> archive buckets as documented in README/runbook. Known limitations and
+> import caps are listed in `README.md`. This tab remains a historical export;
+> see `README.md` and `docs/plans/STATUS.md` for current state.
 
 ## High-level design
 

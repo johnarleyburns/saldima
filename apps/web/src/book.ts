@@ -252,41 +252,77 @@ import { sendSmtpEmail } from "./email/smtp.ts";
 import { isAllowedOauthRedirectUri } from "./mcp-gateway-shared.ts";
 import {
   MCP_TOOL_DEFINITIONS,
+  toolAccountSummary,
   toolBalanceSheet,
+  toolCashFlowStatement,
   toolFindAccount,
   toolGetAccountBalance,
+  toolGetBill,
   toolGetBudget,
+  toolGetCustomer,
+  toolGetInvoice,
   toolGetStatement,
+  toolGetVendor,
   toolIncomeStatement,
   toolListAccounts,
+  toolListBills,
   toolListBooks,
   toolListBudgets,
+  toolListCustomers,
+  toolListInvoices,
   toolListPrices,
   toolListScheduledTransactions,
   toolListStatements,
+  toolListVendors,
   toolSearchTransactions,
+  toolTaxSchedule,
+  toolTransactionReport,
   toolTrialBalance,
 } from "./mcp-tools.ts";
 import {
+  toolAddBillLine,
+  toolAddInvoiceLine,
   toolApproveScheduledInstance,
   toolCompleteStatementReconciliation,
   toolConvertMoney,
   toolCreateAccount,
+  toolCreateBill,
   toolCreateBudget,
+  toolCreateCustomer,
+  toolCreateInvoice,
   toolCreatePrice,
   toolCreateScheduledTransaction,
   toolCreateStatement,
   toolCreateTransaction,
+  toolCreateVendor,
+  toolDeleteAccount,
+  toolDeleteBill,
+  toolDeleteBillLine,
+  toolDeleteBudget,
+  toolDeleteCustomer,
+  toolDeleteInvoice,
+  toolDeleteInvoiceLine,
+  toolDeletePrice,
   toolDeleteScheduledTransaction,
+  toolDeleteStatement,
+  toolDeleteVendor,
   toolDisableScheduledTransaction,
   toolEnableScheduledTransaction,
   toolImportTransaction,
+  toolPostBill,
+  toolPostInvoice,
   toolReconcileSplit,
   toolReverseTransaction,
   toolSetBudgetAmount,
   toolSkipScheduledInstance,
   toolUnvoidTransaction,
+  toolUpdateAccount,
+  toolUpdateBudget,
+  toolUpdateCustomer,
+  toolUpdatePrice,
   toolUpdateScheduledTransaction,
+  toolUpdateStatement,
+  toolUpdateVendor,
   toolVoidTransaction,
 } from "./mcp-write-tools.ts";
 import {
@@ -2512,6 +2548,7 @@ export class Book {
     app.post("/app/journal", (c) => this.createTransaction(c));
     app.post("/app/journal/:guid/void", (c) => this.voidTransactionRoute(c));
     app.post("/app/journal/:guid/unvoid", (c) => this.unvoidTransactionRoute(c));
+    app.post("/app/journal/:guid/reverse", (c) => this.reverseTransactionRoute(c));
     app.get("/app/journal/:guid/print-check", (c) => this.printCheckPage(c));
     app.get("/app/statements/:importId/file", (c) => this.statementFile(c));
     app.get("/app/scheduled", (c) => this.scheduledTransactionsPage(c));
@@ -4999,6 +5036,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           protocolVersion,
           capabilities: { tools: {} },
           serverInfo: MCP_SERVER_INFO,
+          instructions: MCP_SERVER_INSTRUCTIONS,
         },
       });
     }
@@ -6001,6 +6039,761 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             describe: (result) => ({
               description: `Skipped scheduled transaction ${scheduledTransactionId} for ${date}`,
               refGuid: result.scheduled_transaction_id,
+            }),
+          },
+        );
+      }
+      case "list_customers":
+        return toolListCustomers(document);
+      case "get_customer":
+        return toolGetCustomer(document, {
+          customer_id: requiredStringArg(args, "customer_id"),
+        });
+      case "list_vendors":
+        return toolListVendors(document);
+      case "get_vendor":
+        return toolGetVendor(document, {
+          vendor_id: requiredStringArg(args, "vendor_id"),
+        });
+      case "list_invoices":
+        return toolListInvoices(document);
+      case "get_invoice":
+        return toolGetInvoice(document, {
+          invoice_id: requiredStringArg(args, "invoice_id"),
+        });
+      case "list_bills":
+        return toolListBills(document);
+      case "get_bill":
+        return toolGetBill(document, {
+          bill_id: requiredStringArg(args, "bill_id"),
+        });
+      case "cash_flow_statement": {
+        const from = stringArg(args, "from");
+        const to = stringArg(args, "to");
+        const accounts = await this.reportAccountRows(bookId);
+        const splits = await this.splitRowsInRange(bookId, {
+          ...(from !== undefined ? { from } : {}),
+          ...(to !== undefined ? { to } : {}),
+        });
+        const beginningCash = await this.cashBalanceBefore(bookId, accounts, from);
+        return toolCashFlowStatement(
+          accounts,
+          splits,
+          {
+            ...(from !== undefined ? { from } : {}),
+            ...(to !== undefined ? { to } : {}),
+          },
+          beginningCash,
+        );
+      }
+      case "account_summary": {
+        const asOf = stringArg(args, "as_of");
+        const accounts = await this.reportAccountRows(bookId);
+        return toolAccountSummary(
+          document,
+          accounts,
+          await this.accountBalanceTotals(bookId, accounts, asOf),
+        );
+      }
+      case "transaction_report": {
+        const from = stringArg(args, "from");
+        const to = stringArg(args, "to");
+        const accountId = stringArg(args, "account_id");
+        const accounts = await this.reportAccountRows(bookId);
+        const splits = await this.splitRowsInRange(bookId, {
+          ...(from !== undefined ? { from } : {}),
+          ...(to !== undefined ? { to } : {}),
+          ...(accountId !== undefined ? { accountGuid: accountId } : {}),
+        });
+        return toolTransactionReport(document, accounts, splits, {
+          ...(from !== undefined ? { from } : {}),
+          ...(to !== undefined ? { to } : {}),
+          ...(accountId !== undefined ? { account_id: accountId } : {}),
+        });
+      }
+      case "tax_schedule": {
+        const from = stringArg(args, "from");
+        const to = stringArg(args, "to");
+        const qjv = booleanArg(args, "qjv");
+        const filerAPercent = stringArg(args, "filer_a_percent");
+        const filerA = stringArg(args, "filer_a");
+        const filerB = stringArg(args, "filer_b");
+        const accounts = await this.reportAccountRows(bookId);
+        const splits = await this.splitRowsInRange(bookId, {
+          ...(from !== undefined ? { from } : {}),
+          ...(to !== undefined ? { to } : {}),
+        });
+        return toolTaxSchedule(
+          document,
+          accounts,
+          splits,
+          this.bookById(bookId)?.template_id ?? null,
+          {
+            schedule: requiredStringArg(args, "schedule"),
+            ...(from !== undefined ? { from } : {}),
+            ...(to !== undefined ? { to } : {}),
+            ...(qjv !== undefined ? { qjv } : {}),
+            ...(filerAPercent !== undefined ? { filer_a_percent: filerAPercent } : {}),
+            ...(filerA !== undefined ? { filer_a: filerA } : {}),
+            ...(filerB !== undefined ? { filer_b: filerB } : {}),
+          },
+        );
+      }
+      case "update_account": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const accountId = requiredStringArg(args, "account_id");
+        const name = stringArg(args, "name");
+        const type = stringArg(args, "type");
+        const parentId =
+          "parent_id" in args ? nullableStringArg(args, "parent_id") : undefined;
+        const code = stringArg(args, "code");
+        const description = stringArg(args, "description");
+        const hidden = booleanArg(args, "hidden");
+        const placeholder = booleanArg(args, "placeholder");
+        const taxUsCode =
+          "tax_us_code" in args ? nullableStringArg(args, "tax_us_code") : undefined;
+        const visible = await this.visibleAccountRows(bookId);
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolUpdateAccount(doc, visible, ACCOUNT_TYPES, {
+              account_id: accountId,
+              ...(name !== undefined ? { name } : {}),
+              ...(type !== undefined ? { type } : {}),
+              ...(parentId !== undefined ? { parent_id: parentId } : {}),
+              ...(code !== undefined ? { code } : {}),
+              ...(description !== undefined ? { description } : {}),
+              ...(hidden !== undefined ? { hidden } : {}),
+              ...(placeholder !== undefined ? { placeholder } : {}),
+              ...(taxUsCode !== undefined ? { tax_us_code: taxUsCode } : {}),
+            }),
+          {
+            actor,
+            action: "update_account",
+            describe: (result) => ({
+              description: `Updated account ${result.path}`,
+              refGuid: result.account_id,
+            }),
+          },
+        );
+      }
+      case "delete_account": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const accountId = requiredStringArg(args, "account_id");
+        const account = document.account(accountId);
+        const visible = await this.visibleAccountRows(bookId);
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolDeleteAccount(doc, visible, { account_id: accountId }),
+          {
+            actor,
+            action: "delete_account",
+            describe: (result) => ({
+              description: `Deleted account "${account?.name ?? result.account_id}"`,
+              refGuid: result.account_id,
+            }),
+          },
+        );
+      }
+      case "update_budget": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const budgetId = requiredStringArg(args, "budget_id");
+        const name = stringArg(args, "name");
+        const description = stringArg(args, "description");
+        const periodCount = numberArg(args, "period_count");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolUpdateBudget(doc, {
+              budget_id: budgetId,
+              ...(name !== undefined ? { name } : {}),
+              ...(description !== undefined ? { description } : {}),
+              ...(periodCount !== undefined ? { period_count: periodCount } : {}),
+            }),
+          {
+            actor,
+            action: "update_budget",
+            describe: (result) => ({
+              description: `Updated budget "${result.name}"`,
+              refGuid: result.budget_id,
+            }),
+          },
+        );
+      }
+      case "delete_budget": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const budgetId = requiredStringArg(args, "budget_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolDeleteBudget(doc, { budget_id: budgetId }),
+          {
+            actor,
+            action: "delete_budget",
+            describe: (result) => ({
+              description: `Deleted budget "${result.name}"`,
+              refGuid: result.budget_id,
+            }),
+          },
+        );
+      }
+      case "update_price": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const priceId = requiredStringArg(args, "price_id");
+        const time = stringArg(args, "time");
+        const type = stringArg(args, "type");
+        const value = stringArg(args, "value");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolUpdatePrice(doc, {
+              price_id: priceId,
+              ...(time !== undefined ? { time } : {}),
+              ...(type !== undefined ? { type } : {}),
+              ...(value !== undefined ? { value } : {}),
+            }),
+          {
+            actor,
+            action: "update_price",
+            describe: (result) => ({
+              description: `Updated price ${result.commodity} in ${result.currency} on ${result.time}`,
+              refGuid: result.price_id,
+            }),
+          },
+        );
+      }
+      case "delete_price": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const priceId = requiredStringArg(args, "price_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolDeletePrice(doc, { price_id: priceId }),
+          {
+            actor,
+            action: "delete_price",
+            describe: (result) => ({
+              description: `Deleted price ${result.price_id}`,
+              refGuid: result.price_id,
+            }),
+          },
+        );
+      }
+      case "update_statement": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const statementId = requiredStringArg(args, "statement_id");
+        const periodStart = stringArg(args, "period_start");
+        const periodEnd = stringArg(args, "period_end");
+        const beginningBalance = stringArg(args, "beginning_balance");
+        const endingBalance = stringArg(args, "ending_balance");
+        const source = stringArg(args, "source");
+        const reconciledAt =
+          "reconciled_at" in args
+            ? nullableStringArg(args, "reconciled_at")
+            : undefined;
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolUpdateStatement(doc, {
+              statement_id: statementId,
+              ...(periodStart !== undefined ? { period_start: periodStart } : {}),
+              ...(periodEnd !== undefined ? { period_end: periodEnd } : {}),
+              ...(beginningBalance !== undefined
+                ? { beginning_balance: beginningBalance }
+                : {}),
+              ...(endingBalance !== undefined ? { ending_balance: endingBalance } : {}),
+              ...(source !== undefined ? { source } : {}),
+              ...(reconciledAt !== undefined ? { reconciled_at: reconciledAt } : {}),
+            }),
+          {
+            actor,
+            action: "update_statement",
+            describe: (result) => ({
+              description: `Updated statement ${result.statement_id}`,
+              refGuid: result.statement_id,
+            }),
+          },
+        );
+      }
+      case "delete_statement": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const statementId = requiredStringArg(args, "statement_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolDeleteStatement(doc, { statement_id: statementId }),
+          {
+            actor,
+            action: "delete_statement",
+            describe: (result) => ({
+              description: `Deleted statement ${result.statement_id}`,
+              refGuid: result.statement_id,
+            }),
+          },
+        );
+      }
+      case "create_customer": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const name = requiredStringArg(args, "name");
+        const customerNumber = stringArg(args, "customer_number");
+        const addressName = stringArg(args, "address_name");
+        const addressLine1 = stringArg(args, "address_line1");
+        const addressLine2 = stringArg(args, "address_line2");
+        const phone = stringArg(args, "phone");
+        const email = stringArg(args, "email");
+        const notes = stringArg(args, "notes");
+        const currency = stringArg(args, "currency");
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreateCustomer(doc, defaultCurrency, {
+              name,
+              ...(customerNumber !== undefined
+                ? { customer_number: customerNumber }
+                : {}),
+              ...(addressName !== undefined ? { address_name: addressName } : {}),
+              ...(addressLine1 !== undefined ? { address_line1: addressLine1 } : {}),
+              ...(addressLine2 !== undefined ? { address_line2: addressLine2 } : {}),
+              ...(phone !== undefined ? { phone } : {}),
+              ...(email !== undefined ? { email } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+              ...(currency !== undefined ? { currency } : {}),
+            }),
+          {
+            actor,
+            action: "create_customer",
+            describe: (result) => ({
+              description: `Created customer "${result.name}"`,
+              refGuid: result.customer_id,
+            }),
+          },
+        );
+      }
+      case "update_customer": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const customerId = requiredStringArg(args, "customer_id");
+        const name = stringArg(args, "name");
+        const customerNumber = stringArg(args, "customer_number");
+        const addressName = stringArg(args, "address_name");
+        const addressLine1 = stringArg(args, "address_line1");
+        const addressLine2 = stringArg(args, "address_line2");
+        const phone = stringArg(args, "phone");
+        const email = stringArg(args, "email");
+        const notes = stringArg(args, "notes");
+        const active = booleanArg(args, "active");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolUpdateCustomer(doc, {
+              customer_id: customerId,
+              ...(name !== undefined ? { name } : {}),
+              ...(customerNumber !== undefined
+                ? { customer_number: customerNumber }
+                : {}),
+              ...(addressName !== undefined ? { address_name: addressName } : {}),
+              ...(addressLine1 !== undefined ? { address_line1: addressLine1 } : {}),
+              ...(addressLine2 !== undefined ? { address_line2: addressLine2 } : {}),
+              ...(phone !== undefined ? { phone } : {}),
+              ...(email !== undefined ? { email } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+              ...(active !== undefined ? { active } : {}),
+            }),
+          {
+            actor,
+            action: "update_customer",
+            describe: (result) => ({
+              description: `Updated customer "${result.name}"`,
+              refGuid: result.customer_id,
+            }),
+          },
+        );
+      }
+      case "delete_customer": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const customerId = requiredStringArg(args, "customer_id");
+        const customer = document.customer(customerId);
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolDeleteCustomer(doc, { customer_id: customerId }),
+          {
+            actor,
+            action: "delete_customer",
+            describe: (result) => ({
+              description: `Deleted customer "${customer?.name ?? result.customer_id}"`,
+              refGuid: result.customer_id,
+            }),
+          },
+        );
+      }
+      case "create_vendor": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const name = requiredStringArg(args, "name");
+        const vendorNumber = stringArg(args, "vendor_number");
+        const addressLine1 = stringArg(args, "address_line1");
+        const phone = stringArg(args, "phone");
+        const email = stringArg(args, "email");
+        const notes = stringArg(args, "notes");
+        const currency = stringArg(args, "currency");
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreateVendor(doc, defaultCurrency, {
+              name,
+              ...(vendorNumber !== undefined ? { vendor_number: vendorNumber } : {}),
+              ...(addressLine1 !== undefined ? { address_line1: addressLine1 } : {}),
+              ...(phone !== undefined ? { phone } : {}),
+              ...(email !== undefined ? { email } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+              ...(currency !== undefined ? { currency } : {}),
+            }),
+          {
+            actor,
+            action: "create_vendor",
+            describe: (result) => ({
+              description: `Created vendor "${result.name}"`,
+              refGuid: result.vendor_id,
+            }),
+          },
+        );
+      }
+      case "update_vendor": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const vendorId = requiredStringArg(args, "vendor_id");
+        const name = stringArg(args, "name");
+        const vendorNumber = stringArg(args, "vendor_number");
+        const addressLine1 = stringArg(args, "address_line1");
+        const phone = stringArg(args, "phone");
+        const email = stringArg(args, "email");
+        const notes = stringArg(args, "notes");
+        const active = booleanArg(args, "active");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolUpdateVendor(doc, {
+              vendor_id: vendorId,
+              ...(name !== undefined ? { name } : {}),
+              ...(vendorNumber !== undefined ? { vendor_number: vendorNumber } : {}),
+              ...(addressLine1 !== undefined ? { address_line1: addressLine1 } : {}),
+              ...(phone !== undefined ? { phone } : {}),
+              ...(email !== undefined ? { email } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+              ...(active !== undefined ? { active } : {}),
+            }),
+          {
+            actor,
+            action: "update_vendor",
+            describe: (result) => ({
+              description: `Updated vendor "${result.name}"`,
+              refGuid: result.vendor_id,
+            }),
+          },
+        );
+      }
+      case "delete_vendor": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const vendorId = requiredStringArg(args, "vendor_id");
+        const vendor = document.vendor(vendorId);
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolDeleteVendor(doc, { vendor_id: vendorId }),
+          {
+            actor,
+            action: "delete_vendor",
+            describe: (result) => ({
+              description: `Deleted vendor "${vendor?.name ?? result.vendor_id}"`,
+              refGuid: result.vendor_id,
+            }),
+          },
+        );
+      }
+      case "create_invoice": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const customerId = requiredStringArg(args, "customer_id");
+        const invoiceNumber = requiredStringArg(args, "invoice_number");
+        const dateOpened = requiredStringArg(args, "date_opened");
+        const notes = stringArg(args, "notes");
+        const currency = stringArg(args, "currency");
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreateInvoice(doc, defaultCurrency, {
+              customer_id: customerId,
+              invoice_number: invoiceNumber,
+              date_opened: dateOpened,
+              ...(notes !== undefined ? { notes } : {}),
+              ...(currency !== undefined ? { currency } : {}),
+            }),
+          {
+            actor,
+            action: "create_invoice",
+            describe: (result) => ({
+              description: `Created invoice "${result.invoice_number}"`,
+              refGuid: result.invoice_id,
+            }),
+          },
+        );
+      }
+      case "add_invoice_line": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const invoiceId = requiredStringArg(args, "invoice_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolAddInvoiceLine(doc, {
+              invoice_id: invoiceId,
+              date: requiredStringArg(args, "date"),
+              description: requiredStringArg(args, "description"),
+              quantity: requiredStringArg(args, "quantity"),
+              unit_price: requiredStringArg(args, "unit_price"),
+              income_account_id: requiredStringArg(args, "income_account_id"),
+            }),
+          {
+            actor,
+            action: "create_invoice_line",
+            describe: (result) => ({
+              description: `Added line "${result.description}" to invoice ${result.invoice_id}`,
+              refGuid: result.line_id,
+            }),
+          },
+        );
+      }
+      case "delete_invoice_line": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const invoiceId = requiredStringArg(args, "invoice_id");
+        const lineId = requiredStringArg(args, "line_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolDeleteInvoiceLine(doc, { invoice_id: invoiceId, line_id: lineId }),
+          {
+            actor,
+            action: "delete_invoice_line",
+            describe: (result) => ({
+              description: `Removed line ${result.line_id} from invoice ${result.invoice_id}`,
+              refGuid: result.line_id,
+            }),
+          },
+        );
+      }
+      case "post_invoice": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const invoiceId = requiredStringArg(args, "invoice_id");
+        const receivableId = requiredStringArg(args, "receivable_account_id");
+        const postedDate = stringArg(args, "posted_date") ?? nowIso().slice(0, 10);
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        const invoiceNumber = document.invoice(invoiceId)?.invoiceNumber ?? invoiceId;
+        const result = await this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolPostInvoice(
+              doc,
+              {
+                invoice_id: invoiceId,
+                receivable_account_id: receivableId,
+                posted_date: postedDate,
+              },
+              defaultCurrency,
+            ),
+          {
+            actor,
+            action: "post_invoice",
+            describe: (result) => ({
+              description: `Posted invoice "${invoiceNumber}" for ${result.total}`,
+              refGuid: result.invoice_id,
+            }),
+          },
+        );
+        if (!dryRun) {
+          this.recordTransactionProvenance(bookId, result.transaction_id, actor, {
+            kind: "invoice",
+            label: `Invoice ${invoiceNumber}`,
+            ref: invoiceId,
+          });
+        }
+        return result;
+      }
+      case "delete_invoice": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const invoiceId = requiredStringArg(args, "invoice_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolDeleteInvoice(doc, { invoice_id: invoiceId }),
+          {
+            actor,
+            action: "delete_invoice",
+            describe: (result) => ({
+              description: `Deleted invoice "${result.invoice_number}"`,
+              refGuid: result.invoice_id,
+            }),
+          },
+        );
+      }
+      case "create_bill": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const vendorId = requiredStringArg(args, "vendor_id");
+        const billNumber = requiredStringArg(args, "bill_number");
+        const dateOpened = requiredStringArg(args, "date_opened");
+        const notes = stringArg(args, "notes");
+        const currency = stringArg(args, "currency");
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCreateBill(doc, defaultCurrency, {
+              vendor_id: vendorId,
+              bill_number: billNumber,
+              date_opened: dateOpened,
+              ...(notes !== undefined ? { notes } : {}),
+              ...(currency !== undefined ? { currency } : {}),
+            }),
+          {
+            actor,
+            action: "create_bill",
+            describe: (result) => ({
+              description: `Created bill "${result.bill_number}"`,
+              refGuid: result.bill_id,
+            }),
+          },
+        );
+      }
+      case "add_bill_line": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const billId = requiredStringArg(args, "bill_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolAddBillLine(doc, {
+              bill_id: billId,
+              date: requiredStringArg(args, "date"),
+              description: requiredStringArg(args, "description"),
+              quantity: requiredStringArg(args, "quantity"),
+              unit_price: requiredStringArg(args, "unit_price"),
+              expense_account_id: requiredStringArg(args, "expense_account_id"),
+            }),
+          {
+            actor,
+            action: "create_bill_line",
+            describe: (result) => ({
+              description: `Added line "${result.description}" to bill ${result.bill_id}`,
+              refGuid: result.line_id,
+            }),
+          },
+        );
+      }
+      case "delete_bill_line": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const billId = requiredStringArg(args, "bill_id");
+        const lineId = requiredStringArg(args, "line_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolDeleteBillLine(doc, { bill_id: billId, line_id: lineId }),
+          {
+            actor,
+            action: "delete_bill_line",
+            describe: (result) => ({
+              description: `Removed line ${result.line_id} from bill ${result.bill_id}`,
+              refGuid: result.line_id,
+            }),
+          },
+        );
+      }
+      case "post_bill": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const billId = requiredStringArg(args, "bill_id");
+        const payableId = requiredStringArg(args, "payable_account_id");
+        const postedDate = stringArg(args, "posted_date") ?? nowIso().slice(0, 10);
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        const billNumber = document.bill(billId)?.billNumber ?? billId;
+        const result = await this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolPostBill(
+              doc,
+              {
+                bill_id: billId,
+                payable_account_id: payableId,
+                posted_date: postedDate,
+              },
+              defaultCurrency,
+            ),
+          {
+            actor,
+            action: "post_bill",
+            describe: (result) => ({
+              description: `Posted bill "${billNumber}" for ${result.total}`,
+              refGuid: result.bill_id,
+            }),
+          },
+        );
+        if (!dryRun) {
+          this.recordTransactionProvenance(bookId, result.transaction_id, actor, {
+            kind: "bill",
+            label: `Bill ${billNumber}`,
+            ref: billId,
+          });
+        }
+        return result;
+      }
+      case "delete_bill": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const billId = requiredStringArg(args, "bill_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolDeleteBill(doc, { bill_id: billId }),
+          {
+            actor,
+            action: "delete_bill",
+            describe: (result) => ({
+              description: `Deleted bill "${result.bill_number}"`,
+              refGuid: result.bill_id,
             }),
           },
         );
@@ -8309,7 +9102,7 @@ ${
         c,
         "Reports",
         `<h1>Reports</h1>
-<p class="muted">Grouped the way desktop GnuCash orders its own Reports menu, as far as this app's data model supports today. Each one has its own page with its own date range or as-of date, a full account breakdown, and a print view the browser's own "Print to PDF" can turn into a PDF for an accountant.</p>
+<p class="muted">Grouped the way desktop GnuCash orders its own Reports menu; this is the current set, not full desktop parity. Each one has its own page with its own date range or as-of date, a full account breakdown, and a print view the browser's own "Print to PDF" can turn into a PDF for an accountant.</p>
 <div class="grid">
 <div class="card"><h3 style="margin-top:0">Assets &amp; Liabilities</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/balance-sheet">Balance Sheet</a></li><li><a href="/app/reports/trial-balance">Trial Balance</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">Income &amp; Expense</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/income-statement">Income Statement</a></li><li><a href="/app/reports/cash-flow">Cash Flow Statement</a></li></ul></div>
@@ -8317,7 +9110,7 @@ ${
 <div class="card"><h3 style="margin-top:0">Tax schedules</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/schedule-c">Schedule C</a></li><li><a href="/app/reports/schedule-e">Schedule E</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Reshapes your own numbers into these schedules' line items -- not tax advice. See each report for the full disclaimer.</p></div>
 <div class="card card-wide"><h3 style="margin-top:0">Export</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/export/quickbooks.iif">Export to QuickBooks (.IIF)</a></li><li><a href="/app/export/quickbooks-coa.csv">QuickBooks Online: Chart of Accounts (CSV)</a> &middot; <a href="/app/export/quickbooks-coa.xlsx">Excel</a></li><li><a href="/app/export/quickbooks-journal.csv">QuickBooks Online: Journal Entries (CSV)</a> &middot; <a href="/app/export/quickbooks-journal.xlsx">Excel</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Your full chart of accounts and every transaction, in the file format QuickBooks Desktop imports. QuickBooks Online's own Import Data screen can bring in the chart of accounts (you match up its columns as you upload); both QuickBooks Online downloads above are laid out for the common third-party importer apps (e.g. SaasAnt Transactions, Rightworks Transaction Pro) your accountant or bookkeeper may already use to bring in a whole journal &mdash; not a one-click "import into QuickBooks Online" button.</p></div>
 </div>
-<p class="muted">Not yet built, because this app doesn't model the data they need or it isn't a priority yet: Budget reports (Budgets already has its own page), Business reports (customers/vendors/jobs aren't modelled), Reconciliation Report, TXF file export (Schedule C/E are covered as a CSV/Excel report instead -- see Tax schedules above), Future Scheduled Transactions Summary, Saved Report Configurations, Multicolumn reports.</p>`,
+<p class="muted">Not yet built: Budget reports (Budgets already has its own page), Business reports (customers and vendors are modelled, but invoice/bill aging and other business reports are not built; jobs and employees are not modelled), Reconciliation Report, TXF file export (Schedule C/E are covered as a CSV/Excel report instead -- see Tax schedules above), Future Scheduled Transactions Summary, Saved Report Configurations, Multicolumn reports.</p>`,
       ),
       200,
     );
@@ -9148,7 +9941,7 @@ ${body}
       ],
       [
         "Reports",
-        "Trial balance, balance sheet and income statement all read the same posted splits. Each report page has its own date range and a Print / Save as PDF link.",
+        "Saldima's Reports page includes Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Account Summary and Transaction Report, plus Schedule C/E tax schedules and QuickBooks/CSV/Excel exports. Each report page has its own date range or as-of date and a Print / Save as PDF link. Business reports (such as invoice/bill aging), Reconciliation Report, Future Scheduled Transactions Summary, Saved Report Configurations, Multicolumn reports and TXF export are not built yet.",
       ],
       [
         "General ledger and tax schedule exports",
@@ -9156,7 +9949,7 @@ ${body}
       ],
       [
         "Connect an AI assistant",
-        'Add this book to Claude or ChatGPT as a custom connector, then ask about your real numbers or have it record transactions. <a href="/app/help/connect-ai">Step-by-step setup guide</a>.',
+        'Add this book to Claude or ChatGPT as a custom connector, then ask about your real numbers or have it work with transactions, budgets, customers, invoices, bills, statements, prices and scheduled transactions. Write tools support dry-run previews where available and every change is audited. <a href="/app/help/connect-ai">Step-by-step setup guide</a>.',
       ],
       [
         "Exporting your book",
@@ -9453,6 +10246,16 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
 <label for="void-reason-${escapeHtml(tx.guid)}">Void reason</label>
 <input id="void-reason-${escapeHtml(tx.guid)}" name="reason" type="text" required maxlength="200">
 <button type="submit" class="secondary">Confirm void</button>
+</form>
+</details>
+<details>
+<summary>Reverse</summary>
+<form method="post" action="/app/journal/${escapeHtml(tx.guid)}/reverse">
+<label for="reverse-date-${escapeHtml(tx.guid)}">Reversal date (optional)</label>
+<input id="reverse-date-${escapeHtml(tx.guid)}" name="date" type="date">
+<label for="reverse-description-${escapeHtml(tx.guid)}">Reversal description (optional)</label>
+<input id="reverse-description-${escapeHtml(tx.guid)}" name="description" type="text" maxlength="200">
+<button type="submit" class="secondary">Post reversing entry</button>
 </form>
 </details>`;
         const touchesBank = tx.splits.some(
@@ -9802,7 +10605,20 @@ ${attachments.length > 0 ? `<h3>Attachments &amp; related records</h3><ul>${atta
 </div>
 <div class="card"><h2 style="margin-top:0">Audit history</h2>
 <table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Description</th></tr></thead><tbody>${fallbackAuditRow}${auditRowsHtml || (fallbackAuditRow ? "" : `<tr><td colspan="4"><span class="muted">No audit history rows are linked to this transaction.</span></td></tr>`)}</tbody></table>
-</div>`,
+</div>
+${
+  tx.voided
+    ? ""
+    : `<div class="card"><h2 style="margin-top:0">Reverse transaction</h2>
+<p class="muted">Posts a new transaction with every split negated and links this one as reversed-by; neither transaction is deleted or voided.</p>
+<form method="post" action="/app/journal/${escapeHtml(tx.guid)}/reverse" class="form-card">
+<label for="detail-reverse-date">Reversal date (optional)</label>
+<input id="detail-reverse-date" name="date" type="date">
+<label for="detail-reverse-description">Reversal description (optional)</label>
+<input id="detail-reverse-description" name="description" type="text" maxlength="200">
+<button type="submit" class="secondary">Post reversing entry</button>
+</form></div>`
+}`,
       ),
       200,
     );
@@ -11250,6 +12066,52 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       }
     }
     return c.redirect("/app/journal");
+  }
+
+  private async reverseTransactionRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const guid = c.req.param("guid") ?? "";
+    const original = document?.transaction(guid);
+    if (!document || !original) return c.text("Transaction not found", 404);
+    const body = await c.req.parseBody();
+    const date = formValue(body, "date");
+    const description = formValue(body, "description");
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return c.text("Enter a valid reversal date.", 400);
+    }
+    let result: ReturnType<typeof toolReverseTransaction>;
+    try {
+      result = toolReverseTransaction(document, {
+        transaction_id: guid,
+        ...(date ? { date } : {}),
+        ...(description ? { description } : {}),
+      });
+    } catch (error) {
+      return c.text(
+        error instanceof Error ? error.message : "Could not reverse that transaction.",
+        400,
+      );
+    }
+    await this.store.save(bookId, document, nowIso());
+    const actor = this.actorForSession(session);
+    this.recordTransactionProvenance(bookId, result.transaction_id, actor, {
+      kind: "reversal",
+      label: `Reversal of transaction "${original.description}"`,
+      ref: guid,
+    });
+    this.logAudit(
+      bookId,
+      actor,
+      "reverse_transaction",
+      `Reversed transaction "${original.description}" by posting ${result.transaction_id} on ${result.date}`,
+      result.transaction_id,
+    );
+    return c.redirect(`/app/journal/${result.transaction_id}`);
   }
 
   /**

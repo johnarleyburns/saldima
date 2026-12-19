@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# Project status — 2026-12-17
+# Project status — 2026-12-19
 
 Snapshot for resuming. This supersedes the 2026-11-28 snapshot, which predated
 the universal MCP gateway, production auto-deploy/backups, public demo
@@ -16,7 +16,7 @@ surfaces, the marketing-site redesign and the finalized legal pages.
 | Billing          | Stripe Checkout, signed webhooks, Customer Portal, resubscribe, cancellation pauses access without deleting data. Production is configured for live Stripe ($5/mo + $50/yr prices, webhook endpoint, Customer Portal config, restricted live key secret); one real-card checkout smoke test remains optional. |
 | Encryption/vault | Server-held-key AES-256-GCM encrypted versioned books and receipts (not zero-knowledge for live use); optional browser-encrypted zero-knowledge Backup vault (backup/verify only).                                                                                                                            |
 | Backups          | 30 newest primary versions per book; encrypted save mirror + daily `0 3 * * *` cron to `saldima-book-backups` (30-day rotation + lifecycle); monthly `0 4 1 * *` cron to write-only `saldima-book-archive` retained indefinitely. Prominently documented on website + README + runbook.                       |
-| Universal MCP    | `https://mcp.saldima.com/mcp` — single OAuth 2.1/DCR gateway with per-customer root-domain login, `/oauth/userinfo`, 30 annotated tools, tenant-prefixed token isolation, revocation, audit logging. Per-tenant public MCP URLs return 404.                                                                   |
+| Universal MCP    | `https://mcp.saldima.com/mcp` — single OAuth 2.1/DCR gateway with per-customer root-domain login, `/oauth/userinfo`, 73 annotated tools, tenant-prefixed token isolation, revocation, audit logging. Per-tenant public MCP URLs return 404.                                                                   |
 | Demo surfaces    | Public one-click demo at `https://demo.saldima.com` (`/app/demo`) and "Try the demo book" on MCP sign-in; isolated reviewer demo at `https://reviewer-demo.saldima.com` with password-only gateway login. Real tenants always require TOTP.                                                                   |
 | Legal/email      | `/terms` and `/privacy` finalized for John Arley Burns, a sole proprietor (5606 Hazen St, Houston, TX 77081, USA), with Zoho Mail as production SMTP and no visible placeholders; attorney review still recommended.                                                                                          |
 | Website/GTM      | Redesigned self-hosted marketing site at `https://saldima.com`: live demo CTA, real product screenshots, `/guide`, `/compare/wave`, `/mcp`, `/llms.txt`, backup policy, FAQ, terms/privacy.                                                                                                                   |
@@ -25,7 +25,11 @@ surfaces, the marketing-site redesign and the finalized legal pages.
 
 The old iOS/Android phase notes in this repo are historical; README records
 that the iPhone track was deprecated on 2026-12-05 and development is web +
-MCP only. For the current architecture see `docs/architecture/TECHNICAL-DESIGN.md`
+MCP only. MCP now exposes 73 tools including business-object read/write
+(customers/vendors, draft/post invoices/bills), account/budget/price/statement
+CRUD, six core reports and Schedule C/E tax schedules, plus web transaction
+reversal. Known limitations and import size caps are listed in `README.md`.
+For the current architecture see `docs/architecture/TECHNICAL-DESIGN.md`
 and `README.md`; for launch/marketplace tasks see `docs/ops/launch.md` and
 `docs/plans/MCP-GTM.md`.
 

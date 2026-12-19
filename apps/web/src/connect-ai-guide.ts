@@ -81,7 +81,7 @@ export function connectAiGuideBody(mcpUrl: string): string {
 <li>"What's my checking account balance today?"</li>
 <li>"Show me this year's income statement."</li>
 <li>"List my transactions at the hardware store last month."</li>
-<li>"Record a $42.50 lunch on May 3, paid from checking, as Meals." The assistant can write to your book, so check what it proposes before you say yes.</li>
+<li>"Record a $42.50 lunch on May 3, paid from checking, as Meals." The assistant can write to your book. Write tools support dry-run previews where available, but whether each write needs your approval depends on your assistant's settings, so review what it proposes before allowing it.</li>
 </ul>
 </div>
 

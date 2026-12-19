@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "saldima",
   "version": "1.0.0",
-  "description": "Connect your Saldima book to ChatGPT and Codex to inspect accounts, transactions, reports and books, and preview or record bookkeeping entries you explicitly request.",
+  "description": "Connect your Saldima book to ChatGPT and Codex to inspect accounts, transactions, reports, budgets, customers, invoices, bills and books, and preview or record bookkeeping entries you explicitly request.",
   "author": {
     "name": "John Arley Burns",
     "email": "contact@parso.guru",
@@ -28,11 +28,11 @@
       "interface": {
         "displayName": "Saldima",
         "shortDescription": "GnuCash books in ChatGPT/Codex",
-        "longDescription": "Saldima is a hosted, GnuCash-compatible accounting app. This plugin connects your existing Saldima book to ChatGPT and Codex over a secure OAuth connection you approve. Ask about account balances, transactions, trial balance, income statement, balance sheet, budgets, invoices, bills, schedules and prices. You can also ask the assistant to create or update bookkeeping records; write tools support preview/dry-run workflows where applicable and every mutation is recorded in Saldima's append-only audit log. Intended for Saldima book owners and their bookkeeping helpers. It requires a Saldima book and only accesses the book you approve during sign-in; it does not transfer money, connect to banks, or provide accounting, tax, legal or financial advice.",
+        "longDescription": "Saldima is a hosted, GnuCash-compatible accounting app. This plugin connects your existing Saldima book to ChatGPT and Codex over a secure OAuth connection you approve. Ask about account balances, transactions, trial balance, income statement, balance sheet, cash flow statement, account summary, transaction report, Schedule C/E tax schedules, budgets, customers, invoices, bills, schedules and prices. You can also ask the assistant to create or update bookkeeping records; write tools support preview/dry-run workflows where applicable and every mutation is recorded in Saldima's append-only audit log. Intended for Saldima book owners and their bookkeeping helpers. It requires a Saldima book and only accesses the Saldima account and books you approve during sign-in; it does not transfer money, connect to banks, or provide accounting, tax, legal or financial advice. It does not yet cover every desktop GnuCash module (for example business invoice payments, lots or credit notes, investments or capital gains, PDF invoices, custom reports and bank feeds).",
         "developerName": "John Arley Burns",
         "category": "Productivity",
         "capabilities": [
-          "Read accounts, transactions and financial reports",
+          "Read accounts, transactions, customers, invoices, bills and financial reports",
           "Create and update bookkeeping records with preview support",
           "Manage and switch between books"
         ],
@@ -69,7 +69,7 @@
               "description": "Search transactions by payee",
               "prompt": "Find transactions matching Harbor Coffee.",
               "tools_triggered": "search_transactions",
-              "expected_behavior": "Returns the customer invoice payment transaction for Harbor Coffee from the connected demo book."
+              "expected_behavior": "Returns the posted transaction described 'Customer invoice payment — Harbor Coffee' from the connected demo book."
             },
             {
               "description": "List available books",
@@ -103,7 +103,7 @@
         "commerce_description": "This plugin does not sell products or process payments inside ChatGPT or Codex; Saldima subscriptions are handled only on the Saldima website."
       },
       "publication": {
-        "release_notes": "Initial public release connecting ChatGPT and Codex to a Saldima book over OAuth at https://mcp.saldima.com/mcp. Includes 37 tools covering accounts, transactions, reports, books, budgets, invoices, bills, prices, schedules and reconciliation, including transaction void/unvoid/reverse and full in-place scheduled-transaction updates (recurrence, start/end dates, currency, description and template splits) plus delete/enable/disable, with explicit tool annotations, dry-run previews for applicable writes and audit logging."
+        "release_notes": "Initial public release connecting ChatGPT and Codex to a Saldima book over OAuth at https://mcp.saldima.com/mcp. Includes 73 tools covering accounts, transactions, reports (six core reports plus Schedule C/E tax schedules), books, budgets, customers, vendors, invoices and bills (draft creation, line items, posting and deletion), prices, statements, schedules and reconciliation, including transaction void/unvoid/reverse and full in-place scheduled-transaction updates (recurrence, start/end dates, currency, description and template splits), with explicit tool annotations, dry-run previews for applicable writes and audit logging. See saldima.com for the documented feature set and limitations."
       }
     }
   }

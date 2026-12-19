@@ -23,18 +23,35 @@
  */
 
 import {
+  addMoney,
   formatMoney,
   type GncXmlDocument,
   GncXmlError,
   type Money,
+  money,
+  multiplyMoney,
+  parseDecimal,
   TEMPLATE_IDS,
   templateLabel,
+  type XmlBill,
+  type XmlBillEntry,
+  type XmlCustomer,
+  type XmlInvoice,
+  type XmlInvoiceEntry,
+  type XmlVendor,
 } from "@saldima/gnucash";
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
 import {
+  accountSummaryFromTotals,
   balanceSheetFromTotals,
+  cashFlowStatement,
   incomeStatementFromTotals,
   type ReportAccount,
+  type ReportPeriod,
+  type ReportSplit,
+  scheduleCReport,
+  scheduleEReport,
+  transactionReport,
   trialBalanceFromTotals,
 } from "./reports.ts";
 import { type StatementView, toStatementView } from "./statement-view.ts";
@@ -1096,6 +1113,609 @@ const RAW_TOOL_DEFINITIONS = [
       ["scheduled_transaction_id", "date"],
     ),
   },
+  {
+    name: "list_customers",
+    description: "List customers (desktop GnuCash's Customers) in the book.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "get_customer",
+    description:
+      "One customer by customer_id, including contact details and active flag.",
+    inputSchema: schema(
+      { customer_id: { type: "string", description: "From list_customers." } },
+      ["customer_id"],
+    ),
+  },
+  {
+    name: "list_vendors",
+    description: "List vendors (desktop GnuCash's Vendors) in the book.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "get_vendor",
+    description: "One vendor by vendor_id, including contact details and active flag.",
+    inputSchema: schema(
+      { vendor_id: { type: "string", description: "From list_vendors." } },
+      ["vendor_id"],
+    ),
+  },
+  {
+    name: "list_invoices",
+    description:
+      "List customer invoices (desktop GnuCash's Invoices) with customer, dates, posted status and total. Use get_invoice for line items.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "get_invoice",
+    description:
+      "One customer invoice by invoice_id, including every line item and posted transaction/account ids.",
+    inputSchema: schema(
+      { invoice_id: { type: "string", description: "From list_invoices." } },
+      ["invoice_id"],
+    ),
+  },
+  {
+    name: "list_bills",
+    description:
+      "List vendor bills (desktop GnuCash's Bills) with vendor, dates, posted status and total. Use get_bill for line items.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "get_bill",
+    description:
+      "One vendor bill by bill_id, including every line item and posted transaction/account ids.",
+    inputSchema: schema(
+      { bill_id: { type: "string", description: "From list_bills." } },
+      ["bill_id"],
+    ),
+  },
+  {
+    name: "cash_flow_statement",
+    description:
+      "Simplified direct-method cash flow statement over a date range: cash in/out of bank and cash accounts grouped by counter-account, with beginning/ending cash. Transfers between cash accounts are excluded.",
+    inputSchema: schema({
+      from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
+      to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
+    }),
+  },
+  {
+    name: "account_summary",
+    description:
+      "The account tree as of a date: each account's own balance and rolled-up total including descendants, plus totals by account type.",
+    inputSchema: schema({
+      as_of: { type: "string", description: "YYYY-MM-DD; defaults to all time." },
+    }),
+  },
+  {
+    name: "transaction_report",
+    description:
+      "Every split in a date range, oldest first: general-ledger shape with all accounts, or register shape with a running balance when account_id is given.",
+    inputSchema: schema({
+      from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
+      to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
+      account_id: {
+        type: "string",
+        description: "Restrict to one account's splits and include a running balance.",
+      },
+    }),
+  },
+  {
+    name: "tax_schedule",
+    description:
+      "IRS Schedule C (profit or loss from business) or Schedule E (supplemental income and loss) reshaped from tax-line-mapped income/expense accounts, optionally with a Qualified Joint Venture split on Schedule C. Not tax advice.",
+    inputSchema: schema(
+      {
+        schedule: {
+          type: "string",
+          enum: ["C", "E"],
+          description: "Which IRS schedule to produce.",
+        },
+        from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
+        to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
+        qjv: {
+          type: "boolean",
+          description: "Schedule C only: split every line between two filers.",
+        },
+        filer_a_percent: {
+          type: "string",
+          description: "Percentage for Filer A when qjv is true; defaults to 50.",
+        },
+        filer_a: {
+          type: "string",
+          description: "Label for Filer A; defaults to Filer A.",
+        },
+        filer_b: {
+          type: "string",
+          description: "Label for Filer B; defaults to Filer B.",
+        },
+      },
+      ["schedule"],
+    ),
+  },
+  {
+    name: "update_account",
+    description:
+      "Updates an existing account in place: name, type, parent, code, description, hidden/placeholder flags, or tax_line code for Schedule C/E mapping. Use dry_run to preview without saving.",
+    inputSchema: schema(
+      {
+        account_id: { type: "string", description: "From list_accounts/find_account." },
+        name: { type: "string", description: "New account name (not full path)." },
+        type: {
+          type: "string",
+          enum: [
+            "ASSET",
+            "BANK",
+            "CASH",
+            "RECEIVABLE",
+            "LIABILITY",
+            "CREDIT",
+            "PAYABLE",
+            "EQUITY",
+            "INCOME",
+            "EXPENSE",
+          ],
+          description: "GnuCash account type.",
+        },
+        parent_id: {
+          type: ["string", "null"],
+          description: "New parent account guid, or null for top-level.",
+        },
+        code: { type: "string", description: "Account code/number." },
+        description: { type: "string", description: "Account description." },
+        hidden: { type: "boolean", description: "Hide this account in pickers." },
+        placeholder: {
+          type: "boolean",
+          description: "Placeholder accounts group children and hold no postings.",
+        },
+        tax_us_code: {
+          type: ["string", "null"],
+          description: "GnuCash tax-US code for Schedule C/E, or null to clear.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["account_id"],
+    ),
+  },
+  {
+    name: "delete_account",
+    description:
+      "Deletes an empty account (no children and no transaction splits). Refuses accounts still referenced by children or postings.",
+    inputSchema: schema(
+      {
+        account_id: { type: "string", description: "From list_accounts/find_account." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["account_id"],
+    ),
+  },
+  {
+    name: "update_budget",
+    description:
+      "Updates a budget's name, description or period count in place. Use dry_run to preview without saving.",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        name: { type: "string" },
+        description: { type: "string" },
+        period_count: { type: "integer", minimum: 1 },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["budget_id"],
+    ),
+  },
+  {
+    name: "delete_budget",
+    description: "Deletes a budget and its budgeted amounts.",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["budget_id"],
+    ),
+  },
+  {
+    name: "update_price",
+    description:
+      "Updates a price entry's time, type or value. Commodity and currency pairs are fixed; create a new price for a different pair.",
+    inputSchema: schema(
+      {
+        price_id: { type: "string", description: "From list_prices." },
+        time: { type: "string", description: "YYYY-MM-DD or full GnuCash timestamp." },
+        type: {
+          type: "string",
+          description: "Price type (last/bid/ask/nav/...); empty clears it.",
+        },
+        value: { type: "string", description: "Decimal price value." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["price_id"],
+    ),
+  },
+  {
+    name: "delete_price",
+    description: "Deletes one price entry from the price database.",
+    inputSchema: schema(
+      {
+        price_id: { type: "string", description: "From list_prices." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["price_id"],
+    ),
+  },
+  {
+    name: "update_statement",
+    description:
+      "Updates a recorded statement's period, balances, source or reconciled timestamp (null clears reconciled status).",
+    inputSchema: schema(
+      {
+        statement_id: { type: "string", description: "From list_statements." },
+        period_start: { type: "string", description: "YYYY-MM-DD." },
+        period_end: { type: "string", description: "YYYY-MM-DD." },
+        beginning_balance: { type: "string", description: "Decimal amount." },
+        ending_balance: { type: "string", description: "Decimal amount." },
+        source: { type: "string" },
+        reconciled_at: {
+          type: ["string", "null"],
+          description: "ISO timestamp, or null to mark not reconciled.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["statement_id"],
+    ),
+  },
+  {
+    name: "delete_statement",
+    description:
+      "Deletes one recorded statement; transactions and their reconciled states stay untouched.",
+    inputSchema: schema(
+      {
+        statement_id: { type: "string", description: "From list_statements." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["statement_id"],
+    ),
+  },
+  {
+    name: "create_customer",
+    description: "Creates a customer (GnuCash Customer) for invoices.",
+    inputSchema: schema(
+      {
+        name: { type: "string" },
+        customer_number: { type: "string" },
+        address_name: { type: "string" },
+        address_line1: { type: "string" },
+        address_line2: { type: "string" },
+        phone: { type: "string" },
+        email: { type: "string" },
+        notes: { type: "string" },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code; defaults to book currency.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["name"],
+    ),
+  },
+  {
+    name: "update_customer",
+    description: "Updates a customer's contact details, number, notes or active flag.",
+    inputSchema: schema(
+      {
+        customer_id: { type: "string", description: "From list_customers." },
+        name: { type: "string" },
+        customer_number: { type: "string" },
+        address_name: { type: "string" },
+        address_line1: { type: "string" },
+        address_line2: { type: "string" },
+        phone: { type: "string" },
+        email: { type: "string" },
+        notes: { type: "string" },
+        active: { type: "boolean" },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["customer_id"],
+    ),
+  },
+  {
+    name: "delete_customer",
+    description: "Deletes a customer with no invoices.",
+    inputSchema: schema(
+      {
+        customer_id: { type: "string", description: "From list_customers." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["customer_id"],
+    ),
+  },
+  {
+    name: "create_vendor",
+    description: "Creates a vendor (GnuCash Vendor) for bills.",
+    inputSchema: schema(
+      {
+        name: { type: "string" },
+        vendor_number: { type: "string" },
+        address_line1: { type: "string" },
+        phone: { type: "string" },
+        email: { type: "string" },
+        notes: { type: "string" },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code; defaults to book currency.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["name"],
+    ),
+  },
+  {
+    name: "update_vendor",
+    description: "Updates a vendor's contact details, number, notes or active flag.",
+    inputSchema: schema(
+      {
+        vendor_id: { type: "string", description: "From list_vendors." },
+        name: { type: "string" },
+        vendor_number: { type: "string" },
+        address_line1: { type: "string" },
+        phone: { type: "string" },
+        email: { type: "string" },
+        notes: { type: "string" },
+        active: { type: "boolean" },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["vendor_id"],
+    ),
+  },
+  {
+    name: "delete_vendor",
+    description: "Deletes a vendor with no bills.",
+    inputSchema: schema(
+      {
+        vendor_id: { type: "string", description: "From list_vendors." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["vendor_id"],
+    ),
+  },
+  {
+    name: "create_invoice",
+    description: "Creates a draft customer invoice (GnuCash Invoice) for a customer.",
+    inputSchema: schema(
+      {
+        customer_id: { type: "string", description: "From list_customers." },
+        invoice_number: { type: "string" },
+        date_opened: { type: "string", description: "YYYY-MM-DD." },
+        notes: { type: "string" },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code; defaults to book currency.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["customer_id", "invoice_number", "date_opened"],
+    ),
+  },
+  {
+    name: "add_invoice_line",
+    description:
+      "Adds a line item to a draft invoice (quantity × unit_price credited to an income account). Posted invoices cannot be edited.",
+    inputSchema: schema(
+      {
+        invoice_id: { type: "string", description: "From list_invoices." },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        description: { type: "string" },
+        quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
+        unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
+        income_account_id: { type: "string", description: "Income account guid." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      [
+        "invoice_id",
+        "date",
+        "description",
+        "quantity",
+        "unit_price",
+        "income_account_id",
+      ],
+    ),
+  },
+  {
+    name: "delete_invoice_line",
+    description: "Removes one line item from a draft invoice.",
+    inputSchema: schema(
+      {
+        invoice_id: { type: "string" },
+        line_id: { type: "string", description: "From get_invoice." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["invoice_id", "line_id"],
+    ),
+  },
+  {
+    name: "post_invoice",
+    description:
+      "Posts a draft invoice to the ledger: debits the receivable account for the total, credits each line's income account, and marks the invoice posted. One-way.",
+    inputSchema: schema(
+      {
+        invoice_id: { type: "string" },
+        receivable_account_id: {
+          type: "string",
+          description: "Asset/bank/cash/receivable account to debit.",
+        },
+        posted_date: { type: "string", description: "YYYY-MM-DD; defaults to today." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without posting. Default false.",
+        },
+      },
+      ["invoice_id", "receivable_account_id"],
+    ),
+  },
+  {
+    name: "delete_invoice",
+    description:
+      "Deletes a draft invoice and its lines; posted invoices cannot be deleted.",
+    inputSchema: schema(
+      {
+        invoice_id: { type: "string" },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["invoice_id"],
+    ),
+  },
+  {
+    name: "create_bill",
+    description: "Creates a draft vendor bill (GnuCash vendor bill) for a vendor.",
+    inputSchema: schema(
+      {
+        vendor_id: { type: "string", description: "From list_vendors." },
+        bill_number: { type: "string" },
+        date_opened: { type: "string", description: "YYYY-MM-DD." },
+        notes: { type: "string" },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code; defaults to book currency.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["vendor_id", "bill_number", "date_opened"],
+    ),
+  },
+  {
+    name: "add_bill_line",
+    description:
+      "Adds a line item to a draft bill (quantity × unit_price debited to an expense account). Posted bills cannot be edited.",
+    inputSchema: schema(
+      {
+        bill_id: { type: "string", description: "From list_bills." },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        description: { type: "string" },
+        quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
+        unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
+        expense_account_id: { type: "string", description: "Expense account guid." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      [
+        "bill_id",
+        "date",
+        "description",
+        "quantity",
+        "unit_price",
+        "expense_account_id",
+      ],
+    ),
+  },
+  {
+    name: "delete_bill_line",
+    description: "Removes one line item from a draft bill.",
+    inputSchema: schema(
+      {
+        bill_id: { type: "string" },
+        line_id: { type: "string", description: "From get_bill." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["bill_id", "line_id"],
+    ),
+  },
+  {
+    name: "post_bill",
+    description:
+      "Posts a draft bill to the ledger: debits each line's expense account, credits the payable account for the total, and marks the bill posted. One-way.",
+    inputSchema: schema(
+      {
+        bill_id: { type: "string" },
+        payable_account_id: {
+          type: "string",
+          description: "Liability/payable/bank/cash account to credit.",
+        },
+        posted_date: { type: "string", description: "YYYY-MM-DD; defaults to today." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without posting. Default false.",
+        },
+      },
+      ["bill_id", "payable_account_id"],
+    ),
+  },
+  {
+    name: "delete_bill",
+    description: "Deletes a draft bill and its lines; posted bills cannot be deleted.",
+    inputSchema: schema(
+      {
+        bill_id: { type: "string" },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["bill_id"],
+    ),
+  },
 ] as const satisfies readonly RawMcpToolDefinition[];
 
 const TOOL_METADATA = {
@@ -1200,6 +1820,62 @@ const TOOL_METADATA = {
     readOnly: false,
     destructive: true,
   },
+  list_customers: { title: "List customers", readOnly: true, destructive: false },
+  get_customer: { title: "Get customer", readOnly: true, destructive: false },
+  list_vendors: { title: "List vendors", readOnly: true, destructive: false },
+  get_vendor: { title: "Get vendor", readOnly: true, destructive: false },
+  list_invoices: { title: "List invoices", readOnly: true, destructive: false },
+  get_invoice: { title: "Get invoice", readOnly: true, destructive: false },
+  list_bills: { title: "List bills", readOnly: true, destructive: false },
+  get_bill: { title: "Get bill", readOnly: true, destructive: false },
+  cash_flow_statement: {
+    title: "Cash flow statement",
+    readOnly: true,
+    destructive: false,
+  },
+  account_summary: { title: "Account summary", readOnly: true, destructive: false },
+  transaction_report: {
+    title: "Transaction report",
+    readOnly: true,
+    destructive: false,
+  },
+  tax_schedule: { title: "Tax schedule", readOnly: true, destructive: false },
+  update_account: { title: "Update account", readOnly: false, destructive: true },
+  delete_account: { title: "Delete account", readOnly: false, destructive: true },
+  update_budget: { title: "Update budget", readOnly: false, destructive: true },
+  delete_budget: { title: "Delete budget", readOnly: false, destructive: true },
+  update_price: { title: "Update price", readOnly: false, destructive: true },
+  delete_price: { title: "Delete price", readOnly: false, destructive: true },
+  update_statement: {
+    title: "Update statement",
+    readOnly: false,
+    destructive: true,
+  },
+  delete_statement: {
+    title: "Delete statement",
+    readOnly: false,
+    destructive: true,
+  },
+  create_customer: { title: "Create customer", readOnly: false, destructive: false },
+  update_customer: { title: "Update customer", readOnly: false, destructive: true },
+  delete_customer: { title: "Delete customer", readOnly: false, destructive: true },
+  create_vendor: { title: "Create vendor", readOnly: false, destructive: false },
+  update_vendor: { title: "Update vendor", readOnly: false, destructive: true },
+  delete_vendor: { title: "Delete vendor", readOnly: false, destructive: true },
+  create_invoice: { title: "Create invoice", readOnly: false, destructive: false },
+  add_invoice_line: { title: "Add invoice line", readOnly: false, destructive: true },
+  delete_invoice_line: {
+    title: "Delete invoice line",
+    readOnly: false,
+    destructive: true,
+  },
+  post_invoice: { title: "Post invoice", readOnly: false, destructive: true },
+  delete_invoice: { title: "Delete invoice", readOnly: false, destructive: true },
+  create_bill: { title: "Create bill", readOnly: false, destructive: false },
+  add_bill_line: { title: "Add bill line", readOnly: false, destructive: true },
+  delete_bill_line: { title: "Delete bill line", readOnly: false, destructive: true },
+  post_bill: { title: "Post bill", readOnly: false, destructive: true },
+  delete_bill: { title: "Delete bill", readOnly: false, destructive: true },
 } as const satisfies Record<
   (typeof RAW_TOOL_DEFINITIONS)[number]["name"],
   { title: string; readOnly: boolean; destructive: boolean }
@@ -1602,5 +2278,573 @@ export function toolListScheduledTransactions(document: GncXmlDocument): {
         amount: formatMoney(split.value, FRACTION),
       })),
     })),
+  };
+}
+
+function formatQuantityValue(value: Money): string {
+  const raw = formatMoney(value, 10_000n);
+  if (!raw.includes(".")) return raw;
+  const trimmed = raw.replace(/0+$/, "").replace(/\.$/, "");
+  return trimmed === "-0" ? "0" : trimmed;
+}
+
+export interface CustomerView {
+  readonly customer_id: string;
+  readonly name: string;
+  readonly customer_number: string;
+  readonly address_name: string;
+  readonly address_line1: string;
+  readonly address_line2: string;
+  readonly phone: string;
+  readonly email: string;
+  readonly notes: string;
+  readonly active: boolean;
+}
+
+export function toCustomerView(customer: XmlCustomer): CustomerView {
+  return {
+    customer_id: customer.guid,
+    name: customer.name,
+    customer_number: customer.customerNumber,
+    address_name: customer.addressName,
+    address_line1: customer.addressLine1,
+    address_line2: customer.addressLine2,
+    phone: customer.phone,
+    email: customer.email,
+    notes: customer.notes,
+    active: customer.active,
+  };
+}
+
+export interface VendorView {
+  readonly vendor_id: string;
+  readonly name: string;
+  readonly vendor_number: string;
+  readonly address_line1: string;
+  readonly phone: string;
+  readonly email: string;
+  readonly notes: string;
+  readonly active: boolean;
+}
+
+export function toVendorView(vendor: XmlVendor): VendorView {
+  return {
+    vendor_id: vendor.guid,
+    name: vendor.name,
+    vendor_number: vendor.vendorNumber,
+    address_line1: vendor.addressLine1,
+    phone: vendor.phone,
+    email: vendor.email,
+    notes: vendor.notes,
+    active: vendor.active,
+  };
+}
+
+export interface InvoiceLineView {
+  readonly line_id: string;
+  readonly invoice_id: string;
+  readonly date: string;
+  readonly description: string;
+  readonly quantity: string;
+  readonly unit_price: string;
+  readonly amount: string;
+  readonly income_account_id: string;
+  readonly income_account_path: string;
+}
+
+export interface InvoiceSummaryView {
+  readonly invoice_id: string;
+  readonly invoice_number: string;
+  readonly customer_id: string;
+  readonly customer_name: string | null;
+  readonly date_opened: string;
+  readonly date_posted: string | null;
+  readonly notes: string;
+  readonly active: boolean;
+  readonly posted_transaction_id: string | null;
+  readonly receivable_account_id: string | null;
+  readonly total: string;
+}
+
+export interface InvoiceDetailView extends InvoiceSummaryView {
+  readonly lines: readonly InvoiceLineView[];
+}
+
+function invoiceTotal(document: GncXmlDocument, invoice: XmlInvoice): Money {
+  return document
+    .invoiceEntries(invoice.guid)
+    .reduce(
+      (total, entry) => addMoney(total, multiplyMoney(entry.quantity, entry.unitPrice)),
+      money(0n),
+    );
+}
+
+function invoiceSummaryView(
+  document: GncXmlDocument,
+  invoice: XmlInvoice,
+): InvoiceSummaryView {
+  return {
+    invoice_id: invoice.guid,
+    invoice_number: invoice.invoiceNumber,
+    customer_id: invoice.customerGuid,
+    customer_name: document.customer(invoice.customerGuid)?.name ?? null,
+    date_opened: invoice.dateOpened,
+    date_posted: invoice.datePosted,
+    notes: invoice.notes,
+    active: invoice.active,
+    posted_transaction_id: invoice.postedTransactionGuid,
+    receivable_account_id: invoice.receivableAccountGuid,
+    total: formatMoney(invoiceTotal(document, invoice), FRACTION),
+  };
+}
+
+export function invoiceLineView(
+  document: GncXmlDocument,
+  entry: XmlInvoiceEntry,
+): InvoiceLineView {
+  return {
+    line_id: entry.guid,
+    invoice_id: entry.invoiceGuid,
+    date: entry.date,
+    description: entry.description,
+    quantity: formatQuantityValue(entry.quantity),
+    unit_price: formatMoney(entry.unitPrice, FRACTION),
+    amount: formatMoney(multiplyMoney(entry.quantity, entry.unitPrice), FRACTION),
+    income_account_id: entry.incomeAccountGuid,
+    income_account_path: accountPathOrGuid(document, entry.incomeAccountGuid),
+  };
+}
+
+export function invoiceDetailView(
+  document: GncXmlDocument,
+  invoice: XmlInvoice,
+): InvoiceDetailView {
+  return {
+    ...invoiceSummaryView(document, invoice),
+    lines: document
+      .invoiceEntries(invoice.guid)
+      .map((entry) => invoiceLineView(document, entry)),
+  };
+}
+
+export interface BillLineView {
+  readonly line_id: string;
+  readonly bill_id: string;
+  readonly date: string;
+  readonly description: string;
+  readonly quantity: string;
+  readonly unit_price: string;
+  readonly amount: string;
+  readonly expense_account_id: string;
+  readonly expense_account_path: string;
+}
+
+export interface BillSummaryView {
+  readonly bill_id: string;
+  readonly bill_number: string;
+  readonly vendor_id: string;
+  readonly vendor_name: string | null;
+  readonly date_opened: string;
+  readonly date_posted: string | null;
+  readonly notes: string;
+  readonly active: boolean;
+  readonly posted_transaction_id: string | null;
+  readonly payable_account_id: string | null;
+  readonly total: string;
+}
+
+export interface BillDetailView extends BillSummaryView {
+  readonly lines: readonly BillLineView[];
+}
+
+function billTotal(document: GncXmlDocument, bill: XmlBill): Money {
+  return document
+    .billEntries(bill.guid)
+    .reduce(
+      (total, entry) => addMoney(total, multiplyMoney(entry.quantity, entry.unitPrice)),
+      money(0n),
+    );
+}
+
+function billSummaryView(document: GncXmlDocument, bill: XmlBill): BillSummaryView {
+  return {
+    bill_id: bill.guid,
+    bill_number: bill.billNumber,
+    vendor_id: bill.vendorGuid,
+    vendor_name: document.vendor(bill.vendorGuid)?.name ?? null,
+    date_opened: bill.dateOpened,
+    date_posted: bill.datePosted,
+    notes: bill.notes,
+    active: bill.active,
+    posted_transaction_id: bill.postedTransactionGuid,
+    payable_account_id: bill.payableAccountGuid,
+    total: formatMoney(billTotal(document, bill), FRACTION),
+  };
+}
+
+export function billLineView(
+  document: GncXmlDocument,
+  entry: XmlBillEntry,
+): BillLineView {
+  return {
+    line_id: entry.guid,
+    bill_id: entry.billGuid,
+    date: entry.date,
+    description: entry.description,
+    quantity: formatQuantityValue(entry.quantity),
+    unit_price: formatMoney(entry.unitPrice, FRACTION),
+    amount: formatMoney(multiplyMoney(entry.quantity, entry.unitPrice), FRACTION),
+    expense_account_id: entry.expenseAccountGuid,
+    expense_account_path: accountPathOrGuid(document, entry.expenseAccountGuid),
+  };
+}
+
+export function billDetailView(
+  document: GncXmlDocument,
+  bill: XmlBill,
+): BillDetailView {
+  return {
+    ...billSummaryView(document, bill),
+    lines: document
+      .billEntries(bill.guid)
+      .map((entry) => billLineView(document, entry)),
+  };
+}
+
+export function toolListCustomers(document: GncXmlDocument): {
+  customers: CustomerView[];
+} {
+  return {
+    customers: document
+      .customers()
+      .map(toCustomerView)
+      .sort((left, right) => left.name.localeCompare(right.name)),
+  };
+}
+
+export function toolGetCustomer(
+  document: GncXmlDocument,
+  args: { readonly customer_id: string },
+): CustomerView {
+  const customer = document.customer(args.customer_id);
+  if (!customer) throw new GncXmlError(`unknown customer_id "${args.customer_id}"`);
+  return toCustomerView(customer);
+}
+
+export function toolListVendors(document: GncXmlDocument): {
+  vendors: VendorView[];
+} {
+  return {
+    vendors: document
+      .vendors()
+      .map(toVendorView)
+      .sort((left, right) => left.name.localeCompare(right.name)),
+  };
+}
+
+export function toolGetVendor(
+  document: GncXmlDocument,
+  args: { readonly vendor_id: string },
+): VendorView {
+  const vendor = document.vendor(args.vendor_id);
+  if (!vendor) throw new GncXmlError(`unknown vendor_id "${args.vendor_id}"`);
+  return toVendorView(vendor);
+}
+
+export function toolListInvoices(document: GncXmlDocument): {
+  invoices: InvoiceSummaryView[];
+} {
+  return {
+    invoices: document
+      .invoices()
+      .map((invoice) => invoiceSummaryView(document, invoice))
+      .sort((left, right) => right.date_opened.localeCompare(left.date_opened)),
+  };
+}
+
+export function toolGetInvoice(
+  document: GncXmlDocument,
+  args: { readonly invoice_id: string },
+): InvoiceDetailView {
+  const invoice = document.invoice(args.invoice_id);
+  if (!invoice) throw new GncXmlError(`unknown invoice_id "${args.invoice_id}"`);
+  return invoiceDetailView(document, invoice);
+}
+
+export function toolListBills(document: GncXmlDocument): {
+  bills: BillSummaryView[];
+} {
+  return {
+    bills: document
+      .bills()
+      .map((bill) => billSummaryView(document, bill))
+      .sort((left, right) => right.date_opened.localeCompare(left.date_opened)),
+  };
+}
+
+export function toolGetBill(
+  document: GncXmlDocument,
+  args: { readonly bill_id: string },
+): BillDetailView {
+  const bill = document.bill(args.bill_id);
+  if (!bill) throw new GncXmlError(`unknown bill_id "${args.bill_id}"`);
+  return billDetailView(document, bill);
+}
+
+export function toolCashFlowStatement(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: { readonly from?: string; readonly to?: string },
+  beginningCash: Money,
+): {
+  rows: Array<{
+    account: string;
+    account_id: string | null;
+    amount: string;
+    placeholder: boolean;
+  }>;
+  cash_in: string;
+  cash_out: string;
+  net_change: string;
+  beginning_cash: string;
+  ending_cash: string;
+} {
+  const period: ReportPeriod = {
+    ...(args.from !== undefined ? { from: args.from } : {}),
+    ...(args.to !== undefined ? { to: args.to } : {}),
+  };
+  const flow = cashFlowStatement(accounts, splits, period, beginningCash);
+  return {
+    rows: flow.rows.map((row) => ({
+      account: row.account,
+      account_id: row.guid ?? null,
+      amount: formatMoney(row.amount, FRACTION),
+      placeholder: Boolean(row.placeholder),
+    })),
+    cash_in: formatMoney(flow.cashIn, FRACTION),
+    cash_out: formatMoney(flow.cashOut, FRACTION),
+    net_change: formatMoney(flow.netChange, FRACTION),
+    beginning_cash: formatMoney(flow.beginningCash, FRACTION),
+    ending_cash: formatMoney(flow.endingCash, FRACTION),
+  };
+}
+
+export function toolAccountSummary(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  totals: ReadonlyMap<string, Money>,
+): {
+  rows: Array<{
+    account_id: string;
+    account_path: string;
+    account_type: string;
+    depth: number;
+    balance: string;
+    total: string;
+    placeholder: boolean;
+  }>;
+  totals_by_type: Array<{ type: string; total: string }>;
+} {
+  const summary = accountSummaryFromTotals(accounts, totals);
+  return {
+    rows: summary.rows.map((row) => ({
+      account_id: row.guid,
+      account_path: accountPathOrGuid(document, row.guid),
+      account_type: row.accountType,
+      depth: row.depth,
+      balance: formatMoney(row.balance, FRACTION),
+      total: formatMoney(row.total, FRACTION),
+      placeholder: row.placeholder,
+    })),
+    totals_by_type: [...summary.totalsByType.entries()]
+      .filter(([, total]) => total.num !== 0n)
+      .map(([type, total]) => ({
+        type,
+        total: formatMoney(total, FRACTION),
+      })),
+  };
+}
+
+export function toolTransactionReport(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly from?: string;
+    readonly to?: string;
+    readonly account_id?: string;
+  },
+): {
+  rows: Array<{
+    transaction_id: string | null;
+    date: string;
+    description: string;
+    account_id: string;
+    account_path: string;
+    debit: string;
+    credit: string;
+    memo?: string;
+    running_balance?: string;
+  }>;
+  total_debits: string;
+  total_credits: string;
+} {
+  const period: ReportPeriod = {
+    ...(args.from !== undefined ? { from: args.from } : {}),
+    ...(args.to !== undefined ? { to: args.to } : {}),
+  };
+  const report = transactionReport(accounts, splits, {
+    period,
+    ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+  });
+  return {
+    rows: report.rows.map((row) => ({
+      transaction_id: row.transactionGuid ?? null,
+      date: row.date,
+      description: row.description,
+      account_id: row.accountGuid,
+      account_path: accountPathOrGuid(document, row.accountGuid),
+      debit: formatMoney(row.debit, FRACTION),
+      credit: formatMoney(row.credit, FRACTION),
+      ...(row.memo !== undefined ? { memo: row.memo } : {}),
+      ...(row.runningBalance !== undefined
+        ? { running_balance: formatMoney(row.runningBalance, FRACTION) }
+        : {}),
+    })),
+    total_debits: formatMoney(report.totalDebits, FRACTION),
+    total_credits: formatMoney(report.totalCredits, FRACTION),
+  };
+}
+
+export const MCP_TAX_SCHEDULE_DISCLAIMER =
+  "This report reshapes your own real numbers into this IRS schedule's line items. It is not tax advice, and Saldima is not a tax preparer. Have your tax professional confirm every line before you file.";
+
+export function toolTaxSchedule(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  templateId: string | null,
+  args: {
+    readonly schedule: string;
+    readonly from?: string;
+    readonly to?: string;
+    readonly qjv?: boolean;
+    readonly filer_a_percent?: string;
+    readonly filer_a?: string;
+    readonly filer_b?: string;
+  },
+): {
+  schedule: string;
+  rows: Array<{
+    code: string;
+    label: string;
+    kind: string;
+    amount: string;
+    accounts: Array<{
+      account_id: string;
+      account_path: string;
+      amount: string;
+      suggested: boolean;
+    }>;
+    filer_a?: string;
+    filer_b?: string;
+  }>;
+  unmapped: Array<{
+    account_id: string;
+    account_path: string;
+    account_type: string;
+    amount: string;
+  }>;
+  total_income: string;
+  total_expenses: string;
+  net_amount: string;
+  filer_totals?: {
+    income: { filer_a: string; filer_b: string };
+    expenses: { filer_a: string; filer_b: string };
+    net: { filer_a: string; filer_b: string };
+  };
+  disclaimer: string;
+} {
+  if (args.schedule !== "C" && args.schedule !== "E") {
+    throw new GncXmlError('schedule must be "C" or "E"');
+  }
+  if (args.schedule === "E" && args.qjv) {
+    throw new GncXmlError("qjv is only supported for Schedule C");
+  }
+  const period: ReportPeriod = {
+    ...(args.from !== undefined ? { from: args.from } : {}),
+    ...(args.to !== undefined ? { to: args.to } : {}),
+  };
+  let qjvPercent: Money | undefined;
+  if (args.schedule === "C" && args.qjv) {
+    const raw = (args.filer_a_percent ?? "50").trim() || "50";
+    let parsed: Money;
+    try {
+      parsed = parseDecimal(raw);
+    } catch {
+      throw new GncXmlError("filer_a_percent must be a number from 0 to 100");
+    }
+    if (parsed.num < 0n || parsed.num > parsed.denom * 100n) {
+      throw new GncXmlError("filer_a_percent must be a number from 0 to 100");
+    }
+    qjvPercent = parsed;
+  }
+  const argsOptions = {
+    period,
+    templateId,
+    ...(qjvPercent ? { qjvFilerAPercent: qjvPercent } : {}),
+  };
+  const report =
+    args.schedule === "C"
+      ? scheduleCReport(accounts, splits, argsOptions)
+      : scheduleEReport(accounts, splits, argsOptions);
+  return {
+    schedule: report.schedule,
+    rows: report.rows.map((row) => ({
+      code: row.code,
+      label: row.label,
+      kind: row.kind,
+      amount: formatMoney(row.amount, FRACTION),
+      accounts: row.accounts.map((account) => ({
+        account_id: account.guid,
+        account_path: accountPathOrGuid(document, account.guid),
+        amount: formatMoney(account.amount, FRACTION),
+        suggested: account.suggested,
+      })),
+      ...(row.filerA !== undefined
+        ? { filer_a: formatMoney(row.filerA, FRACTION) }
+        : {}),
+      ...(row.filerB !== undefined
+        ? { filer_b: formatMoney(row.filerB, FRACTION) }
+        : {}),
+    })),
+    unmapped: report.unmapped.map((row) => ({
+      account_id: row.guid,
+      account_path: accountPathOrGuid(document, row.guid),
+      account_type: row.accountType,
+      amount: formatMoney(row.amount, FRACTION),
+    })),
+    total_income: formatMoney(report.totalIncome, FRACTION),
+    total_expenses: formatMoney(report.totalExpenses, FRACTION),
+    net_amount: formatMoney(report.netAmount, FRACTION),
+    ...(report.filerTotals
+      ? {
+          filer_totals: {
+            income: {
+              filer_a: formatMoney(report.filerTotals.income.filerA, FRACTION),
+              filer_b: formatMoney(report.filerTotals.income.filerB, FRACTION),
+            },
+            expenses: {
+              filer_a: formatMoney(report.filerTotals.expenses.filerA, FRACTION),
+              filer_b: formatMoney(report.filerTotals.expenses.filerB, FRACTION),
+            },
+            net: {
+              filer_a: formatMoney(report.filerTotals.net.filerA, FRACTION),
+              filer_b: formatMoney(report.filerTotals.net.filerB, FRACTION),
+            },
+          },
+        }
+      : {}),
+    disclaimer: MCP_TAX_SCHEDULE_DISCLAIMER,
   };
 }

@@ -97,10 +97,12 @@ encrypted and can be restored with the existing `MASTER_KEY`.
   completes successfully for a `push` to `main` in
   `johnarleyburns/saldima` (separate workflow so CI cancellation of an older
   run can never cancel an in-flight deploy):
-  - an `authorize` job verifies the merged PR is authored by
-    `johnarleyburns` whose public GitHub account email is
-    `johnarleyburns@gmail.com`, and that the merged commit author email is
-    `johnarleyburns@gmail.com`; any other author cannot reach the deploy job;
+  - an `authorize` job verifies the merged PR was authored and merged by
+    `johnarleyburns` (public GitHub account email
+    `johnarleyburns@gmail.com`), targets base `main`, is merged with
+    `merge_commit_sha` equal to the CI commit SHA, and that the merged commit
+    author email is `johnarleyburns@gmail.com`; any other author/merge path
+    cannot reach the deploy job;
   - uses GitHub `environment: production` (secrets `CLOUDFLARE_API_TOKEN`,
     `CLOUDFLARE_ACCOUNT_ID`; variable `PRODUCTION_URL`);
   - checks out the exact successful CI commit, runs `pnpm build:client`,

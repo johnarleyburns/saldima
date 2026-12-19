@@ -1,7 +1,21 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Saldima --- Technical Design and Implementation Blueprint
 
-**Status:** Architecture baseline\
+> **Historical architecture baseline (superseded for the live product).** This
+> blueprint predates the shipped hosted implementation. The live service is one
+> Cloudflare Worker (`saldima-dev`) serving a server-rendered web app (usable in
+> desktop and phone browsers), with a `Book` Durable Object per tenant and
+> versioned AES-256-GCM-encrypted R2 snapshots under a server-held key — not
+> the offline-first mobile clients, optional zero-knowledge cloud sync, or
+> SQLite accounting storage described below. GnuCash XML is canonical; SQLite
+> books can be imported but not exported as SQLite. The universal MCP connector
+> lives at `https://mcp.saldima.com/mcp` (73 tools; business/report CRUD and
+> known limitations are listed in `README.md`). Treat the offline, mobile-app,
+> zero-knowledge-cloud and no-SQLite sections here as historical design notes;
+> see `README.md`, `docs/plans/STATUS.md`, `docs/environments.md` and
+> `docs/architecture/` for current behavior.
+
+**Status:** Historical architecture baseline (see banner above)\
 **Audience:** Engineering, security, product\
 **Scope:** GnuCash-compatible mobile and web accounting clients,
 optional zero-knowledge cloud sync, explicit desktop file exchange,
