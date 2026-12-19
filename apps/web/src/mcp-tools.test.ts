@@ -576,9 +576,24 @@ describe("scheduled transaction write tool metadata", () => {
     );
     expect(update?.annotations.destructiveHint).toBe(true);
     expect(update?.inputSchema.properties.description).toBeDefined();
+    for (const field of [
+      "start",
+      "period_type",
+      "multiplier",
+      "weekend_adjust",
+      "end_occurrences",
+      "end_date",
+      "clear_end",
+      "currency",
+      "splits",
+    ]) {
+      expect(update?.inputSchema.properties[field], field).toBeDefined();
+    }
     expect(update?.description).toContain("description");
-    expect(update?.description).not.toMatch(/description[^.]*not editable/i);
+    expect(update?.description).not.toMatch(/not editable|cannot be changed here/i);
     expect(update?.description).toContain("dry_run");
+    expect(update?.description).toMatch(/clear_end/i);
+    expect(update?.description).toMatch(/splits/i);
     expect(update?.description).toMatch(/already-posted transactions are not changed/i);
     for (const name of [
       "enable_scheduled_transaction",

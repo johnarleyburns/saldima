@@ -857,7 +857,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_scheduled_transaction",
     description:
-      "Updates an existing scheduled transaction in place: its name, the description carried by future posted transactions, enabled flag, auto-create/notify flags, and advance create/remind days. Changes are saved immediately and can change how future due instances are surfaced or posted automatically; use dry_run: true to preview without saving. Already-posted transactions are not changed. The recurrence, start/end dates, currency and template splits cannot be changed here -- delete the schedule and create a new one for those. Provide at least one field to update.",
+      "Updates an existing scheduled transaction in place: name, description, currency, enabled flag, auto-create/notify flags, advance create/remind days, start date, recurrence (period_type, multiplier, weekend_adjust), end condition (end_occurrences, end_date, or clear_end), and template splits (splits replaces the complete split set). Changes are saved immediately and can affect future due instances and automatic postings; use dry_run: true to preview without saving. Already-posted transactions are not changed; previous occurrence history/count is preserved, so recurrence/start changes apply after the last posted or skipped occurrence. end_occurrences is the total occurrence count and is mutually exclusive with end_date and clear_end. Provide at least one field to update.",
     inputSchema: schema(
       {
         scheduled_transaction_id: {
@@ -872,6 +872,10 @@ const RAW_TOOL_DEFINITIONS = [
         description: {
           type: "string",
           description: "Description each future posted transaction will carry.",
+        },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code for the schedule's template currency.",
         },
         enabled: {
           type: "boolean",
@@ -896,6 +900,74 @@ const RAW_TOOL_DEFINITIONS = [
           minimum: 0,
           description: "Show as a reminder this many days before that.",
         },
+        start: {
+          type: "string",
+          description:
+            "New first due/reference date, YYYY-MM-DD; future recurrence instances are calculated from it after the last posted/skipped occurrence.",
+        },
+        period_type: {
+          type: "string",
+          enum: [
+            "once",
+            "day",
+            "week",
+            "month",
+            "end_of_month",
+            "nth_weekday",
+            "last_weekday",
+            "year",
+          ],
+          description:
+            '"once" fires only on start. Others repeat every multiplier periods: day/week/month/year, "end_of_month" (always the last day), "nth_weekday"/"last_weekday" (same weekday-of-month as start).',
+        },
+        multiplier: {
+          type: "integer",
+          minimum: 1,
+          description: "Every N periods, e.g. 2 for every 2 weeks. Default 1.",
+        },
+        weekend_adjust: {
+          type: "string",
+          enum: ["none", "back", "forward"],
+          description:
+            "Move a weekend due date to Friday (back) or Monday (forward). Default none.",
+        },
+        end_occurrences: {
+          type: "integer",
+          minimum: 1,
+          description:
+            "Total occurrence count across the schedule's lifetime; stops once reached.",
+        },
+        end_date: {
+          type: "string",
+          description:
+            "Stop after this date, YYYY-MM-DD. At most one of end_occurrences, end_date and clear_end.",
+        },
+        clear_end: {
+          type: "boolean",
+          description:
+            "Remove any existing occurrence-count or end-date limit so the schedule never ends. Cannot be combined with end_occurrences or end_date.",
+        },
+        splits: {
+          type: "array",
+          minItems: 2,
+          description:
+            "Complete replacement set of template splits; must sum to zero in the schedule's currency.",
+          items: {
+            type: "object",
+            properties: {
+              account_id: {
+                type: "string",
+                description: "The account's guid (see list_accounts or find_account).",
+              },
+              amount: {
+                type: "string",
+                description:
+                  'Signed decimal amount in the schedule\'s currency, e.g. "-42.50" or "42.50".',
+              },
+            },
+            required: ["account_id", "amount"],
+          },
+        },
         dry_run: {
           type: "boolean",
           description: "If true, validate without saving. Default false.",
@@ -907,7 +979,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "delete_scheduled_transaction",
     description:
-      "Permanently deletes a scheduled transaction and its template. Transactions it already posted remain untouched; this is the only way to remove/change its recurrence or template splits.",
+      "Permanently deletes a scheduled transaction and its template. Transactions it already posted remain untouched; use update_scheduled_transaction to change its settings, recurrence, dates, currency or template splits.",
     inputSchema: schema(
       {
         scheduled_transaction_id: {

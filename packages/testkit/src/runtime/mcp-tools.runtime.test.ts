@@ -363,6 +363,133 @@ describe("MCP read-only tools (workerd)", () => {
         },
       ],
     });
+
+    const scheduleId = scheduled_transactions[0].scheduled_transaction_id as string;
+    const editPage = await request(
+      stub,
+      `/app/scheduled/${scheduleId}/edit`,
+      { headers: { cookie } },
+      "carol.localhost",
+    );
+    const editHtml = await editPage.text();
+    expect(editHtml).toContain('name="currency"');
+    expect(editHtml).toContain('name="period_type"');
+    expect(editHtml).toContain('name="multiplier"');
+    expect(editHtml).toContain('name="weekend_adjust"');
+    expect(editHtml).toContain('name="end_type"');
+    expect(editHtml).toContain('name="split-account-0"');
+    expect(editHtml).toContain("20.00");
+    expect(editHtml).not.toContain("can't be changed here");
+
+    const updateBody = new URLSearchParams({
+      name: "Rent updated",
+      description: "Updated rent schedule",
+      currency: "EUR",
+      start: "2026-04-15",
+      period_type: "week",
+      multiplier: "2",
+      weekend_adjust: "forward",
+      end_type: "occurrences",
+      end_occurrences: "5",
+      end_date: "",
+      enabled: "y",
+      advance_create_days: "3",
+      advance_remind_days: "4",
+      "split-account-0": rentGuid,
+      "split-amount-0": "35.00",
+      "split-account-1": checkingGuid,
+      "split-amount-1": "-35.00",
+    });
+    const updatedSchedule = await request(
+      stub,
+      `/app/scheduled/${scheduleId}/edit`,
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: updateBody,
+      },
+      "carol.localhost",
+    );
+    expect(updatedSchedule.status).toBe(302);
+    const { scheduled_transactions: updatedSchedules } = await callTool(
+      stub,
+      accessToken,
+      "list_scheduled_transactions",
+      {},
+    );
+    expect(updatedSchedules[0]).toMatchObject({
+      name: "Rent updated",
+      description: "Updated rent schedule",
+      currency: "EUR",
+      enabled: true,
+      auto_create: false,
+      start: "2026-04-15",
+      last_occurred: null,
+      recurrence: {
+        periodType: "week",
+        multiplier: 2,
+        start: "2026-04-15",
+        weekendAdjust: "forward",
+      },
+      end: { occurrences: 5 },
+      advance_create_days: 3,
+      advance_remind_days: 4,
+      template_splits: [
+        { account_id: rentGuid, account_path: "Expenses:Rent", amount: "35.00" },
+        {
+          account_id: checkingGuid,
+          account_path: "Assets:Bank:Checking",
+          amount: "-35.00",
+        },
+      ],
+    });
+
+    const invalidBody = new URLSearchParams(updateBody);
+    invalidBody.set("split-amount-1", "-10.00");
+    const invalidUpdate = await request(
+      stub,
+      `/app/scheduled/${scheduleId}/edit`,
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: invalidBody,
+      },
+      "carol.localhost",
+    );
+    expect(invalidUpdate.status).toBe(200);
+    expect(await invalidUpdate.text()).toContain("sum to zero");
+    const { scheduled_transactions: afterInvalid } = await callTool(
+      stub,
+      accessToken,
+      "list_scheduled_transactions",
+      {},
+    );
+    expect(afterInvalid[0].template_splits).toEqual(
+      updatedSchedules[0].template_splits,
+    );
+    expect(afterInvalid[0].recurrence).toEqual(updatedSchedules[0].recurrence);
+
+    const clearedBody = new URLSearchParams(updateBody);
+    clearedBody.set("end_type", "none");
+    clearedBody.set("end_occurrences", "");
+    const clearedUpdate = await request(
+      stub,
+      `/app/scheduled/${scheduleId}/edit`,
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: clearedBody,
+      },
+      "carol.localhost",
+    );
+    expect(clearedUpdate.status).toBe(302);
+    const { scheduled_transactions: clearedSchedules } = await callTool(
+      stub,
+      accessToken,
+      "list_scheduled_transactions",
+      {},
+    );
+    expect(clearedSchedules[0].end).toBeNull();
   });
 });
 
@@ -650,31 +777,138 @@ describe("MCP write tools (workerd)", () => {
       name: "Ghost schedule",
       advance_create_days: 2,
     });
+    const restructureDry = await callTool(
+      stub,
+      accessToken,
+      "update_scheduled_transaction",
+      {
+        scheduled_transaction_id: scheduleId,
+        start: "2026-08-15",
+        period_type: "week",
+        multiplier: 2,
+        weekend_adjust: "back",
+        end_occurrences: 4,
+        currency: "EUR",
+        splits: [
+          { account_id: rentGuid, amount: "60.00" },
+          { account_id: checkingGuid, amount: "-60.00" },
+        ],
+        dry_run: true,
+      },
+    );
+    expect(restructureDry).toMatchObject({
+      dry_run: true,
+      start: "2026-08-15",
+      currency: "EUR",
+      recurrence: {
+        periodType: "week",
+        multiplier: 2,
+        start: "2026-08-15",
+        weekendAdjust: "back",
+      },
+      end: { occurrences: 4 },
+      template_splits: [
+        { account_id: rentGuid, amount: "60.00" },
+        { account_id: checkingGuid, amount: "-60.00" },
+      ],
+    });
     const listSchedules = async () =>
       (await callTool(stub, accessToken, "list_scheduled_transactions", {}))
         .scheduled_transactions as Array<{
         scheduled_transaction_id: string;
         name: string;
         enabled: boolean;
+        description: string;
+        currency: string;
+        start: string;
+        recurrence: {
+          periodType: string;
+          multiplier: number;
+          start: string;
+          weekendAdjust: string;
+        };
+        end: { occurrences?: number; date?: string } | null;
+        template_splits: Array<{
+          account_id: string;
+          account_path: string;
+          amount: string;
+        }>;
       }>;
     let schedules = await listSchedules();
-    expect(schedules[0]).toMatchObject({ name: "Rent schedule", enabled: true });
+    expect(schedules[0]).toMatchObject({
+      name: "Rent schedule",
+      enabled: true,
+      currency: "USD",
+      start: "2026-07-01",
+      end: null,
+    });
 
     const updated = await callTool(stub, accessToken, "update_scheduled_transaction", {
       scheduled_transaction_id: scheduleId,
       name: "Rent schedule updated",
+      description: "Updated rent schedule",
+      currency: "EUR",
+      start: "2026-08-15",
+      period_type: "week",
+      multiplier: 2,
+      weekend_adjust: "back",
+      end_occurrences: 4,
       auto_create: true,
       advance_create_days: 3,
       advance_remind_days: 4,
+      splits: [
+        { account_id: rentGuid, amount: "60.00" },
+        { account_id: checkingGuid, amount: "-60.00" },
+      ],
     });
     expect(updated).toMatchObject({
       dry_run: false,
       scheduled_transaction_id: scheduleId,
       name: "Rent schedule updated",
+      description: "Updated rent schedule",
+      currency: "EUR",
       enabled: true,
       auto_create: true,
       advance_create_days: 3,
       advance_remind_days: 4,
+      start: "2026-08-15",
+      recurrence: {
+        periodType: "week",
+        multiplier: 2,
+        start: "2026-08-15",
+        weekendAdjust: "back",
+      },
+      end: { occurrences: 4 },
+      template_splits: [
+        { account_id: rentGuid, account_path: "Expenses:Rent", amount: "60.00" },
+        {
+          account_id: checkingGuid,
+          account_path: "Assets:Bank:Checking",
+          amount: "-60.00",
+        },
+      ],
+    });
+    schedules = await listSchedules();
+    expect(schedules[0]).toMatchObject({
+      name: "Rent schedule updated",
+      description: "Updated rent schedule",
+      currency: "EUR",
+      start: "2026-08-15",
+      recurrence: {
+        periodType: "week",
+        multiplier: 2,
+        start: "2026-08-15",
+        weekendAdjust: "back",
+      },
+      end: { occurrences: 4 },
+      template_splits: [
+        { account_id: rentGuid, account_path: "Expenses:Rent", amount: "60.00" },
+        {
+          account_id: checkingGuid,
+          account_path: "Assets:Bank:Checking",
+          amount: "-60.00",
+        },
+      ],
     });
 
     const disableDry = await callTool(

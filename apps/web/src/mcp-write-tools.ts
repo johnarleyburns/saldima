@@ -747,24 +747,47 @@ export function toolSkipScheduledInstance(
 export interface ScheduledTransactionSettingsView {
   readonly scheduled_transaction_id: string;
   readonly name: string;
+  readonly description: string;
+  readonly currency: string;
   readonly enabled: boolean;
   readonly auto_create: boolean;
   readonly auto_create_notify: boolean;
   readonly advance_create_days: number;
   readonly advance_remind_days: number;
+  readonly start: string;
+  readonly last_occurred: string | null;
+  readonly recurrence: XmlScheduledTransaction["recurrence"];
+  readonly end: XmlScheduledTransaction["end"];
+  readonly template_splits: Array<{
+    readonly account_id: string;
+    readonly account_path: string;
+    readonly amount: string;
+  }>;
 }
 
 function scheduledSettingsView(
+  document: GncXmlDocument,
   sx: XmlScheduledTransaction,
 ): ScheduledTransactionSettingsView {
   return {
     scheduled_transaction_id: sx.guid,
     name: sx.name,
+    description: sx.description,
+    currency: sx.currency.id,
     enabled: sx.enabled,
     auto_create: sx.autoCreate,
     auto_create_notify: sx.autoCreateNotify,
     advance_create_days: sx.advanceCreateDays,
     advance_remind_days: sx.advanceRemindDays,
+    start: sx.start,
+    last_occurred: sx.lastOccurred,
+    recurrence: sx.recurrence,
+    end: sx.end,
+    template_splits: sx.templateSplits.map((split) => ({
+      account_id: split.accountGuid,
+      account_path: accountPathOrGuid(document, split.accountGuid),
+      amount: formatMoney(split.value, FRACTION),
+    })),
   };
 }
 
@@ -790,16 +813,26 @@ export interface UpdateScheduledTransactionArgs {
   readonly scheduled_transaction_id: string;
   readonly name?: string;
   readonly description?: string;
+  readonly currency?: string;
   readonly enabled?: boolean;
   readonly auto_create?: boolean;
   readonly auto_create_notify?: boolean;
   readonly advance_create_days?: number;
   readonly advance_remind_days?: number;
+  readonly start?: string;
+  readonly period_type?: string;
+  readonly multiplier?: number;
+  readonly weekend_adjust?: WeekendAdjust;
+  readonly end_occurrences?: number;
+  readonly end_date?: string;
+  readonly clear_end?: boolean;
+  readonly splits?: readonly ScheduledSplitArg[];
 }
 
 export function toolUpdateScheduledTransaction(
   document: GncXmlDocument,
   args: UpdateScheduledTransactionArgs,
+  visibleRows?: readonly AccountRowLike[],
 ): ScheduledTransactionSettingsView {
   requireScheduledTransaction(document, args.scheduled_transaction_id);
   const patch: {
@@ -810,6 +843,13 @@ export function toolUpdateScheduledTransaction(
     autoCreateNotify?: boolean;
     advanceCreateDays?: number;
     advanceRemindDays?: number;
+    start?: string;
+    periodType?: PeriodType;
+    multiplier?: number;
+    weekendAdjust?: WeekendAdjust;
+    end?: { readonly occurrences: number } | { readonly date: string } | null;
+    currency?: { readonly space: string; readonly id: string };
+    templateSplits?: Array<{ readonly accountGuid: string; readonly value: Money }>;
   } = {};
   if (args.name !== undefined) {
     const name = args.name.trim();
@@ -840,14 +880,70 @@ export function toolUpdateScheduledTransaction(
       args.advance_remind_days,
     );
   }
+  if (args.start !== undefined) {
+    requireIsoDate("start", args.start);
+    patch.start = args.start;
+  }
+  if (args.period_type !== undefined) {
+    if (!(SCHEDULED_PERIOD_TYPES as readonly string[]).includes(args.period_type)) {
+      throw new GncXmlError("Choose how it recurs.");
+    }
+    patch.periodType = args.period_type as PeriodType;
+  }
+  if (args.multiplier !== undefined) {
+    if (!Number.isInteger(args.multiplier) || args.multiplier < 1) {
+      throw new GncXmlError("Enter a whole number of 1 or more.");
+    }
+    patch.multiplier = args.multiplier;
+  }
+  if (args.weekend_adjust !== undefined) {
+    if (!["none", "back", "forward"].includes(args.weekend_adjust)) {
+      throw new GncXmlError("Choose a valid weekend adjustment.");
+    }
+    patch.weekendAdjust = args.weekend_adjust;
+  }
+  if (args.end_occurrences !== undefined && args.end_date !== undefined) {
+    throw new GncXmlError("end_occurrences and end_date are mutually exclusive");
+  }
+  if (
+    args.clear_end === true &&
+    (args.end_occurrences !== undefined || args.end_date !== undefined)
+  ) {
+    throw new GncXmlError(
+      "clear_end is mutually exclusive with end_occurrences and end_date",
+    );
+  }
+  if (args.end_occurrences !== undefined) {
+    if (!Number.isInteger(args.end_occurrences) || args.end_occurrences < 1) {
+      throw new GncXmlError("Enter a whole number of 1 or more.");
+    }
+    patch.end = { occurrences: args.end_occurrences };
+  } else if (args.end_date !== undefined) {
+    requireIsoDate("end_date", args.end_date);
+    patch.end = { date: args.end_date };
+  } else if (args.clear_end === true) {
+    patch.end = null;
+  }
+  if (args.currency !== undefined) {
+    const currency = args.currency.trim();
+    if (!currency) throw new GncXmlError("Enter a currency.");
+    patch.currency = { space: "CURRENCY", id: currency };
+  }
+  let templateSplitIds: Array<ReturnType<typeof newGuid>> | undefined;
+  if (args.splits !== undefined) {
+    const splits = buildTemplateSplits(visibleRows ?? [], args.splits);
+    patch.templateSplits = splits;
+    templateSplitIds = splits.map(() => newGuid());
+  }
   if (Object.keys(patch).length === 0) {
     throw new GncXmlError("Provide at least one field to update.");
   }
   const updated = document.updateScheduledTransaction(
     args.scheduled_transaction_id,
     patch,
+    templateSplitIds ? { templateSplits: templateSplitIds } : undefined,
   );
-  return scheduledSettingsView(updated);
+  return scheduledSettingsView(document, updated);
 }
 
 export function toolEnableScheduledTransaction(
