@@ -141,9 +141,20 @@ test("scheduled transactions: auto-posts one schedule on journal open, and anoth
   await expect(page.getByText("Auto Salary")).toBeVisible();
   await expect(page.getByText("Manual Rent")).toBeVisible();
 
-  // Editing a schedule's simple fields and disabling it.
+  // Editing a schedule's structural fields, template splits and enabled state.
   const autoSalaryCard = page.locator(".card").filter({ hasText: "Auto Salary" });
   await autoSalaryCard.getByRole("link", { name: "Edit" }).click();
+  await expect(page.getByLabel("Enabled")).toBeVisible();
+  await page
+    .getByLabel("Description (used on future posted transactions)")
+    .fill("Updated monthly salary");
+  await page.locator("#period_type").selectOption("week");
+  await page.locator("#multiplier").fill("2");
+  await page.locator("#weekend_adjust").selectOption("forward");
+  await page.locator("#end_type").selectOption("occurrences");
+  await page.locator("#end_occurrences").fill("5");
+  await page.locator("#split-amount-0").fill("600.00");
+  await page.locator("#split-amount-1").fill("-600.00");
   await page.getByLabel("Enabled").uncheck();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(
@@ -151,6 +162,20 @@ test("scheduled transactions: auto-posts one schedule on journal open, and anoth
   ).toBeVisible();
   const disabledCard = page.locator(".card").filter({ hasText: "Auto Salary" });
   await expect(disabledCard.getByText("Disabled")).toBeVisible();
+  await expect(disabledCard.getByText("Every 2 weeks")).toBeVisible();
+
+  await disabledCard.getByRole("link", { name: "Edit" }).click();
+  await expect(
+    page.getByLabel("Description (used on future posted transactions)"),
+  ).toHaveValue("Updated monthly salary");
+  await expect(page.locator("#period_type")).toHaveValue("week");
+  await expect(page.locator("#multiplier")).toHaveValue("2");
+  await expect(page.locator("#weekend_adjust")).toHaveValue("forward");
+  await expect(page.locator("#end_type")).toHaveValue("occurrences");
+  await expect(page.locator("#end_occurrences")).toHaveValue("5");
+  await expect(page.locator("#split-amount-0")).toHaveValue("600.00");
+  await expect(page.locator("#split-amount-1")).toHaveValue("-600.00");
+  await page.goto(bookUrl(book, testInfo, "/app/scheduled"));
 
   // Deleting a schedule removes it from the list.
   const manualRentCard = page.locator(".card").filter({ hasText: "Manual Rent" });

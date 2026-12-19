@@ -858,19 +858,53 @@ test("create_budget/set_budget_amount, create_price/convert_money, and the sched
     auto_create: boolean;
     advance_create_days: number;
     advance_remind_days: number;
+    currency: string;
+    start: string;
+    recurrence: {
+      periodType: string;
+      multiplier: number;
+      start: string;
+      weekendAdjust: string;
+    };
+    end: { date?: string } | null;
   }>(book, token, "update_scheduled_transaction", {
     scheduled_transaction_id: maintenanceSx.scheduled_transaction_id,
     name: "Maintenance updated",
+    description: "Future maintenance updated",
+    currency: "EUR",
+    start: "2030-02-01",
+    period_type: "week",
+    multiplier: 2,
+    weekend_adjust: "forward",
+    end_date: "2030-12-31",
     auto_create: true,
     advance_create_days: 3,
     advance_remind_days: 1,
+    splits: [
+      { account_id: checkingGuid, amount: "-12.00" },
+      { account_id: utilitiesGuid, amount: "12.00" },
+    ],
   });
   expect(updatedSchedule).toMatchObject({
     dry_run: false,
     name: "Maintenance updated",
+    description: "Future maintenance updated",
+    currency: "EUR",
+    start: "2030-02-01",
+    recurrence: {
+      periodType: "week",
+      multiplier: 2,
+      start: "2030-02-01",
+      weekendAdjust: "forward",
+    },
+    end: { date: "2030-12-31" },
     auto_create: true,
     advance_create_days: 3,
     advance_remind_days: 1,
+    template_splits: [
+      { account_id: checkingGuid, amount: "-12.00" },
+      { account_id: utilitiesGuid, amount: "12.00" },
+    ],
   });
   expect((await findSchedule()).name).toBe("Maintenance updated");
 

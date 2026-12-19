@@ -5778,32 +5778,63 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         );
         const name = stringArg(args, "name");
         const description = stringArg(args, "description");
+        const currency = stringArg(args, "currency");
         const enabled = booleanArg(args, "enabled");
         const autoCreate = booleanArg(args, "auto_create");
         const autoCreateNotify = booleanArg(args, "auto_create_notify");
         const advanceCreateDays = numberArg(args, "advance_create_days");
         const advanceRemindDays = numberArg(args, "advance_remind_days");
+        const start = stringArg(args, "start");
+        const periodType = stringArg(args, "period_type");
+        const multiplier = numberArg(args, "multiplier");
+        const weekendAdjust = stringArg(args, "weekend_adjust") as
+          | WeekendAdjust
+          | undefined;
+        const endOccurrences = numberArg(args, "end_occurrences");
+        const endDate = stringArg(args, "end_date");
+        const clearEnd = booleanArg(args, "clear_end");
+        const splits =
+          args.splits === undefined ? undefined : splitArgs(args, "splits");
+        const visible =
+          splits !== undefined ? await this.visibleAccountRows(bookId) : undefined;
         return this.mcpWrite(
           bookId,
           document,
           dryRun,
           (doc) =>
-            toolUpdateScheduledTransaction(doc, {
-              scheduled_transaction_id: scheduledTransactionId,
-              ...(name !== undefined ? { name } : {}),
-              ...(description !== undefined ? { description } : {}),
-              ...(enabled !== undefined ? { enabled } : {}),
-              ...(autoCreate !== undefined ? { auto_create: autoCreate } : {}),
-              ...(autoCreateNotify !== undefined
-                ? { auto_create_notify: autoCreateNotify }
-                : {}),
-              ...(advanceCreateDays !== undefined
-                ? { advance_create_days: advanceCreateDays }
-                : {}),
-              ...(advanceRemindDays !== undefined
-                ? { advance_remind_days: advanceRemindDays }
-                : {}),
-            }),
+            toolUpdateScheduledTransaction(
+              doc,
+              {
+                scheduled_transaction_id: scheduledTransactionId,
+                ...(name !== undefined ? { name } : {}),
+                ...(description !== undefined ? { description } : {}),
+                ...(currency !== undefined ? { currency } : {}),
+                ...(enabled !== undefined ? { enabled } : {}),
+                ...(autoCreate !== undefined ? { auto_create: autoCreate } : {}),
+                ...(autoCreateNotify !== undefined
+                  ? { auto_create_notify: autoCreateNotify }
+                  : {}),
+                ...(advanceCreateDays !== undefined
+                  ? { advance_create_days: advanceCreateDays }
+                  : {}),
+                ...(advanceRemindDays !== undefined
+                  ? { advance_remind_days: advanceRemindDays }
+                  : {}),
+                ...(start !== undefined ? { start } : {}),
+                ...(periodType !== undefined ? { period_type: periodType } : {}),
+                ...(multiplier !== undefined ? { multiplier } : {}),
+                ...(weekendAdjust !== undefined
+                  ? { weekend_adjust: weekendAdjust }
+                  : {}),
+                ...(endOccurrences !== undefined
+                  ? { end_occurrences: endOccurrences }
+                  : {}),
+                ...(endDate !== undefined ? { end_date: endDate } : {}),
+                ...(clearEnd !== undefined ? { clear_end: clearEnd } : {}),
+                ...(splits !== undefined ? { splits } : {}),
+              },
+              visible,
+            ),
           {
             actor,
             action: "update_scheduled_transaction",
@@ -9923,7 +9954,9 @@ ${rows || `<p class="muted">No scheduled transactions yet.</p>`}`,
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
-    const visible = await this.visibleAccountRows(c.get("bookId"));
+    const bookId = c.get("bookId");
+    const visible = await this.visibleAccountRows(bookId);
+    const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
     const splitAccountPaths = accountRowPaths(visible);
     const options = visible
       .filter((row) => !row.placeholder && !row.hidden)
@@ -9966,6 +9999,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <input id="name" name="name" type="text" required maxlength="200"></div>
 <div class="form-field"><label for="description">Description (used on every posted transaction)</label>
 <input id="description" name="description" type="text" required maxlength="200"></div>
+</div>
+<div class="form-row">
+<div class="form-field"><label for="currency">Currency (ISO 4217)</label>
+<input id="currency" name="currency" type="text" required maxlength="40" value="${escapeHtml(defaultCurrency)}"></div>
 </div>
 </fieldset>
 <fieldset class="form-section"><legend>Schedule</legend>
@@ -10037,12 +10074,17 @@ ${rows}
     const bookId = c.get("bookId");
     const visibleRows = await this.visibleAccountRows(bookId);
     const accounts = new Set(visibleRows.map((row) => row.guid));
+    const currency =
+      formValue(body, "currency") || this.bookById(bookId)?.currency || "USD";
 
     if (!name || name.length > 200) {
       return this.newScheduledTransactionPage(c, "Enter a name.");
     }
     if (!description || description.length > 200) {
       return this.newScheduledTransactionPage(c, "Enter a description.");
+    }
+    if (!currency || currency.length > 40) {
+      return this.newScheduledTransactionPage(c, "Enter a valid currency.");
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) {
       return this.newScheduledTransactionPage(c, "Enter a valid first due date.");
@@ -10119,7 +10161,6 @@ ${rows}
 
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
-    const currency = this.bookById(bookId)?.currency ?? "USD";
     let sx: ReturnType<GncXmlDocument["createScheduledTransaction"]>;
     try {
       sx = document.createScheduledTransaction(
@@ -10176,23 +10217,127 @@ ${rows}
     const guid = c.req.param("guid") ?? "";
     const sx = document?.scheduledTransaction(guid);
     if (!sx) return c.text("Scheduled transaction not found", 404);
+    const visible = await this.visibleAccountRows(bookId);
+    const splitAccountPaths = accountRowPaths(visible);
+    const selectableAccounts = visible.filter((row) => !row.placeholder && !row.hidden);
+    const periodOptions = Object.entries(Book.PERIOD_TYPE_LABELS)
+      .filter(([type]) => type !== "once")
+      .map(
+        ([type, label]) =>
+          `<option value="${type}"${sx.recurrence.periodType === type ? " selected" : ""}>Every N ${escapeHtml(label)}(s)</option>`,
+      )
+      .join("");
+    const weekendOptions = [
+      ["none", "Leave it"],
+      ["back", "Move it earlier, to Friday"],
+      ["forward", "Move it later, to Monday"],
+    ]
+      .map(
+        ([value, label]) =>
+          `<option value="${value}"${sx.recurrence.weekendAdjust === value ? " selected" : ""}>${label}</option>`,
+      )
+      .join("");
+    const endType = sx.end
+      ? "occurrences" in sx.end
+        ? "occurrences"
+        : "date"
+      : "none";
+    const splitRowCount = Math.max(Book.SPLIT_ROWS, sx.templateSplits.length + 1);
+    const splitRows = Array.from({ length: splitRowCount }, (_, index) => {
+      const split = sx.templateSplits[index];
+      const selectedGuid = split?.accountGuid ?? "";
+      const knownAccount = selectableAccounts.some((row) => row.guid === selectedGuid);
+      const accountOptions = selectableAccounts
+        .map(
+          (row) =>
+            `<option value="${escapeHtml(row.guid)}"${row.guid === selectedGuid ? " selected" : ""}>${escapeHtml(splitAccountPaths.get(row.guid) ?? row.name)}</option>`,
+        )
+        .join("");
+      const extraAccount =
+        selectedGuid && !knownAccount
+          ? `<option value="${escapeHtml(selectedGuid)}" selected>${escapeHtml(splitAccountPaths.get(selectedGuid) ?? selectedGuid)}</option>`
+          : "";
+      const amountValue = split ? escapeHtml(formatMoney(split.value, 100n)) : "";
+      return `<div class="split-row">
+<div class="split-account"><label for="split-account-${index}">${
+        index < 2 ? "Account" : "Account (optional)"
+      }</label>
+<select id="split-account-${index}" name="split-account-${index}"${index < 2 ? " required" : ""}>
+<option value=""></option>
+${accountOptions}${extraAccount}
+</select></div>
+<div class="split-amount"><label for="split-amount-${index}">Amount${index >= 2 ? " (optional)" : ""}</label>
+<input id="split-amount-${index}" name="split-amount-${index}" inputmode="decimal"${index < 2 ? " required" : ""} value="${amountValue}" placeholder="12.34 or -12.34"></div>
+</div>`;
+    }).join("\n");
     return c.html(
       this.appPage(
         c,
         "Edit scheduled transaction",
         `<h1>Edit scheduled transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<p class="muted">${escapeHtml(this.describeRecurrence(sx))}, starting ${escapeHtml(sx.start)}. The recurrence and splits can't be changed here -- delete this schedule and create a new one instead.</p>
-<form method="post" action="/app/scheduled/${escapeHtml(sx.guid)}/edit" class="form-card">
-<label for="name">Name</label>
-<input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(sx.name)}">
+<p class="muted">Changes to schedule rules, currency or template splits apply to future due instances only. Already-posted transactions are not changed; the last posted or skipped occurrence remains in history.</p>
+<form method="post" action="/app/scheduled/${escapeHtml(sx.guid)}/edit" class="entry-form schedule-form">
+<fieldset class="form-section"><legend>Transaction</legend>
+<div class="form-row">
+<div class="form-field"><label for="name">Name</label>
+<input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(sx.name)}"></div>
+<div class="form-field"><label for="description">Description (used on future posted transactions)</label>
+<input id="description" name="description" type="text" required maxlength="200" value="${escapeHtml(sx.description)}"></div>
+</div>
+<div class="form-row">
+<div class="form-field"><label for="currency">Currency (ISO 4217)</label>
+<input id="currency" name="currency" type="text" required maxlength="40" value="${escapeHtml(sx.currency.id)}"></div>
+</div>
+</fieldset>
+<fieldset class="form-section"><legend>Schedule</legend>
+<div class="form-row">
+<div class="form-field"><label for="start">First due date</label>
+<input id="start" name="start" type="date" required value="${escapeHtml(sx.start)}"></div>
+<div class="form-field"><label for="period_type">Recurs</label>
+<select id="period_type" name="period_type">
+<option value="once"${sx.recurrence.periodType === "once" ? " selected" : ""}>Once, on the first due date only</option>
+${periodOptions}
+</select></div>
+</div>
+<div class="form-row">
+<div class="form-field"><label for="multiplier">Every N (e.g. 2 for "every 2 weeks")</label>
+<input id="multiplier" name="multiplier" type="number" min="1" value="${sx.recurrence.multiplier}"></div>
+<div class="form-field"><label for="weekend_adjust">If it falls on a weekend</label>
+<select id="weekend_adjust" name="weekend_adjust">
+${weekendOptions}
+</select></div>
+</div>
+<div class="form-row cols-3">
+<div class="form-field"><label for="end_type">Ends</label>
+<select id="end_type" name="end_type">
+<option value="none"${endType === "none" ? " selected" : ""}>Never</option>
+<option value="occurrences"${endType === "occurrences" ? " selected" : ""}>After a number of times</option>
+<option value="date"${endType === "date" ? " selected" : ""}>On a date</option>
+</select></div>
+<div class="form-field"><label for="end_occurrences">Number of times (if "After a number of times")</label>
+<input id="end_occurrences" name="end_occurrences" type="number" min="1" value="${sx.end && "occurrences" in sx.end ? sx.end.occurrences : ""}"></div>
+<div class="form-field"><label for="end_date">End date (if "On a date")</label>
+<input id="end_date" name="end_date" type="date" value="${sx.end && "date" in sx.end ? escapeHtml(sx.end.date) : ""}"></div>
+</div>
+</fieldset>
+<fieldset class="form-section"><legend>Posting</legend>
 <label><input type="checkbox" name="enabled" value="y"${sx.enabled ? " checked" : ""}> Enabled</label>
 <label><input type="checkbox" name="auto_create" value="y"${sx.autoCreate ? " checked" : ""}> Post automatically when due</label>
 <label><input type="checkbox" name="auto_create_notify" value="y"${sx.autoCreateNotify ? " checked" : ""}> Still show it for review when posted automatically</label>
-<label for="advance_create_days">Create this many days before it's due</label>
-<input id="advance_create_days" name="advance_create_days" type="number" min="0" value="${sx.advanceCreateDays}">
-<label for="advance_remind_days">Show as an upcoming reminder this many days before that</label>
-<input id="advance_remind_days" name="advance_remind_days" type="number" min="0" value="${sx.advanceRemindDays}">
+<div class="form-row">
+<div class="form-field"><label for="advance_create_days">Create this many days before it's due</label>
+<input id="advance_create_days" name="advance_create_days" type="number" min="0" value="${sx.advanceCreateDays}"></div>
+<div class="form-field"><label for="advance_remind_days">Show as an upcoming reminder this many days before that</label>
+<input id="advance_remind_days" name="advance_remind_days" type="number" min="0" value="${sx.advanceRemindDays}"></div>
+</div>
+</fieldset>
+<fieldset class="form-section"><legend>Splits</legend>
+<p class="muted">Each split takes a signed amount; the splits used must sum to zero.</p>
+<div class="split-rows">
+${splitRows}
+</div>
+</fieldset>
 <button type="submit">Save</button>
 </form>
 <form method="post" action="/app/scheduled/${escapeHtml(sx.guid)}/delete" class="form-card">
@@ -10217,17 +10362,139 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
     const body = await c.req.parseBody();
     const name = formValue(body, "name");
+    const description = formValue(body, "description");
+    const currency = formValue(body, "currency");
+    const start = formValue(body, "start");
+    const visibleRows = await this.visibleAccountRows(bookId);
+    const accounts = new Set(visibleRows.map((row) => row.guid));
+
     if (!name || name.length > 200) {
       return this.editScheduledTransactionPage(c, "Enter a name.");
     }
-    document.updateScheduledTransaction(guid, {
-      name,
-      enabled: formValue(body, "enabled") === "y",
-      autoCreate: formValue(body, "auto_create") === "y",
-      autoCreateNotify: formValue(body, "auto_create_notify") === "y",
-      advanceCreateDays: Number(formValue(body, "advance_create_days") || "0"),
-      advanceRemindDays: Number(formValue(body, "advance_remind_days") || "0"),
-    });
+    if (!description || description.length > 200) {
+      return this.editScheduledTransactionPage(c, "Enter a description.");
+    }
+    if (!currency || currency.length > 40) {
+      return this.editScheduledTransactionPage(c, "Enter a valid currency.");
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) {
+      return this.editScheduledTransactionPage(c, "Enter a valid first due date.");
+    }
+    const periodType = formValue(body, "period_type") as PeriodType;
+    const periodTypes = Object.keys(Book.PERIOD_TYPE_LABELS);
+    if (!periodTypes.includes(periodType)) {
+      return this.editScheduledTransactionPage(c, "Choose how it recurs.");
+    }
+    const multiplier = Number(formValue(body, "multiplier") || "1");
+    if (!Number.isInteger(multiplier) || multiplier < 1) {
+      return this.editScheduledTransactionPage(c, "Enter a whole number of 1 or more.");
+    }
+    const weekendAdjust = formValue(body, "weekend_adjust") as WeekendAdjust;
+    if (!["none", "back", "forward"].includes(weekendAdjust)) {
+      return this.editScheduledTransactionPage(c, "Choose a valid weekend adjustment.");
+    }
+    const endType = formValue(body, "end_type") || "none";
+    let end: { occurrences: number } | { date: string } | null = null;
+    if (endType === "occurrences") {
+      const occurrences = Number(formValue(body, "end_occurrences"));
+      if (!Number.isInteger(occurrences) || occurrences < 1) {
+        return this.editScheduledTransactionPage(
+          c,
+          "Enter how many times it should occur.",
+        );
+      }
+      end = { occurrences };
+    } else if (endType === "date") {
+      const endDate = formValue(body, "end_date");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+        return this.editScheduledTransactionPage(c, "Enter a valid end date.");
+      }
+      end = { date: endDate };
+    } else if (endType !== "none") {
+      return this.editScheduledTransactionPage(c, "Choose when the schedule ends.");
+    }
+    const advanceCreateDays = Number(formValue(body, "advance_create_days") || "0");
+    const advanceRemindDays = Number(formValue(body, "advance_remind_days") || "0");
+    if (
+      !Number.isInteger(advanceCreateDays) ||
+      advanceCreateDays < 0 ||
+      !Number.isInteger(advanceRemindDays) ||
+      advanceRemindDays < 0
+    ) {
+      return this.editScheduledTransactionPage(
+        c,
+        "Enter a whole number of 0 or more for advance days.",
+      );
+    }
+
+    const splitIndices = new Set<number>();
+    for (const key of Object.keys(body)) {
+      const match = /^split-(?:account|amount)-(\d+)$/.exec(key);
+      if (match?.[1]) splitIndices.add(Number(match[1]));
+    }
+    const splits: Array<{ accountGuid: string; value: Money }> = [];
+    for (const index of [...splitIndices].sort((left, right) => left - right)) {
+      const account = formValue(body, `split-account-${index}`);
+      const amountText = formValue(body, `split-amount-${index}`);
+      if (!account && !amountText) continue;
+      if (!accounts.has(account)) {
+        return this.editScheduledTransactionPage(
+          c,
+          "Choose a valid account for every split used.",
+        );
+      }
+      let value: Money;
+      try {
+        value = parseMoneyHalfUp(amountText, 100n);
+      } catch {
+        return this.editScheduledTransactionPage(
+          c,
+          "Enter amounts like 12.34 or -12.34.",
+        );
+      }
+      if (equalsMoney(value, money(0n))) {
+        return this.editScheduledTransactionPage(
+          c,
+          "A split's amount must not be zero.",
+        );
+      }
+      splits.push({ accountGuid: account, value });
+    }
+    if (splits.length < 2) {
+      return this.editScheduledTransactionPage(c, "Use at least two splits.");
+    }
+    const total = splits.reduce((sum, split) => addMoney(sum, split.value), money(0n));
+    if (!equalsMoney(total, money(0n))) {
+      return this.editScheduledTransactionPage(c, "The splits must sum to zero.");
+    }
+
+    try {
+      document.updateScheduledTransaction(
+        guid,
+        {
+          name,
+          description,
+          currency: { space: "CURRENCY", id: currency },
+          enabled: formValue(body, "enabled") === "y",
+          autoCreate: formValue(body, "auto_create") === "y",
+          autoCreateNotify: formValue(body, "auto_create_notify") === "y",
+          advanceCreateDays,
+          advanceRemindDays,
+          start,
+          periodType,
+          multiplier,
+          weekendAdjust,
+          end,
+          templateSplits: splits,
+        },
+        { templateSplits: splits.map(() => newGuid()) },
+      );
+    } catch (error) {
+      return this.editScheduledTransactionPage(
+        c,
+        error instanceof Error ? error.message : "Could not update that schedule.",
+      );
+    }
     await this.store.save(bookId, document, nowIso());
     this.logAudit(
       bookId,

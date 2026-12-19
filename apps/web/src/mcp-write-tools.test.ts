@@ -886,11 +886,26 @@ describe("toolUpdateScheduledTransaction / enable / disable / delete", () => {
     expect(updated).toEqual({
       scheduled_transaction_id: id,
       name: "Rent Updated",
+      description: "Updated description",
+      currency: "USD",
       enabled: false,
       auto_create: true,
       auto_create_notify: true,
       advance_create_days: 2,
       advance_remind_days: 3,
+      start: "2026-03-01",
+      last_occurred: null,
+      recurrence: {
+        periodType: "month",
+        multiplier: 1,
+        start: "2026-03-01",
+        weekendAdjust: "none",
+      },
+      end: null,
+      template_splits: [
+        { account_id: rentGuid, account_path: "Rent", amount: "20.00" },
+        { account_id: bankGuid, account_path: "Checking", amount: "-20.00" },
+      ],
     });
     expect(document.scheduledTransaction(id)).toMatchObject({
       name: "Rent Updated",
@@ -984,13 +999,177 @@ describe("toolUpdateScheduledTransaction / enable / disable / delete", () => {
     ).toThrow(/Enter a description/);
   });
 
+  it("updates recurrence, dates, currency and template splits and preserves posted history", () => {
+    const { document, bankGuid, rentGuid, salesGuid } = buildFixture();
+    const id = createTestSchedule(document, bankGuid, rentGuid);
+    const posted = toolApproveScheduledInstance(document, {
+      scheduled_transaction_id: id,
+      date: "2026-03-01",
+    });
+    const postedBefore = document.transaction(posted.transaction_id);
+
+    const updated = toolUpdateScheduledTransaction(
+      document,
+      {
+        scheduled_transaction_id: id,
+        start: "2026-04-01",
+        period_type: "week",
+        multiplier: 2,
+        weekend_adjust: "forward",
+        end_occurrences: 6,
+        currency: "EUR",
+        advance_create_days: 1,
+        advance_remind_days: 2,
+        splits: [
+          { account_id: rentGuid, amount: "30.00" },
+          { account_id: salesGuid, amount: "10.00" },
+          { account_id: bankGuid, amount: "-40.00" },
+        ],
+      },
+      visibleRows(document),
+    );
+
+    expect(updated).toEqual({
+      scheduled_transaction_id: id,
+      name: "Rent",
+      description: "Monthly rent",
+      currency: "EUR",
+      enabled: true,
+      auto_create: false,
+      auto_create_notify: false,
+      advance_create_days: 1,
+      advance_remind_days: 2,
+      start: "2026-04-01",
+      last_occurred: "2026-03-01",
+      recurrence: {
+        periodType: "week",
+        multiplier: 2,
+        start: "2026-04-01",
+        weekendAdjust: "forward",
+      },
+      end: { occurrences: 6 },
+      template_splits: [
+        { account_id: rentGuid, account_path: "Rent", amount: "30.00" },
+        { account_id: salesGuid, account_path: "Sales", amount: "10.00" },
+        { account_id: bankGuid, account_path: "Checking", amount: "-40.00" },
+      ],
+    });
+    expect(document.transaction(posted.transaction_id)).toEqual(postedBefore);
+    expect(document.scheduledTransaction(id)).toMatchObject({
+      start: "2026-04-01",
+      lastOccurred: "2026-03-01",
+      instanceCount: 1,
+      description: "Monthly rent",
+      currency: { space: "CURRENCY", id: "EUR" },
+      recurrence: {
+        periodType: "week",
+        multiplier: 2,
+        start: "2026-04-01",
+        weekendAdjust: "forward",
+      },
+      end: { occurrences: 6 },
+      templateSplits: [
+        { accountGuid: rentGuid, value: money(3000n, 100n) },
+        { accountGuid: salesGuid, value: money(1000n, 100n) },
+        { accountGuid: bankGuid, value: money(-4000n, 100n) },
+      ],
+    });
+
+    const cleared = toolUpdateScheduledTransaction(document, {
+      scheduled_transaction_id: id,
+      clear_end: true,
+    });
+    expect(cleared.end).toBeNull();
+    const dated = toolUpdateScheduledTransaction(document, {
+      scheduled_transaction_id: id,
+      end_date: "2026-12-31",
+    });
+    expect(dated.end).toEqual({ date: "2026-12-31" });
+
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: id,
+        end_occurrences: 2,
+        end_date: "2026-12-31",
+      }),
+    ).toThrow(/mutually exclusive/);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: id,
+        clear_end: true,
+        end_occurrences: 2,
+      }),
+    ).toThrow(/mutually exclusive/);
+    expect(() =>
+      toolUpdateScheduledTransaction(
+        document,
+        {
+          scheduled_transaction_id: id,
+          splits: [
+            { account_id: rentGuid, amount: "30.00" },
+            { account_id: bankGuid, amount: "-20.00" },
+          ],
+        },
+        visibleRows(document),
+      ),
+    ).toThrow(/sum to zero/);
+    expect(() =>
+      toolUpdateScheduledTransaction(
+        document,
+        {
+          scheduled_transaction_id: id,
+          splits: [
+            { account_id: rentGuid, amount: "30.00" },
+            { account_id: "f".repeat(32), amount: "-30.00" },
+          ],
+        },
+        visibleRows(document),
+      ),
+    ).toThrow(/unknown account_id/);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: id,
+        period_type: "bogus",
+      }),
+    ).toThrow(/Choose how it recurs/);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: id,
+        start: "not-a-date",
+      }),
+    ).toThrow(/start/);
+    expect(() =>
+      toolUpdateScheduledTransaction(document, {
+        scheduled_transaction_id: id,
+        multiplier: 0,
+      }),
+    ).toThrow(/whole number/);
+  });
+
   it("runs safely on a disposable clone for dry_run", () => {
     const { document, bankGuid, rentGuid } = buildFixture();
     const id = createTestSchedule(document, bankGuid, rentGuid);
     const clone = cloneOf(document);
     toolDisableScheduledTransaction(clone, { scheduled_transaction_id: id });
+    toolUpdateScheduledTransaction(
+      clone,
+      {
+        scheduled_transaction_id: id,
+        start: "2026-04-01",
+        period_type: "week",
+        end_occurrences: 4,
+        currency: "EUR",
+        splits: [
+          { account_id: rentGuid, amount: "40.00" },
+          { account_id: bankGuid, amount: "-40.00" },
+        ],
+      },
+      visibleRows(clone),
+    );
     toolDeleteScheduledTransaction(clone, { scheduled_transaction_id: id });
     expect(document.scheduledTransaction(id)?.enabled).toBe(true);
+    expect(document.scheduledTransaction(id)?.start).toBe("2026-03-01");
+    expect(document.scheduledTransaction(id)?.currency).toEqual(USD);
     expect(document.scheduledTransaction(id)).toBeDefined();
   });
 });

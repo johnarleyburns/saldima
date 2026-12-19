@@ -1258,6 +1258,7 @@ describe("GncXmlDocument", () => {
       });
       // The one allowed occurrence has posted -- the schedule is exhausted.
       expect(doc.dueScheduledInstances("2026-06-01")).toEqual([]);
+      expect(doc.serialize()).toContain("<sx:rem-occur>0</sx:rem-occur>");
     });
 
     it("stops generating instances once a date-based end condition is passed", async () => {
@@ -1297,6 +1298,162 @@ describe("GncXmlDocument", () => {
       });
       // The only remaining candidate, 2026-02-15, is past the 2026-02-01 end date.
       expect(doc.dueScheduledInstances("2026-03-01")).toEqual([]);
+    });
+
+    it("updates recurrence, start/end, currency and template splits in place while preserving history", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const sx = createMonthlySalary(doc, "1".repeat(32));
+      const posted = doc.postScheduledInstance(sx.guid, "2026-01-15", {
+        transaction: guidFrom("9".repeat(32)),
+        splits: [guidFrom("b0".repeat(16)), guidFrom("b1".repeat(16))],
+      });
+      const otherAccount =
+        doc
+          .accounts()
+          .find((account) => account.guid !== BANK && account.guid !== SALARY)?.guid ??
+        guidFrom("c".repeat(32));
+
+      const updated = doc.updateScheduledTransaction(
+        sx.guid,
+        {
+          name: "Updated salary",
+          description: "Updated salary description",
+          enabled: true,
+          autoCreate: false,
+          autoCreateNotify: true,
+          advanceCreateDays: 4,
+          advanceRemindDays: 6,
+          start: "2026-02-20",
+          periodType: "week",
+          multiplier: 2,
+          weekendAdjust: "forward",
+          end: { occurrences: 5 },
+          currency: { space: "CURRENCY", id: "EUR" },
+          templateSplits: [
+            { accountGuid: BANK, value: money(70000n, 100n) },
+            { accountGuid: SALARY, value: money(-50000n, 100n) },
+            { accountGuid: otherAccount, value: money(-20000n, 100n) },
+          ],
+        },
+        {
+          templateSplits: [
+            guidFrom("f0".repeat(16)),
+            guidFrom("f1".repeat(16)),
+            guidFrom("f9".repeat(16)),
+          ],
+        },
+      );
+
+      expect(updated).toMatchObject({
+        guid: sx.guid,
+        name: "Updated salary",
+        description: "Updated salary description",
+        currency: { space: "CURRENCY", id: "EUR" },
+        enabled: true,
+        autoCreate: false,
+        autoCreateNotify: true,
+        advanceCreateDays: 4,
+        advanceRemindDays: 6,
+        start: "2026-02-20",
+        lastOccurred: "2026-01-15",
+        instanceCount: 1,
+        end: { occurrences: 5 },
+        recurrence: {
+          periodType: "week",
+          multiplier: 2,
+          start: "2026-02-20",
+          weekendAdjust: "forward",
+        },
+        templateAccountGuid: sx.templateAccountGuid,
+        templateSplits: [
+          { accountGuid: BANK, value: money(70000n, 100n) },
+          { accountGuid: SALARY, value: money(-50000n, 100n) },
+          { accountGuid: otherAccount, value: money(-20000n, 100n) },
+        ],
+      });
+      expect(doc.transaction(posted.guid)).toEqual(posted);
+      expect(doc.dueScheduledInstances("2026-02-20")).toEqual([
+        {
+          scheduledTransactionGuid: sx.guid,
+          name: "Updated salary",
+          date: "2026-02-20",
+          action: "needsApproval",
+        },
+      ]);
+
+      const serialized = doc.serialize();
+      expect(serialized).toContain(
+        "<recurrence:period_type>week</recurrence:period_type>",
+      );
+      expect(serialized).toContain("<recurrence:mult>2</recurrence:mult>");
+      expect(serialized).toContain(
+        "<recurrence:weekend_adj>forward</recurrence:weekend_adj>",
+      );
+      expect(serialized).toContain("<sx:num-occur>5</sx:num-occur>");
+      expect(serialized).toContain("<sx:rem-occur>4</sx:rem-occur>");
+      expect(serialized).toContain("2026-02-20 10:59:00 +0000");
+      expect(serialized).toContain("f0".repeat(16));
+      expect(serialized).toContain("f1".repeat(16));
+      expect(serialized).toContain("f9".repeat(16));
+      expect(GncXmlDocument.parse(serialized).scheduledTransaction(sx.guid)).toEqual(
+        updated,
+      );
+
+      const cleared = doc.updateScheduledTransaction(sx.guid, { end: null });
+      expect(cleared.end).toBeNull();
+      expect(cleared.lastOccurred).toBe("2026-01-15");
+      expect(cleared.templateSplits).toEqual(updated.templateSplits);
+      expect(doc.serialize()).not.toContain("<sx:num-occur>");
+      expect(doc.serialize()).not.toContain("<sx:rem-occur>");
+
+      const dated = doc.updateScheduledTransaction(sx.guid, {
+        end: { date: "2026-03-01" },
+      });
+      expect(dated.end).toEqual({ date: "2026-03-01" });
+      expect(
+        GncXmlDocument.parse(doc.serialize()).scheduledTransaction(sx.guid)?.end,
+      ).toEqual({ date: "2026-03-01" });
+    });
+
+    it("rejects invalid structural updates before mutating the schedule", async () => {
+      const doc = GncXmlDocument.parse(await loadFixtureXml());
+      const sx = createMonthlySalary(doc, "1".repeat(32));
+      const before = doc.serialize();
+
+      expect(() =>
+        doc.updateScheduledTransaction(sx.guid, {
+          name: "Should not apply",
+          start: "2026-02-01",
+          templateSplits: [
+            { accountGuid: BANK, value: money(100n, 100n) },
+            { accountGuid: SALARY, value: money(-50n, 100n) },
+          ],
+        }),
+      ).toThrow(/sum to zero/);
+      expect(doc.serialize()).toBe(before);
+
+      expect(() =>
+        doc.updateScheduledTransaction(sx.guid, {
+          templateSplits: [
+            { accountGuid: BANK, value: money(100n, 100n) },
+            { accountGuid: SALARY, value: money(-100n, 100n) },
+            { accountGuid: BANK, value: money(50n, 100n) },
+            { accountGuid: SALARY, value: money(-50n, 100n) },
+          ],
+        }),
+      ).toThrow(/split id/);
+      expect(doc.serialize()).toBe(before);
+
+      expect(() =>
+        doc.updateScheduledTransaction(sx.guid, { start: "2026-02-30" }),
+      ).toThrow(/start/);
+      expect(() => doc.updateScheduledTransaction(sx.guid, { multiplier: 0 })).toThrow(
+        /multiplier/,
+      );
+      expect(() =>
+        doc.updateScheduledTransaction(sx.guid, { end: { date: "not-a-date" } }),
+      ).toThrow(/end/);
+      expect(doc.serialize()).toBe(before);
     });
   });
 

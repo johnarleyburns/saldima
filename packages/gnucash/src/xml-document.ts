@@ -240,6 +240,20 @@ export interface UpdateScheduledTransactionInput {
   readonly autoCreateNotify?: boolean;
   readonly advanceCreateDays?: number;
   readonly advanceRemindDays?: number;
+  readonly start?: string;
+  readonly periodType?: PeriodType;
+  readonly multiplier?: number;
+  readonly weekendAdjust?: WeekendAdjust;
+  /** `undefined` leaves the current end unchanged; `null` clears it. */
+  readonly end?: { readonly occurrences: number } | { readonly date: string } | null;
+  readonly currency?: CommodityRef;
+  /** Replaces the complete template split set; see `ids.templateSplits` for added splits. */
+  readonly templateSplits?: readonly XmlScheduledSplit[];
+}
+
+export interface UpdateScheduledTransactionIds {
+  /** One GUID per split, indexed like `templateSplits`; existing split GUIDs are preserved. */
+  readonly templateSplits?: readonly Guid[];
 }
 
 export interface CreateScheduledTransactionIds {
@@ -932,11 +946,108 @@ function gdateNode(tag: string, date: string): XmlNode {
   return node(tag, {}, [leaf("gdate", date)]);
 }
 
+function setGdate(parent: XmlNode, tag: string, date: string): void {
+  const wrapper = first(parent, local(tag));
+  if (wrapper) {
+    setLeafText(wrapper, "gdate", date);
+    return;
+  }
+  parent.children.push(gdateNode(tag, date));
+}
+
 function readGdate(parent: XmlNode, tag: string): string | null {
   const wrapper = first(parent, tag);
   if (!wrapper) return null;
   const inner = first(wrapper, "gdate");
   return inner ? decoded(inner) : null;
+}
+
+function isIsoCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  try {
+    return addDays(value, 0) === value;
+  } catch {
+    return false;
+  }
+}
+
+function updateTemplateSplitNode(
+  splitNode: XmlNode,
+  split: XmlScheduledSplit,
+  templateAccountGuid: string,
+  currencyFraction: bigint,
+): void {
+  setLeafText(splitNode, "split:account", templateAccountGuid);
+  setLeafText(
+    splitNode,
+    "split:value",
+    rationalText({ num: 0n, denom: currencyFraction }),
+  );
+  const slots = findOrCreateSlots(splitNode, "split");
+  const isDebit = split.value.num >= 0n;
+  const magnitude: Money = isDebit ? split.value : negateMoney(split.value);
+  const debitFormula = isDebit ? formatMoney(magnitude, magnitude.denom) : "";
+  const creditFormula = isDebit ? "" : formatMoney(magnitude, magnitude.denom);
+  const debitNumeric = isDebit ? rationalText(magnitude) : "0/1";
+  const creditNumeric = isDebit ? "0/1" : rationalText(magnitude);
+  const entries: ReadonlyArray<{ key: string; type: string; text: string }> = [
+    { key: "account", type: "guid", text: split.accountGuid },
+    { key: "credit-formula", type: "string", text: creditFormula },
+    { key: "credit-numeric", type: "numeric", text: creditNumeric },
+    { key: "debit-formula", type: "string", text: debitFormula },
+    { key: "debit-numeric", type: "numeric", text: debitNumeric },
+  ];
+  let frameSlot = children(slots, "slot").find(
+    (slot) => decoded(first(slot, "key")) === "sched-xaction",
+  );
+  if (!frameSlot) {
+    frameSlot = node("slot", {}, [
+      leaf("slot:key", "sched-xaction"),
+      frameSlotValue(entries),
+    ]);
+    slots.children.push(frameSlot);
+    return;
+  }
+  let frameValue = first(frameSlot, "value");
+  if (!frameValue) {
+    frameValue = frameSlotValue([]);
+    frameSlot.children.push(frameValue);
+  }
+  for (const entry of entries) {
+    setFrameEntry(frameValue, entry.key, entry.type, entry.text);
+  }
+}
+
+function buildTemplateSplitNode(
+  splitId: Guid,
+  templateAccountGuid: string,
+  split: XmlScheduledSplit,
+  currencyFraction: bigint,
+): XmlNode {
+  const splitNode = node("trn:split", {}, [
+    guidNode("split:id", splitId),
+    leaf("split:reconciled-state", "n"),
+    leaf("split:value", "0/1"),
+    leaf("split:quantity", "0/1"),
+    guidNode("split:account", templateAccountGuid),
+  ]);
+  updateTemplateSplitNode(splitNode, split, templateAccountGuid, currencyFraction);
+  return splitNode;
+}
+
+function setTemplateTransactionDate(
+  templateTransactionNode: XmlNode,
+  outerTag: "trn:date-posted" | "trn:date-entered",
+  date: string,
+): void {
+  const wrapper = first(templateTransactionNode, local(outerTag));
+  if (wrapper) {
+    setLeafText(wrapper, "ts:date", gncTimestamp(date));
+    return;
+  }
+  templateTransactionNode.children.push(
+    node(outerTag, {}, [leaf("ts:date", gncTimestamp(date))]),
+  );
 }
 
 /** A KVP frame value: `<slot:value type="frame">` wrapping its own nested `<slot>` entries. */
@@ -2364,38 +2475,15 @@ export class GncXmlDocument {
     templateTransactionsNode.children.push(templateAccountNode);
 
     const currencyFraction = this.currencyFraction(input.currency);
-    const zeroValue: Money = { num: 0n, denom: currencyFraction };
-    const zeroQuantity: Money = { num: 0n, denom: 1n };
     const splitNodes = input.templateSplits.map((split, index) => {
       const splitId = ids.templateSplits[index];
       if (!splitId) throw new GncXmlError("missing template split id");
-      const isDebit = split.value.num >= 0n;
-      const magnitude: Money = isDebit ? split.value : negateMoney(split.value);
-      const debitFormula = isDebit ? formatMoney(magnitude, magnitude.denom) : "";
-      const creditFormula = isDebit ? "" : formatMoney(magnitude, magnitude.denom);
-      const debitNumeric = isDebit ? rationalText(magnitude) : "0/1";
-      const creditNumeric = isDebit ? "0/1" : rationalText(magnitude);
-      const splitNode = node("trn:split", {}, [
-        guidNode("split:id", splitId),
-        leaf("split:reconciled-state", "n"),
-        leaf("split:value", rationalText(zeroValue)),
-        leaf("split:quantity", rationalText(zeroQuantity)),
-        guidNode("split:account", ids.templateAccount),
-      ]);
-      const slots = findOrCreateSlots(splitNode, "split");
-      slots.children.push(
-        node("slot", {}, [
-          leaf("slot:key", "sched-xaction"),
-          frameSlotValue([
-            { key: "account", type: "guid", text: split.accountGuid },
-            { key: "credit-formula", type: "string", text: creditFormula },
-            { key: "credit-numeric", type: "numeric", text: creditNumeric },
-            { key: "debit-formula", type: "string", text: debitFormula },
-            { key: "debit-numeric", type: "numeric", text: debitNumeric },
-          ]),
-        ]),
+      return buildTemplateSplitNode(
+        splitId,
+        ids.templateAccount,
+        split,
+        currencyFraction,
       );
-      return splitNode;
     });
 
     const templateTransactionNode = node("gnc:transaction", { version: "2.0.0" }, [
@@ -2530,19 +2618,122 @@ export class GncXmlDocument {
   updateScheduledTransaction(
     guid: string,
     patch: UpdateScheduledTransactionInput,
+    ids?: UpdateScheduledTransactionIds,
   ): XmlScheduledTransaction {
     const sxNode = this.scheduledTransactionNodes.get(guid);
     if (!sxNode) throw new GncXmlError(`unknown scheduled transaction ${guid}`);
-    if (patch.name !== undefined) setLeafText(sxNode, "sx:name", patch.name);
-    if (patch.description !== undefined) {
-      const templateAccountGuid = decoded(first(sxNode, "templ-acct"));
-      const templateTransactionNode =
-        this.findTemplateTransactionNode(templateAccountGuid);
-      if (!templateTransactionNode) {
+    const current = this.readScheduledTransaction(sxNode);
+    const templateAccountGuid =
+      current.templateAccountGuid || decoded(first(sxNode, "templ-acct"));
+    const templateTransactionNode = templateAccountGuid
+      ? this.findTemplateTransactionNode(templateAccountGuid)
+      : undefined;
+    if (
+      (patch.description !== undefined ||
+        patch.currency !== undefined ||
+        patch.templateSplits !== undefined) &&
+      !templateTransactionNode
+    ) {
+      throw new GncXmlError(
+        `scheduled transaction ${guid} has no template transaction to update`,
+      );
+    }
+
+    // Validate everything before touching the live XML tree so a rejected
+    // update never leaves a partially mutated schedule in the document.
+    if (patch.start !== undefined && !isIsoCalendarDate(patch.start)) {
+      throw new GncXmlError(`start must be YYYY-MM-DD, got "${patch.start}"`);
+    }
+    const hasRecurrenceUpdate =
+      patch.start !== undefined ||
+      patch.periodType !== undefined ||
+      patch.multiplier !== undefined ||
+      patch.weekendAdjust !== undefined;
+    const nextRecurrence: Recurrence = {
+      periodType: patch.periodType ?? current.recurrence.periodType,
+      multiplier: patch.multiplier ?? current.recurrence.multiplier,
+      start: patch.start ?? (current.recurrence.start || current.start),
+      weekendAdjust: patch.weekendAdjust ?? current.recurrence.weekendAdjust,
+    };
+    if (hasRecurrenceUpdate) {
+      if (!Object.hasOwn(PERIOD_TYPE_TO_XML, nextRecurrence.periodType)) {
+        throw new GncXmlError(`unknown period_type "${nextRecurrence.periodType}"`);
+      }
+      if (
+        !Number.isInteger(nextRecurrence.multiplier) ||
+        nextRecurrence.multiplier < 1
+      ) {
+        throw new GncXmlError("multiplier must be a whole number of 1 or more");
+      }
+      if (!["none", "back", "forward"].includes(nextRecurrence.weekendAdjust)) {
         throw new GncXmlError(
-          `scheduled transaction ${guid} has no template transaction to update`,
+          `unknown weekend_adjust "${nextRecurrence.weekendAdjust}"`,
         );
       }
+    }
+    if (patch.end !== undefined && patch.end !== null) {
+      if ("occurrences" in patch.end) {
+        if (!Number.isInteger(patch.end.occurrences) || patch.end.occurrences < 1) {
+          throw new GncXmlError("end occurrences must be a whole number of 1 or more");
+        }
+      } else if ("date" in patch.end) {
+        if (!isIsoCalendarDate(patch.end.date)) {
+          throw new GncXmlError(`end date must be YYYY-MM-DD, got "${patch.end.date}"`);
+        }
+      } else {
+        throw new GncXmlError("end must be occurrences or date");
+      }
+    }
+    if (
+      patch.currency !== undefined &&
+      (!patch.currency.space.trim() || !patch.currency.id.trim())
+    ) {
+      throw new GncXmlError("currency space and id are required");
+    }
+
+    const existingSplitNodes = templateTransactionNode
+      ? children(
+          first(templateTransactionNode, "splits") ?? templateTransactionNode,
+          "split",
+        )
+      : [];
+    if (patch.templateSplits !== undefined) {
+      const splits = patch.templateSplits;
+      if (splits.length < 2) {
+        throw new GncXmlError(
+          "a scheduled transaction needs at least two template splits",
+        );
+      }
+      let total: Money = { num: 0n, denom: 1n };
+      for (const split of splits) total = addMoney(total, split.value);
+      if (!equalsMoney(total, { num: 0n, denom: 1n })) {
+        throw new GncXmlError("template split values must sum to zero");
+      }
+      if (splits.length > existingSplitNodes.length) {
+        const providedIds = ids?.templateSplits ?? [];
+        if (providedIds.length < splits.length) {
+          throw new GncXmlError(
+            "adding template splits requires one split id per template split",
+          );
+        }
+        const usedIds = new Set(
+          existingSplitNodes.map((node_) => decoded(first(node_, "id"))),
+        );
+        for (let index = existingSplitNodes.length; index < splits.length; index += 1) {
+          const splitId = providedIds[index];
+          if (!splitId || usedIds.has(splitId)) {
+            throw new GncXmlError(
+              "adding template splits requires a unique split id per added split",
+            );
+          }
+          usedIds.add(splitId);
+        }
+      }
+    }
+
+    // Apply validated scalar edits.
+    if (patch.name !== undefined) setLeafText(sxNode, "sx:name", patch.name);
+    if (patch.description !== undefined && templateTransactionNode) {
       setLeafText(templateTransactionNode, "trn:description", patch.description);
     }
     if (patch.enabled !== undefined) {
@@ -2560,6 +2751,126 @@ export class GncXmlDocument {
     if (patch.advanceRemindDays !== undefined) {
       setLeafText(sxNode, "sx:advanceRemindDays", String(patch.advanceRemindDays));
     }
+
+    // Recurrence/start edits keep sx:start, sx:schedule/recurrence and the
+    // template transaction's date fields aligned, as create writes them.
+    if (patch.start !== undefined) {
+      setGdate(sxNode, "sx:start", patch.start);
+      if (templateTransactionNode) {
+        setTemplateTransactionDate(
+          templateTransactionNode,
+          "trn:date-posted",
+          patch.start,
+        );
+        setTemplateTransactionDate(
+          templateTransactionNode,
+          "trn:date-entered",
+          patch.start,
+        );
+      }
+    }
+    if (hasRecurrenceUpdate) {
+      let scheduleNode = first(sxNode, "schedule");
+      if (!scheduleNode) {
+        scheduleNode = node("sx:schedule", {}, []);
+        const slotsNode = first(sxNode, "slots");
+        if (slotsNode) {
+          sxNode.children.splice(sxNode.children.indexOf(slotsNode), 0, scheduleNode);
+        } else {
+          sxNode.children.push(scheduleNode);
+        }
+      }
+      const existingRecurrences = children(scheduleNode, "recurrence");
+      const newRecurrenceNode = buildRecurrenceNode("gnc:recurrence", nextRecurrence);
+      const firstExistingRecurrence = existingRecurrences[0];
+      if (firstExistingRecurrence) {
+        const insertAt = scheduleNode.children.indexOf(firstExistingRecurrence);
+        for (const recurrenceNode of existingRecurrences) {
+          removeChild(scheduleNode, recurrenceNode);
+        }
+        scheduleNode.children.splice(insertAt, 0, newRecurrenceNode);
+      } else {
+        scheduleNode.children.push(newRecurrenceNode);
+      }
+    }
+
+    if (patch.end !== undefined) {
+      for (const tag of ["num-occur", "rem-occur", "end"]) {
+        for (const child of children(sxNode, tag)) removeChild(sxNode, child);
+      }
+      if (patch.end !== null) {
+        const endNodes: XmlNode[] =
+          "occurrences" in patch.end
+            ? [
+                leaf("sx:num-occur", String(patch.end.occurrences)),
+                leaf(
+                  "sx:rem-occur",
+                  String(Math.max(0, patch.end.occurrences - current.instanceCount)),
+                ),
+              ]
+            : [gdateNode("sx:end", patch.end.date)];
+        const templateAccountNode = first(sxNode, "templ-acct");
+        if (templateAccountNode) {
+          sxNode.children.splice(
+            sxNode.children.indexOf(templateAccountNode),
+            0,
+            ...endNodes,
+          );
+        } else {
+          sxNode.children.push(...endNodes);
+        }
+      }
+    }
+
+    if (patch.currency !== undefined && templateTransactionNode) {
+      const currencyNode = first(templateTransactionNode, "currency");
+      if (currencyNode) {
+        setLeafText(currencyNode, "cmdty:space", patch.currency.space);
+        setLeafText(currencyNode, "cmdty:id", patch.currency.id);
+      } else {
+        templateTransactionNode.children.push(
+          commodityNode("trn:currency", patch.currency),
+        );
+      }
+    }
+
+    if (patch.templateSplits !== undefined && templateTransactionNode) {
+      let splitsContainer = first(templateTransactionNode, "splits");
+      if (!splitsContainer) {
+        splitsContainer =
+          children(templateTransactionNode, "split").length > 0
+            ? templateTransactionNode
+            : node("trn:splits", {}, []);
+        if (splitsContainer !== templateTransactionNode) {
+          templateTransactionNode.children.push(splitsContainer);
+        }
+      }
+      const moreSplitNodes = children(splitsContainer, "split");
+      const fraction = this.currencyFraction(patch.currency ?? current.currency);
+      const replacement = patch.templateSplits.map((split, index) => {
+        const existing = moreSplitNodes[index];
+        if (existing) {
+          updateTemplateSplitNode(existing, split, templateAccountGuid, fraction);
+          return existing;
+        }
+        const splitId = ids?.templateSplits?.[index];
+        if (!splitId) {
+          throw new GncXmlError("missing template split id");
+        }
+        const created = buildTemplateSplitNode(
+          splitId,
+          templateAccountGuid,
+          split,
+          fraction,
+        );
+        splitsContainer.children.push(created);
+        return created;
+      });
+      for (const staleSplit of moreSplitNodes.slice(replacement.length)) {
+        removeChild(splitsContainer, staleSplit);
+      }
+    }
+
     return this.readScheduledTransaction(sxNode);
   }
 
@@ -2682,6 +2993,13 @@ export class GncXmlDocument {
     }
     const instanceCount = Number(decoded(first(sxNode, "instanceCount")) || "0");
     setLeafText(sxNode, "sx:instanceCount", String(instanceCount + 1));
+    const remainingNode = first(sxNode, "rem-occur");
+    if (remainingNode) {
+      const remaining = Number(decoded(remainingNode) || "0");
+      if (remaining > 0) {
+        setLeafText(sxNode, "sx:rem-occur", String(remaining - 1));
+      }
+    }
   }
 
   // MARK: budgets
