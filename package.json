@@ -30,6 +30,7 @@
     "dev": "./scripts/dev.sh",
     "reset": "node scripts/reset.mjs",
     "e2e": "./scripts/e2e.sh",
+    "record:demo": "playwright test --config playwright.record.config.ts",
     "deploy:local": "./scripts/deploy.sh local",
     "deploy:production": "./scripts/deploy.sh production"
   },
