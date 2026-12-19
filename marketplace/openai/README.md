@@ -39,10 +39,15 @@ pnpm record:demo
   Chrome window and waits up to 5 minutes for you to sign in to ChatGPT there;
   Playwright then copies the signed-in session into a temporary recorded
   context. Later runs reuse the dedicated profile's login.
-- Requires the Saldima custom MCP plugin to be installed in ChatGPT and named
-  `Saldima` (override with `SALDIMA_PLUGIN_NAME`).
+- Requires the Saldima custom MCP plugin to be installed in ChatGPT; the
+  default name is `Saldima Demo` (override with `SALDIMA_PLUGIN_NAME`, e.g.
+  `SALDIMA_PLUGIN_NAME=Saldima`). The signed-in session is also cached at
+  `~/.config/saldima-recording-chrome/chatgpt-storage-state.json` (mode 600)
+  so later runs do not need to sign in again unless the session expires.
 - Uses the public one-click demo book (`https://demo.saldima.com/app/demo`)
-  read-only; no credentials appear in the recording.
+  read-only; no credentials appear in the recording. For the dry-run prompt the
+  recorder clicks ChatGPT's one-time **Allow once** approval on the Saldima
+  dry-run card (never "Always allow"), so no book changes occur.
 - Writes `~/Videos/saldima-demo-walkthrough.webm` and, when `ffmpeg` is
   available, `~/Videos/saldima-demo-walkthrough.mp4`. Override the path with
   `DEMO_VIDEO_PATH`; `RECORD_DEMO_WEB_ONLY=1` records just the demo-book intro
