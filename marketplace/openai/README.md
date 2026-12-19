@@ -33,9 +33,12 @@ custom plugin in a local ChatGPT browser session:
 pnpm record:demo
 ```
 
-- Uses a **dedicated** Chrome profile at `~/.config/saldima-recording-chrome`
-  (never your normal Chrome profile; the first run opens a Chrome window and
-  waits up to 5 minutes for you to sign in to ChatGPT; later runs reuse it).
+- Launches your normal Google Chrome binary with a **dedicated** profile at
+  `~/.config/saldima-recording-chrome` and a local debugging port (Chrome 152
+  blocks automation on the default profile). The first run opens that normal
+  Chrome window and waits up to 5 minutes for you to sign in to ChatGPT there;
+  Playwright then copies the signed-in session into a temporary recorded
+  context. Later runs reuse the dedicated profile's login.
 - Requires the Saldima custom MCP plugin to be installed in ChatGPT and named
   `Saldima` (override with `SALDIMA_PLUGIN_NAME`).
 - Uses the public one-click demo book (`https://demo.saldima.com/app/demo`)

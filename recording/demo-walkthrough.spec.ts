@@ -8,16 +8,20 @@
  *    using the review prompts from `marketplace/openai/saldima/plugin.json`,
  *  - saves a Playwright video (WebM, plus MP4 when ffmpeg is available).
  *
- * Chrome refuses remote debugging/automation on its *default* profile, so
- * this test uses a dedicated profile at `~/.config/saldima-recording-chrome`.
- * The first run opens a real Chrome window and waits for the user to sign in
- * to ChatGPT there (up to 5 minutes); the session is reused on later runs.
- * Override the profile/path/URLs with env vars documented in
- * `marketplace/openai/README.md`.
+ * Chrome 152 refuses remote debugging on its *default* profile, and
+ * Playwright-launched Chrome can be rejected by provider login pages, so
+ * this starts the user's normal Google Chrome binary with a dedicated
+ * profile at `~/.config/saldima-recording-chrome` and a local CDP port. The
+ * first run opens that normal Chrome window and waits for the user to sign
+ * in to ChatGPT there (up to 5 minutes); Playwright then copies the
+ * signed-in session state into a temporary recorded context. Later runs
+ * reuse the dedicated profile. Override the profile/path/URLs with env vars
+ * documented in `marketplace/openai/README.md`.
  */
 
-import { execFileSync } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -44,7 +48,6 @@ const PLUGIN_NAME = process.env.SALDIMA_PLUGIN_NAME ?? "Saldima";
 const WEB_ONLY = process.env.RECORD_DEMO_WEB_ONLY === "1";
 const SKIP_WEB_INTRO = process.env.RECORD_DEMO_SKIP_WEB_INTRO === "1";
 const VIDEO_SIZE = { width: 1280, height: 720 } as const;
-const CHROME_ARGS = ["--ozone-platform=x11", "--disable-gpu"] as const;
 
 const DEMO_PROMPTS = [
   "List my Saldima accounts and show my trial balance.",
@@ -155,76 +158,154 @@ async function clearComposer(page: Page): Promise<void> {
   await hold(page, 200);
 }
 
-async function launchContext(
-  profileDir: string,
-  options: { readonly videoDir?: string } = {},
-): Promise<BrowserContext> {
-  fs.mkdirSync(profileDir, { recursive: true });
-  return chromium.launchPersistentContext(profileDir, {
-    channel: "chrome",
-    headless: false,
-    viewport: { ...VIDEO_SIZE },
-    args: [...CHROME_ARGS],
-    acceptDownloads: false,
-    ...(options.videoDir
-      ? { recordVideo: { dir: options.videoDir, size: { ...VIDEO_SIZE } } }
-      : {}),
+function chromeBinary(): string {
+  if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
+  for (const candidate of ["/usr/bin/google-chrome", "/opt/google/chrome/chrome"]) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return "google-chrome";
+}
+
+async function freeCdpPort(): Promise<number> {
+  if (process.env.RECORDING_CDP_PORT) {
+    return Number(process.env.RECORDING_CDP_PORT);
+  }
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 9223;
+      server.close(() => resolve(port));
+    });
   });
 }
 
-async function prepareChatGptProfile(): Promise<void> {
-  console.log(`Opening dedicated recording Chrome profile: ${PROFILE_DIR}`);
-  const context = await launchContext(PROFILE_DIR);
-  try {
-    const initialPage = context.pages()[0] ?? (await context.newPage());
-    await initialPage.goto(CHATGPT_URL, {
-      waitUntil: "domcontentloaded",
-      timeout: 60_000,
-    });
-    await hold(initialPage, 3000);
-
-    let signedInPage = await findLoggedInPage(context);
-    if (!signedInPage) {
-      const loginButton = initialPage
-        .getByRole("button", { name: /^log in$/i })
-        .first();
-      if (await loginButton.isVisible().catch(() => false)) {
-        await loginButton.click({ timeout: 3000 }).catch(() => {});
-      }
-      console.log(
-        "Sign in to ChatGPT in the opened Chrome window. The recording starts automatically once the composer appears (waiting up to 5 minutes)...",
-      );
-      const deadline = Date.now() + 5 * 60 * 1000;
-      while (Date.now() < deadline) {
-        signedInPage = await findLoggedInPage(context);
-        if (signedInPage) break;
-        await sleep(2000);
-      }
+async function waitForCdp(port: number, timeoutMs = 30_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+      if (response.ok) return;
+    } catch {
+      // Chrome still starting.
     }
-    if (!signedInPage) {
-      throw new Error(
-        "ChatGPT sign-in was not completed in time. Re-run `pnpm record:demo` and finish signing in to the dedicated Chrome window.",
-      );
-    }
-    console.log("ChatGPT is signed in; verifying the Saldima plugin mention...");
-    await signedInPage.goto(CHATGPT_URL, {
-      waitUntil: "domcontentloaded",
-      timeout: 60_000,
-    });
-    await composerLocator(signedInPage);
-    await hold(signedInPage, 1000);
-    await clearComposer(signedInPage);
-    const found = await selectSaldimaMention(signedInPage, { throwIfMissing: false });
-    await clearComposer(signedInPage);
-    if (!found) {
-      throw new Error(
-        `Could not find "${PLUGIN_NAME}" in ChatGPT's @ plugin menu. Install the Saldima custom MCP plugin in ChatGPT (or set SALDIMA_PLUGIN_NAME to its exact name), then re-run.`,
-      );
-    }
-    console.log("Saldima plugin mention found.");
-  } finally {
-    await context.close().catch(() => {});
+    await sleep(300);
   }
+  throw new Error(`Chrome did not expose its debugging endpoint on 127.0.0.1:${port}.`);
+}
+
+interface NormalChrome {
+  readonly child: ChildProcess;
+  readonly browser: Browser;
+  readonly existingContext: BrowserContext;
+}
+
+/**
+ * Start the user's real Google Chrome normally (no Playwright automation
+ * flags, which provider login pages reject) with a dedicated profile and a
+ * local CDP port. The user signs in to ChatGPT in that normal window; then
+ * Playwright connects over CDP, copies the signed-in storage state into a
+ * temporary recorded context, and records the demo there.
+ */
+async function startNormalChrome(): Promise<NormalChrome> {
+  fs.mkdirSync(PROFILE_DIR, { recursive: true });
+  const port = await freeCdpPort();
+  const child = spawn(
+    chromeBinary(),
+    [
+      `--user-data-dir=${PROFILE_DIR}`,
+      `--remote-debugging-port=${port}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--ozone-platform=x11",
+      "--disable-gpu",
+      ...(WEB_ONLY ? ["about:blank"] : [CHATGPT_URL]),
+    ],
+    { detached: true, stdio: "ignore" },
+  );
+  child.unref();
+  try {
+    await waitForCdp(port);
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+    const existingContext = browser.contexts()[0] ?? (await browser.newContext());
+    return { child, browser, existingContext };
+  } catch (error) {
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, "SIGTERM");
+      } catch {
+        // already exited
+      }
+    }
+    throw error;
+  }
+}
+
+async function stopNormalChrome(instance: NormalChrome): Promise<void> {
+  await instance.browser.close().catch(() => {});
+  if (instance.child.pid) {
+    try {
+      process.kill(-instance.child.pid, "SIGTERM");
+    } catch {
+      // already exited
+    }
+  }
+  await sleep(300);
+}
+
+async function ensureChatGptLogin(context: BrowserContext): Promise<Page> {
+  console.log(
+    `Normal Chrome window ready with dedicated profile: ${PROFILE_DIR}. If ChatGPT asks you to log in, sign in there as usual.`,
+  );
+  const hasChatGptPage = context
+    .pages()
+    .some((page) => page.url().startsWith("https://chatgpt.com"));
+  if (!hasChatGptPage) {
+    const firstPage = context.pages()[0] ?? (await context.newPage());
+    await firstPage.goto(CHATGPT_URL, {
+      waitUntil: "domcontentloaded",
+      timeout: 60_000,
+    });
+  }
+  await sleep(1500);
+  let signedInPage = await findLoggedInPage(context);
+  if (!signedInPage) {
+    console.log(
+      "Sign in to ChatGPT by clicking Log in in the opened Chrome window. The recording starts automatically once the chat composer appears (waiting up to 5 minutes)...",
+    );
+    const deadline = Date.now() + 5 * 60 * 1000;
+    while (Date.now() < deadline) {
+      signedInPage = await findLoggedInPage(context);
+      if (signedInPage) break;
+      await sleep(2000);
+    }
+  }
+  if (!signedInPage) {
+    throw new Error(
+      "ChatGPT sign-in was not completed in time. Re-run `pnpm record:demo` and finish signing in to the opened Chrome window.",
+    );
+  }
+  return signedInPage;
+}
+
+async function verifySaldimaMention(page: Page): Promise<void> {
+  console.log("ChatGPT is signed in; verifying the Saldima plugin mention...");
+  await page.goto(CHATGPT_URL, {
+    waitUntil: "domcontentloaded",
+    timeout: 60_000,
+  });
+  await composerLocator(page);
+  await hold(page, 1000);
+  await clearComposer(page);
+  const found = await selectSaldimaMention(page, { throwIfMissing: false });
+  await clearComposer(page);
+  if (!found) {
+    throw new Error(
+      `Could not find "${PLUGIN_NAME}" in ChatGPT's @ plugin menu. Install the Saldima custom MCP plugin in ChatGPT (or set SALDIMA_PLUGIN_NAME to its exact name), then re-run.`,
+    );
+  }
+  console.log("Saldima plugin mention found.");
 }
 
 async function findVisibleOption(
@@ -443,17 +524,27 @@ async function saveVideo(
 }
 
 test("record the Saldima demo walkthrough with ChatGPT", async () => {
-  if (!WEB_ONLY) {
-    await prepareChatGptProfile();
-  } else {
-    console.log("RECORD_DEMO_WEB_ONLY=1: skipping ChatGPT login/plugin checks.");
-  }
-
   const rawVideoDir = fs.mkdtempSync(path.join(os.tmpdir(), "saldima-demo-video-"));
-  const context = await launchContext(PROFILE_DIR, { videoDir: rawVideoDir });
+  const chrome = await startNormalChrome();
+  let recordContext: BrowserContext | null = null;
   let recordedPage: Page | null = null;
   try {
-    const page = context.pages()[0] ?? (await context.newPage());
+    let storageState: Awaited<ReturnType<BrowserContext["storageState"]>> | undefined;
+    if (!WEB_ONLY) {
+      const signedIn = await ensureChatGptLogin(chrome.existingContext);
+      await verifySaldimaMention(signedIn);
+      storageState = await chrome.existingContext.storageState();
+    } else {
+      console.log("RECORD_DEMO_WEB_ONLY=1: skipping ChatGPT login/plugin checks.");
+    }
+
+    recordContext = await chrome.browser.newContext({
+      viewport: { ...VIDEO_SIZE },
+      locale: "en-US",
+      recordVideo: { dir: rawVideoDir, size: { ...VIDEO_SIZE } },
+      ...(storageState ? { storageState } : {}),
+    });
+    const page = await recordContext.newPage();
     recordedPage = page;
     await page.setViewportSize({ ...VIDEO_SIZE });
     if (!SKIP_WEB_INTRO) await recordDemoIntro(page);
@@ -461,12 +552,13 @@ test("record the Saldima demo walkthrough with ChatGPT", async () => {
     await hold(page, 1800);
   } finally {
     const pageForVideo = recordedPage;
-    await context.close().catch(() => {});
+    if (recordContext) await recordContext.close().catch(() => {});
     if (pageForVideo) {
       const saved = await saveVideo(pageForVideo, rawVideoDir);
       console.log(`Saved video: ${saved.webm}`);
       if (saved.mp4) console.log(`Saved MP4: ${saved.mp4}`);
     }
+    await stopNormalChrome(chrome);
   }
   expect(fs.existsSync(VIDEO_PATH)).toBe(true);
 });
