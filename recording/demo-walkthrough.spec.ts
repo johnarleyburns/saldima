@@ -44,7 +44,10 @@ const VIDEO_PATH =
 const CHATGPT_URL = process.env.CHATGPT_URL ?? "https://chatgpt.com/";
 const DEMO_BOOK_URL =
   process.env.SALDIMA_DEMO_URL ?? "https://demo.saldima.com/app/demo";
-const PLUGIN_NAME = process.env.SALDIMA_PLUGIN_NAME ?? "Saldima";
+const PLUGIN_NAME = process.env.SALDIMA_PLUGIN_NAME ?? "Saldima Demo";
+const STORAGE_STATE_PATH =
+  process.env.RECORDING_STORAGE_STATE ??
+  path.join(PROFILE_DIR, "chatgpt-storage-state.json");
 const WEB_ONLY = process.env.RECORD_DEMO_WEB_ONLY === "1";
 const SKIP_WEB_INTRO = process.env.RECORD_DEMO_SKIP_WEB_INTRO === "1";
 const VIDEO_SIZE = { width: 1280, height: 720 } as const;
@@ -119,7 +122,7 @@ async function visualClick(page: Page, target: Locator): Promise<void> {
     await hold(page, 250);
   }
   await target.click();
-  await hold(page, 300);
+  await hold(page, 200);
 }
 
 async function composerLocator(page: Page): Promise<Locator> {
@@ -308,22 +311,39 @@ async function verifySaldimaMention(page: Page): Promise<void> {
   console.log("Saldima plugin mention found.");
 }
 
-async function findVisibleOption(
+async function findMentionPluginOption(
   page: Page,
   pluginName: string,
 ): Promise<Locator | null> {
-  const pattern = new RegExp(pluginName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-  const candidates = [
-    page.getByRole("option", { name: pattern }).first(),
-    page.getByRole("menuitem", { name: pattern }).first(),
-    page.locator('[role="option"]').filter({ hasText: pattern }).first(),
-    page.locator('[role="menuitem"]').filter({ hasText: pattern }).first(),
-    page.locator('[role="listbox"]').getByText(pattern).first(),
-    page.locator('[role="menu"]').getByText(pattern).first(),
-    page.getByText(pluginName, { exact: true }).last(),
+  const target = pluginName.replace(/\s+/g, " ").trim().toLowerCase();
+  // Scope to the @ mention suggestion menu; a previous chat message can also
+  // contain the plugin name as a clickable mention, which is not an option.
+  // Typing a multi-word plugin name can move it from the "plugins" section to
+  // "exact-matches", which is still inside [data-mention-section-id].
+  // Match in the browser: Playwright's hasText uses textContent (which
+  // concatenates the name and description without a separator), so an
+  // anchored regex against the visible innerText fails on "NameName".
+  const selectors = [
+    "[data-plugin-impression-id]",
+    "[data-mention-section-id] button",
+    '[role="option"]',
+    '[role="menuitem"]',
+    '[role="listbox"] button',
+    '[role="menu"] button',
   ];
-  for (const candidate of candidates) {
-    if (await candidate.isVisible().catch(() => false)) return candidate;
+  for (const selector of selectors) {
+    const locator = page.locator(selector);
+    const index = await locator
+      .evaluateAll((elements, name) => {
+        return elements.findIndex((element) => {
+          const el = element as HTMLElement;
+          if (el.offsetParent === null) return false;
+          const text = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+          return text === name || text.startsWith(name);
+        });
+      }, target)
+      .catch(() => -1);
+    if (index >= 0) return locator.nth(index);
   }
   return null;
 }
@@ -335,13 +355,18 @@ async function selectSaldimaMention(
   const composer = await composerLocator(page);
   await visualClick(page, composer);
   await page.keyboard.type("@", { delay: 80 });
+  await page
+    .locator("[data-mention-section-id] button, [data-plugin-impression-id]")
+    .first()
+    .waitFor({ state: "visible", timeout: 10_000 })
+    .catch(() => {});
+  await hold(page, 200);
+  await page.keyboard.type(PLUGIN_NAME, { delay: 45 });
+  await hold(page, 200);
   let option: Locator | null = null;
-  for (let attempt = 0; attempt < 16; attempt += 1) {
-    option = await findVisibleOption(page, PLUGIN_NAME);
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    option = await findMentionPluginOption(page, PLUGIN_NAME);
     if (option) break;
-    if (attempt === 5) {
-      await page.keyboard.type(PLUGIN_NAME, { delay: 80 });
-    }
     await hold(page, 300);
   }
   if (!option) {
@@ -355,9 +380,9 @@ async function selectSaldimaMention(
     return false;
   }
   await visualClick(page, option);
-  await hold(page, 500);
-  await page.keyboard.press("End").catch(() => {});
   await hold(page, 200);
+  await page.keyboard.press("End").catch(() => {});
+  await hold(page, 100);
   return true;
 }
 
@@ -369,7 +394,7 @@ async function recordDemoIntro(page: Page): Promise<void> {
   });
   await page.waitForLoadState("networkidle").catch(() => {});
   await installVisualCursor(page);
-  await hold(page, 2600);
+  await hold(page, 1000);
 
   const demoOrigin = new URL(page.url()).origin;
   await page.goto(`${demoOrigin}/app/accounts`, {
@@ -377,63 +402,178 @@ async function recordDemoIntro(page: Page): Promise<void> {
     timeout: 60_000,
   });
   await installVisualCursor(page);
-  await hold(page, 1200);
+  await hold(page, 500);
   await page.mouse.move(640, 420, { steps: 18 });
-  await hold(page, 1800);
+  await hold(page, 700);
   await page.mouse.wheel(0, 260);
-  await hold(page, 1400);
+  await hold(page, 500);
 
   await page.goto(`${demoOrigin}/app/journal`, {
     waitUntil: "domcontentloaded",
     timeout: 60_000,
   });
   await installVisualCursor(page);
-  await hold(page, 1200);
+  await hold(page, 500);
   await page.mouse.move(560, 480, { steps: 16 });
-  await hold(page, 1800);
+  await hold(page, 700);
   await page.mouse.wheel(0, 300);
-  await hold(page, 1500);
+  await hold(page, 600);
+}
+
+async function conversationText(page: Page): Promise<string> {
+  const main = page.locator("main").first();
+  const scope = (await main.count().catch(() => 0)) > 0 ? main : page.locator("body");
+  return (await scope.textContent().catch(() => "")).replace(/\s+/g, " ").trim();
+}
+
+async function stopControlVisible(page: Page): Promise<boolean> {
+  try {
+    return await page.locator("button").evaluateAll((buttons) =>
+      buttons.some((button) => {
+        const el = button as HTMLElement;
+        const style = window.getComputedStyle(el);
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          el.offsetParent === null
+        ) {
+          return false;
+        }
+        const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+        const label =
+          `${text} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("title") || ""} ${el.getAttribute("data-testid") || ""}`.toLowerCase();
+        if (/stop (adding|upload|sharing|recording)/.test(label)) return false;
+        return (
+          /stop generating|stop streaming|stop responding|stop thinking/.test(label) ||
+          /^stop$/.test(text.toLowerCase()) ||
+          /\bstop\b/.test(label)
+        );
+      }),
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function completionStatusVisible(page: Page): Promise<boolean> {
+  try {
+    return await page.locator("button").evaluateAll((buttons) =>
+      buttons.some((button) => {
+        const el = button as HTMLElement;
+        if (el.offsetParent === null) return false;
+        const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+        return /^(worked|thought|analyzed|searched|ran|reasoned) for \d/i.test(text);
+      }),
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function findSaldimaDryRunApprovalButton(page: Page): Promise<Locator | null> {
+  try {
+    const body = ((await page.locator("body").textContent()) || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    const pluginName = PLUGIN_NAME.replace(/\s+/g, " ").trim().toLowerCase();
+    if (
+      !body.includes(`allow chatgpt to use ${pluginName}?`) ||
+      !body.includes("as a dry run")
+    ) {
+      return null;
+    }
+    const buttons = page.locator("button");
+    const index = await buttons.evaluateAll((els) =>
+      els.findIndex((element) => {
+        const el = element as HTMLElement;
+        if (el.offsetParent === null) return false;
+        const text = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+        return text.startsWith("allow once");
+      }),
+    );
+    return index >= 0 ? buttons.nth(index) : null;
+  } catch {
+    return null;
+  }
 }
 
 async function waitForResponse(
   page: Page,
-  previousAssistantCount: number,
+  options: {
+    readonly previousAssistantCount: number;
+    readonly beforeText: string;
+    readonly expectApproval?: boolean;
+  },
 ): Promise<void> {
   const assistantMessages = page.locator('[data-message-author-role="assistant"]');
-  await page.waitForFunction(
-    ({ count }) =>
-      document.querySelectorAll('[data-message-author-role="assistant"]').length >
-        count ||
-      Boolean(
-        document.querySelector(
-          '[data-testid="stop-button"], button[aria-label*="Stop generating" i]',
-        ),
-      ),
-    { count: previousAssistantCount },
-    { timeout: 120_000 },
-  );
-
+  const sendTime = Date.now();
   let lastText = "";
   let stableTicks = 0;
-  for (let tick = 0; tick < 180; tick += 1) {
-    const texts = await assistantMessages.allInnerTexts().catch(() => []);
-    const latest = (texts.at(-1) ?? "").trim();
-    const stopVisible = await page
-      .locator('[data-testid="stop-button"], button[aria-label*="Stop generating" i]')
-      .first()
-      .isVisible()
-      .catch(() => false);
-    if (latest && latest === lastText && !stopVisible) {
-      stableTicks += 1;
-    } else {
-      lastText = latest;
-      stableTicks = 0;
-    }
-    if ((await assistantMessages.count()) > previousAssistantCount && !stopVisible) {
-      const newCount = await assistantMessages.count();
-      if (latest && stableTicks >= 3 && newCount > previousAssistantCount) return;
-    }
+  let sawStop = false;
+  let approvalCount = 0;
+  let approvedAt = 0;
+  let confirmationStartedAt = 0;
+
+  for (let tick = 0; tick < 240; tick += 1) {
     await hold(page, 1000);
+    const approval = await findSaldimaDryRunApprovalButton(page);
+    if (approval) {
+      console.log(`  approving ${PLUGIN_NAME} dry-run tool call once...`);
+      await visualClick(page, approval);
+      approvalCount += 1;
+      approvedAt = Date.now();
+      confirmationStartedAt = 0;
+      stableTicks = 0;
+      sawStop = false;
+      lastText = await conversationText(page);
+      await hold(page, 1000);
+      continue;
+    }
+    const currentText = await conversationText(page);
+    const stopVisible = await stopControlVisible(page);
+    if (stopVisible) sawStop = true;
+    if (currentText !== lastText) {
+      lastText = currentText;
+      stableTicks = 0;
+    } else {
+      stableTicks += 1;
+    }
+    const assistantCount = await assistantMessages.count().catch(() => 0);
+    const completed = await completionStatusVisible(page);
+    const approvalSettled = approvalCount === 0 || Date.now() - approvedAt >= 12_000;
+    const minStableTicks = approvalCount > 0 ? 2 : 1;
+    const elapsed = Date.now() - sendTime;
+    const conditionsMet =
+      (assistantCount > options.previousAssistantCount &&
+        !stopVisible &&
+        stableTicks >= 2 &&
+        approvalSettled) ||
+      (completed && !stopVisible && stableTicks >= minStableTicks && approvalSettled) ||
+      (sawStop && !stopVisible && stableTicks >= 2 && approvalSettled) ||
+      (elapsed >= 15_000 &&
+        stableTicks >= 6 &&
+        currentText !== options.beforeText &&
+        !stopVisible &&
+        approvalSettled);
+    if (!conditionsMet) continue;
+    // The dry-run approval card can render a moment after the completion
+    // status; keep polling briefly for it before closing the response.
+    if (options.expectApproval && approvalCount === 0) {
+      if (!confirmationStartedAt) {
+        confirmationStartedAt = Date.now();
+        console.log("  waiting for the Saldima Demo approval prompt...");
+      }
+      if (Date.now() - confirmationStartedAt < 20_000) continue;
+      console.log("  no approval prompt appeared; treating response as finished");
+    }
+    console.log(
+      elapsed >= 15_000
+        ? `  response settled after ${Math.round(elapsed / 1000)}s (${currentText.length} chars)`
+        : `  response finished (${currentText.length} chars)`,
+    );
+    await hold(page, 250);
+    return;
   }
   throw new Error(
     "ChatGPT did not finish responding within the recording timeout. Check the conversation and selectors.",
@@ -448,7 +588,7 @@ async function recordChatGptDemo(page: Page): Promise<void> {
   });
   await composerLocator(page);
   await installVisualCursor(page);
-  await hold(page, 1800);
+  await hold(page, 1000);
 
   // Prefer the sidebar "New chat" control when present; otherwise root is already a new chat.
   const newChat = page
@@ -457,24 +597,28 @@ async function recordChatGptDemo(page: Page): Promise<void> {
     .first();
   if (await newChat.isVisible().catch(() => false)) {
     await visualClick(page, newChat);
-    await hold(page, 1500);
+    await hold(page, 1000);
   }
   await clearComposer(page);
 
   for (const [index, prompt] of DEMO_PROMPTS.entries()) {
     console.log(`Recording prompt ${index + 1}/${DEMO_PROMPTS.length}...`);
     await selectSaldimaMention(page, { throwIfMissing: true });
-    await page.keyboard.type(prompt, { delay: 13 });
-    await hold(page, 700);
+    await page.keyboard.type(prompt, { delay: 8 });
+    await hold(page, 200);
     const assistantMessages = page.locator('[data-message-author-role="assistant"]');
-    const beforeCount = await assistantMessages.count();
+    const beforeCount = await assistantMessages.count().catch(() => 0);
+    const beforeText = await conversationText(page);
     await page.keyboard.press("Enter");
-    await waitForResponse(page, beforeCount);
-    const lastAssistant = assistantMessages.last();
-    await lastAssistant.scrollIntoViewIfNeeded().catch(() => {});
-    await hold(page, 2200);
-    await page.mouse.wheel(0, 480);
-    await hold(page, 1800);
+    await waitForResponse(page, {
+      previousAssistantCount: beforeCount,
+      beforeText,
+      expectApproval: prompt.includes("dry_run"),
+    });
+    await hold(page, 300);
+    await page.mouse.move(640, 420);
+    await page.mouse.wheel(0, 600);
+    await hold(page, 300);
     await clearComposer(page);
   }
 }
@@ -531,9 +675,58 @@ test("record the Saldima demo walkthrough with ChatGPT", async () => {
   try {
     let storageState: Awaited<ReturnType<BrowserContext["storageState"]>> | undefined;
     if (!WEB_ONLY) {
-      const signedIn = await ensureChatGptLogin(chrome.existingContext);
-      await verifySaldimaMention(signedIn);
-      storageState = await chrome.existingContext.storageState();
+      if (fs.existsSync(STORAGE_STATE_PATH)) {
+        try {
+          const saved = JSON.parse(
+            fs.readFileSync(STORAGE_STATE_PATH, "utf8"),
+          ) as Awaited<ReturnType<BrowserContext["storageState"]>>;
+          const probeContext = await chrome.browser.newContext({
+            viewport: { ...VIDEO_SIZE },
+            locale: "en-US",
+            storageState: saved,
+          });
+          const probePage = await probeContext.newPage();
+          await probePage.goto(CHATGPT_URL, {
+            waitUntil: "domcontentloaded",
+            timeout: 60_000,
+          });
+          let probeReady = false;
+          for (let attempt = 0; attempt < 15; attempt += 1) {
+            await hold(probePage, 1000);
+            if (await composerReady(probePage)) {
+              probeReady = true;
+              break;
+            }
+          }
+          if (probeReady) {
+            console.log("Using saved ChatGPT session state.");
+            await verifySaldimaMention(probePage);
+            const refreshed = await probeContext.storageState();
+            await probeContext.close().catch(() => {});
+            storageState = refreshed;
+            fs.writeFileSync(STORAGE_STATE_PATH, JSON.stringify(refreshed), {
+              mode: 0o600,
+            });
+          } else {
+            await probeContext.close().catch(() => {});
+          }
+        } catch (error) {
+          console.log(
+            `Saved ChatGPT session could not be reused: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
+      if (!storageState) {
+        const signedIn = await ensureChatGptLogin(chrome.existingContext);
+        await verifySaldimaMention(signedIn);
+        storageState = await chrome.existingContext.storageState();
+        fs.writeFileSync(STORAGE_STATE_PATH, JSON.stringify(storageState), {
+          mode: 0o600,
+        });
+        console.log(`Saved ChatGPT session state: ${STORAGE_STATE_PATH}`);
+      }
     } else {
       console.log("RECORD_DEMO_WEB_ONLY=1: skipping ChatGPT login/plugin checks.");
     }
@@ -549,7 +742,7 @@ test("record the Saldima demo walkthrough with ChatGPT", async () => {
     await page.setViewportSize({ ...VIDEO_SIZE });
     if (!SKIP_WEB_INTRO) await recordDemoIntro(page);
     if (!WEB_ONLY) await recordChatGptDemo(page);
-    await hold(page, 1800);
+    await hold(page, 500);
   } finally {
     const pageForVideo = recordedPage;
     if (recordContext) await recordContext.close().catch(() => {});
