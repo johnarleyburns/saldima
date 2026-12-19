@@ -569,6 +569,29 @@ describe("MCP tool titles and annotations", () => {
   });
 });
 
+describe("scheduled transaction write tool metadata", () => {
+  it("marks state-changing schedule tools destructive and accurately describes update fields", () => {
+    const update = MCP_TOOL_DEFINITIONS.find(
+      (tool) => tool.name === "update_scheduled_transaction",
+    );
+    expect(update?.annotations.destructiveHint).toBe(true);
+    expect(update?.inputSchema.properties.description).toBeDefined();
+    expect(update?.description).toContain("description");
+    expect(update?.description).not.toMatch(/description[^.]*not editable/i);
+    expect(update?.description).toContain("dry_run");
+    expect(update?.description).toMatch(/already-posted transactions are not changed/i);
+    for (const name of [
+      "enable_scheduled_transaction",
+      "disable_scheduled_transaction",
+    ]) {
+      expect(
+        MCP_TOOL_DEFINITIONS.find((tool) => tool.name === name)?.annotations
+          .destructiveHint,
+      ).toBe(true);
+    }
+  });
+});
+
 describe("list_prices tool description", () => {
   it("names desktop GnuCash's Tools menu item 'Price Database', not 'Price Editor'", () => {
     // Verified against a real, locally installed GnuCash 5.5: the Tools

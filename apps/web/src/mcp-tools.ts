@@ -857,7 +857,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_scheduled_transaction",
     description:
-      "Updates a scheduled transaction's editable settings (name, enabled, auto-create/notify flags, advance days). The recurrence, start/end, description and template splits are not editable here -- delete the schedule and create a new one for those. Provide at least one field to update.",
+      "Updates an existing scheduled transaction in place: its name, the description carried by future posted transactions, enabled flag, auto-create/notify flags, and advance create/remind days. Changes are saved immediately and can change how future due instances are surfaced or posted automatically; use dry_run: true to preview without saving. Already-posted transactions are not changed. The recurrence, start/end dates, currency and template splits cannot be changed here -- delete the schedule and create a new one for those. Provide at least one field to update.",
     inputSchema: schema(
       {
         scheduled_transaction_id: {
@@ -871,7 +871,7 @@ const RAW_TOOL_DEFINITIONS = [
         },
         description: {
           type: "string",
-          description: "Description each posted transaction will carry.",
+          description: "Description each future posted transaction will carry.",
         },
         enabled: {
           type: "boolean",
@@ -1096,7 +1096,7 @@ const TOOL_METADATA = {
   update_scheduled_transaction: {
     title: "Update scheduled transaction",
     readOnly: false,
-    destructive: false,
+    destructive: true,
   },
   delete_scheduled_transaction: {
     title: "Delete scheduled transaction",
@@ -1106,12 +1106,12 @@ const TOOL_METADATA = {
   enable_scheduled_transaction: {
     title: "Enable scheduled transaction",
     readOnly: false,
-    destructive: false,
+    destructive: true,
   },
   disable_scheduled_transaction: {
     title: "Disable scheduled transaction",
     readOnly: false,
-    destructive: false,
+    destructive: true,
   },
   check_due_scheduled_transactions: {
     title: "Check due scheduled transactions",
