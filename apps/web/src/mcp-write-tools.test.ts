@@ -3,25 +3,49 @@
 import { GncXmlDocument, money, newGuid, writeGnuCashXml } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import {
+  toolAddBillLine,
+  toolAddInvoiceLine,
   toolApproveScheduledInstance,
   toolCompleteStatementReconciliation,
   toolConvertMoney,
   toolCreateAccount,
+  toolCreateBill,
   toolCreateBudget,
+  toolCreateCustomer,
+  toolCreateInvoice,
   toolCreatePrice,
   toolCreateScheduledTransaction,
   toolCreateStatement,
   toolCreateTransaction,
+  toolCreateVendor,
+  toolDeleteAccount,
+  toolDeleteBill,
+  toolDeleteBillLine,
+  toolDeleteBudget,
+  toolDeleteCustomer,
+  toolDeleteInvoice,
+  toolDeleteInvoiceLine,
+  toolDeletePrice,
   toolDeleteScheduledTransaction,
+  toolDeleteStatement,
+  toolDeleteVendor,
   toolDisableScheduledTransaction,
   toolEnableScheduledTransaction,
   toolImportTransaction,
+  toolPostBill,
+  toolPostInvoice,
   toolReconcileSplit,
   toolReverseTransaction,
   toolSetBudgetAmount,
   toolSkipScheduledInstance,
   toolUnvoidTransaction,
+  toolUpdateAccount,
+  toolUpdateBudget,
+  toolUpdateCustomer,
+  toolUpdatePrice,
   toolUpdateScheduledTransaction,
+  toolUpdateStatement,
+  toolUpdateVendor,
   toolVoidTransaction,
 } from "./mcp-write-tools.ts";
 
@@ -1362,5 +1386,251 @@ describe("toolReverseTransaction", () => {
     toolReverseTransaction(clone, { transaction_id: transaction.guid });
     expect(document.transaction(transaction.guid)?.reversedBy).toBeNull();
     expect(document.transactions()).toHaveLength(clone.transactions().length - 1);
+  });
+});
+
+describe("business objects and CRUD update/delete tools", () => {
+  it("creates, updates, posts and guards customer invoices and vendor bills", () => {
+    const { document, bankGuid, salesGuid, rentGuid } = buildFixture();
+    const customer = toolCreateCustomer(document, "USD", {
+      name: "Acme",
+      email: "billing@acme.test",
+    });
+    expect(customer).toMatchObject({
+      name: "Acme",
+      email: "billing@acme.test",
+      active: true,
+    });
+    expect(
+      toolUpdateCustomer(document, {
+        customer_id: customer.customer_id,
+        name: "Acme LLC",
+        active: false,
+      }),
+    ).toMatchObject({ name: "Acme LLC", active: false });
+
+    const invoice = toolCreateInvoice(document, "USD", {
+      customer_id: customer.customer_id,
+      invoice_number: "INV-1",
+      date_opened: "2026-03-01",
+      notes: "March work",
+    });
+    expect(invoice).toMatchObject({
+      invoice_number: "INV-1",
+      customer_id: customer.customer_id,
+      total: "0.00",
+      lines: [],
+    });
+    const extraLine = toolAddInvoiceLine(document, {
+      invoice_id: invoice.invoice_id,
+      date: "2026-03-01",
+      description: "Extra",
+      quantity: "1",
+      unit_price: "5.00",
+      income_account_id: salesGuid,
+    });
+    toolDeleteInvoiceLine(document, {
+      invoice_id: invoice.invoice_id,
+      line_id: extraLine.line_id,
+    });
+    const line = toolAddInvoiceLine(document, {
+      invoice_id: invoice.invoice_id,
+      date: "2026-03-01",
+      description: "Consulting",
+      quantity: "2",
+      unit_price: "50.00",
+      income_account_id: salesGuid,
+    });
+    expect(line).toMatchObject({
+      quantity: "2",
+      unit_price: "50.00",
+      amount: "100.00",
+    });
+    const posted = toolPostInvoice(
+      document,
+      {
+        invoice_id: invoice.invoice_id,
+        receivable_account_id: bankGuid,
+        posted_date: "2026-03-05",
+      },
+      "USD",
+    );
+    expect(posted).toMatchObject({
+      total: "100.00",
+      posted_date: "2026-03-05",
+    });
+    expect(document.invoice(invoice.invoice_id)?.datePosted).toBe("2026-03-05");
+    expect(() =>
+      toolAddInvoiceLine(document, {
+        invoice_id: invoice.invoice_id,
+        date: "2026-03-01",
+        description: "Late",
+        quantity: "1",
+        unit_price: "1.00",
+        income_account_id: salesGuid,
+      }),
+    ).toThrow(/posted invoice/);
+    expect(() =>
+      toolDeleteInvoice(document, { invoice_id: invoice.invoice_id }),
+    ).toThrow(/posted invoice/);
+    expect(() =>
+      toolDeleteCustomer(document, { customer_id: customer.customer_id }),
+    ).toThrow(/has invoices/);
+
+    const vendor = toolCreateVendor(document, "USD", {
+      name: "Landlord",
+      vendor_number: "V-1",
+    });
+    expect(
+      toolUpdateVendor(document, { vendor_id: vendor.vendor_id, notes: "Net 30" }),
+    ).toMatchObject({ notes: "Net 30" });
+    const bill = toolCreateBill(document, "USD", {
+      vendor_id: vendor.vendor_id,
+      bill_number: "BILL-1",
+      date_opened: "2026-03-02",
+    });
+    const extraBillLine = toolAddBillLine(document, {
+      bill_id: bill.bill_id,
+      date: "2026-03-02",
+      description: "Extra fee",
+      quantity: "1",
+      unit_price: "2.00",
+      expense_account_id: rentGuid,
+    });
+    toolDeleteBillLine(document, {
+      bill_id: bill.bill_id,
+      line_id: extraBillLine.line_id,
+    });
+    const billLine = toolAddBillLine(document, {
+      bill_id: bill.bill_id,
+      date: "2026-03-02",
+      description: "March rent",
+      quantity: "1",
+      unit_price: "20.00",
+      expense_account_id: rentGuid,
+    });
+    expect(billLine).toMatchObject({ amount: "20.00" });
+    const postedBill = toolPostBill(
+      document,
+      {
+        bill_id: bill.bill_id,
+        payable_account_id: bankGuid,
+        posted_date: "2026-03-03",
+      },
+      "USD",
+    );
+    expect(postedBill).toMatchObject({ total: "20.00" });
+    expect(() => toolDeleteBill(document, { bill_id: bill.bill_id })).toThrow(
+      /posted bill/,
+    );
+    expect(() => toolDeleteVendor(document, { vendor_id: vendor.vendor_id })).toThrow(
+      /has bills/,
+    );
+
+    const draftCustomer = toolCreateCustomer(document, "USD", { name: "Draft Co" });
+    const draftInvoice = toolCreateInvoice(document, "USD", {
+      customer_id: draftCustomer.customer_id,
+      invoice_number: "INV-2",
+      date_opened: "2026-03-01",
+    });
+    expect(
+      toolDeleteInvoice(document, { invoice_id: draftInvoice.invoice_id }),
+    ).toMatchObject({ deleted: true });
+    expect(
+      toolDeleteCustomer(document, { customer_id: draftCustomer.customer_id }),
+    ).toMatchObject({ deleted: true });
+    expect(() => toolDeleteVendor(document, { vendor_id: "f".repeat(32) })).toThrow(
+      /unknown vendor_id/,
+    );
+  });
+
+  it("updates and deletes accounts, budgets, prices and statements with validation", () => {
+    const { document, bankGuid } = buildFixture();
+    const created = toolCreateAccount(
+      document,
+      visibleRows(document),
+      ACCOUNT_TYPES,
+      "USD",
+      { name: "Temp", type: "EXPENSE" },
+    );
+    expect(
+      toolUpdateAccount(document, visibleRows(document), ACCOUNT_TYPES, {
+        account_id: created.account_id,
+        name: "Temp Renamed",
+        type: "EXPENSE",
+        tax_us_code: "N293",
+      }),
+    ).toMatchObject({ account_id: created.account_id, path: "Temp Renamed" });
+    expect(document.account(created.account_id)?.taxUsCode).toBe("N293");
+    expect(() =>
+      toolUpdateAccount(document, visibleRows(document), ACCOUNT_TYPES, {
+        account_id: created.account_id,
+        parent_id: created.account_id,
+      }),
+    ).toThrow(/not this account/);
+    expect(
+      toolDeleteAccount(document, visibleRows(document), {
+        account_id: created.account_id,
+      }),
+    ).toMatchObject({ deleted: true });
+    expect(() =>
+      toolDeleteAccount(document, visibleRows(document), { account_id: bankGuid }),
+    ).toThrow(/has transactions/);
+
+    const budget = toolCreateBudget(document, {
+      name: "Budget",
+      start: "2026-01-01",
+      period_type: "month",
+      period_count: 3,
+    });
+    expect(
+      toolUpdateBudget(document, {
+        budget_id: budget.budget_id,
+        name: "Budget 2",
+        period_count: 4,
+      }),
+    ).toMatchObject({ name: "Budget 2", period_count: 4 });
+    expect(toolDeleteBudget(document, { budget_id: budget.budget_id })).toMatchObject({
+      deleted: true,
+    });
+
+    const price = toolCreatePrice(document, {
+      commodity_space: "CURRENCY",
+      commodity_id: "EUR",
+      currency_space: "CURRENCY",
+      currency_id: "USD",
+      time: "2026-01-01",
+      value: "1.10",
+    });
+    expect(
+      toolUpdatePrice(document, { price_id: price.price_id, value: "1.15" }),
+    ).toMatchObject({ value: "1.15", commodity: "CURRENCY:EUR" });
+    expect(toolDeletePrice(document, { price_id: price.price_id })).toMatchObject({
+      deleted: true,
+    });
+
+    const statement = toolCreateStatement(document, "2026-01-01T00:00:00.000Z", {
+      account_id: bankGuid,
+      period_start: "2026-01-01",
+      period_end: "2026-01-31",
+      beginning_balance: "0.00",
+      ending_balance: "100.00",
+    });
+    expect(
+      toolUpdateStatement(document, {
+        statement_id: statement.statement_id,
+        ending_balance: "100.00",
+        reconciled_at: "2026-02-01T00:00:00.000Z",
+      }),
+    ).toMatchObject({
+      ending_balance: "100.00",
+      reconciled_at: "2026-02-01T00:00:00.000Z",
+    });
+    expect(
+      toolDeleteStatement(document, { statement_id: statement.statement_id }),
+    ).toMatchObject({ deleted: true });
+    expect(() =>
+      toolDeleteStatement(document, { statement_id: statement.statement_id }),
+    ).toThrow(/unknown statement_id/);
   });
 });

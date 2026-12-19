@@ -70,6 +70,8 @@ export const AUDIT_ACTIONS = [
   "commit_iif_import",
   "cancel_iif_import",
   "create_statement",
+  "update_statement",
+  "delete_statement",
   "complete_statement_reconciliation",
   "create_scheduled_transaction",
   "update_scheduled_transaction",

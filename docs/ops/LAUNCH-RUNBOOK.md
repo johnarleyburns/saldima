@@ -60,8 +60,10 @@ migration history in a non-additive way, or rotate `MASTER_KEY`.
   - `ci.yml` includes `PR author guard (owner only)` (fails PRs not authored by
     `johnarleyburns` / `johnarleyburns@gmail.com`).
   - `deploy-production.yml` runs after `ci` succeeds on `main`; `authorize`
-    verifies the merged PR author/account email and commit author email are
-    `johnarleyburns@gmail.com`, then `deploy` runs on GitHub `production`
+    verifies the merged PR author and merger are `johnarleyburns`
+    (`johnarleyburns@gmail.com`), the PR base is `main`, the PR is merged with
+    `merge_commit_sha` equal to the CI commit SHA, and the commit author email
+    is `johnarleyburns@gmail.com`, then `deploy` runs on GitHub `production`
     Environment.
   - `production` Environment has secrets `CLOUDFLARE_API_TOKEN`,
     `CLOUDFLARE_ACCOUNT_ID` and variable `PRODUCTION_URL`
@@ -87,9 +89,11 @@ On merge, GitHub emits a push to `main`:
 
 1. `ci` runs on `main` and succeeds.
 2. `deploy-production.yml` starts via `workflow_run`:
-   - `authorize` checks the merge commit's associated merged PR author is
-     `johnarleyburns` with email `johnarleyburns@gmail.com`, and the commit
-     author email is `johnarleyburns@gmail.com`. Otherwise `deploy` is skipped.
+   - `authorize` checks the merge commit's associated merged PR author and
+     merger are `johnarleyburns` with email `johnarleyburns@gmail.com`, the PR
+     base is `main`, the PR is merged and its `merge_commit_sha` equals the CI
+     commit SHA, and the commit author email is `johnarleyburns@gmail.com`.
+     Otherwise `deploy` is skipped.
    - `deploy` (Environment `production`) checks out the exact CI commit, runs
      `pnpm install --frozen-lockfile`, `pnpm build:client`,
      `wrangler deploy --env production`, then `scripts/smoke.sh` against

@@ -229,7 +229,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </form>
 </div>
 <p class="muted">Already have a book? <a href="/signin">Sign in</a></p>
-<p class="muted">Prefer no hosting? The iPhone and Android apps work entirely offline.</p>
+<p class="muted">Prefer no hosting? Saldima is AGPL-3.0-only &mdash; <a href="https://github.com/johnarleyburns/saldima">run your own copy from source</a>.</p>
 <p class="muted">By continuing, you agree to the <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.</p>
 </main></body></html>`;
 }

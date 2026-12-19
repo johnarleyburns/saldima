@@ -49,21 +49,32 @@ What already exists in this repo:
   logging of MCP writes. Tenant `Book` DOs retain isolated per-book data and
   remain the credential/token authority; the gateway only routes tenant-scoped
   tokens.
-- 37 tools (`apps/web/src/mcp-tools.ts`):
-  - read/query: `list_accounts`, `find_account`, `search_transactions`,
-    `get_account_balance`, `trial_balance`, `balance_sheet`,
-    `income_statement`, `list_statements`, `get_statement`, `list_budgets`,
-    `get_budget`, `list_prices`, `list_scheduled_transactions`, `list_books`,
+- 73 tools (`apps/web/src/mcp-tools.ts`):
+  - read/query (27): `list_accounts`, `find_account`,
+    `search_transactions`, `get_account_balance`, `trial_balance`,
+    `balance_sheet`, `income_statement`, `cash_flow_statement`,
+    `account_summary`, `transaction_report`, `tax_schedule`,
+    `list_statements`, `get_statement`, `list_budgets`, `get_budget`,
+    `list_prices`, `list_scheduled_transactions`, `list_books`,
+    `list_customers`, `get_customer`, `list_vendors`, `get_vendor`,
+    `list_invoices`, `get_invoice`, `list_bills`, `get_bill`,
     `convert_money`;
-  - write/action: `create_book`, `switch_book`, `create_account`,
-    `create_transaction`, `reconcile_split`, `create_statement`,
-    `import_transaction`, `complete_statement_reconciliation`,
-    `create_budget`, `set_budget_amount`, `create_price`,
-    `create_scheduled_transaction`, `check_due_scheduled_transactions`,
-    `approve_scheduled_instance`, `skip_scheduled_instance`,
-    `void_transaction`, `unvoid_transaction`, `reverse_transaction`,
+  - write/action (46): `create_book`, `switch_book`, `create_account`,
+    `update_account`, `delete_account`, `create_transaction`,
+    `reconcile_split`, `create_statement`, `update_statement`,
+    `delete_statement`, `import_transaction`,
+    `complete_statement_reconciliation`, `create_budget`, `update_budget`,
+    `delete_budget`, `set_budget_amount`, `create_price`, `update_price`,
+    `delete_price`, `create_scheduled_transaction`,
     `update_scheduled_transaction`, `delete_scheduled_transaction`,
-    `enable_scheduled_transaction`, `disable_scheduled_transaction`.
+    `enable_scheduled_transaction`, `disable_scheduled_transaction`,
+    `check_due_scheduled_transactions`, `approve_scheduled_instance`,
+    `skip_scheduled_instance`, `void_transaction`, `unvoid_transaction`,
+    `reverse_transaction`, `create_customer`, `update_customer`,
+    `delete_customer`, `create_vendor`, `update_vendor`, `delete_vendor`,
+    `create_invoice`, `add_invoice_line`, `delete_invoice_line`,
+    `post_invoice`, `delete_invoice`, `create_bill`, `add_bill_line`,
+    `delete_bill_line`, `post_bill`, `delete_bill`.
 - Read/write tools are already separate tools (no catch-all API request tool),
   which matches directory review requirements.
 - OAuth metadata currently exposes `issuer`, `authorization_endpoint`,
@@ -86,7 +97,7 @@ MCP universal gateway branch):
    production `email:` indexes, including `test3-dev.saldima.com`).
 2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
    `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
-   `openWorldHint: false`) for all 37 tools; tests assert every tool has them.
+   `openWorldHint: false`) for all 73 tools; tests assert every tool has them.
 3. **[Closed] No reviewer-friendly login path.** Book DO internal gateway
    auth honors `REVIEWER_DEMO_HOST` for the isolated reviewer demo tenant so
    password-only login works there, and `DEMO_HOST` powers a public one-click
@@ -304,15 +315,17 @@ login without moving or losing their data.
   including `none`, and exact resource matching. Keep endpoints well under
   10s latency (gateway Durable Object calls should be fast; avoid extra
   network loops on discovery/registration).
-- `serverInfo.name` stays `Saldima`; add concise MCP `instructions` describing
-  the safe workflow ("read-only by default; writes use preview/dry-run; confirm
-  before posting") without promotional/prompt-injection language.
+- `serverInfo.name` stays `Saldima`; concise MCP `instructions` are returned
+  in `initialize` and modern `server/discover`, describing safe tool use
+  (read-only tools are safe to call; write tools support dry-run where
+  available; destructive or irreversible changes should be confirmed with the
+  user first) without promotional/prompt-injection language.
 
 ### 2. Tool metadata for directory review
 
 - Extend `McpToolDefinition` with optional `title` and
   `annotations: { readOnlyHint, destructiveHint, openWorldHint }`, and populate
-  every one of the 37 tools:
+  every one of the 73 tools:
   - Read-only tools (`list_*`, `find_account`, `search_transactions`,
     `get_*`, reports, `convert_money`): `readOnlyHint: true`,
     `destructiveHint: false`, `openWorldHint: false`; add human-readable
@@ -340,9 +353,9 @@ login without moving or losing their data.
 ### 3. Reviewer/demo tenant
 
 - Create a dedicated isolated reviewer/demo book (sample chart of accounts,
-  invoices, transactions, reports; no real customer data), exposed as a
-  normal book URL for reviewer sign-in. Provide login URL, credentials, and
-  sample data only in the marketplace review portal / secure email.
+  transactions and reports; no real customer data), exposed as a normal book
+  URL for reviewer sign-in. Provide login URL, credentials, and sample data
+  only in the marketplace review portal / secure email.
 - Because OpenAI's guidelines reject reviewer accounts requiring MFA approval
   or other inaccessible steps, add a narrowly scoped, environment-gated
   **reviewer demo login** for that one allowlisted demo tenant (TOTP
@@ -359,9 +372,10 @@ login without moving or losing their data.
 
 - Public `https://saldima.com/mcp` (or `https://saldima.com/connect-ai`) landing
   page with: what it does, example prompts, Claude/ChatGPT connection steps,
-  privacy/security (encrypted at rest, export anytime, approval before writes),
-  docs, FAQ, link to sign up on the website (not a checkout link inside the
-  plugin), and `llms.txt`/robots/sitemap updates.
+  privacy/security (encrypted at rest, export anytime, dry-run previews where
+  supported, audit logging, and client-side approval guidance), docs, FAQ, link
+  to sign up on the website (not a checkout link inside the plugin), and
+  `llms.txt`/robots/sitemap updates.
 - Finish launch prerequisites that directory review will exercise: canonical
   `saldima.com`/`www` and `mcp.saldima.com` DNS/TLS; clean production
   Stripe/SMTP config and legal pages (attorney review remains owner/legal
@@ -397,7 +411,8 @@ and early-adopter wedge.
 3. **Launch content:** Show HN / r/GnuCash / gnucash-user / r/selfhosted post
    with the honest hook: "Your GnuCash books, now answerable in ChatGPT and
    Claude — export your .gnucash file any time; $5/month hosted, AGPL
-   self-host free." Add a public demo video using the reviewer sample book.
+   self-host free." Add a public demo video using the public demo book (synthetic
+   sample data only).
    Publish search pages: "GnuCash MCP", "Ask Claude about your GnuCash
    books", "ChatGPT accounting connector for GnuCash", "GnuCash vs
    QuickBooks AI connector"; comparison page against QuickBooks/Xero hosted
@@ -433,8 +448,9 @@ for the vertical plan.
 
 ### Plan C — Vertical/agency wedge (30–90 days after Plan A)
 
-- Target insurance agencies (existing Saldima trust-accounting template and
-  trust-balance check) and small bookkeeping firms managing several books.
+- Target insurance agencies (existing Saldima insurance-agency starter chart
+  of accounts; no dedicated trust-balance or commission report yet) and small
+  bookkeeping firms managing several books.
 - Offer a guided onboarding + agency template + case study; later evaluate a
   private/enterprise MCP path (Claude Enterprise Managed Auth or a dedicated
   URL/client) and custom web domains if customers demand them. Do not build
@@ -469,7 +485,7 @@ for the vertical plan.
       callback `https://claude.ai/api/mcp/auth_callback`; loopback ports for
       Claude Code.
 - [x] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
-      and test them (done for all 37 tools).
+      and test them (done for all 73 tools).
 - [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
       promotion), use cases, company/contact, seven compliance attestations.
 - [x] Isolated public demo (`https://demo.saldima.com`) and reviewer demo
@@ -558,8 +574,8 @@ for the vertical plan.
 - Existing production KV email indexes backfilled for 7 tenants / 3 distinct
   customer emails; gateway fallback scans `tenant:<id>` records; test3-dev
   existing book covered by workerd test and manual KV migration.
-- Tool annotations/titles added for all 37 tools; descriptions adjusted to
-  remove model-instruction wording.
+- Tool annotations/titles added for all MCP tools at the time (37, now 73);
+  descriptions adjusted to remove model-instruction wording.
 - Tests added: `apps/web/src/mcp-gateway.test.ts`,
   `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
   annotation assertions; existing guide/SEO/runtime expectations updated.
@@ -576,6 +592,13 @@ for the vertical plan.
   Cloudflare log retention, standard warranty/liability and
   consumer-privacy-rights wording). Website marketing redesign, backup
   policy and `/guide`/`/mcp` docs updated to match.
+- Follow-up (2026-12-19): MCP parity/documentation pass added 36 tools (73
+  total) for business-object read/write (customers/vendors, draft/post
+  invoices and bills), account/budget/price/statement update/delete, six core
+  report parity (`cash_flow_statement`, `account_summary`,
+  `transaction_report`, `tax_schedule`), and web transaction reversal; updated
+  stale MCP/demo/approval claims and documented remaining desktop-GnuCash
+  modules as known limitations in README.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.
@@ -606,9 +629,11 @@ for the vertical plan.
   does not depend on approval timing.
 - **MCP spec evolution:** keep Streamable HTTP and current OAuth discovery
   metadata; avoid legacy SSE-only paths; monitor directory tool-scan changes.
-- **Tool count/quality:** 37 tools is manageable but every tool must have
-  narrow descriptions and accurate side-effect annotations; consider grouping
-  or hiding rarely used write tools only if review feedback shows confusion.
+- **Tool count/quality:** 73 tools covers the shipped web book operations;
+  every tool must keep narrow descriptions and accurate side-effect
+  annotations. Consider grouping or hiding rarely used write tools only if
+  review feedback shows confusion, and keep the README limitations list
+  aligned with MCP coverage.
 - **Custom domains:** not worth blocking launch; future Cloudflare for SaaS
   custom-hostname work is a separate paid feature and never changes the
   canonical `mcp.saldima.com` URL.

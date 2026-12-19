@@ -975,6 +975,178 @@ describe("MCP write tools (workerd)", () => {
     expect(schedules).toEqual([]);
   });
 
+  it("exposes business objects, reports, CRUD updates and web reversal end to end over MCP", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-mcp-business-reports-parity"),
+    );
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
+    const checkingGuid = await accountGuid(stub, cookie, "Assets:Bank:Checking");
+    const rentGuid = await accountGuid(stub, cookie, "Expenses:Rent");
+    const salaryGuid = await accountGuid(stub, cookie, "Income:Salary");
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+
+    const bank = await callTool(stub, accessToken, "account_summary", {});
+    expect(
+      bank.rows.some((row: { account_id: string }) => row.account_id === checkingGuid),
+    ).toBe(true);
+
+    const tempAccount = await callTool(stub, accessToken, "create_account", {
+      name: "Temporary Account",
+      type: "EXPENSE",
+    });
+    const updatedAccount = await callTool(stub, accessToken, "update_account", {
+      account_id: tempAccount.account_id,
+      name: "Temporary Account Updated",
+      tax_us_code: "N293",
+    });
+    expect(updatedAccount).toMatchObject({
+      account_id: tempAccount.account_id,
+      path: "Temporary Account Updated",
+    });
+    const deletedAccount = await callTool(stub, accessToken, "delete_account", {
+      account_id: tempAccount.account_id,
+    });
+    expect(deletedAccount).toMatchObject({ deleted: true });
+
+    const customer = await callTool(stub, accessToken, "create_customer", {
+      name: "Acme LLC",
+      email: "billing@acme.test",
+    });
+    expect(customer).toMatchObject({ name: "Acme LLC", active: true });
+    expect(
+      await callTool(stub, accessToken, "update_customer", {
+        customer_id: customer.customer_id,
+        phone: "555-0100",
+      }),
+    ).toMatchObject({ phone: "555-0100" });
+    expect(
+      (await callTool(stub, accessToken, "list_customers", {})).customers,
+    ).toHaveLength(1);
+    expect(
+      await callTool(stub, accessToken, "get_customer", {
+        customer_id: customer.customer_id,
+      }),
+    ).toMatchObject({ customer_id: customer.customer_id });
+
+    const invoice = await callTool(stub, accessToken, "create_invoice", {
+      customer_id: customer.customer_id,
+      invoice_number: "INV-1",
+      date_opened: "2026-03-01",
+    });
+    const lineOne = await callTool(stub, accessToken, "add_invoice_line", {
+      invoice_id: invoice.invoice_id,
+      date: "2026-03-01",
+      description: "Consulting",
+      quantity: "2",
+      unit_price: "50.00",
+      income_account_id: salaryGuid,
+    });
+    const lineTwo = await callTool(stub, accessToken, "add_invoice_line", {
+      invoice_id: invoice.invoice_id,
+      date: "2026-03-01",
+      description: "Extra",
+      quantity: "1",
+      unit_price: "5.00",
+      income_account_id: salaryGuid,
+    });
+    await callTool(stub, accessToken, "delete_invoice_line", {
+      invoice_id: invoice.invoice_id,
+      line_id: lineTwo.line_id,
+    });
+    expect(lineOne).toMatchObject({ amount: "100.00" });
+    const postedInvoice = await callTool(stub, accessToken, "post_invoice", {
+      invoice_id: invoice.invoice_id,
+      receivable_account_id: checkingGuid,
+      posted_date: "2026-03-05",
+    });
+    expect(postedInvoice).toMatchObject({ total: "100.00" });
+    expect(
+      await callTool(stub, accessToken, "get_invoice", {
+        invoice_id: invoice.invoice_id,
+      }),
+    ).toMatchObject({
+      date_posted: "2026-03-05",
+      posted_transaction_id: postedInvoice.transaction_id,
+      lines: [{ line_id: lineOne.line_id, amount: "100.00" }],
+    });
+    expect(
+      (await callTool(stub, accessToken, "list_invoices", {})).invoices,
+    ).toHaveLength(1);
+
+    const vendor = await callTool(stub, accessToken, "create_vendor", {
+      name: "Landlord LLC",
+    });
+    expect(
+      await callTool(stub, accessToken, "update_vendor", {
+        vendor_id: vendor.vendor_id,
+        vendor_number: "V-1",
+      }),
+    ).toMatchObject({ vendor_number: "V-1" });
+    const bill = await callTool(stub, accessToken, "create_bill", {
+      vendor_id: vendor.vendor_id,
+      bill_number: "BILL-1",
+      date_opened: "2026-03-02",
+    });
+    await callTool(stub, accessToken, "add_bill_line", {
+      bill_id: bill.bill_id,
+      date: "2026-03-02",
+      description: "March rent",
+      quantity: "1",
+      unit_price: "20.00",
+      expense_account_id: rentGuid,
+    });
+    const postedBill = await callTool(stub, accessToken, "post_bill", {
+      bill_id: bill.bill_id,
+      payable_account_id: checkingGuid,
+      posted_date: "2026-03-03",
+    });
+    expect(postedBill).toMatchObject({ total: "20.00" });
+    expect(
+      await callTool(stub, accessToken, "get_bill", { bill_id: bill.bill_id }),
+    ).toMatchObject({
+      posted_transaction_id: postedBill.transaction_id,
+      lines: [{ amount: "20.00" }],
+    });
+
+    const ledger = await callTool(stub, accessToken, "transaction_report", {
+      from: "2026-03-01",
+      to: "2026-03-31",
+      account_id: checkingGuid,
+    });
+    expect(
+      ledger.rows.some(
+        (row: { description: string; running_balance?: string }) =>
+          row.description === "Invoice INV-1" && row.running_balance !== undefined,
+      ),
+    ).toBe(true);
+    const cashFlow = await callTool(stub, accessToken, "cash_flow_statement", {
+      from: "2026-03-01",
+      to: "2026-03-31",
+    });
+    expect(cashFlow.ending_cash).toBeDefined();
+    const tax = await callTool(stub, accessToken, "tax_schedule", { schedule: "C" });
+    expect(tax.disclaimer).toMatch(/not tax advice/i);
+
+    const reverseResponse = await request(
+      stub,
+      `/app/journal/${postedInvoice.transaction_id}/reverse`,
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ date: "2026-03-10", description: "Reverse INV-1" }),
+      },
+    );
+    expect(reverseResponse.status).toBe(302);
+    const reversed = await callTool(stub, accessToken, "search_transactions", {
+      query: "Reverse INV-1",
+    });
+    expect(reversed.transactions).toHaveLength(1);
+    const original = await callTool(stub, accessToken, "search_transactions", {
+      query: "Invoice INV-1",
+    });
+    expect(original.transactions[0].reversedBy).toBe(reversed.transactions[0].guid);
+  });
+
   it("rejects an unauthenticated create_account call the same way it rejects every read tool", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-write-tools-auth-gate"));
 

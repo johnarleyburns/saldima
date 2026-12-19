@@ -504,7 +504,7 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(37);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(73);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);
@@ -527,6 +527,13 @@ describe("MCP tool titles and annotations", () => {
       "trial_balance",
       "balance_sheet",
       "income_statement",
+      "cash_flow_statement",
+      "account_summary",
+      "transaction_report",
+      "tax_schedule",
+      "list_customers",
+      "get_invoice",
+      "list_bills",
       "convert_money",
     ]) {
       expect(names.has(readOnlyName)).toBe(true);
@@ -537,6 +544,8 @@ describe("MCP tool titles and annotations", () => {
     }
     for (const writeName of [
       "create_account",
+      "update_account",
+      "delete_account",
       "create_transaction",
       "switch_book",
       "void_transaction",
@@ -546,6 +555,28 @@ describe("MCP tool titles and annotations", () => {
       "delete_scheduled_transaction",
       "enable_scheduled_transaction",
       "disable_scheduled_transaction",
+      "update_budget",
+      "delete_budget",
+      "update_price",
+      "delete_price",
+      "update_statement",
+      "delete_statement",
+      "create_customer",
+      "update_customer",
+      "delete_customer",
+      "create_vendor",
+      "update_vendor",
+      "delete_vendor",
+      "create_invoice",
+      "add_invoice_line",
+      "delete_invoice_line",
+      "post_invoice",
+      "delete_invoice",
+      "create_bill",
+      "add_bill_line",
+      "delete_bill_line",
+      "post_bill",
+      "delete_bill",
     ]) {
       expect(
         MCP_TOOL_DEFINITIONS.find((tool) => tool.name === writeName)?.annotations
@@ -560,6 +591,30 @@ describe("MCP tool titles and annotations", () => {
       "delete_scheduled_transaction",
       "enable_scheduled_transaction",
       "disable_scheduled_transaction",
+      "update_account",
+      "delete_account",
+      "update_budget",
+      "delete_budget",
+      "update_price",
+      "delete_price",
+      "update_statement",
+      "delete_statement",
+      "create_customer",
+      "update_customer",
+      "delete_customer",
+      "create_vendor",
+      "update_vendor",
+      "delete_vendor",
+      "create_invoice",
+      "add_invoice_line",
+      "delete_invoice_line",
+      "post_invoice",
+      "delete_invoice",
+      "create_bill",
+      "add_bill_line",
+      "delete_bill_line",
+      "post_bill",
+      "delete_bill",
     ]) {
       expect(
         MCP_TOOL_DEFINITIONS.find((tool) => tool.name === dryRunToolName)?.inputSchema

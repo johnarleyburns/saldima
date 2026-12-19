@@ -4,7 +4,7 @@
 A checklist, not a how-to. Owner-only dashboard/legal/business steps are
 called out explicitly; code and infrastructure work already shipped is marked
 `[x]`. For exact commands and click paths, see `docs/ops/LAUNCH-RUNBOOK.md`
-and `docs/plans/MCP-GTM.md`. Last reviewed 2026-12-17.
+and `docs/plans/MCP-GTM.md`. Last reviewed 2026-12-19.
 
 ## 1. Infrastructure (Cloudflare / DNS / Stripe / GitHub)
 
@@ -22,10 +22,12 @@ and `docs/plans/MCP-GTM.md`. Last reviewed 2026-12-17.
       `PRODUCTION_URL=https://www.saldima.com`; no required reviewer so merged
       PRs deploy automatically; Environment restricted to `main`.
 - [x] Automatic deploy on `main`: `ci.yml` guards + `PR author guard (owner
-      only)`, `deploy-production.yml` (`authorize` verifies merged PR/commit
-      author `johnarleyburns@gmail.com`, build client, deploy, smoke, rollback
-      on failure), `main` ruleset requiring PRs/owner checks/squash/no bypass,
-      and only `johnarleyburns` as collaborator.
+      only)`, `deploy-production.yml` (`authorize` verifies merged PR author
+      and merger are `johnarleyburns`/`johnarleyburns@gmail.com`, base `main`,
+      merged `merge_commit_sha` matches CI commit, and commit author email is
+      `johnarleyburns@gmail.com`; then build client, deploy, smoke, rollback on
+      failure), `main` ruleset requiring PRs/owner checks/squash/no bypass, and
+      only `johnarleyburns` as collaborator.
 - [x] Cloudflare routes simplified: Worker serves apex `saldima.com/*` and
       wildcard `*.saldima.com/*`; apex DNS record added so `https://saldima.com`
       works. Legacy per-book custom domains (`alice-dev.saldima.com`,

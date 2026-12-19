@@ -22,7 +22,7 @@ code{background:#f1f1f8;padding:.15rem .35rem;border-radius:6px}
 </style></head><body><main>
 <p class="muted"><a href="https://saldima.com/">Saldima</a></p>
 <h1>Connect Saldima to Claude, ChatGPT or another MCP assistant</h1>
-<p>Ask your AI assistant about your Saldima books: account balances, reports, transactions, budgets, invoices and schedules — and when you ask, record bookkeeping entries with a preview and your approval. Your books stay yours: export a <code>.gnucash</code> file any time.</p>
+<p>Ask your AI assistant about your Saldima books: account balances, reports, transactions, budgets, customers, invoices, bills, prices, schedules and reconciliation — and, when you ask, have it preview or record bookkeeping entries. Write tools support dry-run previews where available and every change is recorded in Saldima's audit log; whether each tool call needs your approval depends on your AI assistant's own settings. Your books stay yours: export a <code>.gnucash</code> file any time.</p>
 <p><strong>One connector address for every Saldima book:</strong> <code>${url}</code></p>
 <a class="cta" href="https://saldima.com/signup">Start a Saldima book</a>
 <a class="cta secondary" href="https://saldima.com/signin">Sign in to your book</a>
@@ -45,10 +45,10 @@ ${demoUrl ? `<p class="muted">Just trying it out? <a href="${escapeHtml(demoUrl)
 <li>"What's my checking account balance today?"</li>
 <li>"Show me this year's income statement."</li>
 <li>"List transactions at the hardware store last month."</li>
-<li>"Record a $42.50 lunch on May 3 from checking to Meals." (You'll see the proposed entry before approving.)</li>
+<li>"Record a $42.50 lunch on May 3 from checking to Meals." (Ask for a dry-run preview to check the proposed entry before it is posted.)</li>
 </ul>
 <h2>Privacy, isolation and backups</h2>
-<p class="muted">Each Saldima book lives in its own isolated book store. Signing in on the universal connector resolves your book after authentication; the connector routes only that book's scoped token to that book's isolated store. You can revoke any approved assistant at any time in your book under Settings → MCP connections. Books are encrypted at rest and backed up automatically: the 30 most recent versions per company stay available for rollback, encrypted daily copies rotate in a separate bucket for 30 days, and a separate write-only archive keeps one encrypted copy per book per month indefinitely. See our <a href="https://saldima.com/privacy">Privacy Policy</a> and <a href="https://saldima.com/terms">Terms</a>.</p>
+<p class="muted">Each Saldima account lives in its own isolated book store. Signing in on the universal connector resolves your account after authentication; the connector routes only tokens scoped to that account to its isolated store. An assistant you approve can access the books in that account (ask it to <code>list_books</code> and <code>switch_book</code>). You can revoke any approved assistant at any time in your book under Settings → MCP connections. Books are encrypted at rest and backed up automatically: the 30 most recent versions per company stay available for rollback, encrypted daily copies rotate in a separate bucket for 30 days, and a separate write-only archive keeps one encrypted copy per book per month indefinitely. See our <a href="https://saldima.com/privacy">Privacy Policy</a> and <a href="https://saldima.com/terms">Terms</a>.</p>
 </main></body></html>`;
 }
 

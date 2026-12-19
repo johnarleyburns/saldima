@@ -3,24 +3,25 @@
 
 Nov 20, 2026 · @j
 
-> **Superseded (storage/encryption):** the Durable Object + Drizzle/SQLite
-> storage model and server-held encryption key described below are
-> superseded by `docs/architecture/TECHNICAL-DESIGN.md`. The canonical book
-> format is GnuCash XML, not SQLite tables, and the cloud component holds
-> ciphertext in R2 only — no Durable Object accounting store. Everything
-> else in this spec (product, pricing, phases) still applies.
+> **Superseded (storage/architecture):** the Drizzle/SQLite accounting schema,
+> offline mobile-app track and server-side accounting model described below are
+> historical; both this tab and `docs/architecture/TECHNICAL-DESIGN.md` predate
+> the shipped implementation. The canonical book format is GnuCash XML stored
+> as encrypted versioned R2 snapshots by a tenant `Book` Durable Object under a
+> server-held key (the optional zero-knowledge vault is backup/verify only).
+> Development is web + MCP only; the iPhone track was deprecated 2026-12-05.
+> Import caps and known feature limitations are listed in `README.md`.
 >
-> **Current product/GTM deltas (2026-12-17):** live production is the existing
+> **Current product/GTM deltas (2026-12-19):** live production is the existing
 > `saldima-dev` Worker at `https://saldima.com` with auto-deploy after owner
-> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp`, public
-> demo at `https://demo.saldima.com`, reviewer demo at
+> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 73
+> annotated tools, public demo at `https://demo.saldima.com`, reviewer demo at
 > `https://reviewer-demo.saldima.com`, and automatic encrypted backups
 > (30 recent versions + 30-day rotating daily copies + write-only monthly
 > archive retained indefinitely). Refunds are not offered (all payments final),
 > and inactive data retention is seven years rather than seven-day deletion.
-> Legal pages are finalized for John Arley Burns, a sole proprietor. This tab
-> remains a historical export; see `README.md`,
-> `docs/ops/launch.md`, and `docs/plans/STATUS.md` for current state.
+> Legal pages are finalized for John Arley Burns, a sole proprietor. See
+> `README.md`, `docs/ops/launch.md`, and `docs/plans/STATUS.md` for current state.
 
 ## Summary
 

@@ -226,7 +226,7 @@ export function privacyPage(): string {
 </ul>
 
 <h2 id="self-host">7. Prefer to keep it all yourself?</h2>
-<p>Saldima is free, open-source software (AGPL-3.0-only). You can run your own copy on your own infrastructure &mdash; <a href="https://github.com/johnarleyburns/saldima">the source code is on GitHub</a> &mdash; in which case your data stays with you and the providers you choose, and this policy doesn't apply. The phone apps can also work entirely offline.</p>
+<p>Saldima is free, open-source software (AGPL-3.0-only). You can run your own copy on your own infrastructure &mdash; <a href="https://github.com/johnarleyburns/saldima">the source code is on GitHub</a> &mdash; in which case your data stays with you and the providers you choose, and this policy doesn't apply. The hosted app works in any modern desktop or phone browser.</p>
 
 <h2 id="children">8. Children</h2>
 <p>Saldima is not directed at children. You must be at least 18 &mdash; the age of majority in Texas &mdash; to create or use an account.</p>

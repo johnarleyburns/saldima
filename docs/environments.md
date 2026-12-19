@@ -67,9 +67,9 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
 - Regular rotating backup R2 `BOOK_BACKUPS`: `saldima-book-backups` (daily
   `0 3 * * *` cron + save mirror, 30-day rotation plus R2 lifecycle
   `daily-expire` for `daily/` after 30 days; erasable).
-- Monthly write-only archive R2 `BOOK_ARCHIVE`: `saldima-book-archive` (`0 4 1
-  - *`cron, one object per book per month, app has a`put`-only adapter, no
-    app delete/list/read path, no expiry).
+- Monthly write-only archive R2 `BOOK_ARCHIVE`: `saldima-book-archive` (monthly
+  cron `0 4 1 * *`, one object per book per month, app has a `put`-only
+  adapter, no app delete/list/read path, no expiry).
 - Worker secrets stay on the existing `saldima-dev` Worker: `MASTER_KEY`,
   `PROVISION_SECRET`, `SETUP_TOKEN`, `SMTP_PASS`, `STRIPE_SECRET_KEY`,
   `STRIPE_WEBHOOK_SECRET`. Never rotate `MASTER_KEY` without re-encrypting the
@@ -78,7 +78,7 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
   `MCP_PUBLIC_URL=https://mcp.saldima.com/mcp`,
   `REVIEWER_DEMO_HOST=reviewer-demo.saldima.com` and
   `DEMO_HOST=demo.saldima.com`; optional `OPENAI_APPS_CHALLENGE_TOKEN`.
-  All 37 MCP tools carry `title` and explicit annotations.
+  All 73 MCP tools carry `title` and explicit annotations.
 - Legal/email: Terms and Privacy are served at `/terms` and `/privacy` for
   John Arley Burns, a sole proprietor, 5606 Hazen St, Houston, TX 77081, USA,
   with Zoho Mail confirmed as the production SMTP provider; generated legal
@@ -102,9 +102,11 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
    author guard (owner only)`).
 2. Squash-merge to `main`.
 3. `deploy-production.yml` runs after `ci` completes successfully on `main`.
-   Its `authorize` job verifies the merged PR author/account email and commit
-   author email are `johnarleyburns@gmail.com`; it cannot be satisfied by any
-   other author.
+   Its `authorize` job verifies the merged PR author and merger are
+   `johnarleyburns` (`johnarleyburns@gmail.com`), the PR base is `main`, the PR
+   is merged with `merge_commit_sha` equal to the CI commit SHA, and the commit
+   author email is `johnarleyburns@gmail.com`; it cannot be satisfied by any
+   other author or merge path.
 4. `deploy` uses GitHub Environment `production` (required secrets
    `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; variable `PRODUCTION_URL`,
    set to `https://www.saldima.com`), runs `pnpm build:client`, then
