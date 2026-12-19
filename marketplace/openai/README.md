@@ -23,3 +23,25 @@ URL and reviewer credentials in **Review details**; never put credentials in the
 ZIP. For the dedicated reviewer tenant use `https://reviewer-demo.saldima.com`
 and the login details stored locally in `~/.saldima-reviewer-demo.txt` (leave
 TOTP blank on the `mcp.saldima.com` sign-in screen).
+
+## Recording the demo walkthrough
+
+The Playwright recording test drives the public demo book and then the Saldima
+custom plugin in a local ChatGPT browser session:
+
+```sh
+pnpm record:demo
+```
+
+- Uses a **dedicated** Chrome profile at `~/.config/saldima-recording-chrome`
+  (never your normal Chrome profile; the first run opens a Chrome window and
+  waits up to 5 minutes for you to sign in to ChatGPT; later runs reuse it).
+- Requires the Saldima custom MCP plugin to be installed in ChatGPT and named
+  `Saldima` (override with `SALDIMA_PLUGIN_NAME`).
+- Uses the public one-click demo book (`https://demo.saldima.com/app/demo`)
+  read-only; no credentials appear in the recording.
+- Writes `~/Videos/saldima-demo-walkthrough.webm` and, when `ffmpeg` is
+  available, `~/Videos/saldima-demo-walkthrough.mp4`. Override the path with
+  `DEMO_VIDEO_PATH`; `RECORD_DEMO_WEB_ONLY=1` records just the demo-book intro
+  (useful for testing the setup), and `RECORD_DEMO_SKIP_WEB_INTRO=1` skips the
+  web intro and records only the ChatGPT conversation.
