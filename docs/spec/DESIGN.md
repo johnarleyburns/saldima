@@ -22,11 +22,14 @@ High-level and low-level design behind the spec. TypeScript on Cloudflare Worker
 > **Current production deltas (2026-12-19):** one existing `saldima-dev`
 > Worker serves apex `saldima.com/*` + wildcard `*.saldima.com/*`; new signups
 > use `<name>.saldima.com` (no `-dev` suffix) while old hosts remain intact.
-> Universal MCP at `https://mcp.saldima.com/mcp` has 77 annotated tools
-> (including customers/vendors, draft/post invoices and bills, account/budget/
-> price/statement CRUD, budget recurrence editing/reports, Reconciliation
-> Report, Future Scheduled Transactions Summary, Close Book, core reports and
-> Schedule C/E tax schedules) and
+> Universal MCP at `https://mcp.saldima.com/mcp` has 111 annotated tools
+> (including customers/vendors/employees/jobs, billing terms, tax tables,
+> draft/post invoices and bills with lot payments, account/budget/price/
+> statement/security CRUD, budget notes/default budget, scheduled formulas/
+> postpone, aging/portfolio/multicolumn/saved reports, financial and loan
+> calculators, Reconciliation Report, Future Scheduled Transactions Summary,
+> Close Book, core reports with optional report-currency conversion and
+> Schedule C/E tax schedules with TXF) and
 > uses a separate additive `McpGateway` DO that never stores book data/passwords
 > and routes only tenant-prefixed tokens to isolated `Book` DOs. Encrypted book
 > versions are backed up to rotating daily (30-day) and write-only monthly

@@ -3,8 +3,10 @@
 import { equalsMoney, money, type XmlScheduledTransaction } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import {
+  agingReport,
   budgetReport,
   futureScheduledTransactionsSummary,
+  portfolioReport,
   reconciliationReport,
 } from "./report-extras.ts";
 import type { ReportAccount, ReportSplit } from "./reports.ts";
@@ -242,5 +244,97 @@ describe("futureScheduledTransactionsSummary", () => {
     expect(countEnded.occurrences.map((occurrence) => occurrence.date)).toEqual([
       "2026-02-15",
     ]);
+  });
+});
+
+describe("agingReport", () => {
+  it("buckets open invoices by days past due and totals them", () => {
+    const report = agingReport(
+      [
+        {
+          guid: "i1",
+          kind: "invoice",
+          number: "INV-1",
+          party: "Acme",
+          date: "2025-01-01",
+          dueDate: "2025-03-01",
+          total: money(10000n, 100n),
+          outstanding: money(10000n, 100n),
+        },
+        {
+          guid: "i2",
+          kind: "invoice",
+          number: "INV-2",
+          party: "Beta",
+          date: "2024-12-01",
+          dueDate: "2025-01-20",
+          total: money(20000n, 100n),
+          outstanding: money(5000n, 100n),
+        },
+        {
+          guid: "i3",
+          kind: "invoice",
+          number: "INV-3",
+          party: "Paid",
+          date: "2024-11-01",
+          dueDate: "2024-12-01",
+          total: money(5000n, 100n),
+          outstanding: money(0n, 100n),
+        },
+      ],
+      "receivable",
+      "2025-02-15",
+    );
+    expect(report.rows).toHaveLength(2);
+    expect(report.rows.find((row) => row.guid === "i1")).toMatchObject({
+      current: money(10000n, 100n),
+      days1To30: money(0n),
+    });
+    expect(report.rows.find((row) => row.guid === "i2")).toMatchObject({
+      days1To30: money(5000n, 100n),
+      paid: money(150n),
+    });
+    expect(report.totals).toMatchObject({
+      total: money(300n),
+      outstanding: money(150n),
+      current: money(100n),
+      days1To30: money(50n),
+    });
+  });
+});
+
+describe("portfolioReport", () => {
+  it("totals book value, market value, gain and unpriced accounts", () => {
+    const report = portfolioReport(
+      [
+        {
+          accountGuid: "a1",
+          account: "Assets:Brokerage",
+          symbol: "ACME",
+          units: money(6n),
+          bookValue: money(71234n, 100n),
+          price: money(200n),
+          priceDate: "2025-02-20",
+          priceCurrency: "USD",
+          marketValue: money(120000n, 100n),
+        },
+        {
+          accountGuid: "a2",
+          account: "Assets:Private",
+          symbol: "PRIV",
+          units: money(1n),
+          bookValue: money(1000n, 100n),
+          price: null,
+          priceDate: null,
+          priceCurrency: null,
+          marketValue: null,
+        },
+      ],
+      { asOf: "2025-03-01", currency: "USD" },
+    );
+    expect(report.unpricedAccounts).toBe(1);
+    expect(equalsMoney(report.totalBookValue, money(72234n, 100n))).toBe(true);
+    expect(equalsMoney(report.totalMarketValue, money(120000n, 100n))).toBe(true);
+    expect(equalsMoney(report.totalUnrealizedGain, money(48766n, 100n))).toBe(true);
   });
 });

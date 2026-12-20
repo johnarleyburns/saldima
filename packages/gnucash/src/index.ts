@@ -2,6 +2,8 @@
 
 export * from "./account-types.ts";
 export * from "./book-file.ts";
+export * from "./finance.ts";
+export * from "./formula.ts";
 export * from "./general-ledger-export.ts";
 export * from "./gnc-date.ts";
 export * from "./guid.ts";
@@ -16,6 +18,7 @@ export * from "./quickbooks-online-export.ts";
 export * from "./recurrence.ts";
 export * from "./sqlite-book.ts";
 export * from "./sqlite-engine.ts";
+export * from "./sqlite-export.ts";
 export * from "./tax-lines.ts";
 export * from "./tax-report-export.ts";
 export * from "./templates.ts";

@@ -132,7 +132,7 @@ const STEPS: readonly GuideStep[] = [
   {
     id: "reports",
     heading: "Run a report",
-    body: `<p class="section-lede">Saldima's Reports page includes Balance Sheet and Trial Balance under Assets &amp; Liabilities; Income Statement and Cash Flow Statement under Income &amp; Expense; and Account Summary, Transaction Report, Reconciliation Report and Future Scheduled Transactions Summary under More reports, plus a Budget Report from each budget. Every report reads the exact same posted splits as Accounts and the Journal -- there's no separate reporting database to keep in sync. Business/aging reports, multicolumn and saved reports, and TXF export aren't built yet.</p>
+    body: `<p class="section-lede">Saldima's Reports page includes Balance Sheet and Trial Balance under Assets &amp; Liabilities; Income Statement and Cash Flow Statement under Income &amp; Expense; and Account Summary, Transaction Report, Reconciliation Report and Future Scheduled Transactions Summary under More reports, plus a Budget Report from each budget. Every report reads the exact same posted splits as Accounts and the Journal -- there's no separate reporting database to keep in sync. A/R and A/P Aging, Portfolio Report, monthly Multicolumn reports, Saved report configurations, optional report-currency conversion and Schedule C/E TXF export are built too. Custom Scheme/Guile reports are not supported.</p>
 <p>Each report has its own date range (or as-of date for the Balance Sheet) and a full account-by-account breakdown, plus a "Print / Save as PDF" link that drops the app's own navigation so your browser's built-in Print-to-PDF produces a clean page for an accountant.</p>`,
     shots: [
       {

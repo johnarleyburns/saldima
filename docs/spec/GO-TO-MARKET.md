@@ -30,7 +30,7 @@ The live marketing site at `https://saldima.com` leads with:
 | Segment | Pain | Why Saldima | Where they are |
 | --- | --- | --- | --- |
 | Existing GnuCash users | No official web or mobile version; GnuCash isn't available in any form on Apple phones or tablets | Same file, both ways; nothing to migrate; AI questions over the same books | r/GnuCash, the gnucash-user mailing list, searches like "gnucash online", "gnucash MCP" |
-| Small businesses and sole traders | Hosted double-entry accounting with invoicing costs $24–59/month | Real double-entry accounting with customer invoices and A/R accounts for $5 (invoice-payment application and aging reports are not built yet), plus a universal Claude/ChatGPT connector | Searches for cheap QuickBooks/Xero alternatives; r/smallbusiness; self-hosted communities |
+| Small businesses and sole traders | Hosted double-entry accounting with invoicing costs $24–59/month | Real double-entry accounting with customer invoices, invoice/bill payments, A/R/A/P aging and business objects for $5, plus a universal Claude/ChatGPT connector | Searches for cheap QuickBooks/Xero alternatives; r/smallbusiness; self-hosted communities |
 | Small insurance agencies | Premium trust accounting and commission tracking in generic tools | Insurance-agency starter chart of accounts, at $5 (no dedicated trust-balance or commission report yet) | State agent associations, agency-owner groups, your own network |
 
 Audience size: GnuCash shows about 8,400 downloads a week on SourceForge alone,

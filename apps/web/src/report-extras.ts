@@ -10,6 +10,7 @@
 
 import {
   addMoney,
+  daysBetween,
   GncXmlError,
   type Money,
   money,
@@ -430,5 +431,207 @@ export function futureScheduledTransactionsSummary(
         total,
       }))
       .sort((left, right) => (left.account < right.account ? -1 : 1)),
+  };
+}
+
+// MARK: - A/R and A/P aging report
+
+export interface AgingItemInput {
+  readonly guid: string;
+  readonly kind: "invoice" | "bill";
+  readonly number: string;
+  readonly party: string;
+  /** Document date (`YYYY-MM-DD`). */
+  readonly date: string;
+  /** Due date derived from billing terms, or `null` to treat the document date as due. */
+  readonly dueDate: string | null;
+  readonly total: Money;
+  /** Positive amount still outstanding; zero excludes the item from aging. */
+  readonly outstanding: Money;
+}
+
+export interface AgingReportRow {
+  readonly guid: string;
+  readonly kind: "invoice" | "bill";
+  readonly number: string;
+  readonly party: string;
+  readonly date: string;
+  readonly dueDate: string;
+  readonly total: Money;
+  readonly paid: Money;
+  readonly outstanding: Money;
+  readonly current: Money;
+  readonly days1To30: Money;
+  readonly days31To60: Money;
+  readonly days61To90: Money;
+  readonly over90: Money;
+}
+
+export interface AgingReport {
+  readonly asOf: string;
+  readonly kind: "receivable" | "payable";
+  readonly rows: readonly AgingReportRow[];
+  readonly totals: {
+    readonly total: Money;
+    readonly paid: Money;
+    readonly outstanding: Money;
+    readonly current: Money;
+    readonly days1To30: Money;
+    readonly days31To60: Money;
+    readonly days61To90: Money;
+    readonly over90: Money;
+  };
+}
+
+/**
+ * Desktop GnuCash's Receivable/Payable Aging shape: each open invoice (A/R)
+ * or bill (A/P) bucketed by how far past its due date `asOf` is -- current,
+ * 1-30, 31-60, 61-90, and over 90 days -- with per-bucket totals.
+ */
+export function agingReport(
+  items: readonly AgingItemInput[],
+  kind: "receivable" | "payable",
+  asOf: string,
+): AgingReport {
+  const zero = money(0n);
+  let total = zero;
+  let paidTotal = zero;
+  let outstandingTotal = zero;
+  let current = zero;
+  let days1To30 = zero;
+  let days31To60 = zero;
+  let days61To90 = zero;
+  let over90 = zero;
+  const rows: AgingReportRow[] = [];
+  for (const item of items) {
+    if (item.kind !== (kind === "receivable" ? "invoice" : "bill")) continue;
+    if (item.outstanding.num <= 0n) continue;
+    const dueDate = item.dueDate ?? item.date;
+    const asOfDay = asOf.slice(0, 10);
+    const itemDate = item.date.slice(0, 10);
+    let bucket: "current" | "days1To30" | "days31To60" | "days61To90" | "over90";
+    if (asOfDay <= dueDate) {
+      bucket = "current";
+    } else {
+      const overdue = daysBetween(dueDate, asOfDay);
+      bucket =
+        overdue <= 30
+          ? "days1To30"
+          : overdue <= 60
+            ? "days31To60"
+            : overdue <= 90
+              ? "days61To90"
+              : "over90";
+    }
+    const amount = item.outstanding;
+    total = addMoney(total, item.total);
+    const paid = subtractMoney(item.total, item.outstanding);
+    paidTotal = addMoney(paidTotal, paid);
+    outstandingTotal = addMoney(outstandingTotal, amount);
+    if (bucket === "current") current = addMoney(current, amount);
+    else if (bucket === "days1To30") days1To30 = addMoney(days1To30, amount);
+    else if (bucket === "days31To60") days31To60 = addMoney(days31To60, amount);
+    else if (bucket === "days61To90") days61To90 = addMoney(days61To90, amount);
+    else over90 = addMoney(over90, amount);
+    rows.push({
+      guid: item.guid,
+      kind: item.kind,
+      number: item.number,
+      party: item.party,
+      date: itemDate,
+      dueDate,
+      total: item.total,
+      paid,
+      outstanding: amount,
+      current: bucket === "current" ? amount : zero,
+      days1To30: bucket === "days1To30" ? amount : zero,
+      days31To60: bucket === "days31To60" ? amount : zero,
+      days61To90: bucket === "days61To90" ? amount : zero,
+      over90: bucket === "over90" ? amount : zero,
+    });
+  }
+  rows.sort((left, right) =>
+    left.party === right.party
+      ? left.dueDate === right.dueDate
+        ? left.number.localeCompare(right.number)
+        : left.dueDate.localeCompare(right.dueDate)
+      : left.party.localeCompare(right.party),
+  );
+  return {
+    asOf,
+    kind,
+    rows,
+    totals: {
+      total,
+      paid: paidTotal,
+      outstanding: outstandingTotal,
+      current,
+      days1To30,
+      days31To60,
+      days61To90,
+      over90,
+    },
+  };
+}
+
+// MARK: - Investment portfolio report
+
+export interface PortfolioHoldingInput {
+  readonly accountGuid: string;
+  readonly account: string;
+  readonly symbol: string;
+  readonly units: Money;
+  readonly bookValue: Money;
+  readonly price: Money | null;
+  readonly priceDate: string | null;
+  readonly priceCurrency: string | null;
+}
+
+export interface PortfolioHoldingRow extends PortfolioHoldingInput {
+  readonly marketValue: Money | null;
+  readonly unrealizedGain: Money | null;
+}
+
+export interface PortfolioReport {
+  readonly asOf: string;
+  readonly currency: string;
+  readonly holdings: readonly PortfolioHoldingRow[];
+  readonly totalBookValue: Money;
+  readonly totalMarketValue: Money;
+  readonly totalUnrealizedGain: Money;
+  readonly unpricedAccounts: number;
+}
+
+/**
+ * Portfolio report over security accounts (Stock/Mutual Fund), valued from
+ * the book's own Price Database nearest to `asOf` -- no online quotes.
+ */
+export function portfolioReport(
+  holdings: readonly (PortfolioHoldingInput & { readonly marketValue: Money | null })[],
+  options: { asOf: string; currency: string },
+): PortfolioReport {
+  const zero = money(0n);
+  let totalBook = zero;
+  let totalMarket = zero;
+  let totalGain = zero;
+  let unpriced = 0;
+  const rows: PortfolioHoldingRow[] = holdings.map((holding) => {
+    const marketValue = holding.marketValue;
+    const gain =
+      marketValue === null ? null : subtractMoney(marketValue, holding.bookValue);
+    totalBook = addMoney(totalBook, holding.bookValue);
+    if (marketValue !== null) totalMarket = addMoney(totalMarket, marketValue);
+    else unpriced += 1;
+    if (gain !== null) totalGain = addMoney(totalGain, gain);
+    return { ...holding, marketValue, unrealizedGain: gain };
+  });
+  return {
+    asOf: options.asOf,
+    currency: options.currency,
+    holdings: rows,
+    totalBookValue: totalBook,
+    totalMarketValue: totalMarket,
+    totalUnrealizedGain: totalGain,
+    unpricedAccounts: unpriced,
   };
 }

@@ -48,6 +48,13 @@ export interface SqliteDatabase {
   close(): void;
 }
 
+/** A writable in-memory SQLite database, used by the XML -> SQLite exporter. */
+export interface SqliteWriter {
+  run(sql: string, params?: readonly SqliteValue[]): void;
+  export(): Uint8Array;
+  close(): void;
+}
+
 interface SqlJsStatement {
   step(): boolean;
   getColumnNames(): string[];
@@ -57,11 +64,13 @@ interface SqlJsStatement {
 
 interface SqlJsDatabase {
   prepare(sql: string): SqlJsStatement;
+  run(sql: string, params?: Array<string | number | Uint8Array | null>): unknown;
+  export(): Uint8Array;
   close(): void;
 }
 
 interface SqlJsStatic {
-  Database: new (data: Uint8Array) => SqlJsDatabase;
+  Database: new (data?: Uint8Array) => SqlJsDatabase;
 }
 
 type InitSqlJs = (config: {
@@ -159,4 +168,32 @@ export async function openSqliteDatabase(
     throw error;
   }
   return database;
+}
+
+/**
+ * Creates an empty in-memory SQLite database that can be written to and
+ * exported as bytes, using the same pre-compiled WASM module contract as
+ * {@linkcode openSqliteDatabase}. Bigints are bound as decimal strings so
+ * SQLite's INTEGER affinity stores every 64-bit numerator/denominator
+ * exactly instead of losing precision through a JavaScript number.
+ */
+export async function createSqliteWriter(
+  wasm: WebAssembly.Module,
+): Promise<SqliteWriter> {
+  const SQL = await loadEngine(wasm);
+  const raw = new SQL.Database();
+  return {
+    run(sql, params = []) {
+      const bound = params.map((value) =>
+        typeof value === "bigint" ? value.toString() : value,
+      );
+      raw.run(sql, bound);
+    },
+    export() {
+      return raw.export();
+    },
+    close() {
+      raw.close();
+    },
+  };
 }

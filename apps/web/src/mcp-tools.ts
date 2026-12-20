@@ -24,14 +24,19 @@
 
 import {
   ACCOUNT_TYPES,
+  addDays,
   addMoney,
+  financialCalculator,
+  formatDecimal,
   formatMoney,
   type GncXmlDocument,
   GncXmlError,
+  loanRepaymentSchedule,
   type Money,
   money,
   multiplyMoney,
   parseDecimal,
+  serializeTaxTxf,
   TEMPLATE_IDS,
   templateLabel,
   type XmlBill,
@@ -43,8 +48,10 @@ import {
 } from "@saldima/gnucash";
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
 import {
+  agingReport,
   budgetReport,
   futureScheduledTransactionsSummary,
+  portfolioReport,
   reconciliationReport,
 } from "./report-extras.ts";
 import {
@@ -187,6 +194,11 @@ const RAW_TOOL_DEFINITIONS = [
       "Desktop GnuCash's Trial Balance report: every nonzero account, debit and credit columns, as of a date.",
     inputSchema: schema({
       as_of: { type: "string", description: "YYYY-MM-DD; defaults to all time." },
+      currency: {
+        type: "string",
+        description:
+          "Optional report currency (e.g. USD): convert each account's commodity balance using nearest stored prices.",
+      },
     }),
   },
   {
@@ -198,6 +210,11 @@ const RAW_TOOL_DEFINITIONS = [
         type: "string",
         description:
           "YYYY-MM-DD; defaults to now. A balance sheet is always a snapshot, never a range.",
+      },
+      currency: {
+        type: "string",
+        description:
+          "Optional report currency (e.g. USD): convert each account's commodity balance using nearest stored prices.",
       },
     }),
   },
@@ -213,6 +230,11 @@ const RAW_TOOL_DEFINITIONS = [
       to: {
         type: "string",
         description: "Inclusive upper bound, YYYY-MM-DD; omit for no bound.",
+      },
+      currency: {
+        type: "string",
+        description:
+          "Optional report currency (e.g. USD): convert each account's commodity activity using nearest stored prices.",
       },
     }),
   },
@@ -402,6 +424,11 @@ const RAW_TOOL_DEFINITIONS = [
                   'Signed decimal amount in the transaction\'s currency, e.g. "-42.50" or "42.50".',
               },
               memo: { type: "string" },
+              quantity: {
+                type: "string",
+                description:
+                  "Optional quantity in the account's own commodity (e.g. 6 shares or 1000 EUR); defaults to the signed amount.",
+              },
             },
             required: ["account_id", "amount"],
           },
@@ -531,6 +558,11 @@ const RAW_TOOL_DEFINITIONS = [
                   'Signed decimal amount in the transaction\'s currency, e.g. "-42.50" or "42.50".',
               },
               memo: { type: "string" },
+              quantity: {
+                type: "string",
+                description:
+                  "Optional quantity in the account's own commodity (e.g. 6 shares or 1000 EUR); defaults to the signed amount.",
+              },
             },
             required: ["account_id", "amount"],
           },
@@ -707,6 +739,33 @@ const RAW_TOOL_DEFINITIONS = [
         },
       },
       ["budget_id", "account_id", "period_index", "amount"],
+    ),
+  },
+  {
+    name: "set_budget_note",
+    description:
+      "Sets (or with note: null clears) desktop GnuCash's Budget Note for one account and period, stored at the real budget KVP path notes/<account-guid>/<period>.",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        account_id: { type: "string" },
+        period_index: { type: "integer", minimum: 0 },
+        note: { type: ["string", "null"] },
+        dry_run: { type: "boolean", description: "Preview without saving." },
+      },
+      ["budget_id", "account_id", "period_index", "note"],
+    ),
+  },
+  {
+    name: "set_default_budget",
+    description:
+      "Sets (or with budget_id: null clears) the book's default budget, stored in GnuCash's real book-level default-budget KVP slot.",
+    inputSchema: schema(
+      {
+        budget_id: { type: ["string", "null"] },
+        dry_run: { type: "boolean", description: "Preview without saving." },
+      },
+      ["budget_id"],
     ),
   },
   {
@@ -1099,7 +1158,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "skip_scheduled_instance",
     description:
-      'Skips a due scheduled-transaction instance without posting it. This permanently advances past that instance -- it is never resurfaced later (desktop GnuCash\'s "postpone" is not supported).',
+      "Skips a due scheduled-transaction instance without posting it. This permanently advances past that instance -- it is never resurfaced later. Use postpone_scheduled_instance to hold it pending instead.",
     inputSchema: schema(
       {
         scheduled_transaction_id: {
@@ -1115,6 +1174,19 @@ const RAW_TOOL_DEFINITIONS = [
           type: "boolean",
           description: "If true, validate without advancing. Default false.",
         },
+      },
+      ["scheduled_transaction_id", "date"],
+    ),
+  },
+  {
+    name: "postpone_scheduled_instance",
+    description:
+      'Holds a due scheduled-transaction instance in desktop GnuCash\'s "Postponed" Since Last Run state: it is neither posted nor permanently skipped, stays pending and will not auto-post until approved, skipped or postponed again.',
+    inputSchema: schema(
+      {
+        scheduled_transaction_id: { type: "string" },
+        date: { type: "string", description: "Due instance date YYYY-MM-DD." },
+        dry_run: { type: "boolean", description: "Validate without saving." },
       },
       ["scheduled_transaction_id", "date"],
     ),
@@ -1191,6 +1263,11 @@ const RAW_TOOL_DEFINITIONS = [
       "The account tree as of a date: each account's own balance and rolled-up total including descendants, plus totals by account type.",
     inputSchema: schema({
       as_of: { type: "string", description: "YYYY-MM-DD; defaults to all time." },
+      currency: {
+        type: "string",
+        description:
+          "Optional report currency (e.g. USD): convert each account's commodity balance using nearest stored prices.",
+      },
     }),
   },
   {
@@ -1211,6 +1288,11 @@ const RAW_TOOL_DEFINITIONS = [
       include_voided: {
         type: "boolean",
         description: "Include voided transactions. Default false.",
+      },
+      currency: {
+        type: "string",
+        description:
+          "Optional report currency (e.g. USD): convert each split from its transaction currency using nearest stored prices.",
       },
     }),
   },
@@ -1802,6 +1884,479 @@ const RAW_TOOL_DEFINITIONS = [
       ["bill_id"],
     ),
   },
+  {
+    name: "pay_invoice",
+    description:
+      "Records a payment (full or partial) against a posted invoice: debits the payment account and credits Accounts Receivable with the invoice's GnuCash lot assignment, so aging and the invoice's outstanding balance update. Use dry_run to preview without posting.",
+    inputSchema: schema(
+      {
+        invoice_id: { type: "string", description: "From list_invoices." },
+        account_id: {
+          type: "string",
+          description: "Bank/cash/credit account to receive the payment.",
+        },
+        amount: {
+          type: "string",
+          description: "Payment amount; defaults to the whole outstanding balance.",
+        },
+        date: {
+          type: "string",
+          description: "Payment date YYYY-MM-DD; defaults today.",
+        },
+        description: { type: "string", description: "Optional description." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without posting. Default false.",
+        },
+      },
+      ["invoice_id", "account_id"],
+    ),
+  },
+  {
+    name: "pay_bill",
+    description:
+      "Records a payment (full or partial) against a posted vendor bill: debits Accounts Payable with the bill's GnuCash lot assignment and credits the payment account. Use dry_run to preview without posting.",
+    inputSchema: schema(
+      {
+        bill_id: { type: "string", description: "From list_bills." },
+        account_id: {
+          type: "string",
+          description: "Bank/cash/credit account the payment is made from.",
+        },
+        amount: {
+          type: "string",
+          description: "Payment amount; defaults to the whole outstanding balance.",
+        },
+        date: {
+          type: "string",
+          description: "Payment date YYYY-MM-DD; defaults today.",
+        },
+        description: { type: "string", description: "Optional description." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without posting. Default false.",
+        },
+      },
+      ["bill_id", "account_id"],
+    ),
+  },
+  {
+    name: "aging_report",
+    description:
+      "Desktop GnuCash's Receivable/Payable Aging report: every open invoice or bill bucketed as current, 1-30, 31-60, 61-90 and over 90 days past due, with per-document and summary totals.",
+    inputSchema: schema(
+      {
+        kind: {
+          type: "string",
+          enum: ["receivable", "payable"],
+          description: "A/R invoice aging or A/P bill aging.",
+        },
+        as_of: { type: "string", description: "YYYY-MM-DD; defaults today." },
+      },
+      ["kind"],
+    ),
+  },
+  {
+    name: "portfolio_report",
+    description:
+      "Portfolio report for Stock and Mutual Fund accounts: units held, book value, nearest stored price, market value and unrealized gain as of a date (never online quotes).",
+    inputSchema: schema({
+      as_of: { type: "string", description: "YYYY-MM-DD; defaults today." },
+      currency: {
+        type: "string",
+        description: "Report currency; defaults book currency.",
+      },
+    }),
+  },
+  {
+    name: "financial_calculator",
+    description:
+      "Desktop GnuCash's Financial Calculator: solve the time-value-of-money equation for future value, present value, payment, periods or periodic rate with exact rational arithmetic.",
+    inputSchema: schema(
+      {
+        solve_for: {
+          type: "string",
+          enum: [
+            "future_value",
+            "present_value",
+            "payment",
+            "periods",
+            "periodic_rate",
+          ],
+        },
+        present_value: { type: "string" },
+        future_value: { type: "string" },
+        payment: { type: "string" },
+        periodic_rate: {
+          type: "string",
+          description: "Decimal per period, e.g. 0.005.",
+        },
+        periods: { type: "integer", minimum: 0 },
+        due_at_beginning: { type: "boolean" },
+      },
+      ["solve_for"],
+    ),
+  },
+  {
+    name: "loan_repayment_schedule",
+    description:
+      "Desktop GnuCash's Loan Repayment Calculator: monthly payment and full amortisation schedule for a fixed-rate loan with exact rational interest/principal splits.",
+    inputSchema: schema(
+      {
+        principal: { type: "string", description: "Loan amount, e.g. 250000.00." },
+        annual_rate_percent: {
+          type: "string",
+          description: "Nominal annual rate in percent.",
+        },
+        term_months: { type: "integer", minimum: 1, maximum: 600 },
+        first_payment_date: { type: "string", description: "YYYY-MM-DD." },
+        extra_monthly: {
+          type: "string",
+          description: "Optional extra monthly payment.",
+        },
+      },
+      ["principal", "annual_rate_percent", "term_months", "first_payment_date"],
+    ),
+  },
+  {
+    name: "txf_export",
+    description:
+      "Desktop GnuCash's TXF Export for Schedule C/E tax-line accounts (V042 format for TurboTax-family import). Not tax advice.",
+    inputSchema: schema(
+      {
+        schedule: { type: "string", enum: ["C", "E"] },
+        from: { type: "string", description: "YYYY-MM-DD." },
+        to: { type: "string", description: "YYYY-MM-DD." },
+      },
+      ["schedule"],
+    ),
+  },
+  {
+    name: "list_saved_reports",
+    description:
+      "List saved report configurations (name, report type, query parameters).",
+    inputSchema: schema({}),
+  },
+  {
+    name: "save_report",
+    description:
+      "Save a report type and query parameters under a name for reopening later (the saved configuration link works on the web /app/reports/saved page).",
+    inputSchema: schema(
+      {
+        name: { type: "string" },
+        report_type: {
+          type: "string",
+          enum: [
+            "balance-sheet",
+            "income-statement",
+            "trial-balance",
+            "cash-flow",
+            "account-summary",
+            "transaction",
+            "reconciliation",
+            "future-scheduled",
+            "schedule-c",
+            "schedule-e",
+            "ar-aging",
+            "ap-aging",
+            "portfolio",
+          ],
+        },
+        params: {
+          type: "string",
+          description: "Query string without leading ?, e.g. as_of=2025-12-31.",
+        },
+        dry_run: { type: "boolean" },
+      },
+      ["name", "report_type"],
+    ),
+  },
+  {
+    name: "delete_saved_report",
+    description: "Delete a saved report configuration by id.",
+    inputSchema: schema(
+      { report_id: { type: "string" }, dry_run: { type: "boolean" } },
+      ["report_id"],
+    ),
+  },
+  {
+    name: "multicolumn_report",
+    description:
+      "Desktop GnuCash's multicolumn report shape: one column per month of a year for an Income Statement or Balance Sheet.",
+    inputSchema: schema(
+      {
+        report: { type: "string", enum: ["income", "balance"] },
+        year: {
+          type: "string",
+          description: "Four-digit year; defaults current year.",
+        },
+        currency: { type: "string", description: "Optional report currency." },
+      },
+      ["report"],
+    ),
+  },
+  {
+    name: "list_securities",
+    description: "List securities and currencies (GnuCash Security Editor).",
+    inputSchema: schema({}),
+  },
+  {
+    name: "create_security",
+    description:
+      "Create a security or currency commodity (namespace, symbol, name, fraction).",
+    inputSchema: schema(
+      {
+        space: { type: "string", description: "Namespace, e.g. NASDAQ or CURRENCY." },
+        id: { type: "string", description: "Symbol, e.g. ACME or EUR." },
+        name: { type: "string" },
+        fraction: { type: "integer", minimum: 1 },
+        dry_run: { type: "boolean" },
+      },
+      ["space", "id"],
+    ),
+  },
+  {
+    name: "update_security",
+    description: "Update a security or currency's name and/or smallest-unit fraction.",
+    inputSchema: schema(
+      {
+        space: { type: "string" },
+        id: { type: "string" },
+        name: { type: "string" },
+        fraction: { type: "integer", minimum: 1 },
+        dry_run: { type: "boolean" },
+      },
+      ["space", "id"],
+    ),
+  },
+  {
+    name: "delete_security",
+    description: "Delete an unused security/currency commodity.",
+    inputSchema: schema(
+      {
+        space: { type: "string" },
+        id: { type: "string" },
+        dry_run: { type: "boolean" },
+      },
+      ["space", "id"],
+    ),
+  },
+  {
+    name: "list_billing_terms",
+    description: "List billing terms (Net 30, Proximo, etc.) in the book.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "create_billing_term",
+    description: "Create a billing term (days or Proximo) in the book.",
+    inputSchema: schema(
+      {
+        name: { type: "string" },
+        description: { type: "string" },
+        due_days: { type: "integer", minimum: 0 },
+        discount_days: { type: "integer", minimum: 0 },
+        discount: { type: "string", description: "Discount percent, e.g. 2." },
+        cutoff_day: { type: "integer", minimum: 1, maximum: 31 },
+        due_day: { type: "integer", minimum: 1, maximum: 31 },
+        dry_run: { type: "boolean" },
+      },
+      ["name"],
+    ),
+  },
+  {
+    name: "update_billing_term",
+    description: "Update a billing term in place.",
+    inputSchema: schema(
+      {
+        billing_term_id: { type: "string" },
+        name: { type: "string" },
+        description: { type: "string" },
+        due_days: { type: "integer", minimum: 0 },
+        discount_days: { type: "integer", minimum: 0 },
+        discount: { type: "string" },
+        cutoff_day: { type: "integer", minimum: 1, maximum: 31 },
+        due_day: { type: "integer", minimum: 1, maximum: 31 },
+        dry_run: { type: "boolean" },
+      },
+      ["billing_term_id"],
+    ),
+  },
+  {
+    name: "delete_billing_term",
+    description: "Delete an unused billing term.",
+    inputSchema: schema(
+      { billing_term_id: { type: "string" }, dry_run: { type: "boolean" } },
+      ["billing_term_id"],
+    ),
+  },
+  {
+    name: "list_tax_tables",
+    description: "List tax tables and their account entries.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "create_tax_table",
+    description:
+      "Create a tax table from per-account entries (type PERCENT or VALUE and rational/decimal amount; percent stored as a percent value).",
+    inputSchema: schema(
+      {
+        name: { type: "string" },
+        entries: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              account_id: { type: "string" },
+              type: { type: "string", enum: ["PERCENT", "VALUE"] },
+              amount: { type: "string" },
+            },
+            required: ["account_id", "amount"],
+          },
+        },
+        dry_run: { type: "boolean" },
+      },
+      ["name", "entries"],
+    ),
+  },
+  {
+    name: "update_tax_table",
+    description: "Update a tax table's name and/or entries.",
+    inputSchema: schema(
+      {
+        tax_table_id: { type: "string" },
+        name: { type: "string" },
+        entries: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              account_id: { type: "string" },
+              type: { type: "string", enum: ["PERCENT", "VALUE"] },
+              amount: { type: "string" },
+            },
+            required: ["account_id", "amount"],
+          },
+        },
+        dry_run: { type: "boolean" },
+      },
+      ["tax_table_id"],
+    ),
+  },
+  {
+    name: "delete_tax_table",
+    description: "Delete a tax table.",
+    inputSchema: schema(
+      { tax_table_id: { type: "string" }, dry_run: { type: "boolean" } },
+      ["tax_table_id"],
+    ),
+  },
+  {
+    name: "list_employees",
+    description: "List employees in the book.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "create_employee",
+    description: "Create an employee with contact details, rate and currency.",
+    inputSchema: schema(
+      {
+        username: { type: "string" },
+        employee_id: { type: "string" },
+        address_name: { type: "string" },
+        address_line1: { type: "string" },
+        address_line2: { type: "string" },
+        phone: { type: "string" },
+        email: { type: "string" },
+        language: { type: "string" },
+        acl: { type: "string" },
+        active: { type: "boolean" },
+        workday: { type: "string" },
+        rate: { type: "string" },
+        currency: { type: "string" },
+        ccard_account_id: { type: "string" },
+        dry_run: { type: "boolean" },
+      },
+      ["username"],
+    ),
+  },
+  {
+    name: "update_employee",
+    description: "Update an employee in place.",
+    inputSchema: schema(
+      {
+        employee_id: { type: "string" },
+        username: { type: "string" },
+        new_employee_id: { type: "string" },
+        address_name: { type: "string" },
+        address_line1: { type: "string" },
+        address_line2: { type: "string" },
+        phone: { type: "string" },
+        email: { type: "string" },
+        language: { type: "string" },
+        acl: { type: "string" },
+        active: { type: "boolean" },
+        workday: { type: "string" },
+        rate: { type: "string" },
+        currency: { type: "string" },
+        ccard_account_id: { type: "string" },
+        dry_run: { type: "boolean" },
+      },
+      ["employee_id"],
+    ),
+  },
+  {
+    name: "delete_employee",
+    description: "Delete an unused employee.",
+    inputSchema: schema(
+      { employee_id: { type: "string" }, dry_run: { type: "boolean" } },
+      ["employee_id"],
+    ),
+  },
+  {
+    name: "list_jobs",
+    description: "List jobs in the book.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "create_job",
+    description: "Create a job owned by a customer or vendor.",
+    inputSchema: schema(
+      {
+        job_number: { type: "string" },
+        name: { type: "string" },
+        reference: { type: "string" },
+        owner_id: { type: "string" },
+        owner_type: { type: "string", enum: ["gncCustomer", "gncVendor"] },
+        active: { type: "boolean" },
+        dry_run: { type: "boolean" },
+      },
+      ["job_number", "name"],
+    ),
+  },
+  {
+    name: "update_job",
+    description: "Update a job in place.",
+    inputSchema: schema(
+      {
+        job_id: { type: "string" },
+        job_number: { type: "string" },
+        name: { type: "string" },
+        reference: { type: "string" },
+        owner_id: { type: "string" },
+        owner_type: { type: "string", enum: ["gncCustomer", "gncVendor"] },
+        active: { type: "boolean" },
+        dry_run: { type: "boolean" },
+      },
+      ["job_id"],
+    ),
+  },
+  {
+    name: "delete_job",
+    description: "Delete a job.",
+    inputSchema: schema({ job_id: { type: "string" }, dry_run: { type: "boolean" } }, [
+      "job_id",
+    ]),
+  },
 ] as const satisfies readonly RawMcpToolDefinition[];
 
 const TOOL_METADATA = {
@@ -1866,6 +2421,12 @@ const TOOL_METADATA = {
   },
   create_budget: { title: "Create budget", readOnly: false, destructive: false },
   set_budget_amount: { title: "Set budget amount", readOnly: false, destructive: true },
+  set_budget_note: { title: "Set budget note", readOnly: false, destructive: true },
+  set_default_budget: {
+    title: "Set default budget",
+    readOnly: false,
+    destructive: true,
+  },
   create_price: { title: "Create price", readOnly: false, destructive: false },
   create_scheduled_transaction: {
     title: "Create scheduled transaction",
@@ -1904,6 +2465,11 @@ const TOOL_METADATA = {
   },
   skip_scheduled_instance: {
     title: "Skip scheduled instance",
+    readOnly: false,
+    destructive: true,
+  },
+  postpone_scheduled_instance: {
+    title: "Postpone scheduled instance",
     readOnly: false,
     destructive: true,
   },
@@ -1974,6 +2540,77 @@ const TOOL_METADATA = {
   delete_bill_line: { title: "Delete bill line", readOnly: false, destructive: true },
   post_bill: { title: "Post bill", readOnly: false, destructive: true },
   delete_bill: { title: "Delete bill", readOnly: false, destructive: true },
+  pay_invoice: { title: "Pay invoice", readOnly: false, destructive: true },
+  pay_bill: { title: "Pay bill", readOnly: false, destructive: true },
+  aging_report: { title: "Aging report", readOnly: true, destructive: false },
+  portfolio_report: { title: "Portfolio report", readOnly: true, destructive: false },
+  financial_calculator: {
+    title: "Financial calculator",
+    readOnly: true,
+    destructive: false,
+  },
+  loan_repayment_schedule: {
+    title: "Loan repayment schedule",
+    readOnly: true,
+    destructive: false,
+  },
+  txf_export: { title: "Export TXF tax data", readOnly: true, destructive: false },
+  list_saved_reports: {
+    title: "List saved reports",
+    readOnly: true,
+    destructive: false,
+  },
+  save_report: {
+    title: "Save report configuration",
+    readOnly: false,
+    destructive: false,
+  },
+  delete_saved_report: {
+    title: "Delete saved report configuration",
+    readOnly: false,
+    destructive: true,
+  },
+  multicolumn_report: {
+    title: "Multicolumn report",
+    readOnly: true,
+    destructive: false,
+  },
+  list_securities: { title: "List securities", readOnly: true, destructive: false },
+  create_security: { title: "Create security", readOnly: false, destructive: false },
+  update_security: { title: "Update security", readOnly: false, destructive: true },
+  delete_security: { title: "Delete security", readOnly: false, destructive: true },
+  list_billing_terms: {
+    title: "List billing terms",
+    readOnly: true,
+    destructive: false,
+  },
+  create_billing_term: {
+    title: "Create billing term",
+    readOnly: false,
+    destructive: false,
+  },
+  update_billing_term: {
+    title: "Update billing term",
+    readOnly: false,
+    destructive: true,
+  },
+  delete_billing_term: {
+    title: "Delete billing term",
+    readOnly: false,
+    destructive: true,
+  },
+  list_tax_tables: { title: "List tax tables", readOnly: true, destructive: false },
+  create_tax_table: { title: "Create tax table", readOnly: false, destructive: false },
+  update_tax_table: { title: "Update tax table", readOnly: false, destructive: true },
+  delete_tax_table: { title: "Delete tax table", readOnly: false, destructive: true },
+  list_employees: { title: "List employees", readOnly: true, destructive: false },
+  create_employee: { title: "Create employee", readOnly: false, destructive: false },
+  update_employee: { title: "Update employee", readOnly: false, destructive: true },
+  delete_employee: { title: "Delete employee", readOnly: false, destructive: true },
+  list_jobs: { title: "List jobs", readOnly: true, destructive: false },
+  create_job: { title: "Create job", readOnly: false, destructive: false },
+  update_job: { title: "Update job", readOnly: false, destructive: true },
+  delete_job: { title: "Delete job", readOnly: false, destructive: true },
 } as const satisfies Record<
   (typeof RAW_TOOL_DEFINITIONS)[number]["name"],
   { title: string; readOnly: boolean; destructive: boolean }
@@ -2192,8 +2829,10 @@ export function toolListBudgets(document: GncXmlDocument): {
     description: string;
     period_count: number;
     recurrence: unknown;
+    is_default: boolean;
   }>;
 } {
+  const defaultBudgetId = document.defaultBudgetGuid();
   return {
     budgets: document.budgets().map((budget) => ({
       budget_id: budget.guid,
@@ -2201,6 +2840,7 @@ export function toolListBudgets(document: GncXmlDocument): {
       description: budget.description,
       period_count: budget.periodCount,
       recurrence: budget.recurrence,
+      is_default: budget.guid === defaultBudgetId,
     })),
   };
 }
@@ -2216,12 +2856,18 @@ export function toolGetBudget(
     description: string;
     period_count: number;
     recurrence: unknown;
+    is_default: boolean;
   };
   periods: Array<{ period_index: number; start: string; end: string }>;
   accounts: Array<{
     account_id: string;
     account_path: string;
-    amounts: Array<{ period_index: number; budgeted: string | null; actual: string }>;
+    amounts: Array<{
+      period_index: number;
+      budgeted: string | null;
+      actual: string;
+      note: string | null;
+    }>;
   }>;
 } {
   const budget = document.budget(args.budget_id);
@@ -2250,6 +2896,7 @@ export function toolGetBudget(
           period_index: period.period_index,
           budgeted: budgeted ? formatMoney(budgeted, FRACTION) : null,
           actual: formatMoney(actual, FRACTION),
+          note: document.budgetNote(budget.guid, accountGuid, period.period_index),
         };
       });
       return {
@@ -2269,6 +2916,7 @@ export function toolGetBudget(
       description: budget.description,
       period_count: budget.periodCount,
       recurrence: budget.recurrence,
+      is_default: budget.guid === document.defaultBudgetGuid(),
     },
     periods,
     accounts,
@@ -2683,7 +3331,11 @@ export interface InvoiceSummaryView {
   readonly active: boolean;
   readonly posted_transaction_id: string | null;
   readonly receivable_account_id: string | null;
+  readonly terms_id: string | null;
+  readonly billing_id: string;
+  readonly post_lot_id: string | null;
   readonly total: string;
+  readonly outstanding: string;
 }
 
 export interface InvoiceDetailView extends InvoiceSummaryView {
@@ -2697,6 +3349,26 @@ function invoiceTotal(document: GncXmlDocument, invoice: XmlInvoice): Money {
       (total, entry) => addMoney(total, multiplyMoney(entry.quantity, entry.unitPrice)),
       money(0n),
     );
+}
+
+export function invoiceOutstandingBalance(
+  document: GncXmlDocument,
+  invoice: XmlInvoice,
+): Money {
+  if (!invoice.datePosted) return money(0n);
+  if (invoice.postLotGuid && invoice.receivableAccountGuid) {
+    return document.lotBalance(invoice.receivableAccountGuid, invoice.postLotGuid);
+  }
+  return invoiceTotal(document, invoice);
+}
+
+export function billOutstandingBalance(document: GncXmlDocument, bill: XmlBill): Money {
+  if (!bill.datePosted) return money(0n);
+  if (bill.postLotGuid && bill.payableAccountGuid) {
+    const balance = document.lotBalance(bill.payableAccountGuid, bill.postLotGuid);
+    return { num: -balance.num, denom: balance.denom };
+  }
+  return billTotal(document, bill);
 }
 
 function invoiceSummaryView(
@@ -2714,7 +3386,11 @@ function invoiceSummaryView(
     active: invoice.active,
     posted_transaction_id: invoice.postedTransactionGuid,
     receivable_account_id: invoice.receivableAccountGuid,
+    terms_id: invoice.termsGuid,
+    billing_id: invoice.billingId,
+    post_lot_id: invoice.postLotGuid,
     total: formatMoney(invoiceTotal(document, invoice), FRACTION),
+    outstanding: formatMoney(invoiceOutstandingBalance(document, invoice), FRACTION),
   };
 }
 
@@ -2770,7 +3446,11 @@ export interface BillSummaryView {
   readonly active: boolean;
   readonly posted_transaction_id: string | null;
   readonly payable_account_id: string | null;
+  readonly terms_id: string | null;
+  readonly billing_id: string;
+  readonly post_lot_id: string | null;
   readonly total: string;
+  readonly outstanding: string;
 }
 
 export interface BillDetailView extends BillSummaryView {
@@ -2798,7 +3478,11 @@ function billSummaryView(document: GncXmlDocument, bill: XmlBill): BillSummaryVi
     active: bill.active,
     posted_transaction_id: bill.postedTransactionGuid,
     payable_account_id: bill.payableAccountGuid,
+    terms_id: bill.termsGuid,
+    billing_id: bill.billingId,
+    post_lot_id: bill.postLotGuid,
     total: formatMoney(billTotal(document, bill), FRACTION),
+    outstanding: formatMoney(billOutstandingBalance(document, bill), FRACTION),
   };
 }
 
@@ -3170,5 +3854,475 @@ export function toolTaxSchedule(
         }
       : {}),
     disclaimer: MCP_TAX_SCHEDULE_DISCLAIMER,
+  };
+}
+
+// MARK: - New parity read tools: aging, portfolio, calculator, loan, TXF, business objects
+
+export function toolAgingReport(
+  document: GncXmlDocument,
+  args: { readonly kind: "receivable" | "payable"; readonly as_of: string },
+): {
+  kind: "receivable" | "payable";
+  as_of: string;
+  rows: Array<{
+    document_id: string;
+    kind: "invoice" | "bill";
+    number: string;
+    party: string;
+    date: string;
+    due_date: string;
+    total: string;
+    paid: string;
+    outstanding: string;
+    current: string;
+    days_1_30: string;
+    days_31_60: string;
+    days_61_90: string;
+    over_90: string;
+  }>;
+  totals: {
+    total: string;
+    paid: string;
+    outstanding: string;
+    current: string;
+    days_1_30: string;
+    days_31_60: string;
+    days_61_90: string;
+    over_90: string;
+  };
+} {
+  const asOf = args.as_of;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
+    throw new GncXmlError("as_of must be YYYY-MM-DD");
+  }
+  const items = (args.kind === "receivable" ? document.invoices() : document.bills())
+    .filter((entry) => entry.datePosted !== null)
+    .map((entry) => {
+      const isInvoice = args.kind === "receivable";
+      const terms = entry.termsGuid ? document.billTerm(entry.termsGuid) : undefined;
+      const base = (entry.datePosted ?? entry.dateOpened).slice(0, 10);
+      const dueDate =
+        terms?.dueDays !== null && terms?.dueDays !== undefined
+          ? addDays(base, terms.dueDays)
+          : base;
+      return {
+        guid: entry.guid,
+        kind: (isInvoice ? "invoice" : "bill") as "invoice" | "bill",
+        number: isInvoice
+          ? (entry as XmlInvoice).invoiceNumber
+          : (entry as XmlBill).billNumber,
+        party: isInvoice
+          ? (document.customer((entry as XmlInvoice).customerGuid)?.name ??
+            "Unknown client")
+          : (document.vendor((entry as XmlBill).vendorGuid)?.name ?? "Unknown vendor"),
+        date: entry.dateOpened.slice(0, 10),
+        dueDate,
+        total: isInvoice
+          ? invoiceTotal(document, entry as XmlInvoice)
+          : billTotal(document, entry as XmlBill),
+        outstanding: isInvoice
+          ? invoiceOutstandingBalance(document, entry as XmlInvoice)
+          : billOutstandingBalance(document, entry as XmlBill),
+      };
+    });
+  const report = agingReport(items, args.kind, asOf);
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    kind: report.kind,
+    as_of: report.asOf,
+    rows: report.rows.map((row) => ({
+      document_id: row.guid,
+      kind: row.kind,
+      number: row.number,
+      party: row.party,
+      date: row.date,
+      due_date: row.dueDate,
+      total: format(row.total),
+      paid: format(row.paid),
+      outstanding: format(row.outstanding),
+      current: format(row.current),
+      days_1_30: format(row.days1To30),
+      days_31_60: format(row.days31To60),
+      days_61_90: format(row.days61To90),
+      over_90: format(row.over90),
+    })),
+    totals: {
+      total: format(report.totals.total),
+      paid: format(report.totals.paid),
+      outstanding: format(report.totals.outstanding),
+      current: format(report.totals.current),
+      days_1_30: format(report.totals.days1To30),
+      days_31_60: format(report.totals.days31To60),
+      days_61_90: format(report.totals.days61To90),
+      over_90: format(report.totals.over90),
+    },
+  };
+}
+
+export function toolPortfolioReport(
+  document: GncXmlDocument,
+  args: { readonly as_of: string; readonly currency: string },
+): {
+  as_of: string;
+  currency: string;
+  holdings: Array<{
+    account_id: string;
+    account_path: string;
+    symbol: string;
+    units: string;
+    book_value: string;
+    price: string | null;
+    price_date: string | null;
+    market_value: string | null;
+    unrealized_gain: string | null;
+  }>;
+  total_book_value: string;
+  total_market_value: string;
+  total_unrealized_gain: string;
+  unpriced_accounts: number;
+} {
+  const asOf = args.as_of;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
+    throw new GncXmlError("as_of must be YYYY-MM-DD");
+  }
+  const transactions = document.transactions();
+  const holdings = document
+    .accounts()
+    .filter((account) => account.type === "STOCK" || account.type === "MUTUAL")
+    .map((account) => {
+      let units = money(0n);
+      let bookValue = money(0n);
+      for (const transaction of transactions) {
+        if (transaction.datePosted.slice(0, 10) > asOf) continue;
+        for (const split of transaction.splits) {
+          if (split.accountGuid !== account.guid) continue;
+          units = addMoney(units, split.quantity);
+          bookValue = addMoney(bookValue, split.value);
+        }
+      }
+      const priceEntry = account.commodity
+        ? document.nearestPrice(
+            account.commodity,
+            { space: "CURRENCY", id: args.currency },
+            asOf,
+          )
+        : null;
+      return {
+        accountGuid: account.guid,
+        account: accountPathOrGuid(document, account.guid),
+        symbol: account.commodity?.id ?? account.name,
+        units,
+        bookValue,
+        price: priceEntry?.value ?? null,
+        priceDate: priceEntry?.time.slice(0, 10) ?? null,
+        priceCurrency: priceEntry?.currency.id ?? null,
+        marketValue: priceEntry ? multiplyMoney(units, priceEntry.value) : null,
+      };
+    });
+  const report = portfolioReport(holdings, { asOf, currency: args.currency });
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    as_of: report.asOf,
+    currency: report.currency,
+    holdings: report.holdings.map((row) => ({
+      account_id: row.accountGuid,
+      account_path: row.account,
+      symbol: row.symbol,
+      units: formatDecimal(row.units, 6),
+      book_value: format(row.bookValue),
+      price: row.price ? formatDecimal(row.price, 6) : null,
+      price_date: row.priceDate,
+      market_value: row.marketValue ? format(row.marketValue) : null,
+      unrealized_gain: row.unrealizedGain ? format(row.unrealizedGain) : null,
+    })),
+    total_book_value: format(report.totalBookValue),
+    total_market_value: format(report.totalMarketValue),
+    total_unrealized_gain: format(report.totalUnrealizedGain),
+    unpriced_accounts: report.unpricedAccounts,
+  };
+}
+
+export function toolFinancialCalculator(args: {
+  readonly solve_for:
+    | "future_value"
+    | "present_value"
+    | "payment"
+    | "periods"
+    | "periodic_rate";
+  readonly present_value?: string | undefined;
+  readonly future_value?: string | undefined;
+  readonly payment?: string | undefined;
+  readonly periodic_rate?: string | undefined;
+  readonly periods?: number | undefined;
+  readonly due_at_beginning?: boolean | undefined;
+}): {
+  solve_for: string;
+  present_value: string;
+  future_value: string;
+  payment: string;
+  periodic_rate: string;
+  periods: string;
+  due_at_beginning: boolean;
+  formula: string;
+} {
+  const parseOptional = (value: string | undefined): Money | undefined =>
+    value === undefined ? undefined : parseDecimal(value);
+  try {
+    const presentValue = parseOptional(args.present_value);
+    const futureValue = parseOptional(args.future_value);
+    const payment = parseOptional(args.payment);
+    const periodicRate = parseOptional(args.periodic_rate);
+    const result = financialCalculator({
+      solveFor: args.solve_for,
+      ...(presentValue !== undefined ? { presentValue } : {}),
+      ...(futureValue !== undefined ? { futureValue } : {}),
+      ...(payment !== undefined ? { payment } : {}),
+      ...(periodicRate !== undefined ? { periodicRate } : {}),
+      ...(args.periods !== undefined ? { periods: args.periods } : {}),
+      dueAtBeginning: args.due_at_beginning ?? false,
+    });
+    return {
+      solve_for: result.solveFor,
+      present_value: result.presentValue,
+      future_value: result.futureValue,
+      payment: result.payment,
+      periodic_rate: result.periodicRate,
+      periods: result.periods,
+      due_at_beginning: result.dueAtBeginning,
+      formula: result.formula,
+    };
+  } catch (error) {
+    throw new GncXmlError(error instanceof Error ? error.message : String(error));
+  }
+}
+
+export function toolLoanRepaymentSchedule(args: {
+  readonly principal: string;
+  readonly annual_rate_percent: string;
+  readonly term_months: number;
+  readonly first_payment_date: string;
+  readonly extra_monthly?: string | undefined;
+}): {
+  principal: string;
+  annual_rate_percent: string;
+  monthly_rate: string;
+  term_months: number;
+  scheduled_payment: string;
+  total_interest: string;
+  total_paid: string;
+  rows: Array<{
+    payment_number: number;
+    date: string;
+    payment: string;
+    interest: string;
+    principal: string;
+    balance: string;
+  }>;
+} {
+  try {
+    const schedule = loanRepaymentSchedule({
+      principal: parseDecimal(args.principal),
+      annualRatePercent: args.annual_rate_percent,
+      termMonths: args.term_months,
+      firstPaymentDate: args.first_payment_date,
+      ...(args.extra_monthly !== undefined
+        ? { extraMonthly: parseDecimal(args.extra_monthly) }
+        : {}),
+    });
+    const format = (value: Money): string => formatMoney(value, FRACTION);
+    return {
+      principal: format(schedule.principal),
+      annual_rate_percent: schedule.annualRatePercent,
+      monthly_rate: schedule.monthlyRate,
+      term_months: schedule.termMonths,
+      scheduled_payment: format(schedule.scheduledPayment),
+      total_interest: format(schedule.totalInterest),
+      total_paid: format(schedule.totalPaid),
+      rows: schedule.rows.map((row) => ({
+        payment_number: row.paymentNumber,
+        date: row.date,
+        payment: format(row.payment),
+        interest: format(row.interest),
+        principal: format(row.principal),
+        balance: format(row.balance),
+      })),
+    };
+  } catch (error) {
+    throw new GncXmlError(error instanceof Error ? error.message : String(error));
+  }
+}
+
+export function toolTxfExport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly schedule: "C" | "E";
+    readonly from?: string;
+    readonly to?: string;
+    readonly templateId: string | null;
+    readonly preparedDate: string;
+  },
+): { schedule: "C" | "E"; filename: string; content: string } {
+  const period: ReportPeriod = {
+    ...(args.from !== undefined ? { from: args.from } : {}),
+    ...(args.to !== undefined ? { to: args.to } : {}),
+  };
+  const report =
+    args.schedule === "C"
+      ? scheduleCReport(accounts, splits, { period, templateId: args.templateId })
+      : scheduleEReport(accounts, splits, { period, templateId: args.templateId });
+  const entries = report.rows.flatMap((row) =>
+    row.accounts.map((account) => ({
+      code: row.code,
+      kind: row.kind,
+      accountName: account.name,
+      amount: account.amount,
+    })),
+  );
+  const content = serializeTaxTxf(entries, { preparedDate: args.preparedDate });
+  return {
+    schedule: args.schedule,
+    filename: args.schedule === "C" ? "schedule-c.txf" : "schedule-e.txf",
+    content,
+  };
+}
+
+export function toolListBillingTerms(document: GncXmlDocument): {
+  billing_terms: Array<{
+    billing_term_id: string;
+    name: string;
+    description: string;
+    due_days: number | null;
+    discount_days: number | null;
+    discount: string | null;
+    cutoff_day: number | null;
+    due_day: number | null;
+  }>;
+} {
+  return {
+    billing_terms: document.billTerms().map((term) => ({
+      billing_term_id: term.guid,
+      name: term.name,
+      description: term.description,
+      due_days: term.dueDays,
+      discount_days: term.discountDays,
+      discount: term.discount ? formatDecimal(term.discount, 4) : null,
+      cutoff_day: term.cutoffDay,
+      due_day: term.dueDay,
+    })),
+  };
+}
+
+export function toolListTaxTables(document: GncXmlDocument): {
+  tax_tables: Array<{
+    tax_table_id: string;
+    name: string;
+    entries: Array<{
+      account_id: string;
+      account_path: string;
+      type: "PERCENT" | "VALUE";
+      amount: string;
+    }>;
+  }>;
+} {
+  return {
+    tax_tables: document.taxTables().map((table) => ({
+      tax_table_id: table.guid,
+      name: table.name,
+      entries: table.entries.map((entry) => ({
+        account_id: entry.accountGuid,
+        account_path: accountPathOrGuid(document, entry.accountGuid),
+        type: entry.type,
+        amount: formatDecimal(entry.amount, 6),
+      })),
+    })),
+  };
+}
+
+export function toolListEmployees(document: GncXmlDocument): {
+  employees: Array<{
+    employee_id: string;
+    username: string;
+    employee_number: string;
+    address_name: string;
+    address_line1: string;
+    address_line2: string;
+    phone: string;
+    email: string;
+    language: string;
+    acl: string;
+    active: boolean;
+    workday: string;
+    rate: string;
+    currency: string | null;
+    ccard_account_id: string | null;
+  }>;
+} {
+  return {
+    employees: document.employees().map((employee) => ({
+      employee_id: employee.guid,
+      username: employee.username,
+      employee_number: employee.employeeId,
+      address_name: employee.addressName,
+      address_line1: employee.addressLine1,
+      address_line2: employee.addressLine2,
+      phone: employee.phone,
+      email: employee.email,
+      language: employee.language,
+      acl: employee.acl,
+      active: employee.active,
+      workday: formatDecimal(employee.workday, 4),
+      rate: formatDecimal(employee.rate, 4),
+      currency: employee.currency?.id ?? null,
+      ccard_account_id: employee.ccardGuid,
+    })),
+  };
+}
+
+export function toolListJobs(document: GncXmlDocument): {
+  jobs: Array<{
+    job_id: string;
+    job_number: string;
+    name: string;
+    reference: string;
+    owner_type: string;
+    owner_id: string;
+    active: boolean;
+  }>;
+} {
+  return {
+    jobs: document.jobs().map((job) => ({
+      job_id: job.guid,
+      job_number: job.jobNumber,
+      name: job.name,
+      reference: job.reference,
+      owner_type: job.ownerType,
+      owner_id: job.ownerGuid,
+      active: job.active,
+    })),
+  };
+}
+
+export function toolListSecurities(document: GncXmlDocument): {
+  securities: Array<{
+    space: string;
+    id: string;
+    name: string | null;
+    fraction: number | null;
+    in_use: boolean;
+  }>;
+} {
+  return {
+    securities: document
+      .commodities()
+      .filter((commodity) => commodity.space !== "template")
+      .map((commodity) => ({
+        space: commodity.space,
+        id: commodity.id,
+        name: commodity.name,
+        fraction: commodity.fraction,
+        in_use: document.commodityInUse(commodity.space, commodity.id),
+      })),
   };
 }

@@ -30,6 +30,8 @@ export interface ReportAccount {
    * existing callers that don't carry this flag need not change.
    */
   readonly placeholder?: boolean;
+  /** The account's own commodity (`space`/`id`), used by multi-currency report conversion. */
+  readonly commodity?: { readonly space: string; readonly id: string } | null;
   /**
    * The account's own explicit tax-line mapping (the real GnuCash
    * `tax-US/code` slot -- see `@saldima/gnucash`'s `tax-lines.ts`), when
@@ -65,6 +67,8 @@ export interface ReportSplit {
   readonly voided?: boolean | undefined;
   /** The owning transaction's check number (`trn:num`), when present. */
   readonly transactionNum?: string | undefined;
+  /** The owning transaction's currency (`space`/`id`), for report-currency conversion. */
+  readonly currency?: { readonly space: string; readonly id: string } | null;
   /** GnuCash split reconcile state: `n`, `c`, `y`, `f` or `v`. */
   readonly reconcileState?: string | undefined;
   /** `YYYY-MM-DD HH:MM:SS +ZZZZ`, set when reconciled. */

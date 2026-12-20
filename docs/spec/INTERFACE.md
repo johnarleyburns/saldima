@@ -4,11 +4,11 @@
 > **Historical interface plan:** this was written for a planned web + iOS/Android
 > parity track. Shipped development is web + MCP only (the iPhone track was
 > deprecated 2026-12-05), and the live app uses a grouped navigation menu and
-> responsive pages rather than the menu bar/tabs described here. Some desktop
-> features named below (Business reports, Security Editor, Loan Repayment
-> Calculator, Import Map Editor) are not built yet; Close Book, the Price
-> Database/currency conversion, budgets and reconciliation print/report views
-> are built. See `README.md` and `docs/plans/gnucash-parity.md` for current
+> responsive pages rather than the menu bar/tabs described here. Most desktop features named below are built, including Business/aging
+> reports, Security Editor, Loan Repayment Calculator, Home/import map saving,
+> Close Book, Price Database/currency conversion, budgets and reconciliation
+> print/report views; custom Scheme reports and capital-gains/stock-split
+> automation remain unbuilt. See `README.md` and `docs/plans/gnucash-parity.md` for current
 > features and known limitations.
 
 Goal: a GnuCash desktop user can move to Saldima with **no retraining**. Same

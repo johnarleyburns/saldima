@@ -33,15 +33,21 @@ early-stage foundation. As of this writing, the app has:
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 77
-  annotated tools covering accounts, transactions/splits, reconciliation,
-  void/unvoid/reverse, scheduled transactions, budget editing and budget
-  reports, Close Book, prices and currency conversion, statements,
-  customers/vendors, draft/post invoices and bills, book management
-  (`list_books`/`create_book`/`switch_book`), the core reports,
-  Reconciliation Report, Future Scheduled Transactions Summary and Schedule
-  C/E tax schedules. Writes support `dry_run` previews where applicable and
-  are recorded in the audit log, with tenant-isolated token routing.
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 111
+  annotated tools covering accounts, transactions/splits (including optional
+  split quantities for securities/foreign currency), reconciliation,
+  void/unvoid/reverse, scheduled transactions (including arithmetic formulas
+  and Postpone), budget editing, budget notes, default budget and budget
+  reports, Close Book, prices/currency conversion, securities, statements,
+  customers/vendors/employees/jobs, billing terms, tax tables, draft/post
+  invoices and bills plus invoice/bill payments applied through GnuCash lots,
+  book management (`list_books`/`create_book`/`switch_book`), the core
+  reports, Reconciliation Report, Future Scheduled Transactions Summary,
+  A/R and A/P Aging, Portfolio Report, multicolumn and saved reports,
+  financial/loan calculators and Schedule C/E tax schedules including TXF.
+  Core reports accept an optional report currency. Writes support `dry_run`
+  previews where applicable and are recorded in the audit log, with
+  tenant-isolated token routing.
 - **SimpleFIN bank-linking** with a chunked, month-by-month historical
   backfill.
 - A **security pass** covering login/TOTP brute-force throttling, OAuth/DCR
@@ -94,34 +100,40 @@ early-stage foundation. As of this writing, the app has:
   and QuickBooks IIF imports are capped at 1 MB / 2,000 rows. Importing
   replaces the active book's accounts and transactions, so create a fresh empty
   book first if you want to keep existing hand-entered data separate.
-- **Export format:** `.gnucash` export is GnuCash XML (plus per-account QIF/CSV,
-  QuickBooks IIF, and QuickBooks CSV/Excel). SQLite books can be imported and
-  saved as GnuCash XML, but exporting back to SQLite is not offered.
-- **Reports:** the core reports (trial balance, balance sheet, income
-  statement, cash flow statement, account summary, transaction report),
-  Reconciliation Report, Future Scheduled Transactions Summary, per-budget
-  Budget Reports and Schedule C/E tax schedules are built. Business/aging
-  reports, saved report configurations, multicolumn reports and TXF export are
-  not built yet. Custom Scheme/Guile reports are not supported. Closing entries
-  from Tools → Close Book are excluded from the Income Statement and
-  Transaction Report by default (with include options on the Transaction
-  Report) and included in Trial Balance/Balance Sheet raw balances like
-  GnuCash.
-- **Business features:** customers, vendors, draft invoices/bills, line items,
-  one-way posting to the ledger and printable invoice/bill pages (browser
-  Print / Save as PDF) are built. Invoice/bill payments applied to specific
-  invoices, lots, credit notes, billing terms, tax tables, employees/jobs,
-  aging reports and custom PDF invoice layouts are not built yet.
-- **Other desktop GnuCash modules:** investments/securities/lots/capital
-  gains/stock splits/portfolio reports and trading accounts, the loan/mortgage
-  assistant, and the financial calculator are not built. Scheduled transactions
-  support recurrence and full in-place editing of dates/currency/description/
-  template splits, but not algebraic formulas or postpone. Budgets support
-  create/edit/delete, per-period amounts and recurrence editing (start, period
-  type, multiplier, weekend adjustment), but not notes or a default budget.
-  Online banking is SimpleFIN only. Multi-currency reports do not convert per
-  commodity; the web Prices → Convert money page and MCP `convert_money` tool
-  perform single conversions from stored prices.
+- **Export format:** `.gnucash` export is offered as both gzip GnuCash XML and
+  a real GnuCash SQLite book (both open in desktop GnuCash), plus per-account
+  QIF/CSV, QuickBooks IIF, QuickBooks Online CSV/Excel, general-ledger
+  CSV/Excel, Schedule C/E CSV/Excel/TXF and full-book encrypted backups.
+- **Reports:** Trial Balance, Balance Sheet, Income Statement, Cash Flow
+  Statement, Account Summary, Transaction Report, Reconciliation Report,
+  Future Scheduled Transactions Summary, Portfolio Report, A/R and A/P Aging
+  with aging buckets, monthly Multicolumn reports, Saved report
+  configurations, per-budget Budget Reports and Schedule C/E tax schedules
+  (CSV/Excel/TXF) are built. Core reports accept an optional Report currency
+  to convert each account's commodity using nearest stored prices. Custom
+  Scheme/Guile reports are not supported (see `docs/research/
+  scheme-custom-reports.md` for the feasibility/impact investigation).
+  Closing entries from Tools → Close Book are excluded from the Income
+  Statement and Transaction Report by default (with include options on the
+  Transaction Report) and included in Trial Balance/Balance Sheet raw
+  balances like GnuCash.
+- **Business features:** customers, vendors, employees, jobs, billing terms
+  and tax tables have CRUD pages and MCP tools; invoices and bills support
+  draft creation, line items, posting to the ledger with real GnuCash lots,
+  full or partial payments applied to a specific invoice/bill, and printable
+  browser Print / Save as PDF pages. Credit notes are entered as negative
+  invoice/bill lines, matching GnuCash's model. Custom PDF invoice layout
+  templates are not offered beyond the built-in printable pages.
+- **Investments and tools:** the Security Editor manages commodities,
+  accounts can post split quantities (shares/FX), and the Portfolio Report
+  values Stock/Mutual Fund accounts from stored prices; the Financial
+  Calculator and Loan Repayment Calculator are built. Exact capital-gains
+  lot reports, stock-split helper workflows and automated trading-account
+  workflows beyond the creatable Trading account type are not built.
+  Scheduled transactions support recurrence, full in-place editing, arithmetic
+  formulas, postpone, enable/disable/delete and due approve/skip. Budgets
+  support create/edit/delete, per-period amounts, recurrence editing, notes,
+  a default budget and a Budget Report. Online banking is SimpleFIN only.
 - **MCP approvals:** write tools with a `dry_run` field can preview changes, and
   every applied mutation is audited, but Saldima does not force a second
   confirmation prompt for every tool call; whether an assistant asks before
@@ -241,7 +253,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 77 MCP tools include `title` and explicit `annotations`
+- All 111 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 
