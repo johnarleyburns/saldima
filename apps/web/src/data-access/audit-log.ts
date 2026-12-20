@@ -86,6 +86,7 @@ export const AUDIT_ACTIONS = [
   "update_price",
   "delete_price",
   "create_book",
+  "close_book",
   "rename_book",
   "delete_book",
   "switch_book",

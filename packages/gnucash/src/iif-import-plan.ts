@@ -50,15 +50,11 @@ import type { GncXmlDocument } from "./xml-document.ts";
  *
  * `OASSET`/`OCLIAB` were each the forward table's target for *several*
  * different GnuCash types (`ASSET`/`STOCK`/`MUTUAL`->`OASSET`;
- * `LIABILITY`->`OCLIAB` alone, so actually unambiguous on its own) -- but
- * this app's own restricted, user-creatable `AccountType` list
- * (`templates.ts`'s `ACCOUNT_TYPES`, the same list the "Add account" form
- * validates against) has no `STOCK`/`MUTUAL`/`CURRENCY`/`TRADING` choice
- * at all, so `ASSET` is in practice the *only* real candidate either
- * keyword could resolve to in this app: both are confident after all.
- * `NONPOSTING` (QuickBooks's own bucket for Estimates/Purchase
- * Orders/Sales Orders -- things that track something other than real
- * money) has no equivalent in that restricted list whatsoever, so it is
+ * `LIABILITY`/`CREDITLINE`->`OCLIAB`) so the inverse is ambiguous and is
+ * marked `confident: false`, defaulting to the common ASSET/LIABILITY
+ * choice and letting the import preview user pick the exact type.
+ * `NONPOSTING` has no clean equivalent in GnuCash's user-facing account
+ * list either (CURRENCY/TRADING are internal bookkeeping types), so it is
  * marked not confident and defaults to `ASSET` purely as a safe,
  * always-overridable starting point -- never silently treated as a real
  * balance-sheet account.

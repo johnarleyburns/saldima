@@ -49,18 +49,19 @@ What already exists in this repo:
   logging of MCP writes. Tenant `Book` DOs retain isolated per-book data and
   remain the credential/token authority; the gateway only routes tenant-scoped
   tokens.
-- 73 tools (`apps/web/src/mcp-tools.ts`):
-  - read/query (27): `list_accounts`, `find_account`,
+- 77 tools (`apps/web/src/mcp-tools.ts`):
+  - read/query (30): `list_accounts`, `find_account`,
     `search_transactions`, `get_account_balance`, `trial_balance`,
     `balance_sheet`, `income_statement`, `cash_flow_statement`,
-    `account_summary`, `transaction_report`, `tax_schedule`,
+    `account_summary`, `transaction_report`, `reconciliation_report`,
+    `future_scheduled_transactions_summary`, `tax_schedule`,
     `list_statements`, `get_statement`, `list_budgets`, `get_budget`,
-    `list_prices`, `list_scheduled_transactions`, `list_books`,
-    `list_customers`, `get_customer`, `list_vendors`, `get_vendor`,
-    `list_invoices`, `get_invoice`, `list_bills`, `get_bill`,
+    `budget_report`, `list_prices`, `list_scheduled_transactions`,
+    `list_books`, `list_customers`, `get_customer`, `list_vendors`,
+    `get_vendor`, `list_invoices`, `get_invoice`, `list_bills`, `get_bill`,
     `convert_money`;
-  - write/action (46): `create_book`, `switch_book`, `create_account`,
-    `update_account`, `delete_account`, `create_transaction`,
+  - write/action (47): `create_book`, `switch_book`, `create_account`,
+    `update_account`, `delete_account`, `close_book`, `create_transaction`,
     `reconcile_split`, `create_statement`, `update_statement`,
     `delete_statement`, `import_transaction`,
     `complete_statement_reconciliation`, `create_budget`, `update_budget`,
@@ -97,7 +98,7 @@ MCP universal gateway branch):
    production `email:` indexes, including `test3-dev.saldima.com`).
 2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
    `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
-   `openWorldHint: false`) for all 73 tools; tests assert every tool has them.
+   `openWorldHint: false`) for all 77 tools; tests assert every tool has them.
 3. **[Closed] No reviewer-friendly login path.** Book DO internal gateway
    auth honors `REVIEWER_DEMO_HOST` for the isolated reviewer demo tenant so
    password-only login works there, and `DEMO_HOST` powers a public one-click
@@ -325,7 +326,7 @@ login without moving or losing their data.
 
 - Extend `McpToolDefinition` with optional `title` and
   `annotations: { readOnlyHint, destructiveHint, openWorldHint }`, and populate
-  every one of the 73 tools:
+  every one of the 77 tools:
   - Read-only tools (`list_*`, `find_account`, `search_transactions`,
     `get_*`, reports, `convert_money`): `readOnlyHint: true`,
     `destructiveHint: false`, `openWorldHint: false`; add human-readable
@@ -485,7 +486,7 @@ for the vertical plan.
       callback `https://claude.ai/api/mcp/auth_callback`; loopback ports for
       Claude Code.
 - [x] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
-      and test them (done for all 73 tools).
+      and test them (done for all 77 tools).
 - [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
       promotion), use cases, company/contact, seven compliance attestations.
 - [x] Isolated public demo (`https://demo.saldima.com`) and reviewer demo
@@ -574,7 +575,7 @@ for the vertical plan.
 - Existing production KV email indexes backfilled for 7 tenants / 3 distinct
   customer emails; gateway fallback scans `tenant:<id>` records; test3-dev
   existing book covered by workerd test and manual KV migration.
-- Tool annotations/titles added for all MCP tools at the time (37, now 73);
+- Tool annotations/titles added for all MCP tools at the time (37, now 77);
   descriptions adjusted to remove model-instruction wording.
 - Tests added: `apps/web/src/mcp-gateway.test.ts`,
   `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
@@ -593,12 +594,20 @@ for the vertical plan.
   consumer-privacy-rights wording). Website marketing redesign, backup
   policy and `/guide`/`/mcp` docs updated to match.
 - Follow-up (2026-12-19): MCP parity/documentation pass added 36 tools (73
-  total) for business-object read/write (customers/vendors, draft/post
+  total at the time) for business-object read/write (customers/vendors, draft/post
   invoices and bills), account/budget/price/statement update/delete, six core
   report parity (`cash_flow_statement`, `account_summary`,
   `transaction_report`, `tax_schedule`), and web transaction reversal; updated
   stale MCP/demo/approval claims and documented remaining desktop-GnuCash
   modules as known limitations in README.
+- Second parity pass (2026-12-19): added 4 tools (77 total) for
+  `budget_report`, `reconciliation_report`,
+  `future_scheduled_transactions_summary` and `close_book`; added budget
+  recurrence editing (web + MCP), all 18 creatable GnuCash account types, web
+  currency conversion, printable invoice/bill pages, Transaction Report
+  closing/voided include options, and an explicit parity/limitations matrix in
+  `docs/plans/gnucash-parity.md`. OpenAI plugin metadata and ZIP updated for
+  77 tools.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.
@@ -629,7 +638,7 @@ for the vertical plan.
   does not depend on approval timing.
 - **MCP spec evolution:** keep Streamable HTTP and current OAuth discovery
   metadata; avoid legacy SSE-only paths; monitor directory tool-scan changes.
-- **Tool count/quality:** 73 tools covers the shipped web book operations;
+- **Tool count/quality:** 77 tools covers the shipped web book operations;
   every tool must keep narrow descriptions and accurate side-effect
   annotations. Consider grouping or hiding rarely used write tools only if
   review feedback shows confusion, and keep the README limitations list

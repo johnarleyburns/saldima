@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { GncXmlDocument, money, newGuid, writeGnuCashXml } from "@saldima/gnucash";
+import {
+  equalsMoney,
+  GncXmlDocument,
+  money,
+  newGuid,
+  writeGnuCashXml,
+} from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import {
   toolAddBillLine,
   toolAddInvoiceLine,
   toolApproveScheduledInstance,
+  toolCloseBook,
   toolCompleteStatementReconciliation,
   toolConvertMoney,
   toolCreateAccount,
@@ -1632,5 +1639,109 @@ describe("business objects and CRUD update/delete tools", () => {
     expect(() =>
       toolDeleteStatement(document, { statement_id: statement.statement_id }),
     ).toThrow(/unknown statement_id/);
+  });
+});
+
+describe("toolCloseBook and budget recurrence updates", () => {
+  it("closes income and expense accounts into equity, marks transactions, and validates targets", () => {
+    const { document, salesGuid, rentGuid } = buildFixture();
+    const incomeEquity = toolCreateAccount(
+      document,
+      visibleRows(document),
+      ACCOUNT_TYPES,
+      "USD",
+      { name: "Income Summary", type: "EQUITY" },
+    );
+    const expenseEquity = toolCreateAccount(
+      document,
+      visibleRows(document),
+      ACCOUNT_TYPES,
+      "USD",
+      { name: "Expense Summary", type: "EQUITY" },
+    );
+    const result = toolCloseBook(document, {
+      date: "2026-12-31",
+      income_equity_account_id: incomeEquity.account_id,
+      expense_equity_account_id: expenseEquity.account_id,
+    });
+    expect(result.accounts_closed).toBe(2);
+    expect(result.closing_transactions).toHaveLength(2);
+    expect(result.closing_transactions.map((tx) => tx.type)).toEqual([
+      "income",
+      "expense",
+    ]);
+    expect(result.closing_transactions[0]?.equity_split).toBe("-100.00");
+    expect(result.closing_transactions[1]?.equity_split).toBe("20.00");
+    for (const closing of result.closing_transactions) {
+      expect(document.transactionIsClosing(closing.transaction_id)).toBe(true);
+    }
+    expect(document.accountBalanceAsOf(salesGuid, "2026-12-31")).toEqual(money(0n));
+    expect(document.accountBalanceAsOf(rentGuid, "2026-12-31")).toEqual(money(0n));
+    expect(
+      equalsMoney(
+        document.accountBalanceAsOf(incomeEquity.account_id, "2026-12-31"),
+        money(-10_000n, 100n),
+      ),
+    ).toBe(true);
+    expect(
+      equalsMoney(
+        document.accountBalanceAsOf(expenseEquity.account_id, "2026-12-31"),
+        money(2_000n, 100n),
+      ),
+    ).toBe(true);
+    const before = document.serialize();
+    expect(() =>
+      toolCloseBook(document, {
+        date: "2026-12-31",
+        income_equity_account_id: salesGuid,
+        expense_equity_account_id: expenseEquity.account_id,
+      }),
+    ).toThrow(/must be an EQUITY account/);
+    expect(() =>
+      toolCloseBook(document, {
+        date: "not-a-date",
+        income_equity_account_id: incomeEquity.account_id,
+        expense_equity_account_id: expenseEquity.account_id,
+      }),
+    ).toThrow(/YYYY-MM-DD/);
+    expect(document.serialize()).toBe(before);
+  });
+
+  it("updates budget recurrence fields through toolUpdateBudget with validation", () => {
+    const { document } = buildFixture();
+    const budget = toolCreateBudget(document, {
+      name: "Plan",
+      start: "2026-01-01",
+      period_type: "month",
+      period_count: 12,
+    });
+    expect(
+      toolUpdateBudget(document, {
+        budget_id: budget.budget_id,
+        period_type: "week",
+        multiplier: 2,
+        start: "2026-02-01",
+        weekend_adjust: "back",
+      }),
+    ).toMatchObject({
+      recurrence: {
+        periodType: "week",
+        multiplier: 2,
+        start: "2026-02-01",
+        weekendAdjust: "back",
+      },
+    });
+    expect(() =>
+      toolUpdateBudget(document, {
+        budget_id: budget.budget_id,
+        period_type: "once",
+      }),
+    ).toThrow(/recurs/);
+    expect(() =>
+      toolUpdateBudget(document, {
+        budget_id: budget.budget_id,
+        multiplier: 0,
+      }),
+    ).toThrow(/whole number/);
   });
 });

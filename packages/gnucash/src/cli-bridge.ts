@@ -65,17 +65,25 @@ class BridgeError extends Error {
   }
 }
 
-const ACCOUNT_TYPES: ReadonlySet<string> = new Set<AccountType>([
+const ACCOUNT_TYPES: ReadonlySet<string> = new Set<string>([
   "ASSET",
   "BANK",
   "CASH",
+  "CHECKING",
+  "SAVINGS",
+  "MONEYMRKT",
   "CREDIT",
+  "CREDITLINE",
   "LIABILITY",
-  "INCOME",
-  "EXPENSE",
-  "EQUITY",
   "RECEIVABLE",
   "PAYABLE",
+  "STOCK",
+  "MUTUAL",
+  "CURRENCY",
+  "EQUITY",
+  "INCOME",
+  "EXPENSE",
+  "TRADING",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { addMoney, type Money, money, negateMoney } from "@saldima/gnucash";
+import {
+  addMoney,
+  isAssetAccountType,
+  isLiabilityAccountType,
+  type Money,
+  money,
+  negateMoney,
+} from "@saldima/gnucash";
 
 export interface SplitAmount {
   readonly accountGuid: string;
@@ -82,9 +89,6 @@ export function accountBalanceAsOf(
   return total;
 }
 
-const ASSET_TYPES = new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]);
-const LIABILITY_TYPES = new Set(["LIABILITY", "CREDIT", "PAYABLE"]);
-
 /** Net assets and profit, the same numbers the Apps show. */
 export function bookTotals(
   accounts: readonly AccountTypeRow[],
@@ -96,8 +100,8 @@ export function bookTotals(
   let expense = money(0n);
   for (const account of accounts) {
     const balance = balances.get(account.guid) ?? money(0n);
-    if (ASSET_TYPES.has(account.account_type)) assets = addMoney(assets, balance);
-    else if (LIABILITY_TYPES.has(account.account_type))
+    if (isAssetAccountType(account.account_type)) assets = addMoney(assets, balance);
+    else if (isLiabilityAccountType(account.account_type))
       liabilities = addMoney(liabilities, balance);
     else if (account.account_type === "INCOME") income = addMoney(income, balance);
     else if (account.account_type === "EXPENSE") expense = addMoney(expense, balance);

@@ -1107,6 +1107,14 @@ describe("MCP write tools (workerd)", () => {
       posted_transaction_id: postedBill.transaction_id,
       lines: [{ amount: "20.00" }],
     });
+    for (const printPath of [
+      `/app/invoices/${invoice.invoice_id}/print`,
+      `/app/bills/${bill.bill_id}/print`,
+    ]) {
+      const printed = await request(stub, printPath, { headers: { cookie } });
+      expect(printed.status, printPath).toBe(200);
+      expect(await printed.text()).toContain("Print");
+    }
 
     const ledger = await callTool(stub, accessToken, "transaction_report", {
       from: "2026-03-01",
@@ -1145,6 +1153,183 @@ describe("MCP write tools (workerd)", () => {
       query: "Invoice INV-1",
     });
     expect(original.transactions[0].reversedBy).toBe(reversed.transactions[0].guid);
+  });
+
+  it("reports budgets/reconciliation/future schedules, closes books and exposes the web parity pages", async () => {
+    const stub = env.BOOK.get(
+      env.BOOK.idFromName("tenant-mcp-parity-close-budget-reconciliation"),
+    );
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
+    const checkingGuid = await accountGuid(stub, cookie, "Assets:Bank:Checking");
+    const salaryGuid = await accountGuid(stub, cookie, "Income:Salary");
+    const rentGuid = await accountGuid(stub, cookie, "Expenses:Rent");
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+
+    const incomeTx = await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-01-05",
+      description: "January salary",
+      splits: [
+        { account_id: checkingGuid, amount: "2000.00" },
+        { account_id: salaryGuid, amount: "-2000.00" },
+      ],
+    });
+    expect(incomeTx.dry_run).toBe(false);
+    await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-02-10",
+      description: "February rent",
+      splits: [
+        { account_id: rentGuid, amount: "500.00" },
+        { account_id: checkingGuid, amount: "-500.00" },
+      ],
+    });
+
+    const reconciliation = await callTool(stub, accessToken, "reconciliation_report", {
+      account_id: checkingGuid,
+      as_of: "2026-02-28",
+    });
+    expect(reconciliation.selected_account).toMatchObject({ account_id: checkingGuid });
+    expect(reconciliation.ending_balance).toBe("1500.00");
+    expect(reconciliation.rows).toHaveLength(2);
+
+    const budget = await callTool(stub, accessToken, "create_budget", {
+      name: "2026 plan",
+      start: "2026-01-01",
+      period_type: "month",
+      period_count: 12,
+    });
+    await callTool(stub, accessToken, "set_budget_amount", {
+      budget_id: budget.budget_id,
+      account_id: salaryGuid,
+      period_index: 0,
+      amount: "-2000.00",
+    });
+    await callTool(stub, accessToken, "set_budget_amount", {
+      budget_id: budget.budget_id,
+      account_id: rentGuid,
+      period_index: 1,
+      amount: "500.00",
+    });
+    const budgetReport = await callTool(stub, accessToken, "budget_report", {
+      budget_id: budget.budget_id,
+    });
+    expect(budgetReport.rows).toHaveLength(3);
+    expect(budgetReport.total_budgeted).toBe("-1500.00");
+    expect(budgetReport.total_actual).toBe("0.00");
+    const updatedBudget = await callTool(stub, accessToken, "update_budget", {
+      budget_id: budget.budget_id,
+      period_type: "week",
+      multiplier: 2,
+      start: "2026-01-01",
+    });
+    expect(updatedBudget.recurrence).toMatchObject({
+      periodType: "week",
+      multiplier: 2,
+      start: "2026-01-01",
+    });
+
+    await callTool(stub, accessToken, "create_scheduled_transaction", {
+      name: "Future rent schedule",
+      description: "Monthly future rent",
+      start: "2026-03-01",
+      period_type: "month",
+      splits: [
+        { account_id: rentGuid, amount: "50.00" },
+        { account_id: checkingGuid, amount: "-50.00" },
+      ],
+    });
+    const future = await callTool(
+      stub,
+      accessToken,
+      "future_scheduled_transactions_summary",
+      { from: "2026-03-01", to: "2026-05-31" },
+    );
+    expect(future.occurrences.map((row: { date: string }) => row.date)).toEqual([
+      "2026-03-01",
+      "2026-04-01",
+      "2026-05-01",
+    ]);
+    expect(
+      future.totals_by_account.find(
+        (row: { account_id: string }) => row.account_id === rentGuid,
+      ).total,
+    ).toBe("150.00");
+
+    const equity = await callTool(stub, accessToken, "create_account", {
+      name: "Retained Earnings",
+      type: "EQUITY",
+    });
+    const closeDry = await callTool(stub, accessToken, "close_book", {
+      date: "2026-12-31",
+      income_equity_account_id: equity.account_id,
+      expense_equity_account_id: equity.account_id,
+      dry_run: true,
+    });
+    expect(closeDry).toMatchObject({ dry_run: true, accounts_closed: 2 });
+    const beforeClose = await callTool(stub, accessToken, "search_transactions", {
+      query: "Closing Entries",
+    });
+    expect(beforeClose.transactions).toEqual([]);
+
+    const closed = await callTool(stub, accessToken, "close_book", {
+      date: "2026-12-31",
+      income_equity_account_id: equity.account_id,
+      expense_equity_account_id: equity.account_id,
+    });
+    expect(closed.dry_run).toBe(false);
+    expect(closed.closing_transactions).toHaveLength(2);
+    const pnl = await callTool(stub, accessToken, "income_statement", {
+      from: "2026-01-01",
+      to: "2026-12-31",
+    });
+    expect(pnl).toEqual({
+      revenue: "2000.00",
+      expenses: "500.00",
+      netIncome: "1500.00",
+    });
+    const ledgerDefault = await callTool(stub, accessToken, "transaction_report", {
+      from: "2026-01-01",
+      to: "2026-12-31",
+    });
+    expect(
+      ledgerDefault.rows.some(
+        (row: { description: string }) => row.description === "Closing Entries",
+      ),
+    ).toBe(false);
+    const ledgerWithClosing = await callTool(stub, accessToken, "transaction_report", {
+      from: "2026-01-01",
+      to: "2026-12-31",
+      include_closing: true,
+    });
+    expect(
+      ledgerWithClosing.rows.some(
+        (row: { description: string }) => row.description === "Closing Entries",
+      ),
+    ).toBe(true);
+
+    for (const path of [
+      "/app/reports/reconciliation",
+      `/app/reports/reconciliation?account=${checkingGuid}&as_of=2026-02-28`,
+      "/app/reports/future-scheduled?from=2026-03-01&to=2026-05-31",
+      `/app/budgets/${budget.budget_id}/report`,
+      `/app/budgets/${budget.budget_id}/report/print`,
+      "/app/tools/close-book",
+      "/app/prices/convert?amount=10&from_space=CURRENCY&from_id=USD&to_space=CURRENCY&to_id=USD&as_of=2026-01-01",
+    ]) {
+      const page = await request(stub, path, { headers: { cookie } });
+      expect(page.status, path).toBe(200);
+    }
+    const noOpClose = await request(stub, "/app/tools/close-book", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        date: "2026-12-31",
+        income_equity_account_id: equity.account_id,
+        expense_equity_account_id: equity.account_id,
+        description: "Closing Entries",
+      }),
+    });
+    expect(noOpClose.status).toBe(200);
+    expect(await noOpClose.text()).toContain("nothing was posted");
   });
 
   it("rejects an unauthenticated create_account call the same way it rejects every read tool", async () => {

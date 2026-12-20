@@ -23,6 +23,7 @@
  */
 
 import {
+  ACCOUNT_TYPES,
   addMoney,
   formatMoney,
   type GncXmlDocument,
@@ -41,6 +42,11 @@ import {
   type XmlVendor,
 } from "@saldima/gnucash";
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
+import {
+  budgetReport,
+  futureScheduledTransactionsSummary,
+  reconciliationReport,
+} from "./report-extras.ts";
 import {
   accountSummaryFromTotals,
   balanceSheetFromTotals,
@@ -114,7 +120,7 @@ const RAW_TOOL_DEFINITIONS = [
       type: {
         type: "string",
         description:
-          "Filter to one account type, e.g. BANK, CASH, CREDIT, ASSET, LIABILITY, EQUITY, INCOME, EXPENSE.",
+          "Filter to one GnuCash account type, e.g. BANK, CASH, CHECKING, SAVINGS, STOCK, RECEIVABLE, PAYABLE, LIABILITY, EQUITY, INCOME, EXPENSE, TRADING.",
       },
     }),
   },
@@ -258,6 +264,17 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "budget_report",
+    description:
+      "Desktop GnuCash's Budget Report: per-account budgeted amount, live actual and difference for each budget period, plus period and grand totals. Accounts with no budgeted amount and no actual activity are omitted.",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+      },
+      ["budget_id"],
+    ),
+  },
+  {
     name: "list_prices",
     description:
       "List the price database (desktop GnuCash's Price Database, Tools menu): manual exchange rates and security prices.",
@@ -324,18 +341,7 @@ const RAW_TOOL_DEFINITIONS = [
         },
         type: {
           type: "string",
-          enum: [
-            "ASSET",
-            "BANK",
-            "CASH",
-            "RECEIVABLE",
-            "LIABILITY",
-            "CREDIT",
-            "PAYABLE",
-            "EQUITY",
-            "INCOME",
-            "EXPENSE",
-          ],
+          enum: [...ACCOUNT_TYPES],
           description: "GnuCash account type.",
         },
         parent_id: {
@@ -1190,13 +1196,52 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "transaction_report",
     description:
-      "Every split in a date range, oldest first: general-ledger shape with all accounts, or register shape with a running balance when account_id is given.",
+      "Every split in a date range, oldest first: general-ledger shape with all accounts, or register shape with a running balance when account_id is given. Closing entries and voided transactions are excluded by default, matching desktop GnuCash.",
     inputSchema: schema({
       from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
       to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
       account_id: {
         type: "string",
         description: "Restrict to one account's splits and include a running balance.",
+      },
+      include_closing: {
+        type: "boolean",
+        description: "Include closing-entry transactions. Default false.",
+      },
+      include_voided: {
+        type: "boolean",
+        description: "Include voided transactions. Default false.",
+      },
+    }),
+  },
+  {
+    name: "reconciliation_report",
+    description:
+      "Desktop GnuCash's Reconciliation Report: with account_id, that account's splits with running/cleared/reconciled balances; without it, a per-account cleared/reconciled/uncleared summary through as_of.",
+    inputSchema: schema({
+      account_id: {
+        type: "string",
+        description: "Restrict the detailed report to one account guid.",
+      },
+      as_of: {
+        type: "string",
+        description: "YYYY-MM-DD inclusive upper bound; omit for all time.",
+      },
+    }),
+  },
+  {
+    name: "future_scheduled_transactions_summary",
+    description:
+      "Desktop GnuCash's Future Scheduled Transactions Summary: every enabled scheduled transaction occurrence between from and to (defaults today through one year from today), expanded from recurrence, with template splits and totals by account.",
+    inputSchema: schema({
+      from: {
+        type: "string",
+        description: "Inclusive lower bound YYYY-MM-DD; defaults to today.",
+      },
+      to: {
+        type: "string",
+        description:
+          "Inclusive upper bound YYYY-MM-DD; defaults to one year from today.",
       },
     }),
   },
@@ -1243,18 +1288,7 @@ const RAW_TOOL_DEFINITIONS = [
         name: { type: "string", description: "New account name (not full path)." },
         type: {
           type: "string",
-          enum: [
-            "ASSET",
-            "BANK",
-            "CASH",
-            "RECEIVABLE",
-            "LIABILITY",
-            "CREDIT",
-            "PAYABLE",
-            "EQUITY",
-            "INCOME",
-            "EXPENSE",
-          ],
+          enum: [...ACCOUNT_TYPES],
           description: "GnuCash account type.",
         },
         parent_id: {
@@ -1296,15 +1330,67 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "close_book",
+    description:
+      "Desktop GnuCash's Close Book tool: posts closing transactions dated `date` that zero every income account into the chosen income equity account and every expense account into the chosen expense equity account (one transaction per type/currency), marked with GnuCash's book_closing slot. Does not delete accounts or transactions; use dry_run to preview without saving.",
+    inputSchema: schema(
+      {
+        date: { type: "string", description: "Closing date YYYY-MM-DD." },
+        income_equity_account_id: {
+          type: "string",
+          description: "Equity account to receive income-account closing balances.",
+        },
+        expense_equity_account_id: {
+          type: "string",
+          description: "Equity account to receive expense-account closing balances.",
+        },
+        description: {
+          type: "string",
+          description:
+            'Closing transaction description; defaults to "Closing Entries".',
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["date", "income_equity_account_id", "expense_equity_account_id"],
+    ),
+  },
+  {
     name: "update_budget",
     description:
-      "Updates a budget's name, description or period count in place. Use dry_run to preview without saving.",
+      "Updates a budget's name, description, period count or recurrence (start, period type, multiplier, weekend adjustment) in place. Use dry_run to preview without saving.",
     inputSchema: schema(
       {
         budget_id: { type: "string", description: "From list_budgets." },
         name: { type: "string" },
         description: { type: "string" },
         period_count: { type: "integer", minimum: 1 },
+        start: { type: "string", description: "First period start date, YYYY-MM-DD." },
+        period_type: {
+          type: "string",
+          enum: [
+            "day",
+            "week",
+            "month",
+            "end_of_month",
+            "nth_weekday",
+            "last_weekday",
+            "year",
+          ],
+          description: "How often each budget period recurs.",
+        },
+        multiplier: {
+          type: "integer",
+          minimum: 1,
+          description: "Every N periods. Default 1.",
+        },
+        weekend_adjust: {
+          type: "string",
+          enum: ["none", "back", "forward"],
+          description: "Weekend boundary adjustment. Default none.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -1742,6 +1828,7 @@ const TOOL_METADATA = {
   get_statement: { title: "Get statement", readOnly: true, destructive: false },
   list_budgets: { title: "List budgets", readOnly: true, destructive: false },
   get_budget: { title: "Get budget", readOnly: true, destructive: false },
+  budget_report: { title: "Budget report", readOnly: true, destructive: false },
   list_prices: { title: "List prices", readOnly: true, destructive: false },
   list_scheduled_transactions: {
     title: "List scheduled transactions",
@@ -1839,9 +1926,20 @@ const TOOL_METADATA = {
     readOnly: true,
     destructive: false,
   },
+  reconciliation_report: {
+    title: "Reconciliation report",
+    readOnly: true,
+    destructive: false,
+  },
+  future_scheduled_transactions_summary: {
+    title: "Future scheduled transactions summary",
+    readOnly: true,
+    destructive: false,
+  },
   tax_schedule: { title: "Tax schedule", readOnly: true, destructive: false },
   update_account: { title: "Update account", readOnly: false, destructive: true },
   delete_account: { title: "Delete account", readOnly: false, destructive: true },
+  close_book: { title: "Close book", readOnly: false, destructive: true },
   update_budget: { title: "Update budget", readOnly: false, destructive: true },
   delete_budget: { title: "Delete budget", readOnly: false, destructive: true },
   update_price: { title: "Update price", readOnly: false, destructive: true },
@@ -2174,6 +2272,228 @@ export function toolGetBudget(
     },
     periods,
     accounts,
+  };
+}
+
+export function toolBudgetReport(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  args: { readonly budget_id: string },
+): {
+  budget_id: string;
+  name: string;
+  description: string;
+  recurrence: unknown;
+  periods: Array<{ period_index: number; start: string; end: string }>;
+  rows: Array<{
+    account_id: string;
+    account_path: string;
+    account_name: string;
+    account_type: string;
+    placeholder: boolean;
+    periods: Array<{
+      period_index: number;
+      budgeted: string;
+      actual: string;
+      difference: string;
+    }>;
+    total_budgeted: string;
+    total_actual: string;
+    total_difference: string;
+  }>;
+  totals_by_period: Array<{
+    period_index: number;
+    budgeted: string;
+    actual: string;
+    difference: string;
+  }>;
+  total_budgeted: string;
+  total_actual: string;
+  total_difference: string;
+} {
+  const budget = document.budget(args.budget_id);
+  if (!budget) throw new GncXmlError(`unknown budget_id "${args.budget_id}"`);
+  const periods = Array.from({ length: budget.periodCount }, (_, index) => {
+    const range = document.periodRange(budget, index);
+    return { index, start: range.start, end: range.end };
+  });
+  const cellsByAccount = new Map(
+    accounts.map((account) => [
+      account.guid,
+      periods.map((period) => ({
+        budgeted: document.budgetAmount(budget.guid, account.guid, period.index),
+        actual: document.budgetActual(budget.guid, account.guid, period.index),
+      })),
+    ]),
+  );
+  const report = budgetReport(accounts, periods, cellsByAccount);
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    budget_id: budget.guid,
+    name: budget.name,
+    description: budget.description,
+    recurrence: budget.recurrence,
+    periods: periods.map((period) => ({
+      period_index: period.index,
+      start: period.start,
+      end: period.end,
+    })),
+    rows: report.rows.map((row) => ({
+      account_id: row.guid,
+      account_path: accountPathOrGuid(document, row.guid),
+      account_name: row.name,
+      account_type: row.accountType,
+      placeholder: row.placeholder,
+      periods: row.cells.map((cell, index) => ({
+        period_index: index,
+        budgeted: moneyText(cell.budgeted),
+        actual: moneyText(cell.actual),
+        difference: moneyText(cell.difference),
+      })),
+      total_budgeted: moneyText(row.totalBudgeted),
+      total_actual: moneyText(row.totalActual),
+      total_difference: moneyText(row.totalDifference),
+    })),
+    totals_by_period: report.totalsByPeriod.map((cell, index) => ({
+      period_index: index,
+      budgeted: moneyText(cell.budgeted),
+      actual: moneyText(cell.actual),
+      difference: moneyText(cell.difference),
+    })),
+    total_budgeted: moneyText(report.totalBudgeted),
+    total_actual: moneyText(report.totalActual),
+    total_difference: moneyText(report.totalDifference),
+  };
+}
+
+export function toolReconciliationReport(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: { readonly account_id?: string; readonly as_of?: string },
+): {
+  as_of: string | null;
+  selected_account: { account_id: string; name: string } | null;
+  summary: Array<{
+    account_id: string;
+    account_path: string;
+    account_type: string;
+    placeholder: boolean;
+    balance: string;
+    cleared: string;
+    reconciled: string;
+    uncleared: string;
+  }>;
+  rows: Array<{
+    transaction_id: string | null;
+    date: string;
+    description: string;
+    num: string;
+    account_id: string;
+    account_path: string;
+    reconcile_state: string;
+    reconcile_date: string | null;
+    debit: string;
+    credit: string;
+    running_balance: string;
+    cleared_balance: string;
+    reconciled_balance: string;
+  }>;
+  ending_balance: string;
+  cleared_balance: string;
+  reconciled_balance: string;
+  unreconciled_balance: string;
+} {
+  const report = reconciliationReport(accounts, splits, {
+    ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+    ...(args.as_of !== undefined ? { asOf: args.as_of } : {}),
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    as_of: report.asOf ?? null,
+    selected_account: report.selectedAccount
+      ? { account_id: report.selectedAccount.guid, name: report.selectedAccount.name }
+      : null,
+    summary: report.summary.map((row) => ({
+      account_id: row.guid,
+      account_path: accountPathOrGuid(document, row.guid),
+      account_type: row.accountType,
+      placeholder: row.placeholder,
+      balance: moneyText(row.balance),
+      cleared: moneyText(row.cleared),
+      reconciled: moneyText(row.reconciled),
+      uncleared: moneyText(row.uncleared),
+    })),
+    rows: report.rows.map((row) => ({
+      transaction_id: row.transactionGuid ?? null,
+      date: row.date,
+      description: row.description,
+      num: row.num,
+      account_id: row.accountGuid,
+      account_path: accountPathOrGuid(document, row.accountGuid),
+      reconcile_state: row.reconcileState,
+      reconcile_date: row.reconcileDate,
+      debit: moneyText(row.debit),
+      credit: moneyText(row.credit),
+      running_balance: moneyText(row.runningBalance),
+      cleared_balance: moneyText(row.clearedBalance),
+      reconciled_balance: moneyText(row.reconciledBalance),
+    })),
+    ending_balance: moneyText(report.endingBalance),
+    cleared_balance: moneyText(report.clearedBalance),
+    reconciled_balance: moneyText(report.reconciledBalance),
+    unreconciled_balance: moneyText(report.unreconciledBalance),
+  };
+}
+
+export function toolFutureScheduledTransactionsSummary(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  args: { readonly from: string; readonly to: string },
+): {
+  from: string;
+  to: string;
+  occurrences: Array<{
+    scheduled_transaction_id: string;
+    name: string;
+    description: string;
+    date: string;
+    splits: Array<{
+      account_id: string;
+      account_path: string;
+      amount: string;
+    }>;
+  }>;
+  totals_by_account: Array<{
+    account_id: string;
+    account_path: string;
+    total: string;
+  }>;
+} {
+  const summary = futureScheduledTransactionsSummary(
+    accounts,
+    document.scheduledTransactions(),
+    args,
+  );
+  return {
+    from: summary.from,
+    to: summary.to,
+    occurrences: summary.occurrences.map((occurrence) => ({
+      scheduled_transaction_id: occurrence.scheduledTransactionGuid,
+      name: occurrence.name,
+      description: occurrence.description,
+      date: occurrence.date,
+      splits: occurrence.splits.map((split) => ({
+        account_id: split.accountGuid,
+        account_path: accountPathOrGuid(document, split.accountGuid),
+        amount: formatMoney(split.amount, FRACTION),
+      })),
+    })),
+    totals_by_account: summary.totalsByAccount.map((row) => ({
+      account_id: row.accountGuid,
+      account_path: accountPathOrGuid(document, row.accountGuid),
+      total: formatMoney(row.total, FRACTION),
+    })),
   };
 }
 
@@ -2673,6 +2993,8 @@ export function toolTransactionReport(
     readonly from?: string;
     readonly to?: string;
     readonly account_id?: string;
+    readonly include_closing?: boolean;
+    readonly include_voided?: boolean;
   },
 ): {
   rows: Array<{
@@ -2696,6 +3018,8 @@ export function toolTransactionReport(
   const report = transactionReport(accounts, splits, {
     period,
     ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+    ...(args.include_closing ? { includeClosing: true } : {}),
+    ...(args.include_voided ? { includeVoided: true } : {}),
   });
   return {
     rows: report.rows.map((row) => ({
