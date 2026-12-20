@@ -43,6 +43,8 @@ describe("GnuCash account type vocabulary", () => {
     expect(accountTypeLabel("CREDITLINE")).toBe("Credit Line");
     expect(accountTypeLabel("RECEIVABLE")).toBe("A/Receivable");
     expect(accountTypeLabel("PAYABLE")).toBe("A/Payable");
+    expect(accountTypeLabel("ROOT")).toBe("Root");
+    expect(accountTypeLabel("UNKNOWN_FUTURE_TYPE")).toBe("UNKNOWN_FUTURE_TYPE");
   });
 
   it("classifies asset, liability and cash types like GnuCash reports", () => {

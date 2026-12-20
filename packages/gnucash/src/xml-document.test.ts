@@ -4498,6 +4498,7 @@ describe("closing entries and budget recurrence updates", () => {
     const txGuid = "9afa9610758442bebc2ebfeb77620f7f";
     expect(doc.transactionIsClosing(txGuid)).toBe(false);
     doc.setTransactionClosing(txGuid, true);
+    doc.setTransactionClosing(txGuid, true);
     expect(doc.transactionIsClosing(txGuid)).toBe(true);
     const serialized = doc.serialize();
     expect(serialized).toContain("<slot:key>book_closing</slot:key>");
@@ -4566,5 +4567,25 @@ describe("closing entries and budget recurrence updates", () => {
         },
       }),
     ).toThrow(/invalid recurrence start/);
+    expect(() =>
+      doc.updateBudget(budget.guid, {
+        recurrence: {
+          periodType: "fortnight" as never,
+          multiplier: 1,
+          start: "2026-01-01",
+          weekendAdjust: "none",
+        },
+      }),
+    ).toThrow(/unknown recurrence period type/);
+    expect(() =>
+      doc.updateBudget(budget.guid, {
+        recurrence: {
+          periodType: "month",
+          multiplier: 1,
+          start: "2026-01-01",
+          weekendAdjust: "sideways" as never,
+        },
+      }),
+    ).toThrow(/invalid weekend adjustment/);
   });
 });
