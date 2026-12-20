@@ -328,7 +328,7 @@ describe("cli-bridge: validation and errors", () => {
   it("rejects an unknown account type without inventing a mapping", () => {
     const { response } = handleRequest(undefined, {
       op: "reset",
-      accounts: [{ id: ASSET, name: "Bank", type: "SAVINGS" }],
+      accounts: [{ id: ASSET, name: "Bank", type: "NOT_A_TYPE" }],
     });
     expect(response).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
   });

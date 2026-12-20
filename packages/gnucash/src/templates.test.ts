@@ -184,6 +184,10 @@ describe("book templates", () => {
     expect(accountTypeLabel("RECEIVABLE")).toBe("A/Receivable");
     expect(accountTypeLabel("PAYABLE")).toBe("A/Payable");
     expect(accountTypeLabel("TRADING")).toBe("Trading");
+    expect(accountTypeLabel("CHECKING")).toBe("Checking");
+    expect(accountTypeLabel("SAVINGS")).toBe("Savings");
+    expect(accountTypeLabel("MONEYMRKT")).toBe("Money Market");
+    expect(accountTypeLabel("CREDITLINE")).toBe("Credit Line");
     expect(accountTypeLabel("ROOT")).toBe("Root");
   });
 

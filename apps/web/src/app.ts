@@ -313,7 +313,7 @@ const PRODUCT_SHOTS: ReadonlyArray<{
   },
   {
     file: "income-statement",
-    caption: "Income Statement — one of six built-in reports, with real figures.",
+    caption: "Income Statement — one of Saldima's built-in reports, with real figures.",
     alt: "The Income Statement report page showing revenue and expense totals",
     desktop: [1440, 900],
     mobile: [390, 844],

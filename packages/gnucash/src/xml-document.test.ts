@@ -4491,3 +4491,80 @@ describe("readBookDocument", () => {
     });
   });
 });
+
+describe("closing entries and budget recurrence updates", () => {
+  it("writes, reads, round-trips and clears GnuCash's book_closing transaction slot", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    const txGuid = "9afa9610758442bebc2ebfeb77620f7f";
+    expect(doc.transactionIsClosing(txGuid)).toBe(false);
+    doc.setTransactionClosing(txGuid, true);
+    expect(doc.transactionIsClosing(txGuid)).toBe(true);
+    const serialized = doc.serialize();
+    expect(serialized).toContain("<slot:key>book_closing</slot:key>");
+    expect(serialized).toContain('<slot:value type="int64">1</slot:value>');
+    const reparsed = GncXmlDocument.parse(serialized);
+    expect(reparsed.transactionIsClosing(txGuid)).toBe(true);
+    expect(reparsed.transactionIsClosing("f".repeat(32))).toBe(false);
+    reparsed.setTransactionClosing(txGuid, false);
+    expect(reparsed.transactionIsClosing(txGuid)).toBe(false);
+    expect(reparsed.serialize()).not.toContain("book_closing");
+    expect(() => doc.setTransactionClosing("f".repeat(32), true)).toThrow(GncXmlError);
+  });
+
+  it("updates a budget's recurrence in place and validates the new recurrence", async () => {
+    const doc = GncXmlDocument.parse(await loadFixtureXml());
+    const budget = doc.createBudget(
+      {
+        name: "Plan",
+        periodCount: 4,
+        recurrence: {
+          periodType: "month",
+          multiplier: 1,
+          start: "2026-01-01",
+          weekendAdjust: "none",
+        },
+      },
+      guidFrom("1".repeat(32)),
+    );
+    const updated = doc.updateBudget(budget.guid, {
+      recurrence: {
+        periodType: "week",
+        multiplier: 2,
+        start: "2026-02-01",
+        weekendAdjust: "forward",
+      },
+    });
+    expect(updated.recurrence).toEqual({
+      periodType: "week",
+      multiplier: 2,
+      start: "2026-02-01",
+      weekendAdjust: "forward",
+    });
+    expect(doc.periodRange(updated, 0)).toEqual({
+      start: "2026-02-01",
+      end: "2026-02-16",
+    });
+    const reparsed = GncXmlDocument.parse(doc.serialize());
+    expect(reparsed.budget(budget.guid)?.recurrence).toEqual(updated.recurrence);
+    expect(() =>
+      doc.updateBudget(budget.guid, {
+        recurrence: {
+          periodType: "month",
+          multiplier: 0,
+          start: "2026-01-01",
+          weekendAdjust: "none",
+        },
+      }),
+    ).toThrow(/multiplier/);
+    expect(() =>
+      doc.updateBudget(budget.guid, {
+        recurrence: {
+          periodType: "month",
+          multiplier: 1,
+          start: "not-a-date",
+          weekendAdjust: "none",
+        },
+      }),
+    ).toThrow(/invalid recurrence start/);
+  });
+});

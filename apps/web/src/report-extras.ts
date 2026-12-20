@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Pure, DO-free report shaping for the second parity pass: desktop
+ * GnuCash's Reconciliation Report, Budget Report and Future Scheduled
+ * Transactions Summary. Kept separate from `reports.ts` so the original six
+ * core reports stay easy to scan while these share the same exact-rational
+ * `Money` and plain-row inputs.
+ */
+
+import {
+  addMoney,
+  GncXmlError,
+  type Money,
+  money,
+  negateMoney,
+  nextInstance,
+  subtractMoney,
+  type XmlScheduledTransaction,
+} from "@saldima/gnucash";
+import type { ReportAccount, ReportPeriod, ReportSplit } from "./reports.ts";
+
+function inPeriod(date: string, period: ReportPeriod): boolean {
+  const day = date.slice(0, 10);
+  if (period.from && day < period.from) return false;
+  if (period.to && day > period.to) return false;
+  return true;
+}
+
+// MARK: - Reconciliation report
+
+export interface ReconciliationSummaryRow {
+  readonly guid: string;
+  readonly name: string;
+  readonly accountType: string;
+  readonly placeholder: boolean;
+  /** All splits through asOf. */
+  readonly balance: Money;
+  /** Splits in c/y/f states (cleared or reconciled). */
+  readonly cleared: Money;
+  /** Splits in y/f states. */
+  readonly reconciled: Money;
+  /** Balance minus cleared (not yet cleared). */
+  readonly uncleared: Money;
+}
+
+export interface ReconciliationSplitRow {
+  readonly transactionGuid?: string | undefined;
+  readonly date: string;
+  readonly description: string;
+  readonly num: string;
+  readonly accountGuid: string;
+  readonly account: string;
+  readonly reconcileState: string;
+  readonly reconcileDate: string | null;
+  readonly debit: Money;
+  readonly credit: Money;
+  readonly runningBalance: Money;
+  readonly clearedBalance: Money;
+  readonly reconciledBalance: Money;
+}
+
+export interface ReconciliationReport {
+  readonly asOf?: string;
+  readonly selectedAccount: { readonly guid: string; readonly name: string } | null;
+  readonly summary: readonly ReconciliationSummaryRow[];
+  readonly rows: readonly ReconciliationSplitRow[];
+  readonly endingBalance: Money;
+  readonly clearedBalance: Money;
+  readonly reconciledBalance: Money;
+  readonly unreconciledBalance: Money;
+}
+
+/**
+ * The account-by-account cleared/reconciled overview (when `accountGuid` is
+ * omitted) or one account's register with running balance/cleared/reconciled
+ * balances, through `asOf` inclusive. Reconcile states follow GnuCash's own
+ * meaning: `n` not cleared, `c` cleared, `y` reconciled, `f` frozen/reconciled,
+ * `v` void.
+ */
+export function reconciliationReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  options: { readonly accountGuid?: string; readonly asOf?: string } = {},
+): ReconciliationReport {
+  const period: ReportPeriod = options.asOf ? { to: options.asOf } : {};
+  const byGuid = new Map(accounts.map((account) => [account.guid, account]));
+  const selectedAccount = options.accountGuid;
+  if (selectedAccount !== undefined && !byGuid.has(selectedAccount)) {
+    throw new GncXmlError(`unknown account_id "${selectedAccount}"`);
+  }
+
+  if (selectedAccount !== undefined) {
+    const account = byGuid.get(selectedAccount);
+    if (!account) throw new GncXmlError(`unknown account_id "${selectedAccount}"`);
+    const ownSplits = splits
+      .filter(
+        (split) =>
+          split.accountGuid === selectedAccount &&
+          inPeriod(split.date, period) &&
+          !split.voided,
+      )
+      .sort((left, right) => {
+        if (left.date !== right.date) return left.date < right.date ? -1 : 1;
+        const leftTx = left.transactionGuid ?? "";
+        const rightTx = right.transactionGuid ?? "";
+        return leftTx < rightTx ? -1 : leftTx > rightTx ? 1 : 0;
+      });
+    let balance = money(0n);
+    let cleared = money(0n);
+    let reconciled = money(0n);
+    const rows: ReconciliationSplitRow[] = ownSplits.map((split) => {
+      const state = split.reconcileState ?? "n";
+      balance = addMoney(balance, split.value);
+      if (state === "c" || state === "y" || state === "f") {
+        cleared = addMoney(cleared, split.value);
+      }
+      if (state === "y" || state === "f") {
+        reconciled = addMoney(reconciled, split.value);
+      }
+      return {
+        transactionGuid: split.transactionGuid,
+        date: split.date,
+        description: split.description ?? "",
+        num: split.transactionNum ?? "",
+        accountGuid: split.accountGuid,
+        account: account.name,
+        reconcileState: state,
+        reconcileDate: split.reconcileDate ?? null,
+        debit: split.value.num > 0n ? split.value : money(0n),
+        credit: split.value.num < 0n ? negateMoney(split.value) : money(0n),
+        runningBalance: balance,
+        clearedBalance: cleared,
+        reconciledBalance: reconciled,
+      };
+    });
+    const summary: ReconciliationSummaryRow[] = [
+      {
+        guid: account.guid,
+        name: account.name,
+        accountType: account.account_type,
+        placeholder: Boolean(account.placeholder),
+        balance,
+        cleared,
+        reconciled,
+        uncleared: subtractMoney(balance, cleared),
+      },
+    ];
+    return {
+      ...(options.asOf !== undefined ? { asOf: options.asOf } : {}),
+      selectedAccount: { guid: account.guid, name: account.name },
+      summary,
+      rows,
+      endingBalance: balance,
+      clearedBalance: cleared,
+      reconciledBalance: reconciled,
+      unreconciledBalance: subtractMoney(balance, cleared),
+    };
+  }
+
+  const totalsByAccount = new Map<
+    string,
+    { balance: Money; cleared: Money; reconciled: Money }
+  >();
+  for (const split of splits) {
+    if (!inPeriod(split.date, period) || split.voided) continue;
+    const current = totalsByAccount.get(split.accountGuid) ?? {
+      balance: money(0n),
+      cleared: money(0n),
+      reconciled: money(0n),
+    };
+    const state = split.reconcileState ?? "n";
+    totalsByAccount.set(split.accountGuid, {
+      balance: addMoney(current.balance, split.value),
+      cleared:
+        state === "c" || state === "y" || state === "f"
+          ? addMoney(current.cleared, split.value)
+          : current.cleared,
+      reconciled:
+        state === "y" || state === "f"
+          ? addMoney(current.reconciled, split.value)
+          : current.reconciled,
+    });
+  }
+  const summary = [...totalsByAccount.entries()]
+    .map(([guid, totals]) => {
+      const account = byGuid.get(guid);
+      return {
+        guid,
+        name: account?.name ?? "(unknown account)",
+        accountType: account?.account_type ?? "",
+        placeholder: Boolean(account?.placeholder),
+        balance: totals.balance,
+        cleared: totals.cleared,
+        reconciled: totals.reconciled,
+        uncleared: subtractMoney(totals.balance, totals.cleared),
+      };
+    })
+    .sort((left, right) =>
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+    );
+  return {
+    ...(options.asOf !== undefined ? { asOf: options.asOf } : {}),
+    selectedAccount: null,
+    summary,
+    rows: [],
+    endingBalance: summary.reduce((sum, row) => addMoney(sum, row.balance), money(0n)),
+    clearedBalance: summary.reduce((sum, row) => addMoney(sum, row.cleared), money(0n)),
+    reconciledBalance: summary.reduce(
+      (sum, row) => addMoney(sum, row.reconciled),
+      money(0n),
+    ),
+    unreconciledBalance: summary.reduce(
+      (sum, row) => addMoney(sum, row.uncleared),
+      money(0n),
+    ),
+  };
+}
+
+// MARK: - Budget report
+
+export interface BudgetReportPeriod {
+  readonly index: number;
+  readonly start: string;
+  readonly end: string;
+}
+
+export interface BudgetReportCell {
+  readonly budgeted: Money;
+  readonly actual: Money;
+  /** `budgeted - actual` (positive means under budget for an expense). */
+  readonly difference: Money;
+}
+
+export interface BudgetReportRow {
+  readonly guid: string;
+  readonly name: string;
+  readonly accountType: string;
+  readonly placeholder: boolean;
+  readonly cells: readonly BudgetReportCell[];
+  readonly totalBudgeted: Money;
+  readonly totalActual: Money;
+  readonly totalDifference: Money;
+}
+
+export interface BudgetReport {
+  readonly periods: readonly BudgetReportPeriod[];
+  readonly rows: readonly BudgetReportRow[];
+  readonly totalsByPeriod: readonly BudgetReportCell[];
+  readonly totalBudgeted: Money;
+  readonly totalActual: Money;
+  readonly totalDifference: Money;
+}
+
+export interface BudgetCellInput {
+  readonly budgeted: Money | null;
+  readonly actual: Money;
+}
+
+/**
+ * Desktop GnuCash's Budget Report shape: each account's budgeted amount,
+ * live-computed actual and difference per period, plus row/total columns.
+ * Accounts with no budgeted amount and no actual activity are omitted.
+ */
+export function budgetReport(
+  accounts: readonly ReportAccount[],
+  periods: readonly BudgetReportPeriod[],
+  cellsByAccount: ReadonlyMap<string, readonly BudgetCellInput[]>,
+): BudgetReport {
+  const rows: BudgetReportRow[] = [];
+  const totalsByPeriod: BudgetReportCell[] = periods.map(() => ({
+    budgeted: money(0n),
+    actual: money(0n),
+    difference: money(0n),
+  }));
+  let totalBudgeted = money(0n);
+  let totalActual = money(0n);
+  let totalDifference = money(0n);
+  for (const account of accounts) {
+    const inputs = cellsByAccount.get(account.guid);
+    if (!inputs) continue;
+    const hasActivity = inputs.some(
+      (cell) =>
+        (cell.budgeted !== null && cell.budgeted.num !== 0n) || cell.actual.num !== 0n,
+    );
+    if (!hasActivity) continue;
+    let rowBudget = money(0n);
+    let rowActual = money(0n);
+    let rowDifference = money(0n);
+    const cells = periods.map((_period, index) => {
+      const input = inputs[index] ?? { budgeted: null, actual: money(0n) };
+      const budgeted = input.budgeted ?? money(0n);
+      const difference = subtractMoney(budgeted, input.actual);
+      rowBudget = addMoney(rowBudget, budgeted);
+      rowActual = addMoney(rowActual, input.actual);
+      rowDifference = addMoney(rowDifference, difference);
+      const periodTotal = totalsByPeriod[index] as BudgetReportCell;
+      totalsByPeriod[index] = {
+        budgeted: addMoney(periodTotal.budgeted, budgeted),
+        actual: addMoney(periodTotal.actual, input.actual),
+        difference: addMoney(periodTotal.difference, difference),
+      };
+      return { budgeted, actual: input.actual, difference };
+    });
+    totalBudgeted = addMoney(totalBudgeted, rowBudget);
+    totalActual = addMoney(totalActual, rowActual);
+    totalDifference = addMoney(totalDifference, rowDifference);
+    rows.push({
+      guid: account.guid,
+      name: account.name,
+      accountType: account.account_type,
+      placeholder: Boolean(account.placeholder),
+      cells,
+      totalBudgeted: rowBudget,
+      totalActual: rowActual,
+      totalDifference: rowDifference,
+    });
+  }
+  rows.sort((left, right) =>
+    left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+  );
+  return {
+    periods: [...periods],
+    rows,
+    totalsByPeriod,
+    totalBudgeted,
+    totalActual,
+    totalDifference,
+  };
+}
+
+// MARK: - Future Scheduled Transactions Summary
+
+export interface FutureScheduledSplitRow {
+  readonly accountGuid: string;
+  readonly account: string;
+  readonly amount: Money;
+}
+
+export interface FutureScheduledOccurrence {
+  readonly scheduledTransactionGuid: string;
+  readonly name: string;
+  readonly description: string;
+  readonly date: string;
+  readonly splits: readonly FutureScheduledSplitRow[];
+}
+
+export interface FutureScheduledSummary {
+  readonly from: string;
+  readonly to: string;
+  readonly occurrences: readonly FutureScheduledOccurrence[];
+  readonly totalsByAccount: readonly {
+    readonly accountGuid: string;
+    readonly account: string;
+    readonly total: Money;
+  }[];
+}
+
+/**
+ * Every enabled scheduled transaction occurrence in `[from, to]`, expanded
+ * from its recurrence after the last posted/skipped instance and before its
+ * end date/count, with each template split's account path and signed amount.
+ */
+export function futureScheduledTransactionsSummary(
+  accounts: readonly ReportAccount[],
+  schedules: readonly XmlScheduledTransaction[],
+  options: { readonly from: string; readonly to: string },
+): FutureScheduledSummary {
+  const accountByGuid = new Map(accounts.map((account) => [account.guid, account]));
+  const accountLabel = (guid: string): string =>
+    accountByGuid.get(guid)?.name ??
+    accounts.find((account) => account.guid === guid)?.name ??
+    guid;
+  const occurrences: FutureScheduledOccurrence[] = [];
+  const totalsByAccount = new Map<string, Money>();
+  for (const sx of [...schedules].sort((left, right) =>
+    left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+  )) {
+    if (!sx.enabled) continue;
+    if (sx.end && "occurrences" in sx.end && sx.instanceCount >= sx.end.occurrences) {
+      continue;
+    }
+    let current = sx.lastOccurred ?? "0001-01-01";
+    let generated = 0;
+    for (let guard = 0; guard < 50_000; guard += 1) {
+      const next = nextInstance(sx.recurrence, current);
+      if (next === null) break;
+      if (sx.end && "date" in sx.end && next > sx.end.date) break;
+      if (next > options.to) break;
+      if (sx.end && "occurrences" in sx.end) {
+        if (sx.instanceCount + generated >= sx.end.occurrences) break;
+      }
+      if (next >= options.from) {
+        const splits = sx.templateSplits.map((split) => {
+          const label = accountLabel(split.accountGuid);
+          totalsByAccount.set(
+            split.accountGuid,
+            addMoney(totalsByAccount.get(split.accountGuid) ?? money(0n), split.value),
+          );
+          return {
+            accountGuid: split.accountGuid,
+            account: label,
+            amount: split.value,
+          };
+        });
+        occurrences.push({
+          scheduledTransactionGuid: sx.guid,
+          name: sx.name,
+          description: sx.description,
+          date: next,
+          splits,
+        });
+        generated += 1;
+      }
+      current = next;
+    }
+  }
+  occurrences.sort((left, right) => {
+    if (left.date !== right.date) return left.date < right.date ? -1 : 1;
+    return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
+  });
+  return {
+    from: options.from,
+    to: options.to,
+    occurrences,
+    totalsByAccount: [...totalsByAccount.entries()]
+      .map(([accountGuid, total]) => ({
+        accountGuid,
+        account: accountLabel(accountGuid),
+        total,
+      }))
+      .sort((left, right) => (left.account < right.account ? -1 : 1)),
+  };
+}

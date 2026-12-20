@@ -305,6 +305,8 @@ export interface UpdateBudgetInput {
   readonly name?: string;
   readonly description?: string;
   readonly periodCount?: number;
+  /** Replaces the whole budget recurrence (`bgt:recurrence`) in place. */
+  readonly recurrence?: Recurrence;
 }
 
 export interface BudgetPeriodRange {
@@ -1134,6 +1136,14 @@ const STATEMENT_GUID_SLOT_KEY = "saldima/statement-guid";
  * `STATEMENT_GUID_SLOT_KEY`; not a real GnuCash concept.
  */
 const SIMPLEFIN_ID_SLOT_KEY = "saldima/simplefin-id";
+
+/**
+ * Desktop GnuCash's real `book_closing` transaction KVP slot
+ * (`xaccTransSetIsClosingTxn`, INT64 `1`). Legacy reports use a description
+ * convention instead, but modern/multicolumn reports and the Close Book
+ * tool use this slot, so Saldima writes exactly it.
+ */
+const BOOK_CLOSING_SLOT_KEY = "book_closing";
 
 /**
  * The direct children of a `<gnc:account>` node that {@linkcode AccountTable}
@@ -2184,6 +2194,53 @@ export class GncXmlDocument {
     if (slots.children.length === 0) removeChild(transactionNode, slots);
   }
 
+  /**
+   * Marks/unmarks a transaction as a GnuCash closing entry by writing the
+   * real `book_closing` INT64 KVP slot (`xaccTransSetIsClosingTxn`).
+   */
+  setTransactionClosing(transactionGuid: string, closing: boolean): void {
+    const transactionNode = this.resolveTransactionNode(transactionGuid);
+    if (closing) {
+      const slots = findOrCreateSlots(transactionNode, "trn");
+      const existing = children(slots, "slot").find(
+        (slot) => decoded(first(slot, "key")) === BOOK_CLOSING_SLOT_KEY,
+      );
+      if (existing) {
+        setLeafText(existing, "slot:value", "1");
+      } else {
+        slots.children.push(
+          node("slot", {}, [
+            leaf("slot:key", BOOK_CLOSING_SLOT_KEY),
+            leaf("slot:value", "1", { type: "int64" }),
+          ]),
+        );
+      }
+      return;
+    }
+    const slots = first(transactionNode, "slots");
+    if (!slots) return;
+    const existing = children(slots, "slot").find(
+      (slot) => decoded(first(slot, "key")) === BOOK_CLOSING_SLOT_KEY,
+    );
+    if (existing) removeChild(slots, existing);
+    if (slots.children.length === 0) removeChild(transactionNode, slots);
+  }
+
+  /** True when the transaction carries GnuCash's `book_closing` slot (value `1`). */
+  transactionIsClosing(transactionGuid: string): boolean {
+    const index = this.transactionTable.indexOf(transactionGuid);
+    if (index === undefined) return false;
+    const transactionNode = this.transactionNode[index];
+    if (!transactionNode) return false;
+    const slots = first(transactionNode, "slots");
+    if (!slots) return false;
+    const slot = children(slots, "slot").find(
+      (candidate) => decoded(first(candidate, "key")) === BOOK_CLOSING_SLOT_KEY,
+    );
+    if (!slot) return false;
+    return decoded(first(slot, "value")).trim() === "1";
+  }
+
   /** The retained-extras node for `transactionGuid`. Throws a `GncXmlError` for an unknown guid. */
   private resolveTransactionNode(transactionGuid: string): XmlNode {
     const index = this.transactionTable.indexOf(transactionGuid);
@@ -3055,6 +3112,40 @@ export class GncXmlDocument {
         throw new GncXmlError("a budget needs at least one period");
       }
       setLeafText(budgetNode, "bgt:num-periods", String(patch.periodCount));
+    }
+    if (patch.recurrence !== undefined) {
+      const recurrence = patch.recurrence;
+      if (!(recurrence.periodType in PERIOD_TYPE_TO_XML)) {
+        throw new GncXmlError(
+          `unknown recurrence period type ${recurrence.periodType}`,
+        );
+      }
+      if (!Number.isInteger(recurrence.multiplier) || recurrence.multiplier < 1) {
+        throw new GncXmlError(
+          "recurrence multiplier must be a whole number of 1 or more",
+        );
+      }
+      if (!isIsoCalendarDate(recurrence.start)) {
+        throw new GncXmlError(`invalid recurrence start date ${recurrence.start}`);
+      }
+      if (
+        recurrence.weekendAdjust !== "none" &&
+        recurrence.weekendAdjust !== "back" &&
+        recurrence.weekendAdjust !== "forward"
+      ) {
+        throw new GncXmlError(`invalid weekend adjustment ${recurrence.weekendAdjust}`);
+      }
+      const existing = first(budgetNode, "recurrence");
+      const replacement = buildRecurrenceNode("bgt:recurrence", recurrence);
+      if (existing) {
+        budgetNode.children[budgetNode.children.indexOf(existing)] = replacement;
+      } else {
+        const numPeriods = first(budgetNode, "num-periods");
+        const insertAt = numPeriods
+          ? budgetNode.children.indexOf(numPeriods) + 1
+          : budgetNode.children.length;
+        budgetNode.children.splice(insertAt, 0, replacement);
+      }
     }
     return this.readBudget(budgetNode);
   }

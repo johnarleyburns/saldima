@@ -1232,7 +1232,21 @@ export interface UpdateBudgetArgs {
   readonly name?: string;
   readonly description?: string;
   readonly period_count?: number;
+  readonly start?: string;
+  readonly period_type?: string;
+  readonly multiplier?: number;
+  readonly weekend_adjust?: WeekendAdjust;
 }
+
+const BUDGET_UPDATE_PERIOD_TYPES = [
+  "day",
+  "week",
+  "month",
+  "end_of_month",
+  "nth_weekday",
+  "last_weekday",
+  "year",
+] as const;
 
 export function toolUpdateBudget(
   document: GncXmlDocument,
@@ -1246,7 +1260,17 @@ export function toolUpdateBudget(
 } {
   const budget = document.budget(args.budget_id);
   if (!budget) throw new GncXmlError(`unknown budget_id "${args.budget_id}"`);
-  const patch: { name?: string; description?: string; periodCount?: number } = {};
+  const patch: {
+    name?: string;
+    description?: string;
+    periodCount?: number;
+    recurrence?: {
+      periodType: PeriodType;
+      multiplier: number;
+      start: string;
+      weekendAdjust: WeekendAdjust;
+    };
+  } = {};
   if (args.name !== undefined) {
     const name = args.name.trim();
     if (!name || name.length > 200) throw new GncXmlError("Enter a name.");
@@ -1263,6 +1287,39 @@ export function toolUpdateBudget(
       throw new GncXmlError("Enter a whole number of periods, 1 or more.");
     }
     patch.periodCount = args.period_count;
+  }
+  const recurrenceTouched =
+    args.start !== undefined ||
+    args.period_type !== undefined ||
+    args.multiplier !== undefined ||
+    args.weekend_adjust !== undefined;
+  if (recurrenceTouched) {
+    if (args.start !== undefined) requireIsoDate("start", args.start);
+    if (
+      args.period_type !== undefined &&
+      !(BUDGET_UPDATE_PERIOD_TYPES as readonly string[]).includes(args.period_type)
+    ) {
+      throw new GncXmlError("Choose how each period recurs.");
+    }
+    if (
+      args.multiplier !== undefined &&
+      (!Number.isInteger(args.multiplier) || args.multiplier < 1)
+    ) {
+      throw new GncXmlError("Enter a whole number of 1 or more.");
+    }
+    if (
+      args.weekend_adjust !== undefined &&
+      !["none", "back", "forward"].includes(args.weekend_adjust)
+    ) {
+      throw new GncXmlError("Choose a valid weekend adjustment.");
+    }
+    patch.recurrence = {
+      periodType:
+        (args.period_type as PeriodType | undefined) ?? budget.recurrence.periodType,
+      multiplier: args.multiplier ?? budget.recurrence.multiplier,
+      start: args.start ?? budget.recurrence.start,
+      weekendAdjust: args.weekend_adjust ?? budget.recurrence.weekendAdjust,
+    };
   }
   if (Object.keys(patch).length === 0) {
     throw new GncXmlError("Provide at least one field to update.");
@@ -1929,4 +1986,135 @@ export function toolDeleteBill(
   if (bill.datePosted) throw new GncXmlError("A posted bill cannot be deleted.");
   document.deleteBill(bill.guid);
   return { bill_id: bill.guid, bill_number: bill.billNumber, deleted: true };
+}
+
+// MARK: - close_book
+
+export interface CloseBookArgs {
+  readonly date: string;
+  readonly income_equity_account_id: string;
+  readonly expense_equity_account_id: string;
+  readonly description?: string;
+}
+
+export interface CloseBookResult {
+  readonly date: string;
+  readonly description: string;
+  readonly accounts_closed: number;
+  readonly closing_transactions: Array<{
+    readonly transaction_id: string;
+    readonly type: "income" | "expense";
+    readonly currency: string;
+    readonly accounts_closed: number;
+    readonly equity_split: string;
+  }>;
+}
+
+export function toolCloseBook(
+  document: GncXmlDocument,
+  args: CloseBookArgs,
+): CloseBookResult {
+  requireIsoDate("date", args.date);
+  const description = (args.description ?? "Closing Entries").trim();
+  if (!description || description.length > 200) {
+    throw new GncXmlError("Enter a closing description of 200 characters or fewer.");
+  }
+  const equityAccount = (
+    id: string,
+    label: string,
+  ): NonNullable<ReturnType<GncXmlDocument["account"]>> => {
+    const account = document.account(id);
+    if (!account) throw new GncXmlError(`unknown ${label} "${id}"`);
+    if (account.type !== "EQUITY") {
+      throw new GncXmlError(`${label} must be an EQUITY account.`);
+    }
+    if (account.placeholder) {
+      throw new GncXmlError(`${label} cannot be a placeholder account.`);
+    }
+    return account;
+  };
+  const incomeEquity = equityAccount(
+    args.income_equity_account_id,
+    "income_equity_account_id",
+  );
+  const expenseEquity = equityAccount(
+    args.expense_equity_account_id,
+    "expense_equity_account_id",
+  );
+  interface Group {
+    readonly type: "income" | "expense";
+    readonly currency: { readonly space: string; readonly id: string };
+    readonly accounts: Array<{
+      readonly guid: string;
+      readonly name: string;
+      readonly balance: Money;
+    }>;
+  }
+  const groups = new Map<string, Group>();
+  for (const account of document.accounts()) {
+    if (account.type !== "INCOME" && account.type !== "EXPENSE") continue;
+    if (account.placeholder) continue;
+    const balance = document.accountBalanceAsOf(account.guid, args.date);
+    if (balance.num === 0n) continue;
+    const type = account.type === "INCOME" ? "income" : "expense";
+    const equity = type === "income" ? incomeEquity : expenseEquity;
+    const currency = account.commodity ??
+      equity.commodity ?? {
+        space: "CURRENCY",
+        id: "USD",
+      };
+    const key = `${type}:${currency.space}:${currency.id}`;
+    const group = groups.get(key) ?? { type, currency, accounts: [] };
+    group.accounts.push({ guid: account.guid, name: account.name, balance });
+    groups.set(key, group);
+  }
+  const orderedGroups = [...groups.values()].sort((left, right) => {
+    if (left.type !== right.type) return left.type === "income" ? -1 : 1;
+    const leftKey = `${left.currency.space}:${left.currency.id}`;
+    const rightKey = `${right.currency.space}:${right.currency.id}`;
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+  });
+  const closingTransactions: CloseBookResult["closing_transactions"][number][] = [];
+  let accountsClosed = 0;
+  for (const group of orderedGroups) {
+    const equity = group.type === "income" ? incomeEquity : expenseEquity;
+    const sortedAccounts = [...group.accounts].sort((left, right) =>
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+    );
+    let total = money(0n);
+    const splits = sortedAccounts.map((account) => {
+      total = addMoney(total, account.balance);
+      return {
+        accountGuid: account.guid,
+        value: negateMoney(account.balance),
+      };
+    });
+    splits.push({ accountGuid: equity.guid, value: total });
+    const transactionId = newGuid();
+    document.postTransaction(
+      {
+        currency: group.currency,
+        datePosted: gncTimestamp(args.date),
+        dateEntered: gncTimestamp(args.date),
+        description,
+        splits,
+      },
+      { transaction: transactionId, splits: splits.map(() => newGuid()) },
+    );
+    document.setTransactionClosing(transactionId, true);
+    accountsClosed += sortedAccounts.length;
+    closingTransactions.push({
+      transaction_id: transactionId,
+      type: group.type,
+      currency: `${group.currency.space}:${group.currency.id}`,
+      accounts_closed: sortedAccounts.length,
+      equity_split: formatMoney(total, FRACTION),
+    });
+  }
+  return {
+    date: args.date,
+    description,
+    accounts_closed: accountsClosed,
+    closing_transactions: closingTransactions,
+  };
 }

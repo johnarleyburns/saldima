@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {
+  type AccountType,
+  isAssetAccountType,
+  isLiabilityAccountType,
+} from "./account-types.ts";
 import type { Guid } from "./guid.ts";
 import {
   addMoney,
@@ -11,17 +16,7 @@ import {
   subtractMoney,
 } from "./money.ts";
 
-export type AccountType =
-  | "ASSET"
-  | "BANK"
-  | "CASH"
-  | "CREDIT"
-  | "LIABILITY"
-  | "INCOME"
-  | "EXPENSE"
-  | "EQUITY"
-  | "RECEIVABLE"
-  | "PAYABLE";
+export type { AccountType } from "./account-types.ts";
 
 export interface Account {
   readonly id: Guid;
@@ -68,17 +63,26 @@ export class LedgerError extends Error {
 }
 
 const ZERO = money(0n, 1n);
-const ASSET_TYPES: ReadonlySet<AccountType> = new Set([
-  "ASSET",
-  "BANK",
-  "CASH",
-  "RECEIVABLE",
-]);
-const LIABILITY_TYPES: ReadonlySet<AccountType> = new Set([
-  "LIABILITY",
-  "CREDIT",
-  "PAYABLE",
-]);
+function sumBalancesLike(
+  ledger: Ledger,
+  matches: (type: AccountType) => boolean,
+  from?: string,
+  to?: string,
+): Money {
+  const ids = new Set(
+    ledger.accounts
+      .filter((account) => matches(account.type))
+      .map((account) => account.id),
+  );
+  let total = ZERO;
+  for (const transaction of ledger.transactions) {
+    if (!inRange(transaction.date, from, to)) continue;
+    for (const split of transaction.splits) {
+      if (ids.has(split.accountId)) total = addMoney(total, split.value);
+    }
+  }
+  return total;
+}
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function createLedger(accounts: readonly Account[]): Ledger {
@@ -223,9 +227,9 @@ export interface BalanceSheet {
 }
 
 export function balanceSheet(ledger: Ledger, asOf: string): BalanceSheet {
-  const assets = sumBalances(ledger, ASSET_TYPES, undefined, asOf);
+  const assets = sumBalancesLike(ledger, isAssetAccountType, undefined, asOf);
   const liabilities = negateMoney(
-    sumBalances(ledger, LIABILITY_TYPES, undefined, asOf),
+    sumBalancesLike(ledger, isLiabilityAccountType, undefined, asOf),
   );
   const equity = negateMoney(
     sumBalances(ledger, new Set<AccountType>(["EQUITY"]), undefined, asOf),

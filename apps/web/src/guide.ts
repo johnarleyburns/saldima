@@ -132,14 +132,14 @@ const STEPS: readonly GuideStep[] = [
   {
     id: "reports",
     heading: "Run a report",
-    body: `<p class="section-lede">Saldima's Reports page currently builds six core reports: Balance Sheet and Trial Balance under Assets &amp; Liabilities, Income Statement and Cash Flow Statement under Income &amp; Expense, plus an Account Summary and a Transaction Report. Every report reads the exact same posted splits as Accounts and the Journal -- there's no separate reporting database to keep in sync. More desktop reports (business/aging, reconciliation, multicolumn, saved reports and TXF export) aren't built yet.</p>
+    body: `<p class="section-lede">Saldima's Reports page includes Balance Sheet and Trial Balance under Assets &amp; Liabilities; Income Statement and Cash Flow Statement under Income &amp; Expense; and Account Summary, Transaction Report, Reconciliation Report and Future Scheduled Transactions Summary under More reports, plus a Budget Report from each budget. Every report reads the exact same posted splits as Accounts and the Journal -- there's no separate reporting database to keep in sync. Business/aging reports, multicolumn and saved reports, and TXF export aren't built yet.</p>
 <p>Each report has its own date range (or as-of date for the Balance Sheet) and a full account-by-account breakdown, plus a "Print / Save as PDF" link that drops the app's own navigation so your browser's built-in Print-to-PDF produces a clean page for an accountant.</p>`,
     shots: [
       {
         file: "guide-report",
         alt: "The Income Statement report page showing revenue and expense totals",
         caption:
-          "Income Statement -- one of six built-in reports, reading real posted splits.",
+          "Income Statement -- one of Saldima's built-in reports, reading real posted splits.",
         desktop: [1440, 900],
       },
     ],
@@ -147,14 +147,14 @@ const STEPS: readonly GuideStep[] = [
   {
     id: "quickbooks-and-tax-exports",
     heading: "Export for your accountant: QuickBooks, Excel, and tax schedules",
-    body: `<p class="section-lede">Reports has two more cards beyond the six reports above. Export gives you a real QuickBooks Desktop <code>.IIF</code> file -- the full chart of accounts and every transaction, in the format desktop QuickBooks imports -- plus a chart-of-accounts and journal-entries CSV/Excel pair shaped for QuickBooks Online's common third-party importer tools (SaasAnt Transactions, Rightworks Transaction Pro). QuickBooks Online's own Import Data screen can bring in the chart of accounts (you match up its columns as you upload); for the journal, a third-party importer is the realistic path -- not a one-click "import into QuickBooks Online" button. Tax schedules reshapes the same numbers into Schedule C or Schedule E line items instead -- not tax advice, and every report says so plainly; have your tax professional confirm every line before you file. The Transaction Report (under "More reports") also has its own general-ledger CSV and Excel export, a plain listing for an auditor. For the full change trail rather than just the numbers, Settings &rarr; Audit lists every change any user or AI client has made to the book, filterable by who, what or description, and its "Export CSV" link downloads every matching entry, not just the ones on screen.</p>
+    body: `<p class="section-lede">Reports also has Export and Tax schedules cards beside the reports above. Export gives you a real QuickBooks Desktop <code>.IIF</code> file -- the full chart of accounts and every transaction, in the format desktop QuickBooks imports -- plus a chart-of-accounts and journal-entries CSV/Excel pair shaped for QuickBooks Online's common third-party importer tools (SaasAnt Transactions, Rightworks Transaction Pro). QuickBooks Online's own Import Data screen can bring in the chart of accounts (you match up its columns as you upload); for the journal, a third-party importer is the realistic path -- not a one-click "import into QuickBooks Online" button. Tax schedules reshapes the same numbers into Schedule C or Schedule E line items instead -- not tax advice, and every report says so plainly; have your tax professional confirm every line before you file. The Transaction Report (under "More reports") also has its own general-ledger CSV and Excel export, a plain listing for an auditor. For the full change trail rather than just the numbers, Settings &rarr; Audit lists every change any user or AI client has made to the book, filterable by who, what or description, and its "Export CSV" link downloads every matching entry, not just the ones on screen.</p>
 <p>Import works the other way too: Accounts &rarr; Import now has a QuickBooks Desktop card alongside the existing bank-transaction one. Upload a real <code>.IIF</code> export and you get a full preview -- new accounts, transactions, and anything that doesn't balance -- before anything is posted, the same preview-then-confirm shape as importing a bank statement.</p>`,
     shots: [
       {
         file: "guide-reports-export",
         alt: "The Reports page showing the Export card (QuickBooks IIF/CSV/Excel) and the Tax schedules card (Schedule C/E)",
         caption:
-          "Reports -- Export (QuickBooks IIF/CSV/Excel) and Tax schedules (Schedule C/E), alongside the six reports above.",
+          "Reports -- Export (QuickBooks IIF/CSV/Excel) and Tax schedules (Schedule C/E), alongside the core reports.",
         desktop: [1440, 1450],
       },
       {

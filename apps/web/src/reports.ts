@@ -3,6 +3,9 @@
 import {
   addMoney,
   defaultTaxLineForAccount,
+  isAssetAccountType,
+  isCashAccountType,
+  isLiabilityAccountType,
   type Money,
   money,
   negateMoney,
@@ -56,6 +59,16 @@ export interface ReportSplit {
    * the general-ledger CSV/XLSX export's Memo column.
    */
   readonly memo?: string | undefined;
+  /** True when the owning transaction is a GnuCash closing entry (`book_closing` slot). */
+  readonly closing?: boolean | undefined;
+  /** True when the owning transaction is voided (`void-time` slot). */
+  readonly voided?: boolean | undefined;
+  /** The owning transaction's check number (`trn:num`), when present. */
+  readonly transactionNum?: string | undefined;
+  /** GnuCash split reconcile state: `n`, `c`, `y`, `f` or `v`. */
+  readonly reconcileState?: string | undefined;
+  /** `YYYY-MM-DD HH:MM:SS +ZZZZ`, set when reconciled. */
+  readonly reconcileDate?: string | null | undefined;
 }
 
 export interface ReportPeriod {
@@ -110,9 +123,6 @@ export interface IncomeStatementReport {
   /** Every non-zero revenue/expense account active in the period, revenue accounts first, alphabetical within each. */
   readonly rows: readonly IncomeStatementRow[];
 }
-
-const ASSETS = new Set(["ASSET", "BANK", "CASH", "RECEIVABLE"]);
-const LIABILITIES = new Set(["LIABILITY", "CREDIT", "PAYABLE"]);
 
 function balances(
   splits: readonly ReportSplit[],
@@ -214,8 +224,8 @@ export function balanceSheetFromTotals(
   let expense = money(0n);
   for (const account of accounts) {
     const balance = totals.get(account.guid) ?? money(0n);
-    if (ASSETS.has(account.account_type)) assets = addMoney(assets, balance);
-    else if (LIABILITIES.has(account.account_type))
+    if (isAssetAccountType(account.account_type)) assets = addMoney(assets, balance);
+    else if (isLiabilityAccountType(account.account_type))
       liabilities = addMoney(liabilities, balance);
     else if (account.account_type === "EQUITY") equity = addMoney(equity, balance);
     else if (account.account_type === "INCOME") income = addMoney(income, balance);
@@ -246,7 +256,13 @@ export function incomeStatement(
   splits: readonly ReportSplit[],
   period?: ReportPeriod,
 ): IncomeStatementReport {
-  return incomeStatementFromTotals(accounts, balances(splits, period));
+  return incomeStatementFromTotals(
+    accounts,
+    balances(
+      splits.filter((split) => !split.closing),
+      period,
+    ),
+  );
 }
 
 /**
@@ -290,18 +306,14 @@ export function incomeStatementFromTotals(
   };
 }
 
-const CASH_TYPES = new Set(["BANK", "CASH"]);
+export { isCashAccountType };
 
 /**
  * Whether `accountType` is one of the types {@linkcode cashFlowStatement}
- * treats as cash (bank or cash) -- exported so a caller that wants to
- * compute `beginningCash` itself (e.g. via a per-account balance index,
- * rather than summing every historical split) knows which accounts to sum
- * over.
+ * treats as cash (bank/cash/checking/savings/money-market) -- re-exported so
+ * existing report callers keep one import while the actual classification
+ * lives with the rest of GnuCash's account-type vocabulary in `@saldima/gnucash`.
  */
-export function isCashAccountType(accountType: string): boolean {
-  return CASH_TYPES.has(accountType);
-}
 
 export interface CashFlowRow {
   readonly account: string;
@@ -364,7 +376,7 @@ export function cashFlowStatement(
   const byGuid = new Map(accounts.map((account) => [account.guid, account]));
   const isCash = (guid: string): boolean => {
     const type = byGuid.get(guid)?.account_type;
-    return type !== undefined && CASH_TYPES.has(type);
+    return type !== undefined && isCashAccountType(type);
   };
   const sum = (rows: readonly ReportSplit[]): Money =>
     rows.reduce((total, split) => addMoney(total, split.value), money(0n));
@@ -577,6 +589,10 @@ export interface TransactionReportRow {
 export interface TransactionReportOptions {
   readonly period?: ReportPeriod;
   readonly accountGuid?: string;
+  /** Include closing-entry splits; desktop GnuCash's Transaction Report excludes them by default. */
+  readonly includeClosing?: boolean;
+  /** Include voided splits; desktop GnuCash excludes them by default. */
+  readonly includeVoided?: boolean;
 }
 
 export interface TransactionReport {
@@ -612,7 +628,9 @@ export function transactionReport(
   const filtered = splits.filter(
     (split) =>
       inPeriod(split.date, options?.period) &&
-      (!options?.accountGuid || split.accountGuid === options.accountGuid),
+      (!options?.accountGuid || split.accountGuid === options.accountGuid) &&
+      (options?.includeClosing || !split.closing) &&
+      (options?.includeVoided || !split.voided),
   );
   const sorted = [...filtered].sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;
@@ -734,7 +752,10 @@ function scheduleReport(
   splits: readonly ReportSplit[],
   options?: ScheduleReportOptions,
 ): ScheduleReport {
-  const totals = balances(splits, options?.period);
+  const totals = balances(
+    splits.filter((split) => !split.closing),
+    options?.period,
+  );
   const accountsByLine = new Map<string, ScheduleLineAccountRow[]>();
   const unmapped: ScheduleUnmappedRow[] = [];
   let totalIncome = money(0n);

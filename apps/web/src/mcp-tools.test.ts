@@ -504,7 +504,7 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(73);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(77);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);
@@ -534,6 +534,9 @@ describe("MCP tool titles and annotations", () => {
       "list_customers",
       "get_invoice",
       "list_bills",
+      "budget_report",
+      "reconciliation_report",
+      "future_scheduled_transactions_summary",
       "convert_money",
     ]) {
       expect(names.has(readOnlyName)).toBe(true);
@@ -546,6 +549,7 @@ describe("MCP tool titles and annotations", () => {
       "create_account",
       "update_account",
       "delete_account",
+      "close_book",
       "create_transaction",
       "switch_book",
       "void_transaction",
@@ -577,6 +581,7 @@ describe("MCP tool titles and annotations", () => {
       "delete_bill_line",
       "post_bill",
       "delete_bill",
+      "close_book",
     ]) {
       expect(
         MCP_TOOL_DEFINITIONS.find((tool) => tool.name === writeName)?.annotations
