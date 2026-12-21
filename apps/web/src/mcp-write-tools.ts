@@ -40,6 +40,7 @@ import {
   formatMoney,
   type GncXmlDocument,
   GncXmlError,
+  type Guid,
   gncTimestamp,
   type Money,
   money,
@@ -51,6 +52,7 @@ import {
   parseMoneyHalfUp,
   subtractMoney,
   taxLineByCode,
+  type UpdateTransactionSplitInput,
   type WeekendAdjust,
   type XmlScheduledTransaction,
 } from "@saldima/gnucash";
@@ -314,6 +316,115 @@ export function toolImportTransaction(
   );
   document.setTransactionStatementGuid(posted.guid, args.statement_id);
   return { transaction_id: posted.guid, statement_id: args.statement_id };
+}
+
+export interface UpdateTransactionArgs {
+  readonly transaction_id: string;
+  readonly date?: string;
+  readonly description?: string;
+  readonly currency?: string;
+  readonly num?: string;
+  readonly splits?: readonly TransactionSplitArg[];
+}
+
+export function toolUpdateTransaction(
+  document: GncXmlDocument,
+  visibleRows: readonly AccountRowLike[],
+  defaultCurrency: string,
+  args: UpdateTransactionArgs,
+  dryRun: boolean,
+):
+  | { transaction_id: string; preview: TransactionPreview }
+  | { transaction_id: string } {
+  const existing = document.transaction(args.transaction_id);
+  if (!existing) {
+    throw new GncXmlError(`unknown transaction_id "${args.transaction_id}"`);
+  }
+  const hasField =
+    args.date !== undefined ||
+    args.description !== undefined ||
+    args.currency !== undefined ||
+    args.num !== undefined ||
+    args.splits !== undefined;
+  if (!hasField) throw new GncXmlError("Provide at least one field to update.");
+  if (args.date !== undefined) requireIsoDate("date", args.date);
+  if (args.description !== undefined && !args.description.trim()) {
+    throw new GncXmlError("Enter a description.");
+  }
+  const currency = args.currency ?? existing.currency?.id ?? defaultCurrency;
+  const built =
+    args.splits !== undefined
+      ? buildTransactionSplits(visibleRows, args.splits)
+      : existing.splits.map((split) => ({
+          accountGuid: split.accountGuid,
+          value: split.value,
+          ...(equalsMoney(split.quantity, split.value)
+            ? {}
+            : { quantity: split.quantity }),
+          memo: split.memo,
+        }));
+  if (dryRun) {
+    return {
+      transaction_id: existing.guid,
+      preview: previewTransaction(document, currency, built),
+    };
+  }
+  const patch: {
+    currency?: { space: string; id: string };
+    datePosted?: string;
+    dateEntered?: string;
+    description?: string;
+    num?: string;
+    splits?: UpdateTransactionSplitInput[];
+  } = {};
+  if (args.currency !== undefined) patch.currency = { space: "CURRENCY", id: currency };
+  if (args.date !== undefined) {
+    patch.datePosted = gncTimestamp(args.date);
+    patch.dateEntered = gncTimestamp(args.date);
+  }
+  if (args.description !== undefined) patch.description = args.description;
+  if (args.num !== undefined) patch.num = args.num;
+  if (args.splits !== undefined) {
+    const usedExisting = new Set<string>();
+    patch.splits = built.map((split, index) => {
+      let old = existing.splits[index];
+      if (old && usedExisting.has(old.guid)) old = undefined;
+      if (old) usedExisting.add(old.guid);
+      return {
+        splitGuid: (old?.guid ?? newGuid()) as Guid,
+        accountGuid: split.accountGuid,
+        value: split.value,
+        ...(split.quantity !== undefined ? { quantity: split.quantity } : {}),
+        memo: split.memo,
+        ...(old?.action !== undefined ? { action: old.action } : {}),
+        ...(old?.reconcileState !== undefined
+          ? { reconcileState: old.reconcileState }
+          : {}),
+        ...(old?.reconcileDate !== undefined
+          ? { reconcileDate: old.reconcileDate }
+          : {}),
+        ...(old?.lotGuid !== undefined ? { lotGuid: old.lotGuid } : {}),
+      };
+    });
+  }
+  const updated = document.updateTransaction(args.transaction_id, patch);
+  return { transaction_id: updated.guid };
+}
+
+export function toolDeleteTransaction(
+  document: GncXmlDocument,
+  args: { readonly transaction_id: string },
+): { transaction_id: string; description: string; deleted: true } {
+  const transaction = document.transaction(args.transaction_id);
+  if (!transaction) {
+    throw new GncXmlError(`unknown transaction_id "${args.transaction_id}"`);
+  }
+  document.deleteTransaction(transaction.guid);
+  return {
+    transaction_id: transaction.guid,
+    description: transaction.description,
+    deleted: true,
+  };
 }
 
 // MARK: - reconcile_split
@@ -1853,6 +1964,148 @@ export function toolDeleteInvoice(
   };
 }
 
+export interface UpdateInvoiceArgs {
+  readonly invoice_id: string;
+  readonly invoice_number?: string;
+  readonly customer_id?: string;
+  readonly date_opened?: string;
+  readonly notes?: string;
+  readonly terms_id?: string | null;
+  readonly billing_id?: string;
+}
+
+export function toolUpdateInvoice(
+  document: GncXmlDocument,
+  args: UpdateInvoiceArgs,
+): InvoiceDetailView {
+  const invoice = document.invoice(args.invoice_id);
+  if (!invoice) throw new GncXmlError(`unknown invoice_id "${args.invoice_id}"`);
+  if (invoice.datePosted) throw new GncXmlError("A posted invoice cannot be edited.");
+  const hasField =
+    args.invoice_number !== undefined ||
+    args.customer_id !== undefined ||
+    args.date_opened !== undefined ||
+    args.notes !== undefined ||
+    args.terms_id !== undefined ||
+    args.billing_id !== undefined;
+  if (!hasField) throw new GncXmlError("Provide at least one field to update.");
+  const patch: {
+    invoiceNumber?: string;
+    customerGuid?: string;
+    dateOpened?: string;
+    notes?: string;
+    termsGuid?: string | null;
+    billingId?: string;
+  } = {};
+  if (args.invoice_number !== undefined) {
+    const invoiceNumber = args.invoice_number.trim();
+    if (!invoiceNumber) throw new GncXmlError("Enter an invoice number.");
+    patch.invoiceNumber = invoiceNumber;
+  }
+  if (args.customer_id !== undefined) {
+    if (!document.customer(args.customer_id)) {
+      throw new GncXmlError(`unknown customer_id "${args.customer_id}"`);
+    }
+    patch.customerGuid = args.customer_id;
+  }
+  if (args.date_opened !== undefined) {
+    requireIsoDate("date_opened", args.date_opened);
+    patch.dateOpened = args.date_opened;
+  }
+  if (args.notes !== undefined) patch.notes = args.notes;
+  if (args.terms_id !== undefined) {
+    if (
+      args.terms_id !== null &&
+      args.terms_id !== "" &&
+      !document.billTerm(args.terms_id)
+    ) {
+      throw new GncXmlError("Choose a valid billing term.");
+    }
+    patch.termsGuid = args.terms_id === "" ? null : args.terms_id;
+  }
+  if (args.billing_id !== undefined) patch.billingId = args.billing_id;
+  return invoiceDetailView(document, document.updateInvoice(args.invoice_id, patch));
+}
+
+export interface UpdateInvoiceLineArgs {
+  readonly invoice_id: string;
+  readonly line_id: string;
+  readonly date?: string;
+  readonly description?: string;
+  readonly quantity?: string;
+  readonly unit_price?: string;
+  readonly income_account_id?: string;
+}
+
+export function toolUpdateInvoiceLine(
+  document: GncXmlDocument,
+  args: UpdateInvoiceLineArgs,
+): InvoiceLineView {
+  const invoice = document.invoice(args.invoice_id);
+  if (!invoice) throw new GncXmlError(`unknown invoice_id "${args.invoice_id}"`);
+  if (invoice.datePosted) throw new GncXmlError("A posted invoice cannot be edited.");
+  if (
+    !document.invoiceEntries(invoice.guid).some((entry) => entry.guid === args.line_id)
+  ) {
+    throw new GncXmlError(`unknown invoice line "${args.line_id}"`);
+  }
+  const hasField =
+    args.date !== undefined ||
+    args.description !== undefined ||
+    args.quantity !== undefined ||
+    args.unit_price !== undefined ||
+    args.income_account_id !== undefined;
+  if (!hasField) throw new GncXmlError("Provide at least one field to update.");
+  const patch: {
+    date?: string;
+    description?: string;
+    quantity?: Money;
+    unitPrice?: Money;
+    incomeAccountGuid?: string;
+  } = {};
+  if (args.date !== undefined) {
+    requireIsoDate("date", args.date);
+    patch.date = args.date;
+  }
+  if (args.description !== undefined) {
+    const description = args.description.trim();
+    if (!description) throw new GncXmlError("Enter a description.");
+    patch.description = description;
+  }
+  if (args.quantity !== undefined) {
+    let quantity: Money;
+    try {
+      quantity = parseMoneyHalfUp(args.quantity, 10_000n);
+    } catch {
+      throw new GncXmlError("Enter a valid quantity and unit price.");
+    }
+    if (equalsMoney(quantity, money(0n))) {
+      throw new GncXmlError("Quantity and unit price must not be zero.");
+    }
+    patch.quantity = quantity;
+  }
+  if (args.unit_price !== undefined) {
+    let unitPrice: Money;
+    try {
+      unitPrice = parseAmount("unit_price", args.unit_price);
+    } catch {
+      throw new GncXmlError("Enter a valid quantity and unit price.");
+    }
+    if (equalsMoney(unitPrice, money(0n))) {
+      throw new GncXmlError("Quantity and unit price must not be zero.");
+    }
+    patch.unitPrice = unitPrice;
+  }
+  if (args.income_account_id !== undefined) {
+    const account = document.account(args.income_account_id);
+    if (account?.type !== "INCOME" || account.placeholder) {
+      throw new GncXmlError("Choose a valid income account.");
+    }
+    patch.incomeAccountGuid = account.guid;
+  }
+  return invoiceLineView(document, document.updateInvoiceEntry(args.line_id, patch));
+}
+
 export interface CreateBillArgs {
   readonly vendor_id: string;
   readonly bill_number: string;
@@ -2016,6 +2269,146 @@ export function toolDeleteBill(
   if (bill.datePosted) throw new GncXmlError("A posted bill cannot be deleted.");
   document.deleteBill(bill.guid);
   return { bill_id: bill.guid, bill_number: bill.billNumber, deleted: true };
+}
+
+export interface UpdateBillArgs {
+  readonly bill_id: string;
+  readonly bill_number?: string;
+  readonly vendor_id?: string;
+  readonly date_opened?: string;
+  readonly notes?: string;
+  readonly terms_id?: string | null;
+  readonly billing_id?: string;
+}
+
+export function toolUpdateBill(
+  document: GncXmlDocument,
+  args: UpdateBillArgs,
+): BillDetailView {
+  const bill = document.bill(args.bill_id);
+  if (!bill) throw new GncXmlError(`unknown bill_id "${args.bill_id}"`);
+  if (bill.datePosted) throw new GncXmlError("A posted bill cannot be edited.");
+  const hasField =
+    args.bill_number !== undefined ||
+    args.vendor_id !== undefined ||
+    args.date_opened !== undefined ||
+    args.notes !== undefined ||
+    args.terms_id !== undefined ||
+    args.billing_id !== undefined;
+  if (!hasField) throw new GncXmlError("Provide at least one field to update.");
+  const patch: {
+    billNumber?: string;
+    vendorGuid?: string;
+    dateOpened?: string;
+    notes?: string;
+    termsGuid?: string | null;
+    billingId?: string;
+  } = {};
+  if (args.bill_number !== undefined) {
+    const billNumber = args.bill_number.trim();
+    if (!billNumber) throw new GncXmlError("Enter a bill number.");
+    patch.billNumber = billNumber;
+  }
+  if (args.vendor_id !== undefined) {
+    if (!document.vendor(args.vendor_id)) {
+      throw new GncXmlError(`unknown vendor_id "${args.vendor_id}"`);
+    }
+    patch.vendorGuid = args.vendor_id;
+  }
+  if (args.date_opened !== undefined) {
+    requireIsoDate("date_opened", args.date_opened);
+    patch.dateOpened = args.date_opened;
+  }
+  if (args.notes !== undefined) patch.notes = args.notes;
+  if (args.terms_id !== undefined) {
+    if (
+      args.terms_id !== null &&
+      args.terms_id !== "" &&
+      !document.billTerm(args.terms_id)
+    ) {
+      throw new GncXmlError("Choose a valid billing term.");
+    }
+    patch.termsGuid = args.terms_id === "" ? null : args.terms_id;
+  }
+  if (args.billing_id !== undefined) patch.billingId = args.billing_id;
+  return billDetailView(document, document.updateBill(args.bill_id, patch));
+}
+
+export interface UpdateBillLineArgs {
+  readonly bill_id: string;
+  readonly line_id: string;
+  readonly date?: string;
+  readonly description?: string;
+  readonly quantity?: string;
+  readonly unit_price?: string;
+  readonly expense_account_id?: string;
+}
+
+export function toolUpdateBillLine(
+  document: GncXmlDocument,
+  args: UpdateBillLineArgs,
+): BillLineView {
+  const bill = document.bill(args.bill_id);
+  if (!bill) throw new GncXmlError(`unknown bill_id "${args.bill_id}"`);
+  if (bill.datePosted) throw new GncXmlError("A posted bill cannot be edited.");
+  if (!document.billEntries(bill.guid).some((entry) => entry.guid === args.line_id)) {
+    throw new GncXmlError(`unknown bill line "${args.line_id}"`);
+  }
+  const hasField =
+    args.date !== undefined ||
+    args.description !== undefined ||
+    args.quantity !== undefined ||
+    args.unit_price !== undefined ||
+    args.expense_account_id !== undefined;
+  if (!hasField) throw new GncXmlError("Provide at least one field to update.");
+  const patch: {
+    date?: string;
+    description?: string;
+    quantity?: Money;
+    unitPrice?: Money;
+    expenseAccountGuid?: string;
+  } = {};
+  if (args.date !== undefined) {
+    requireIsoDate("date", args.date);
+    patch.date = args.date;
+  }
+  if (args.description !== undefined) {
+    const description = args.description.trim();
+    if (!description) throw new GncXmlError("Enter a description.");
+    patch.description = description;
+  }
+  if (args.quantity !== undefined) {
+    let quantity: Money;
+    try {
+      quantity = parseMoneyHalfUp(args.quantity, 10_000n);
+    } catch {
+      throw new GncXmlError("Enter a valid quantity and unit price.");
+    }
+    if (equalsMoney(quantity, money(0n))) {
+      throw new GncXmlError("Quantity and unit price must not be zero.");
+    }
+    patch.quantity = quantity;
+  }
+  if (args.unit_price !== undefined) {
+    let unitPrice: Money;
+    try {
+      unitPrice = parseAmount("unit_price", args.unit_price);
+    } catch {
+      throw new GncXmlError("Enter a valid quantity and unit price.");
+    }
+    if (equalsMoney(unitPrice, money(0n))) {
+      throw new GncXmlError("Quantity and unit price must not be zero.");
+    }
+    patch.unitPrice = unitPrice;
+  }
+  if (args.expense_account_id !== undefined) {
+    const account = document.account(args.expense_account_id);
+    if (account?.type !== "EXPENSE" || account.placeholder) {
+      throw new GncXmlError("Choose a valid expense account.");
+    }
+    patch.expenseAccountGuid = account.guid;
+  }
+  return billLineView(document, document.updateBillEntry(args.line_id, patch));
 }
 
 // MARK: - close_book

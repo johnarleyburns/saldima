@@ -27,12 +27,13 @@ import {
 import { type CommodityRecord, CommodityTable } from "./commodity-table.ts";
 import { evaluateScheduledFormula } from "./formula.ts";
 import { gncTimestamp } from "./gnc-date.ts";
-import type { Guid } from "./guid.ts";
+import { type Guid, isGuid } from "./guid.ts";
 import {
   addMoney,
   equalsMoney,
   formatMoney,
   type Money,
+  money,
   multiplyMoney,
   negateMoney,
   normalizeMoney,
@@ -523,6 +524,25 @@ export interface CreateInvoiceInput {
   readonly billingId?: string;
 }
 
+/** Draft-only header edits for an open invoice. */
+export interface UpdateInvoiceInput {
+  readonly invoiceNumber?: string;
+  readonly customerGuid?: string;
+  readonly dateOpened?: string;
+  readonly notes?: string;
+  readonly termsGuid?: string | null;
+  readonly billingId?: string;
+}
+
+/** Draft-only line edits for an open invoice. */
+export interface UpdateInvoiceEntryInput {
+  readonly date?: string;
+  readonly description?: string;
+  readonly quantity?: Money;
+  readonly unitPrice?: Money;
+  readonly incomeAccountGuid?: string;
+}
+
 /** A GnuCash `GncVendor` business object: who a bill is owed to. */
 export interface XmlVendor {
   readonly guid: string;
@@ -610,6 +630,25 @@ export interface CreateBillInput {
   readonly currency: CommodityRef;
   readonly termsGuid?: string | null;
   readonly billingId?: string;
+}
+
+/** Draft-only header edits for an open bill. */
+export interface UpdateBillInput {
+  readonly billNumber?: string;
+  readonly vendorGuid?: string;
+  readonly dateOpened?: string;
+  readonly notes?: string;
+  readonly termsGuid?: string | null;
+  readonly billingId?: string;
+}
+
+/** Draft-only line edits for an open bill. */
+export interface UpdateBillEntryInput {
+  readonly date?: string;
+  readonly description?: string;
+  readonly quantity?: Money;
+  readonly unitPrice?: Money;
+  readonly expenseAccountGuid?: string;
 }
 
 /** Billing terms (`gnc:GncBillTerm`): due/discount days or a Proximo cutoff/due day. */
@@ -811,6 +850,35 @@ export interface PostTransactionIds {
   readonly splits: readonly Guid[];
 }
 
+/**
+ * One final split on an `updateTransaction` call. Unlike a brand-new
+ * `PostSplitInput`, each split carries its own guid so an edit preserves
+ * existing split identities (and any reconcile/lot/slot metadata) instead
+ * of replacing them. A caller adding a new split supplies a fresh guid.
+ */
+export interface UpdateTransactionSplitInput {
+  readonly splitGuid: Guid;
+  readonly accountGuid: string;
+  readonly value: Money;
+  readonly quantity?: Money;
+  readonly memo?: string;
+  readonly action?: string;
+  readonly reconcileState?: string;
+  readonly reconcileDate?: string | null;
+  readonly lotGuid?: string | null;
+}
+
+/** Fields omitted from {@linkcode GncXmlDocument.updateTransaction} keep their current value. */
+export interface UpdateTransactionInput {
+  readonly currency?: CommodityRef;
+  readonly datePosted?: string;
+  readonly dateEntered?: string;
+  readonly description?: string;
+  readonly num?: string;
+  /** Replaces the whole split set; omit to edit only transaction-level fields. */
+  readonly splits?: readonly UpdateTransactionSplitInput[];
+}
+
 /** Optional overrides for {@linkcode GncXmlDocument.reverseTransaction}. */
 export interface ReverseTransactionInput {
   /** Full timestamp; defaults to the original transaction's own date-posted. */
@@ -949,6 +1017,49 @@ function setLeafText(parent: XmlNode, tag: string, value: string): void {
     return;
   }
   parent.children.push(leaf(tag, value));
+}
+
+/** Sets a `ts:date` leaf inside an existing or new wrapper element. */
+function setTimestampChild(
+  parent: XmlNode,
+  wrapperName: string,
+  wrapperTag: string,
+  value: string,
+): void {
+  const wrapper = setOrCreateChild(parent, wrapperName, () => node(wrapperTag, {}));
+  const existing = first(wrapper, "date");
+  if (existing) {
+    existing.children.length = 0;
+    existing.text = escapeXml(value);
+    return;
+  }
+  wrapper.children.push(leaf("ts:date", value));
+}
+
+/** Replaces a guid leaf in place (preserving order) or appends one. */
+function setGuidChild(parent: XmlNode, tag: string, guid: string): void {
+  const existing = first(parent, local(tag));
+  if (!existing) {
+    parent.children.push(guidNode(tag, guid));
+    return;
+  }
+  if (existing.attributes.type === "guid") {
+    existing.children.length = 0;
+    existing.text = escapeXml(guid);
+    return;
+  }
+  const index = parent.children.indexOf(existing);
+  if (index !== -1) parent.children[index] = guidNode(tag, guid);
+}
+
+/** Sets or removes an optional guid-typed child such as `<invoice:terms>`. */
+function setOptionalGuidChild(parent: XmlNode, tag: string, guid: string | null): void {
+  if (guid === null) {
+    const existing = first(parent, local(tag));
+    if (existing) removeChild(parent, existing);
+    return;
+  }
+  setGuidChild(parent, tag, guid);
 }
 
 function findOrCreateSlots(
@@ -2879,6 +2990,156 @@ export class GncXmlDocument {
     return this.readTransaction(txIndex);
   }
 
+  /**
+   * Edits an existing posted transaction, keeping its guid and any
+   * transaction-level/split-level retained metadata. Omitting `splits`
+   * changes only the transaction scalars. Voided transactions are refused
+   * (unvoid first) so the stored void-former values cannot be stranded.
+   */
+  updateTransaction(
+    transactionGuid: string,
+    input: UpdateTransactionInput,
+  ): XmlTransaction {
+    const existing = this.transaction(transactionGuid);
+    if (!existing) throw new GncXmlError(`unknown transaction ${transactionGuid}`);
+    if (existing.voided) {
+      throw new GncXmlError("A voided transaction cannot be edited; unvoid it first.");
+    }
+    const currency = input.currency ?? existing.currency;
+    if (!currency) {
+      throw new GncXmlError("This transaction has no currency to preserve.");
+    }
+    const datePosted = input.datePosted ?? existing.datePosted;
+    const dateEntered = input.dateEntered ?? existing.dateEntered;
+    const description = input.description ?? existing.description;
+    const num = input.num ?? existing.num;
+
+    const oldIndex = this.transactionTable.indexOf(transactionGuid) as number;
+    const oldStart = this.transactionSplitStart.get(oldIndex);
+    const oldCount = this.transactionSplitCount.get(oldIndex);
+    const oldByGuid = new Map<
+      string,
+      {
+        split: XmlSplit;
+        lotNode: XmlNode | undefined;
+        slotsNode: XmlNode | undefined;
+        otherExtras: XmlNode[] | undefined;
+      }
+    >();
+    for (let i = 0; i < oldCount; i++) {
+      const splitIndex = oldStart + i;
+      const split = this.readSplit(splitIndex);
+      oldByGuid.set(split.guid, {
+        split,
+        lotNode: this.splitLotNode.get(splitIndex),
+        slotsNode: this.splitSlotsNode.get(splitIndex),
+        otherExtras: this.splitOtherExtras.get(splitIndex),
+      });
+    }
+    const oldNode = this.transactionNode[oldIndex];
+    const oldWrapped = this.transactionSplitsWrapped[oldIndex] ?? true;
+
+    let finalSplits: UpdateTransactionSplitInput[];
+    if (input.splits !== undefined) {
+      if (input.splits.length < 2) {
+        throw new GncXmlError("a transaction needs at least two splits");
+      }
+      let total = money(0n);
+      const seen = new Set<string>();
+      for (const split of input.splits) {
+        if (!split.splitGuid || !isGuid(split.splitGuid) || seen.has(split.splitGuid)) {
+          throw new GncXmlError(`duplicate split ${split.splitGuid}`);
+        }
+        const existingIndex = this.splitTable.indexOf(split.splitGuid);
+        if (existingIndex !== undefined && !oldByGuid.has(split.splitGuid)) {
+          throw new GncXmlError(`duplicate split ${split.splitGuid}`);
+        }
+        seen.add(split.splitGuid);
+        total = addMoney(total, split.value);
+      }
+      if (!equalsMoney(total, money(0n))) {
+        throw new GncXmlError("split values must sum to zero");
+      }
+      finalSplits = [...input.splits];
+    } else {
+      finalSplits = existing.splits.map((split) => ({
+        splitGuid: split.guid as Guid,
+        accountGuid: split.accountGuid,
+        value: split.value,
+        quantity: split.quantity,
+        memo: split.memo,
+        action: split.action,
+        reconcileState: split.reconcileState,
+        reconcileDate: split.reconcileDate,
+        lotGuid: split.lotGuid,
+      }));
+    }
+
+    const prepared = finalSplits.map((split) => {
+      const old = oldByGuid.get(split.splitGuid)?.split;
+      const reconcileState = split.reconcileState ?? old?.reconcileState ?? "n";
+      const reconcileDate =
+        split.reconcileDate !== undefined
+          ? split.reconcileDate
+          : (old?.reconcileDate ?? null);
+      const lotGuid =
+        split.lotGuid === undefined ? (old?.lotGuid ?? null) : split.lotGuid;
+      return {
+        splitGuid: split.splitGuid,
+        accountGuid: split.accountGuid,
+        value: split.value,
+        quantity: split.quantity ?? split.value,
+        memo: split.memo ?? "",
+        action: split.action ?? "",
+        reconcileState,
+        reconcileDate: reconcileState === "y" ? reconcileDate : null,
+        lotGuid,
+      };
+    });
+
+    this.deleteTransaction(transactionGuid);
+    this.postTransaction(
+      {
+        currency,
+        datePosted,
+        dateEntered,
+        description,
+        num,
+        splits: prepared.map((split) => ({
+          accountGuid: split.accountGuid,
+          value: split.value,
+          quantity: split.quantity,
+          memo: split.memo,
+          action: split.action,
+          reconcileState: split.reconcileState,
+          ...(split.lotGuid ? { lotGuid: split.lotGuid } : {}),
+        })),
+      },
+      {
+        transaction: transactionGuid as Guid,
+        splits: prepared.map((split) => split.splitGuid),
+      },
+    );
+    const newIndex = this.transactionTable.indexOf(transactionGuid) as number;
+    if (oldNode) this.transactionNode[newIndex] = oldNode;
+    this.transactionSplitsWrapped[newIndex] = oldWrapped;
+    const newStart = this.transactionSplitStart.get(newIndex);
+    for (let i = 0; i < prepared.length; i++) {
+      const split = prepared[i];
+      if (!split) continue;
+      const splitIndex = newStart + i;
+      if (split.reconcileDate !== null) {
+        this.splitTable.setReconcileDate(splitIndex, split.reconcileDate);
+      }
+      const old = oldByGuid.get(split.splitGuid);
+      if (!old) continue;
+      if (!split.lotGuid && old.lotNode) this.splitLotNode.delete(splitIndex);
+      if (old.slotsNode) this.splitSlotsNode.set(splitIndex, old.slotsNode);
+      if (old.otherExtras) this.splitOtherExtras.set(splitIndex, old.otherExtras);
+    }
+    return this.readTransaction(newIndex);
+  }
+
   deleteTransaction(guid: string): void {
     const index = this.transactionTable.indexOf(guid);
     if (index === undefined) return;
@@ -2891,6 +3152,10 @@ export class GncXmlDocument {
       const splitIndex = start + i;
       const { accountGuid } = this.splitTable.get(splitIndex);
       this.accountBalanceIndex.removeSplit(accountGuid, splitIndex);
+      this.splitTable.delete(splitIndex);
+      this.splitLotNode.delete(splitIndex);
+      this.splitSlotsNode.delete(splitIndex);
+      this.splitOtherExtras.delete(splitIndex);
       accountGuids.push(accountGuid);
     }
     this.transactionIndex.remove(index, accountGuids);
@@ -5569,6 +5834,46 @@ export class GncXmlDocument {
     this.invoiceNodes.delete(guid);
   }
 
+  /** Updates a draft invoice's header fields; posted invoices are immutable. */
+  updateInvoice(guid: string, patch: UpdateInvoiceInput): XmlInvoice {
+    this.assertRichFeature("invoices");
+    const invoiceNode = this.invoiceNodes.get(guid);
+    if (!invoiceNode || this.ownerType(invoiceNode) === "gncVendor") {
+      throw new GncXmlError(`unknown invoice ${guid}`);
+    }
+    if (this.readInvoice(invoiceNode).datePosted) {
+      throw new GncXmlError("A posted invoice cannot be edited.");
+    }
+    if (patch.invoiceNumber !== undefined) {
+      setLeafText(invoiceNode, "id", patch.invoiceNumber);
+    }
+    if (patch.customerGuid !== undefined) {
+      const owner = first(invoiceNode, "owner");
+      if (owner) setLeafText(owner, "id", patch.customerGuid);
+      else {
+        invoiceNode.children.push(
+          node("invoice:owner", { version: "2.0.0" }, [
+            leaf("owner:type", "gncCustomer"),
+            guidNode("owner:id", patch.customerGuid),
+          ]),
+        );
+      }
+    }
+    if (patch.dateOpened !== undefined) {
+      setTimestampChild(invoiceNode, "opened", "invoice:opened", patch.dateOpened);
+    }
+    if (patch.termsGuid !== undefined) {
+      setOptionalGuidChild(invoiceNode, "terms", patch.termsGuid);
+    }
+    if (patch.billingId !== undefined) {
+      setLeafText(invoiceNode, "billing_id", patch.billingId);
+    }
+    if (patch.notes !== undefined) {
+      setLeafText(invoiceNode, "notes", patch.notes);
+    }
+    return this.readInvoice(invoiceNode);
+  }
+
   addInvoiceEntry(input: CreateInvoiceEntryInput, guid: Guid): XmlInvoiceEntry {
     this.assertRichFeature("invoices");
     const entryNode = node("gnc:GncEntry", { version: "2.0.0" }, [
@@ -5598,6 +5903,43 @@ export class GncXmlDocument {
       (candidate) => decoded(first(candidate, "guid")) === guid,
     );
     if (entryNode) removeChild(this.book, entryNode);
+  }
+
+  /** Updates a draft invoice line; posted invoices are immutable. */
+  updateInvoiceEntry(guid: string, patch: UpdateInvoiceEntryInput): XmlInvoiceEntry {
+    this.assertRichFeature("invoices");
+    const entryNode = children(this.book, "GncEntry").find(
+      (candidate) =>
+        decoded(first(candidate, "guid")) === guid &&
+        first(candidate, "invoice") !== undefined,
+    );
+    if (!entryNode) throw new GncXmlError(`unknown invoice line ${guid}`);
+    const invoiceGuid = decoded(first(entryNode, "invoice"));
+    const invoiceNode = this.invoiceNodes.get(invoiceGuid);
+    if (!invoiceNode || this.ownerType(invoiceNode) === "gncVendor") {
+      throw new GncXmlError(`unknown invoice line ${guid}`);
+    }
+    if (this.readInvoice(invoiceNode).datePosted) {
+      throw new GncXmlError("A posted invoice cannot be edited.");
+    }
+    if (patch.date !== undefined) {
+      setTimestampChild(entryNode, "date", "entry:date", patch.date);
+    }
+    if (patch.description !== undefined) {
+      setLeafText(entryNode, "description", patch.description);
+    }
+    if (patch.quantity !== undefined) {
+      setLeafText(entryNode, "qty", rationalText(patch.quantity));
+    }
+    if (patch.unitPrice !== undefined) {
+      setLeafText(entryNode, "i-price", rationalText(patch.unitPrice));
+    }
+    if (patch.incomeAccountGuid !== undefined) {
+      setGuidChild(entryNode, "i-acct", patch.incomeAccountGuid);
+    }
+    const entry = this.readEntry(entryNode);
+    if (!entry) throw new GncXmlError(`failed to update invoice line ${guid}`);
+    return entry;
   }
 
   /**
@@ -5857,6 +6199,46 @@ export class GncXmlDocument {
     this.invoiceNodes.delete(guid);
   }
 
+  /** Updates a draft bill's header fields; posted bills are immutable. */
+  updateBill(guid: string, patch: UpdateBillInput): XmlBill {
+    this.assertRichFeature("bills");
+    const billNode = this.invoiceNodes.get(guid);
+    if (!billNode || this.ownerType(billNode) !== "gncVendor") {
+      throw new GncXmlError(`unknown bill ${guid}`);
+    }
+    if (this.readBill(billNode).datePosted) {
+      throw new GncXmlError("A posted bill cannot be edited.");
+    }
+    if (patch.billNumber !== undefined) {
+      setLeafText(billNode, "id", patch.billNumber);
+    }
+    if (patch.vendorGuid !== undefined) {
+      const owner = first(billNode, "owner");
+      if (owner) setLeafText(owner, "id", patch.vendorGuid);
+      else {
+        billNode.children.push(
+          node("invoice:owner", { version: "2.0.0" }, [
+            leaf("owner:type", "gncVendor"),
+            guidNode("owner:id", patch.vendorGuid),
+          ]),
+        );
+      }
+    }
+    if (patch.dateOpened !== undefined) {
+      setTimestampChild(billNode, "opened", "invoice:opened", patch.dateOpened);
+    }
+    if (patch.termsGuid !== undefined) {
+      setOptionalGuidChild(billNode, "terms", patch.termsGuid);
+    }
+    if (patch.billingId !== undefined) {
+      setLeafText(billNode, "billing_id", patch.billingId);
+    }
+    if (patch.notes !== undefined) {
+      setLeafText(billNode, "notes", patch.notes);
+    }
+    return this.readBill(billNode);
+  }
+
   addBillEntry(input: CreateBillEntryInput, guid: Guid): XmlBillEntry {
     this.assertRichFeature("bills");
     const entryNode = node("gnc:GncEntry", { version: "2.0.0" }, [
@@ -5884,6 +6266,43 @@ export class GncXmlDocument {
       (candidate) => decoded(first(candidate, "guid")) === guid,
     );
     if (entryNode) removeChild(this.book, entryNode);
+  }
+
+  /** Updates a draft bill line; posted bills are immutable. */
+  updateBillEntry(guid: string, patch: UpdateBillEntryInput): XmlBillEntry {
+    this.assertRichFeature("bills");
+    const entryNode = children(this.book, "GncEntry").find(
+      (candidate) =>
+        decoded(first(candidate, "guid")) === guid &&
+        first(candidate, "bill") !== undefined,
+    );
+    if (!entryNode) throw new GncXmlError(`unknown bill line ${guid}`);
+    const billGuid = decoded(first(entryNode, "bill"));
+    const billNode = this.invoiceNodes.get(billGuid);
+    if (!billNode || this.ownerType(billNode) !== "gncVendor") {
+      throw new GncXmlError(`unknown bill line ${guid}`);
+    }
+    if (this.readBill(billNode).datePosted) {
+      throw new GncXmlError("A posted bill cannot be edited.");
+    }
+    if (patch.date !== undefined) {
+      setTimestampChild(entryNode, "date", "entry:date", patch.date);
+    }
+    if (patch.description !== undefined) {
+      setLeafText(entryNode, "description", patch.description);
+    }
+    if (patch.quantity !== undefined) {
+      setLeafText(entryNode, "qty", rationalText(patch.quantity));
+    }
+    if (patch.unitPrice !== undefined) {
+      setLeafText(entryNode, "b-price", rationalText(patch.unitPrice));
+    }
+    if (patch.expenseAccountGuid !== undefined) {
+      setGuidChild(entryNode, "b-acct", patch.expenseAccountGuid);
+    }
+    const entry = this.readBillEntry(entryNode);
+    if (!entry) throw new GncXmlError(`failed to update bill line ${guid}`);
+    return entry;
   }
 
   /**

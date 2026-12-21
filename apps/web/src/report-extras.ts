@@ -11,6 +11,7 @@
 import {
   addMoney,
   daysBetween,
+  equalsMoney,
   GncXmlError,
   type Money,
   money,
@@ -215,6 +216,209 @@ export function reconciliationReport(
       (sum, row) => addMoney(sum, row.uncleared),
       money(0n),
     ),
+  };
+}
+
+// MARK: - Equity statement
+
+export interface EquityStatementInput {
+  readonly from?: string;
+  readonly to?: string;
+  /** Per-account cumulative balances before `from` (zero when `from` is omitted). */
+  readonly beginningBalances: ReadonlyMap<string, Money>;
+  /** Per-account cumulative balances at `to` (all-time when `to` is omitted). */
+  readonly endingBalances: ReadonlyMap<string, Money>;
+  /** Every split inside the reporting period (`from`..`to`), including closing entries. */
+  readonly periodSplits: readonly ReportSplit[];
+}
+
+export interface EquityStatementRow {
+  readonly guid: string;
+  readonly name: string;
+  readonly accountType: string;
+  readonly beginning: Money;
+  readonly contributions: Money;
+  readonly withdrawals: Money;
+  readonly netIncome: Money;
+  readonly other: Money;
+  readonly ending: Money;
+}
+
+export interface EquityStatementReport {
+  readonly from?: string;
+  readonly to?: string;
+  readonly rows: readonly EquityStatementRow[];
+  readonly retainedEarnings: EquityStatementRow;
+  readonly totals: {
+    readonly beginning: Money;
+    readonly contributions: Money;
+    readonly withdrawals: Money;
+    readonly netIncome: Money;
+    readonly other: Money;
+    readonly ending: Money;
+  };
+  readonly balanced: boolean;
+}
+
+const ZERO = money(0n);
+
+function equityRow(
+  guid: string,
+  name: string,
+  accountType: string,
+  beginning: Money,
+  ending: Money,
+  contributions: Money,
+  withdrawals: Money,
+  netIncome: Money,
+): EquityStatementRow {
+  const other = subtractMoney(
+    subtractMoney(
+      subtractMoney(addMoney(ending, withdrawals), beginning),
+      contributions,
+    ),
+    netIncome,
+  );
+  return {
+    guid,
+    name,
+    accountType,
+    beginning,
+    contributions,
+    withdrawals,
+    netIncome,
+    other,
+    ending,
+  };
+}
+
+/**
+ * Desktop GnuCash's Equity Statement: each equity account's opening balance,
+ * contributions (credits), withdrawals (debits, positive), closing/other
+ * transfers and ending balance, plus a Retained Earnings row reconciling
+ * period net income (excluding closing entries) with cumulative
+ * income/expense balances. All rows plus totals satisfy
+ * `beginning + contributions - withdrawals + netIncome + other = ending`.
+ */
+export function equityStatement(
+  accounts: readonly ReportAccount[],
+  input: EquityStatementInput,
+): EquityStatementReport {
+  const typeByGuid = new Map(
+    accounts.map((account) => [account.guid, account.account_type]),
+  );
+  const rows: EquityStatementRow[] = [];
+  for (const account of accounts) {
+    if (account.account_type !== "EQUITY") continue;
+    const rawBeginning = input.beginningBalances.get(account.guid) ?? ZERO;
+    const rawEnding = input.endingBalances.get(account.guid) ?? ZERO;
+    let contributions = ZERO;
+    let withdrawals = ZERO;
+    for (const split of input.periodSplits) {
+      if (split.accountGuid !== account.guid || split.voided || split.closing) continue;
+      if (split.value.num < 0n)
+        contributions = addMoney(contributions, negateMoney(split.value));
+      else if (split.value.num > 0n) withdrawals = addMoney(withdrawals, split.value);
+    }
+    const beginning = negateMoney(rawBeginning);
+    const ending = negateMoney(rawEnding);
+    if (
+      beginning.num === 0n &&
+      ending.num === 0n &&
+      contributions.num === 0n &&
+      withdrawals.num === 0n
+    ) {
+      continue;
+    }
+    rows.push(
+      equityRow(
+        account.guid,
+        account.name,
+        account.account_type,
+        beginning,
+        ending,
+        contributions,
+        withdrawals,
+        ZERO,
+      ),
+    );
+  }
+  rows.sort((left, right) =>
+    left.name === right.name ? 0 : left.name < right.name ? -1 : 1,
+  );
+
+  let openingIncomeExpense = ZERO;
+  let endingIncomeExpense = ZERO;
+  for (const account of accounts) {
+    if (account.account_type !== "INCOME" && account.account_type !== "EXPENSE") {
+      continue;
+    }
+    openingIncomeExpense = addMoney(
+      openingIncomeExpense,
+      input.beginningBalances.get(account.guid) ?? ZERO,
+    );
+    endingIncomeExpense = addMoney(
+      endingIncomeExpense,
+      input.endingBalances.get(account.guid) ?? ZERO,
+    );
+  }
+  let rawPeriodIncomeExpense = ZERO;
+  for (const split of input.periodSplits) {
+    const type = typeByGuid.get(split.accountGuid);
+    if ((type !== "INCOME" && type !== "EXPENSE") || split.voided || split.closing) {
+      continue;
+    }
+    rawPeriodIncomeExpense = addMoney(rawPeriodIncomeExpense, split.value);
+  }
+  const retainedBeginning = negateMoney(openingIncomeExpense);
+  const retainedEnding = negateMoney(endingIncomeExpense);
+  const netIncome = negateMoney(rawPeriodIncomeExpense);
+  const retainedEarnings = equityRow(
+    "",
+    "Retained earnings",
+    "RETAINED_EARNINGS",
+    retainedBeginning,
+    retainedEnding,
+    ZERO,
+    ZERO,
+    netIncome,
+  );
+
+  let beginning = ZERO;
+  let contributions = ZERO;
+  let withdrawals = ZERO;
+  let totalNetIncome = ZERO;
+  let other = ZERO;
+  let ending = ZERO;
+  for (const row of [...rows, retainedEarnings]) {
+    beginning = addMoney(beginning, row.beginning);
+    contributions = addMoney(contributions, row.contributions);
+    withdrawals = addMoney(withdrawals, row.withdrawals);
+    totalNetIncome = addMoney(totalNetIncome, row.netIncome);
+    other = addMoney(other, row.other);
+    ending = addMoney(ending, row.ending);
+  }
+  const expectedEnding = addMoney(
+    addMoney(
+      subtractMoney(addMoney(beginning, contributions), withdrawals),
+      totalNetIncome,
+    ),
+    other,
+  );
+  return {
+    ...(input.from !== undefined ? { from: input.from } : {}),
+    ...(input.to !== undefined ? { to: input.to } : {}),
+    rows,
+    retainedEarnings,
+    totals: {
+      beginning,
+      contributions,
+      withdrawals,
+      netIncome: totalNetIncome,
+      other,
+      ending,
+    },
+    balanced: equalsMoney(ending, expectedEnding),
   };
 }
 

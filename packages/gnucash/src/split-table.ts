@@ -134,6 +134,17 @@ export class SplitTable {
     return index;
   }
 
+  /**
+   * Frees `guid` from the live GUID lookup after its owning transaction is
+   * deleted/rewritten. The row's compact columns stay in the append-only
+   * backing arrays (unreachable), matching `TransactionTable.delete`'s
+   * tombstone trade.
+   */
+  delete(index: number): void {
+    this.assertValidIndex(index);
+    this.indexByGuid.delete(this.guids.toHex(this.guidId.get(index)));
+  }
+
   /** The split record at `index`. Throws a `RangeError` for a never-issued index. */
   get(index: number): SplitRecord {
     this.assertValidIndex(index);

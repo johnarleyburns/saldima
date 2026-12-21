@@ -13,6 +13,7 @@ import {
   detectBookFormat,
   parseGnuCashXml,
   parseXml,
+  rational,
   readBookSnapshot,
   readBookXmlText,
   utf8ByteLength,
@@ -114,6 +115,10 @@ describe("book format errors", () => {
         </gnc:book></gnc-v2>
       `),
     ).toThrow(BookFormatError);
+    for (const bad of ["1/x", "1/0", "1/2/3", "1.5/2", "/2", "1/"]) {
+      expect(() => rational(bad), bad).toThrow(BookFormatError);
+    }
+    expect(rational("3/4")).toEqual({ num: 3n, denom: 4n });
   });
 
   it("rejects gzip that is not XML", async () => {

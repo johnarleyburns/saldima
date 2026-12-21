@@ -666,6 +666,6 @@ describe("sqlite export coverage edge cases", () => {
 </gnc:book></gnc-v2>`;
     await expect(
       serializeSqliteBook(new RawXmlDocument(missingDate), wasm),
-    ).rejects.toThrow(/NOT NULL constraint failed: entries\.date/);
+    ).rejects.toThrow(/GncEntry "E" is missing its required date/);
   });
 });

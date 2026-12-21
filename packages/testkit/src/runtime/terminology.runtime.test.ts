@@ -140,7 +140,7 @@ describe("terminology matches real desktop GnuCash, not a paraphrase", () => {
     expect(help.status).toBe(200);
     const helpHtml = await help.text();
     expect(helpHtml).toContain(
-      "Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Account Summary, Transaction Report, Reconciliation Report and Future Scheduled Transactions Summary",
+      "Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Equity Statement, Account Summary, Transaction Report, Reconciliation Report, Customer/Vendor Owner Report and Future Scheduled Transactions Summary",
     );
     expect(helpHtml).not.toContain("profit and loss");
   });

@@ -10,9 +10,10 @@
 > SQLite accounting storage described below. GnuCash XML is canonical; SQLite
 > books can be imported and also exported (web `/app/export/sqlite.gnucash`;
 > both XML and SQLite are lossless GnuCash formats). The universal MCP connector
-> lives at `https://mcp.saldima.com/mcp` (111 tools; business/report CRUD,
-> Close Book, budget/reconciliation/future-scheduled/aging/portfolio reports and known
-> limitations are listed in `README.md`). Treat the offline, mobile-app,
+> lives at `https://mcp.saldima.com/mcp` (120 tools; business/report CRUD,
+> transaction detail/edit/delete, Close Book, budget/reconciliation/
+> future-scheduled/aging/portfolio/owner/equity reports and known limitations
+> are listed in `README.md`). Treat the offline, mobile-app,
 > zero-knowledge-cloud and no-SQLite sections here as historical design notes;
 > see `README.md`, `docs/plans/STATUS.md`, `docs/environments.md` and
 > `docs/architecture/` for current behavior.

@@ -19,35 +19,40 @@ early-stage foundation. As of this writing, the app has:
 - **Real double-entry accounting**: every creatable GnuCash account type
   (Assets, Bank, Cash, Checking, Savings, Money Market, Credit, Credit Line,
   Liability, A/Receivable, A/Payable, Stock, Mutual Fund, Currency, Equity,
-  Income, Expense and Trading), transactions and splits, plus manual
+  Income, Expense and Trading), transactions and splits (including full
+  transaction editing and deletion from web and MCP), plus manual
   reconciliation (GnuCash's Reconcile window), void/unvoid, scheduled
   transactions, Close Book closing entries and a multi-currency price database
   with currency conversion.
 - **Invoicing, bills, customers and vendors** as real GnuCash business
-  objects, plus receipts and printable invoice/bill pages.
+  objects — including editable draft invoice/bill headers and line items —
+  plus receipts and printable invoice/bill pages.
 - **Financial reports** — trial balance, balance sheet, income statement,
-  cash flow statement, account summary, transaction report, reconciliation
-  report, future scheduled transactions summary and budget reports — with
-  GAAP-informed formatting, year-to-date defaults, and drill-down from a
-  report line straight into the account register.
+  cash flow statement, equity statement, account summary, transaction report,
+  reconciliation report, customer/vendor owner report, future scheduled
+  transactions summary and budget reports — with GAAP-informed formatting,
+  year-to-date defaults, and drill-down from a report line straight into the
+  account register.
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 111
-  annotated tools covering accounts, transactions/splits (including optional
-  split quantities for securities/foreign currency), reconciliation,
-  void/unvoid/reverse, scheduled transactions (including arithmetic formulas
-  and Postpone), budget editing, budget notes, default budget and budget
-  reports, Close Book, prices/currency conversion, securities, statements,
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 120
+  annotated tools covering accounts, transactions/splits (including full
+  transaction detail, editing and deletion, plus optional split quantities
+  for securities/foreign currency), reconciliation, void/unvoid/reverse,
+  scheduled transactions (including arithmetic formulas and Postpone), budget
+  editing, budget notes, default budget and budget reports, Close Book,
+  prices/currency conversion, securities, statements,
   customers/vendors/employees/jobs, billing terms, tax tables, draft/post
-  invoices and bills plus invoice/bill payments applied through GnuCash lots,
-  book management (`list_books`/`create_book`/`switch_book`), the core
-  reports, Reconciliation Report, Future Scheduled Transactions Summary,
-  A/R and A/P Aging, Portfolio Report, multicolumn and saved reports,
-  financial/loan calculators and Schedule C/E tax schedules including TXF.
-  Core reports accept an optional report currency. Writes support `dry_run`
-  previews where applicable and are recorded in the audit log, with
-  tenant-isolated token routing.
+  invoices and bills with draft header/line editing plus invoice/bill
+  payments applied through GnuCash lots, book management
+  (`list_books`/`create_book`/`switch_book`), the core reports, Equity
+  Statement, Reconciliation Report, Customer/Vendor Owner Report, Future
+  Scheduled Transactions Summary, A/R and A/P Aging, Portfolio Report,
+  multicolumn and saved reports, financial/loan calculators and Schedule C/E
+  tax schedules including TXF. Core reports accept an optional report
+  currency. Writes support `dry_run` previews where applicable and are
+  recorded in the audit log, with tenant-isolated token routing.
 - **SimpleFIN bank-linking** with a chunked, month-by-month historical
   backfill.
 - A **security pass** covering login/TOTP brute-force throttling, OAuth/DCR
@@ -116,11 +121,20 @@ early-stage foundation. As of this writing, the app has:
   SQLite download is not available for a book currently held in large-book
   DO-SQLite mode (the route returns a clear 409 pointing at the XML export,
   which desktop GnuCash opens directly).
+- **Transactions:** every posted transaction opens to a full detail page
+  showing its splits, quantities, reconcile state/lot metadata, source and
+  attachments, reverse form and audit history. It can be edited in place
+  (date, description, check number and splits, preserving its guid and split
+  identities) or deleted behind an explicit confirmation that states what is
+  removed; earlier encrypted backups under Settings → Backups remain
+  available for restore, and Void, Unvoid and Reverse remain available for
+  audit-friendly removal. Both web and MCP expose these actions.
 - **Reports:** Trial Balance, Balance Sheet, Income Statement, Cash Flow
-  Statement, Account Summary, Transaction Report, Reconciliation Report,
-  Future Scheduled Transactions Summary, Portfolio Report, A/R and A/P Aging
-  with aging buckets, monthly Multicolumn reports, Saved report
-  configurations, per-budget Budget Reports and Schedule C/E tax schedules
+  Statement, Equity Statement, Account Summary, Transaction Report,
+  Reconciliation Report, Customer/Vendor Owner Report, Future Scheduled
+  Transactions Summary, Portfolio Report, A/R and A/P Aging with aging
+  buckets, monthly Multicolumn reports, Saved report configurations,
+  per-budget Budget Reports and Schedule C/E tax schedules
   (CSV/Excel/TXF) are built. Core reports accept an optional Report currency
   to convert each account's commodity using nearest stored prices. Custom
   Scheme/Guile reports are not supported (see `docs/research/
@@ -131,11 +145,13 @@ early-stage foundation. As of this writing, the app has:
   balances like GnuCash.
 - **Business features:** customers, vendors, employees, jobs, billing terms
   and tax tables have CRUD pages and MCP tools; invoices and bills support
-  draft creation, line items, posting to the ledger with real GnuCash lots,
-  full or partial payments applied to a specific invoice/bill, and printable
-  browser Print / Save as PDF pages. Credit notes are entered as negative
-  invoice/bill lines, matching GnuCash's model. Custom PDF invoice layout
-  templates are not offered beyond the built-in printable pages.
+  draft creation, draft header and line editing, line items, posting to the
+  ledger with real GnuCash lots, full or partial payments applied to a
+  specific invoice/bill, and printable browser Print / Save as PDF pages.
+  Posted invoices and bills are immutable ledger history. Credit notes are
+  entered as negative invoice/bill lines, matching GnuCash's model. Custom
+  PDF invoice layout templates are not offered beyond the built-in printable
+  pages.
 - **Investments and tools:** the Security Editor manages commodities,
   accounts can post split quantities (shares/FX), and the Portfolio Report
   values Stock/Mutual Fund accounts from stored prices; the Financial
@@ -265,7 +281,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 111 MCP tools include `title` and explicit `annotations`
+- All 120 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 

@@ -15,6 +15,7 @@
  */
 
 import {
+  BookFormatError,
   children,
   findNode,
   first,
@@ -1231,6 +1232,10 @@ class SqliteBookBuilder {
       const billGuid = childGuid(entry, "bill");
       // Entries attached to nothing are not loaded by desktop GnuCash.
       if (!invoiceGuid && !billGuid) continue;
+      const entryDate = timestampOf(entry, "date", "date");
+      if (!entryDate) {
+        throw new BookFormatError(`GncEntry "${guid}" is missing its required date`);
+      }
       const [qtyNum, qtyDenom] = childRational(entry, "qty") ?? [0n, 1n];
       const iPrice = childRational(entry, "i-price");
       const iDiscount = childRational(entry, "i-discount");
@@ -1274,7 +1279,7 @@ class SqliteBookBuilder {
         ],
         [
           guid,
-          timestampOf(entry, "date", "date") || null,
+          entryDate,
           timestampOf(entry, "entered", "date") || null,
           childText(entry, "description"),
           childText(entry, "action"),

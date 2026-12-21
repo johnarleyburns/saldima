@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   agingReport,
   budgetReport,
+  equityStatement,
   futureScheduledTransactionsSummary,
   portfolioReport,
   reconciliationReport,
@@ -336,5 +337,118 @@ describe("portfolioReport", () => {
     expect(equalsMoney(report.totalBookValue, money(72234n, 100n))).toBe(true);
     expect(equalsMoney(report.totalMarketValue, money(120000n, 100n))).toBe(true);
     expect(equalsMoney(report.totalUnrealizedGain, money(48766n, 100n))).toBe(true);
+  });
+});
+
+describe("equityStatement", () => {
+  const accounts: ReportAccount[] = [
+    { guid: "bank", name: "Checking", account_type: "BANK" },
+    { guid: "sales", name: "Sales", account_type: "INCOME" },
+    { guid: "rent", name: "Rent", account_type: "EXPENSE" },
+    { guid: "capital", name: "Owner Capital", account_type: "EQUITY" },
+    { guid: "draws", name: "Owner Draws", account_type: "EQUITY" },
+  ];
+
+  it("computes opening, contributions, withdrawals, net income, other and ending balances", () => {
+    const report = equityStatement(accounts, {
+      from: "2026-02-01",
+      to: "2026-02-28",
+      beginningBalances: new Map([
+        ["bank", money(1_000n)],
+        ["capital", money(-1_000n)],
+        ["draws", money(0n)],
+      ]),
+      endingBalances: new Map([
+        ["bank", money(1_500n)],
+        ["capital", money(-1_200n)],
+        ["draws", money(100n)],
+        ["sales", money(-600n)],
+        ["rent", money(200n)],
+      ]),
+      periodSplits: [
+        { accountGuid: "bank", value: money(600n), date: "2026-02-10" },
+        { accountGuid: "sales", value: money(-600n), date: "2026-02-10" },
+        { accountGuid: "rent", value: money(200n), date: "2026-02-11" },
+        { accountGuid: "bank", value: money(-200n), date: "2026-02-11" },
+        { accountGuid: "bank", value: money(200n), date: "2026-02-12" },
+        { accountGuid: "capital", value: money(-200n), date: "2026-02-12" },
+        { accountGuid: "draws", value: money(100n), date: "2026-02-13" },
+        { accountGuid: "bank", value: money(100n), date: "2026-02-13" },
+      ],
+    });
+    expect(report.balanced).toBe(true);
+    // Retained earnings opening is zero; period net income is 600 - 200 = 400.
+    expect(report.retainedEarnings).toMatchObject({
+      beginning: money(0n),
+      netIncome: money(400n),
+      ending: money(400n),
+      other: money(0n),
+    });
+    const capital = report.rows.find((row) => row.guid === "capital");
+    expect(capital).toMatchObject({
+      beginning: money(1_000n),
+      contributions: money(200n),
+      withdrawals: money(0n),
+      ending: money(1_200n),
+    });
+    const draws = report.rows.find((row) => row.guid === "draws");
+    expect(draws).toMatchObject({
+      beginning: money(0n),
+      withdrawals: money(100n),
+      ending: money(-100n),
+    });
+    expect(report.totals).toEqual({
+      beginning: money(1_000n),
+      contributions: money(200n),
+      withdrawals: money(100n),
+      netIncome: money(400n),
+      other: money(0n),
+      ending: money(1_500n),
+    });
+  });
+
+  it("reconciles Close Book closing entries without double-counting net income", () => {
+    const report = equityStatement(accounts, {
+      from: "2026-03-01",
+      to: "2026-03-31",
+      beginningBalances: new Map([
+        ["bank", money(1_500n)],
+        ["capital", money(-1_200n)],
+        ["draws", money(100n)],
+        ["sales", money(-600n)],
+        ["rent", money(200n)],
+      ]),
+      endingBalances: new Map([
+        ["bank", money(1_500n)],
+        ["capital", money(-1_600n)],
+        ["draws", money(100n)],
+        ["sales", money(0n)],
+        ["rent", money(0n)],
+      ]),
+      periodSplits: [
+        { accountGuid: "sales", value: money(600n), date: "2026-03-31", closing: true },
+        {
+          accountGuid: "capital",
+          value: money(-600n),
+          date: "2026-03-31",
+          closing: true,
+        },
+        { accountGuid: "rent", value: money(-200n), date: "2026-03-31", closing: true },
+        {
+          accountGuid: "capital",
+          value: money(200n),
+          date: "2026-03-31",
+          closing: true,
+        },
+      ],
+    });
+    expect(report.balanced).toBe(true);
+    const capital = report.rows.find((row) => row.guid === "capital");
+    expect(capital?.contributions).toEqual(money(0n));
+    expect(capital?.ending).toEqual(money(1_600n));
+    expect(capital?.other).toEqual(money(400n));
+    expect(report.retainedEarnings.netIncome).toEqual(money(0n));
+    expect(report.retainedEarnings.other).toEqual(money(-400n));
+    expect(report.totals.ending).toEqual(money(1_500n));
   });
 });
