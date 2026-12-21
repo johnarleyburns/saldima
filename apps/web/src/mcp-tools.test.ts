@@ -505,7 +505,7 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(111);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(120);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);
@@ -524,6 +524,7 @@ describe("MCP tool titles and annotations", () => {
       "list_accounts",
       "find_account",
       "search_transactions",
+      "get_transaction",
       "get_account_balance",
       "trial_balance",
       "balance_sheet",
@@ -537,6 +538,8 @@ describe("MCP tool titles and annotations", () => {
       "list_bills",
       "budget_report",
       "reconciliation_report",
+      "equity_statement",
+      "owner_report",
       "future_scheduled_transactions_summary",
       "convert_money",
     ]) {
@@ -552,6 +555,8 @@ describe("MCP tool titles and annotations", () => {
       "delete_account",
       "close_book",
       "create_transaction",
+      "update_transaction",
+      "delete_transaction",
       "switch_book",
       "void_transaction",
       "unvoid_transaction",
@@ -573,12 +578,16 @@ describe("MCP tool titles and annotations", () => {
       "update_vendor",
       "delete_vendor",
       "create_invoice",
+      "update_invoice",
       "add_invoice_line",
+      "update_invoice_line",
       "delete_invoice_line",
       "post_invoice",
       "delete_invoice",
       "create_bill",
+      "update_bill",
       "add_bill_line",
+      "update_bill_line",
       "delete_bill_line",
       "post_bill",
       "delete_bill",
@@ -590,6 +599,8 @@ describe("MCP tool titles and annotations", () => {
       ).toBe(false);
     }
     for (const dryRunToolName of [
+      "update_transaction",
+      "delete_transaction",
       "void_transaction",
       "unvoid_transaction",
       "reverse_transaction",
@@ -612,12 +623,16 @@ describe("MCP tool titles and annotations", () => {
       "update_vendor",
       "delete_vendor",
       "create_invoice",
+      "update_invoice",
       "add_invoice_line",
+      "update_invoice_line",
       "delete_invoice_line",
       "post_invoice",
       "delete_invoice",
       "create_bill",
+      "update_bill",
       "add_bill_line",
+      "update_bill_line",
       "delete_bill_line",
       "post_bill",
       "delete_bill",

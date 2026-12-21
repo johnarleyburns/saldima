@@ -12,9 +12,9 @@ Nov 20, 2026 · @j
 > Development is web + MCP only; the iPhone track was deprecated 2026-12-05.
 > Import caps and known feature limitations are listed in `README.md`.
 >
-> **Current product/GTM deltas (2026-12-19):** live production is the existing
+> **Current product/GTM deltas (2026-12-21):** live production is the existing
 > `saldima-dev` Worker at `https://saldima.com` with auto-deploy after owner
-> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 111
+> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 120
 > annotated tools, public demo at `https://demo.saldima.com`, reviewer demo at
 > `https://reviewer-demo.saldima.com`, and automatic encrypted backups
 > (30 recent versions + 30-day rotating daily copies + write-only monthly

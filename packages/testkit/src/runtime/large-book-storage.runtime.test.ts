@@ -326,6 +326,66 @@ describe("large-book SQLite storage in the Book Durable Object", () => {
       `Showing the most recent 200 of ${transactionCount} transactions.`,
     );
 
+    // Editing and deleting a transaction exercise the SQLite facade's
+    // in-place update/delete overrides (daily balances + split ords).
+    const fresh = await form(stub, "/app/journal", cookie, {
+      date: "2024-06-03",
+      description: "Edit me",
+      "split-account-0": BANK,
+      "split-amount-0": "7.77",
+      "split-account-1": INCOME,
+      "split-amount-1": "-7.77",
+    });
+    expect(fresh.status).toBe(302);
+    const freshSearch = await (
+      await request(stub, `/app/journal?q=${encodeURIComponent("Edit me")}`, {
+        headers: { cookie },
+      })
+    ).text();
+    const freshGuid = /href="\/app\/journal\/([0-9a-f]{32})">Edit me</.exec(
+      freshSearch,
+    )?.[1];
+    if (!freshGuid) throw new Error("missing fresh transaction link");
+    const editPage = await request(stub, `/app/journal/${freshGuid}/edit`, {
+      headers: { cookie },
+    });
+    expect(editPage.status).toBe(200);
+    expect(await editPage.text()).toContain("Edit transaction");
+    const edited = await form(stub, `/app/journal/${freshGuid}`, cookie, {
+      date: "2024-06-04",
+      description: "Edited transaction",
+      num: "E1",
+      "split-account-0": BANK,
+      "split-amount-0": "9.99",
+      "split-account-1": INCOME,
+      "split-amount-1": "-9.99",
+    });
+    expect(edited.status).toBe(302);
+    const accountsEdited = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    expect(accountsEdited).toContain("1509.99");
+    const detailEdited = await (
+      await request(stub, `/app/journal/${freshGuid}`, {
+        headers: { cookie },
+      })
+    ).text();
+    expect(detailEdited).toContain("Edited transaction");
+    const confirmDelete = await request(
+      stub,
+      `/app/journal/${freshGuid}/delete/confirm`,
+      { headers: { cookie } },
+    );
+    expect(confirmDelete.status).toBe(200);
+    expect(await confirmDelete.text()).toContain("Delete transaction permanently");
+    const deleted = await form(stub, `/app/journal/${freshGuid}/delete`, cookie, {});
+    expect(deleted.status).toBe(302);
+    const accountsDeleted = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    expect(accountsDeleted).toContain("1500.00");
+    expect(accountsDeleted).not.toContain("1509.99");
+
     // SQLite export is intentionally unavailable for DO-SQLite large books.
     const sqliteExport = await request(stub, "/app/export/sqlite.gnucash", {
       headers: { cookie },

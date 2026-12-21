@@ -47,6 +47,8 @@ import {
   type UpdateCommodityInput,
   type UpdatePriceInput,
   type UpdateStatementInput,
+  type UpdateTransactionInput,
+  type UpdateTransactionSplitInput,
   type XmlAccount,
   type XmlCommodity,
   type XmlPrice,
@@ -2158,6 +2160,149 @@ export class SqliteBookDocument extends GncXmlDocument {
       }
     });
     return this.transaction(ids.transaction) as XmlTransaction;
+  }
+
+  override updateTransaction(
+    transactionGuid: string,
+    input: UpdateTransactionInput,
+  ): XmlTransaction {
+    const existing = this.transaction(transactionGuid);
+    if (!existing) throw new GncXmlError(`unknown transaction ${transactionGuid}`);
+    if (existing.voided) {
+      throw new GncXmlError("A voided transaction cannot be edited; unvoid it first.");
+    }
+    const currency = input.currency ?? existing.currency;
+    if (!currency) {
+      throw new GncXmlError("This transaction has no currency to preserve.");
+    }
+    const datePosted = input.datePosted ?? existing.datePosted;
+    const dateEntered = input.dateEntered ?? existing.dateEntered;
+    const description = input.description ?? existing.description;
+    const num = input.num ?? existing.num;
+    const oldByGuid = new Map(existing.splits.map((split) => [split.guid, split]));
+    let finalSplits: readonly UpdateTransactionSplitInput[];
+    if (input.splits !== undefined) {
+      if (input.splits.length < 2) {
+        throw new GncXmlError("a transaction needs at least two splits");
+      }
+      let total = money(0n);
+      const seen = new Set<string>();
+      for (const split of input.splits) {
+        if (
+          !split.splitGuid ||
+          !/^[0-9a-f]{32}$/.test(split.splitGuid) ||
+          seen.has(split.splitGuid)
+        ) {
+          throw new GncXmlError(`duplicate split ${split.splitGuid}`);
+        }
+        const row = this.query<{ tx_guid: string }>(
+          "SELECT tx_guid FROM gcw_lb_splits WHERE book_id = ? AND guid = ? LIMIT 1",
+          this.bookId,
+          split.splitGuid,
+        )[0];
+        if (row && row.tx_guid !== transactionGuid) {
+          throw new GncXmlError(`duplicate split ${split.splitGuid}`);
+        }
+        seen.add(split.splitGuid);
+        total = addMoney(total, split.value);
+      }
+      if (!equalsMoney(total, money(0n))) {
+        throw new GncXmlError("split values must sum to zero");
+      }
+      finalSplits = input.splits;
+    } else {
+      finalSplits = existing.splits.map((split) => ({
+        splitGuid: split.guid as Guid,
+        accountGuid: split.accountGuid,
+        value: split.value,
+        quantity: split.quantity,
+        memo: split.memo,
+        action: split.action,
+        reconcileState: split.reconcileState,
+        reconcileDate: split.reconcileDate,
+        lotGuid: split.lotGuid,
+      }));
+    }
+    const prepared = finalSplits.map((split) => {
+      const old = oldByGuid.get(split.splitGuid);
+      const reconcileState = split.reconcileState ?? old?.reconcileState ?? "n";
+      const reconcileDate =
+        split.reconcileDate !== undefined
+          ? split.reconcileDate
+          : (old?.reconcileDate ?? null);
+      const lotGuid =
+        split.lotGuid === undefined ? (old?.lotGuid ?? null) : split.lotGuid;
+      return {
+        splitGuid: split.splitGuid,
+        accountGuid: split.accountGuid,
+        value: split.value,
+        quantity: split.quantity ?? split.value,
+        memo: split.memo ?? "",
+        action: split.action ?? "",
+        reconcileState,
+        reconcileDate: reconcileState === "y" ? reconcileDate : null,
+        lotGuid,
+      };
+    });
+    const oldOrdRows = this.query<{ ord: number; guid: string }>(
+      "SELECT ord, guid FROM gcw_lb_splits WHERE book_id = ? AND tx_guid = ? ORDER BY ord",
+      this.bookId,
+      transactionGuid,
+    );
+    const oldOrds = oldOrdRows.map((row) => Number(row.ord));
+    let nextOrd = this.maxOrd("gcw_lb_splits") + 1;
+    const oldDay = existing.datePosted.slice(0, 10);
+    const newDay = datePosted.slice(0, 10);
+    inTransaction(this.sql, () => {
+      for (const old of oldOrdRows) {
+        const split = oldByGuid.get(old.guid);
+        if (!split) continue;
+        this.addDailyBalance(split.accountGuid, oldDay, negateMoney(split.value));
+        deleteLargeBookSplit(this.sql, this.bookId, old.guid);
+      }
+      this.sql.exec(
+        `UPDATE gcw_lb_transactions
+         SET currency_space = ?, currency_id = ?, num = ?, date_posted = ?, date_entered = ?, description = ?
+         WHERE book_id = ? AND guid = ?`,
+        currency.space,
+        currency.id,
+        num,
+        datePosted,
+        dateEntered,
+        description,
+        this.bookId,
+        transactionGuid,
+      );
+      for (let index = 0; index < prepared.length; index++) {
+        const split = prepared[index];
+        if (!split) continue;
+        const ord = oldOrds[index] ?? nextOrd++;
+        this.sql.exec(
+          `INSERT INTO gcw_lb_splits (book_id, ${SPLIT_COLUMNS})
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          this.bookId,
+          ord,
+          split.splitGuid,
+          transactionGuid,
+          split.accountGuid,
+          split.memo,
+          split.action,
+          split.reconcileState,
+          split.reconcileDate,
+          split.value.num.toString(),
+          split.value.denom.toString(),
+          split.quantity.num.toString(),
+          split.quantity.denom.toString(),
+          split.lotGuid,
+          null,
+          null,
+          null,
+          null,
+        );
+        this.addDailyBalance(split.accountGuid, newDay, split.value);
+      }
+    });
+    return this.transaction(transactionGuid) as XmlTransaction;
   }
 
   override setSplitReconcileState(

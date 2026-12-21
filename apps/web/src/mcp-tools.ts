@@ -47,9 +47,13 @@ import {
   type XmlVendor,
 } from "@saldima/gnucash";
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
+import { ownerReport } from "./business-reports.ts";
 import {
+  type AgingReport,
   agingReport,
   budgetReport,
+  type EquityStatementReport,
+  type EquityStatementRow,
   futureScheduledTransactionsSummary,
   portfolioReport,
   reconciliationReport,
@@ -168,6 +172,20 @@ const RAW_TOOL_DEFINITIONS = [
         description: "Default 50, newest first.",
       },
     }),
+  },
+  {
+    name: "get_transaction",
+    description:
+      "Read one posted transaction by guid in full: payee/description, date, check number, currency, every split with account, memo, quantity, amount, reconcile state/date and lot, plus doc-link/statement/SimpleFIN/void/reversal metadata.",
+    inputSchema: schema(
+      {
+        transaction_id: {
+          type: "string",
+          description: "The transaction's guid (see search_transactions).",
+        },
+      },
+      ["transaction_id"],
+    ),
   },
   {
     name: "get_account_balance",
@@ -440,6 +458,68 @@ const RAW_TOOL_DEFINITIONS = [
         },
       },
       ["date", "description", "splits"],
+    ),
+  },
+  {
+    name: "update_transaction",
+    description:
+      "Edit an existing transaction's date, description, currency, check number and/or splits. Omitted fields keep their current values; splits must balance to zero and preserve the transaction's guid. Voided transactions must be unvoided first. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        transaction_id: {
+          type: "string",
+          description: "The transaction's guid (see search_transactions).",
+        },
+        date: { type: "string", description: "New posting date, YYYY-MM-DD." },
+        description: { type: "string", description: "New payee/description." },
+        currency: { type: "string", description: "ISO 4217 code, e.g. USD." },
+        num: { type: "string", description: "New check or reference number." },
+        splits: {
+          type: "array",
+          minItems: 2,
+          description:
+            "Replacement split set whose signed amounts sum to zero. Existing splits are matched by position so their guids and reconcile/lot metadata are preserved; new positions get fresh guids.",
+          items: {
+            type: "object",
+            properties: {
+              account_id: { type: "string", description: "The account's guid." },
+              amount: {
+                type: "string",
+                description: 'Signed decimal amount, e.g. "-42.50".',
+              },
+              memo: { type: "string" },
+              quantity: {
+                type: "string",
+                description: "Optional quantity in the account's own commodity.",
+              },
+            },
+            required: ["account_id", "amount"],
+          },
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate and preview without saving. Default false.",
+        },
+      },
+      ["transaction_id"],
+    ),
+  },
+  {
+    name: "delete_transaction",
+    description:
+      "Deletes one transaction (and its splits) from the ledger. Desktop GnuCash's destructive delete; for audit-friendly removal of posted history prefer void_transaction or reverse_transaction. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        transaction_id: {
+          type: "string",
+          description: "The transaction's guid (see search_transactions).",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["transaction_id"],
     ),
   },
   {
@@ -1312,6 +1392,18 @@ const RAW_TOOL_DEFINITIONS = [
     }),
   },
   {
+    name: "equity_statement",
+    description:
+      "Desktop GnuCash's Equity Statement: each equity account's opening balance, contributions, withdrawals, closing/other transfers and ending balance, plus retained earnings reconciling period net income with cumulative income/expense balances. Defaults to year-to-date.",
+    inputSchema: schema(
+      {
+        from: { type: "string", description: "Inclusive start date YYYY-MM-DD." },
+        to: { type: "string", description: "Inclusive end date YYYY-MM-DD." },
+      },
+      [],
+    ),
+  },
+  {
     name: "future_scheduled_transactions_summary",
     description:
       "Desktop GnuCash's Future Scheduled Transactions Summary: every enabled scheduled transaction occurrence between from and to (defaults today through one year from today), expanded from recurrence, with template splits and totals by account.",
@@ -1711,6 +1803,30 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "update_invoice",
+    description:
+      "Updates a draft invoice's header fields (number, customer, opened date, notes, billing terms, customer reference/PO). Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        invoice_id: { type: "string", description: "From list_invoices." },
+        invoice_number: { type: "string" },
+        customer_id: { type: "string", description: "From list_customers." },
+        date_opened: { type: "string", description: "YYYY-MM-DD." },
+        notes: { type: "string" },
+        terms_id: {
+          type: ["string", "null"],
+          description: "Billing-terms guid, or null to clear.",
+        },
+        billing_id: { type: "string", description: "Customer reference / PO." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["invoice_id"],
+    ),
+  },
+  {
     name: "add_invoice_line",
     description:
       "Adds a line item to a draft invoice (quantity × unit_price credited to an income account). Posted invoices cannot be edited.",
@@ -1735,6 +1851,27 @@ const RAW_TOOL_DEFINITIONS = [
         "unit_price",
         "income_account_id",
       ],
+    ),
+  },
+  {
+    name: "update_invoice_line",
+    description:
+      "Updates a draft invoice line's description, date, quantity, unit price or income account. Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        invoice_id: { type: "string", description: "From list_invoices." },
+        line_id: { type: "string", description: "From get_invoice." },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        description: { type: "string" },
+        quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
+        unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
+        income_account_id: { type: "string", description: "Income account guid." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["invoice_id", "line_id"],
     ),
   },
   {
@@ -1809,6 +1946,30 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "update_bill",
+    description:
+      "Updates a draft bill's header fields (number, vendor, opened date, notes, billing terms, reference/PO). Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        bill_id: { type: "string", description: "From list_bills." },
+        bill_number: { type: "string" },
+        vendor_id: { type: "string", description: "From list_vendors." },
+        date_opened: { type: "string", description: "YYYY-MM-DD." },
+        notes: { type: "string" },
+        terms_id: {
+          type: ["string", "null"],
+          description: "Billing-terms guid, or null to clear.",
+        },
+        billing_id: { type: "string", description: "Vendor reference / PO." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["bill_id"],
+    ),
+  },
+  {
     name: "add_bill_line",
     description:
       "Adds a line item to a draft bill (quantity × unit_price debited to an expense account). Posted bills cannot be edited.",
@@ -1833,6 +1994,27 @@ const RAW_TOOL_DEFINITIONS = [
         "unit_price",
         "expense_account_id",
       ],
+    ),
+  },
+  {
+    name: "update_bill_line",
+    description:
+      "Updates a draft bill line's description, date, quantity, unit price or expense account. Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        bill_id: { type: "string", description: "From list_bills." },
+        line_id: { type: "string", description: "From get_bill." },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        description: { type: "string" },
+        quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
+        unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
+        expense_account_id: { type: "string", description: "Expense account guid." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["bill_id", "line_id"],
     ),
   },
   {
@@ -1938,6 +2120,30 @@ const RAW_TOOL_DEFINITIONS = [
         },
       },
       ["bill_id", "account_id"],
+    ),
+  },
+  {
+    name: "owner_report",
+    description:
+      "Desktop GnuCash's Customer/Vendor Owner Report: one customer's or vendor's posted invoices/bills and linked payments in date order with a running balance, totals and the same aging summary as aging_report, as of a date.",
+    inputSchema: schema(
+      {
+        kind: {
+          type: "string",
+          enum: ["customer", "vendor"],
+          description:
+            "Report on one customer (invoices/payments) or one vendor (bills/payments).",
+        },
+        owner_id: {
+          type: "string",
+          description: "Customer or vendor guid (see list_customers / list_vendors).",
+        },
+        as_of: {
+          type: "string",
+          description: "YYYY-MM-DD; excludes later documents and payments.",
+        },
+      },
+      ["kind", "owner_id", "as_of"],
     ),
   },
   {
@@ -2367,6 +2573,11 @@ const TOOL_METADATA = {
     readOnly: true,
     destructive: false,
   },
+  get_transaction: {
+    title: "Get transaction",
+    readOnly: true,
+    destructive: false,
+  },
   get_account_balance: {
     title: "Get account balance",
     readOnly: true,
@@ -2396,6 +2607,16 @@ const TOOL_METADATA = {
   switch_book: { title: "Switch active book", readOnly: false, destructive: false },
   create_account: { title: "Create account", readOnly: false, destructive: false },
   create_transaction: { title: "Post transaction", readOnly: false, destructive: true },
+  update_transaction: {
+    title: "Update transaction",
+    readOnly: false,
+    destructive: true,
+  },
+  delete_transaction: {
+    title: "Delete transaction",
+    readOnly: false,
+    destructive: true,
+  },
   void_transaction: { title: "Void transaction", readOnly: false, destructive: true },
   unvoid_transaction: {
     title: "Unvoid transaction",
@@ -2497,6 +2718,11 @@ const TOOL_METADATA = {
     readOnly: true,
     destructive: false,
   },
+  equity_statement: {
+    title: "Equity statement report",
+    readOnly: true,
+    destructive: false,
+  },
   future_scheduled_transactions_summary: {
     title: "Future scheduled transactions summary",
     readOnly: true,
@@ -2527,7 +2753,13 @@ const TOOL_METADATA = {
   update_vendor: { title: "Update vendor", readOnly: false, destructive: true },
   delete_vendor: { title: "Delete vendor", readOnly: false, destructive: true },
   create_invoice: { title: "Create invoice", readOnly: false, destructive: false },
+  update_invoice: { title: "Update invoice", readOnly: false, destructive: true },
   add_invoice_line: { title: "Add invoice line", readOnly: false, destructive: true },
+  update_invoice_line: {
+    title: "Update invoice line",
+    readOnly: false,
+    destructive: true,
+  },
   delete_invoice_line: {
     title: "Delete invoice line",
     readOnly: false,
@@ -2536,13 +2768,24 @@ const TOOL_METADATA = {
   post_invoice: { title: "Post invoice", readOnly: false, destructive: true },
   delete_invoice: { title: "Delete invoice", readOnly: false, destructive: true },
   create_bill: { title: "Create bill", readOnly: false, destructive: false },
+  update_bill: { title: "Update bill", readOnly: false, destructive: true },
   add_bill_line: { title: "Add bill line", readOnly: false, destructive: true },
+  update_bill_line: {
+    title: "Update bill line",
+    readOnly: false,
+    destructive: true,
+  },
   delete_bill_line: { title: "Delete bill line", readOnly: false, destructive: true },
   post_bill: { title: "Post bill", readOnly: false, destructive: true },
   delete_bill: { title: "Delete bill", readOnly: false, destructive: true },
   pay_invoice: { title: "Pay invoice", readOnly: false, destructive: true },
   pay_bill: { title: "Pay bill", readOnly: false, destructive: true },
   aging_report: { title: "Aging report", readOnly: true, destructive: false },
+  owner_report: {
+    title: "Customer/vendor owner report",
+    readOnly: true,
+    destructive: false,
+  },
   portfolio_report: { title: "Portfolio report", readOnly: true, destructive: false },
   financial_calculator: {
     title: "Financial calculator",
@@ -2714,6 +2957,61 @@ export function toolSearchTransactions(
     })),
   }));
   return { transactions };
+}
+
+export function toolGetTransaction(
+  document: GncXmlDocument,
+  args: { readonly transaction_id: string },
+): {
+  transaction: TransactionView & {
+    readonly dateEntered: string;
+    readonly docLink: string | null;
+    readonly statementId: string | null;
+    readonly simplefinId: string | null;
+    readonly voidReason: string | null;
+    readonly voidTime: string | null;
+    readonly splits: ReadonlyArray<
+      TransactionSplitView & {
+        readonly splitId: string;
+        readonly action: string;
+        readonly reconcileDate: string | null;
+        readonly lotGuid: string | null;
+        readonly quantity: string;
+      }
+    >;
+  };
+} {
+  const tx = document.transaction(args.transaction_id);
+  if (!tx) throw new GncXmlError(`unknown transaction_id "${args.transaction_id}"`);
+  return {
+    transaction: {
+      guid: tx.guid,
+      date: tx.datePosted.slice(0, 10),
+      dateEntered: tx.dateEntered,
+      description: tx.description,
+      num: tx.num,
+      currency: tx.currency?.id ?? null,
+      docLink: tx.docLink,
+      statementId: tx.statementGuid,
+      simplefinId: tx.simplefinId,
+      voided: tx.voided,
+      voidReason: tx.voidReason,
+      voidTime: tx.voidTime,
+      reversedBy: tx.reversedBy,
+      splits: tx.splits.map((split) => ({
+        splitId: split.guid,
+        accountGuid: split.accountGuid,
+        accountPath: accountPathOrGuid(document, split.accountGuid),
+        memo: split.memo,
+        action: split.action,
+        amount: formatMoney(split.value, FRACTION),
+        quantity: formatDecimal(split.quantity, 6),
+        reconcileState: split.reconcileState,
+        reconcileDate: split.reconcileDate,
+        lotGuid: split.lotGuid,
+      })),
+    },
+  };
 }
 
 /**
@@ -3091,6 +3389,70 @@ export function toolReconciliationReport(
     cleared_balance: moneyText(report.clearedBalance),
     reconciled_balance: moneyText(report.reconciledBalance),
     unreconciled_balance: moneyText(report.unreconciledBalance),
+  };
+}
+
+function equityRowView(
+  document: GncXmlDocument,
+  row: EquityStatementRow,
+): {
+  account_id: string;
+  account_path: string;
+  account_type: string;
+  beginning: string;
+  contributions: string;
+  withdrawals: string;
+  net_income: string;
+  other: string;
+  ending: string;
+} {
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    account_id: row.guid,
+    account_path: row.guid === "" ? row.name : accountPathOrGuid(document, row.guid),
+    account_type: row.accountType,
+    beginning: format(row.beginning),
+    contributions: format(row.contributions),
+    withdrawals: format(row.withdrawals),
+    net_income: format(row.netIncome),
+    other: format(row.other),
+    ending: format(row.ending),
+  };
+}
+
+export function toolEquityStatement(
+  document: GncXmlDocument,
+  report: EquityStatementReport,
+): {
+  from?: string;
+  to?: string;
+  rows: ReturnType<typeof equityRowView>[];
+  retained_earnings: ReturnType<typeof equityRowView>;
+  totals: {
+    beginning: string;
+    contributions: string;
+    withdrawals: string;
+    net_income: string;
+    other: string;
+    ending: string;
+  };
+  balanced: boolean;
+} {
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    ...(report.from !== undefined ? { from: report.from } : {}),
+    ...(report.to !== undefined ? { to: report.to } : {}),
+    rows: report.rows.map((row) => equityRowView(document, row)),
+    retained_earnings: equityRowView(document, report.retainedEarnings),
+    totals: {
+      beginning: format(report.totals.beginning),
+      contributions: format(report.totals.contributions),
+      withdrawals: format(report.totals.withdrawals),
+      net_income: format(report.totals.netIncome),
+      other: format(report.totals.other),
+      ending: format(report.totals.ending),
+    },
+    balanced: report.balanced,
   };
 }
 
@@ -3859,10 +4221,7 @@ export function toolTaxSchedule(
 
 // MARK: - New parity read tools: aging, portfolio, calculator, loan, TXF, business objects
 
-export function toolAgingReport(
-  document: GncXmlDocument,
-  args: { readonly kind: "receivable" | "payable"; readonly as_of: string },
-): {
+function agingReportJson(report: AgingReport): {
   kind: "receivable" | "payable";
   as_of: string;
   rows: Array<{
@@ -3892,6 +4251,43 @@ export function toolAgingReport(
     over_90: string;
   };
 } {
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    kind: report.kind,
+    as_of: report.asOf,
+    rows: report.rows.map((row) => ({
+      document_id: row.guid,
+      kind: row.kind,
+      number: row.number,
+      party: row.party,
+      date: row.date,
+      due_date: row.dueDate,
+      total: format(row.total),
+      paid: format(row.paid),
+      outstanding: format(row.outstanding),
+      current: format(row.current),
+      days_1_30: format(row.days1To30),
+      days_31_60: format(row.days31To60),
+      days_61_90: format(row.days61To90),
+      over_90: format(row.over90),
+    })),
+    totals: {
+      total: format(report.totals.total),
+      paid: format(report.totals.paid),
+      outstanding: format(report.totals.outstanding),
+      current: format(report.totals.current),
+      days_1_30: format(report.totals.days1To30),
+      days_31_60: format(report.totals.days31To60),
+      days_61_90: format(report.totals.days61To90),
+      over_90: format(report.totals.over90),
+    },
+  };
+}
+
+export function toolAgingReport(
+  document: GncXmlDocument,
+  args: { readonly kind: "receivable" | "payable"; readonly as_of: string },
+): ReturnType<typeof agingReportJson> {
   const asOf = args.as_of;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
     throw new GncXmlError("as_of must be YYYY-MM-DD");
@@ -3926,37 +4322,76 @@ export function toolAgingReport(
           : billOutstandingBalance(document, entry as XmlBill),
       };
     });
-  const report = agingReport(items, args.kind, asOf);
+  return agingReportJson(agingReport(items, args.kind, asOf));
+}
+
+export function toolOwnerReport(
+  document: GncXmlDocument,
+  args: {
+    readonly kind: "customer" | "vendor";
+    readonly owner_id: string;
+    readonly as_of: string;
+  },
+): {
+  kind: "customer" | "vendor";
+  as_of: string;
+  owner: {
+    owner_id: string;
+    name: string;
+    number: string;
+    email: string;
+    phone: string;
+    address: string;
+  };
+  events: Array<{
+    date: string;
+    type: string;
+    document_id: string | null;
+    transaction_id: string | null;
+    number: string;
+    description: string;
+    amount: string;
+    running_balance: string;
+  }>;
+  totals: {
+    charged: string;
+    paid: string;
+    outstanding: string;
+  };
+  aging: ReturnType<typeof agingReportJson>;
+} {
+  if (args.kind !== "customer" && args.kind !== "vendor") {
+    throw new GncXmlError('kind must be "customer" or "vendor"');
+  }
+  const report = ownerReport(document, args.kind, args.owner_id, args.as_of);
   const format = (value: Money): string => formatMoney(value, FRACTION);
   return {
     kind: report.kind,
     as_of: report.asOf,
-    rows: report.rows.map((row) => ({
-      document_id: row.guid,
-      kind: row.kind,
-      number: row.number,
-      party: row.party,
-      date: row.date,
-      due_date: row.dueDate,
-      total: format(row.total),
-      paid: format(row.paid),
-      outstanding: format(row.outstanding),
-      current: format(row.current),
-      days_1_30: format(row.days1To30),
-      days_31_60: format(row.days31To60),
-      days_61_90: format(row.days61To90),
-      over_90: format(row.over90),
+    owner: {
+      owner_id: report.owner.guid,
+      name: report.owner.name,
+      number: report.owner.number,
+      email: report.owner.email,
+      phone: report.owner.phone,
+      address: report.owner.address,
+    },
+    events: report.events.map((event) => ({
+      date: event.date,
+      type: event.type,
+      document_id: event.documentGuid,
+      transaction_id: event.transactionGuid,
+      number: event.number,
+      description: event.description,
+      amount: format(event.amount),
+      running_balance: format(event.runningBalance),
     })),
     totals: {
-      total: format(report.totals.total),
+      charged: format(report.totals.charged),
       paid: format(report.totals.paid),
       outstanding: format(report.totals.outstanding),
-      current: format(report.totals.current),
-      days_1_30: format(report.totals.days1To30),
-      days_31_60: format(report.totals.days31To60),
-      days_61_90: format(report.totals.days61To90),
-      over_90: format(report.totals.over90),
     },
+    aging: agingReportJson(report.aging),
   };
 }
 

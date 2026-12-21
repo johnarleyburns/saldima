@@ -387,9 +387,25 @@ export function text(node: XmlNode | undefined): string {
 }
 
 export function rational(value: string): Money {
-  const [num, denom] = value.split("/");
-  if (!num || !denom) throw new BookFormatError(`bad rational ${value}`);
-  return money(BigInt(num), BigInt(denom));
+  const parts = value.split("/");
+  if (parts.length !== 2) throw new BookFormatError(`bad rational ${value}`);
+  const [num, denom] = parts;
+  if (!num || !denom || !/^-?\d+$/.test(num) || !/^-?\d+$/.test(denom)) {
+    throw new BookFormatError(`bad rational ${value}`);
+  }
+  let numerator: bigint;
+  let denominator: bigint;
+  try {
+    numerator = BigInt(num);
+    denominator = BigInt(denom);
+  } catch {
+    throw new BookFormatError(`bad rational ${value}`);
+  }
+  try {
+    return money(numerator, denominator);
+  } catch {
+    throw new BookFormatError(`bad rational ${value}`);
+  }
 }
 
 export function parseGnuCashXml(xml: string): BookSnapshot {

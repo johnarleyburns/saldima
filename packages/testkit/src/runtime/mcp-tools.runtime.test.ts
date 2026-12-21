@@ -1054,6 +1054,40 @@ describe("MCP write tools (workerd)", () => {
       line_id: lineTwo.line_id,
     });
     expect(lineOne).toMatchObject({ amount: "100.00" });
+    const previewedInvoice = await callTool(stub, accessToken, "update_invoice", {
+      invoice_id: invoice.invoice_id,
+      notes: "Preview note",
+      dry_run: true,
+    });
+    expect(previewedInvoice).toMatchObject({ notes: "Preview note" });
+    expect(
+      (
+        await callTool(stub, accessToken, "get_invoice", {
+          invoice_id: invoice.invoice_id,
+        })
+      ).notes,
+    ).toBe("");
+    const updatedInvoice = await callTool(stub, accessToken, "update_invoice", {
+      invoice_id: invoice.invoice_id,
+      billing_id: "PO-77",
+      notes: "March billing",
+    });
+    expect(updatedInvoice).toMatchObject({
+      billing_id: "PO-77",
+      notes: "March billing",
+    });
+    const updatedLine = await callTool(stub, accessToken, "update_invoice_line", {
+      invoice_id: invoice.invoice_id,
+      line_id: lineOne.line_id,
+      description: "Consulting updated",
+      quantity: "2",
+      unit_price: "50.00",
+    });
+    expect(updatedLine).toMatchObject({
+      line_id: lineOne.line_id,
+      description: "Consulting updated",
+      amount: "100.00",
+    });
     const postedInvoice = await callTool(stub, accessToken, "post_invoice", {
       invoice_id: invoice.invoice_id,
       receivable_account_id: checkingGuid,
@@ -1087,13 +1121,33 @@ describe("MCP write tools (workerd)", () => {
       bill_number: "BILL-1",
       date_opened: "2026-03-02",
     });
-    await callTool(stub, accessToken, "add_bill_line", {
+    const billLine = await callTool(stub, accessToken, "add_bill_line", {
       bill_id: bill.bill_id,
       date: "2026-03-02",
       description: "March rent",
       quantity: "1",
       unit_price: "20.00",
       expense_account_id: rentGuid,
+    });
+    expect(
+      await callTool(stub, accessToken, "update_bill", {
+        bill_id: bill.bill_id,
+        billing_id: "VPO-1",
+        notes: "March bill",
+      }),
+    ).toMatchObject({ billing_id: "VPO-1", notes: "March bill" });
+    expect(
+      await callTool(stub, accessToken, "update_bill_line", {
+        bill_id: bill.bill_id,
+        line_id: billLine.line_id,
+        description: "March rent updated",
+        quantity: "1",
+        unit_price: "20.00",
+      }),
+    ).toMatchObject({
+      line_id: billLine.line_id,
+      description: "March rent updated",
+      amount: "20.00",
     });
     const postedBill = await callTool(stub, accessToken, "post_bill", {
       bill_id: bill.bill_id,
@@ -1134,6 +1188,251 @@ describe("MCP write tools (workerd)", () => {
     expect(cashFlow.ending_cash).toBeDefined();
     const tax = await callTool(stub, accessToken, "tax_schedule", { schedule: "C" });
     expect(tax.disclaimer).toMatch(/not tax advice/i);
+
+    const ownerCustomer = await callTool(stub, accessToken, "owner_report", {
+      kind: "customer",
+      owner_id: customer.customer_id,
+      as_of: "2026-03-31",
+    });
+    expect(ownerCustomer).toMatchObject({
+      kind: "customer",
+      owner: { name: "Acme LLC" },
+      totals: { charged: "100.00", paid: "0.00", outstanding: "100.00" },
+      aging: { totals: { outstanding: "100.00" } },
+    });
+    expect(ownerCustomer.events).toHaveLength(1);
+    const ownerVendor = await callTool(stub, accessToken, "owner_report", {
+      kind: "vendor",
+      owner_id: vendor.vendor_id,
+      as_of: "2026-03-31",
+    });
+    expect(ownerVendor.totals.outstanding).toBe("20.00");
+    const equity = await callTool(stub, accessToken, "equity_statement", {
+      from: "2026-03-01",
+      to: "2026-03-31",
+    });
+    expect(equity.balanced).toBe(true);
+    expect(equity.totals.ending).toBeDefined();
+    for (const reportPath of [
+      `/app/reports/owner?kind=customer&owner=${customer.customer_id}&as_of=2026-03-31`,
+      "/app/reports/owner/print?kind=customer&owner=" +
+        customer.customer_id +
+        "&as_of=2026-03-31",
+      "/app/reports/equity-statement",
+      "/app/reports/equity-statement/print?from=2026-03-01&to=2026-03-31",
+    ]) {
+      const page = await request(stub, reportPath, { headers: { cookie } });
+      expect(page.status, reportPath).toBe(200);
+      const html = await page.text();
+      if (reportPath.includes("/owner")) expect(html).toContain("Acme LLC");
+      if (reportPath.includes("/equity-statement")) {
+        expect(html).toContain("Equity Statement");
+      }
+    }
+
+    const detail = await callTool(stub, accessToken, "get_transaction", {
+      transaction_id: postedInvoice.transaction_id,
+    });
+    expect(detail.transaction).toMatchObject({
+      guid: postedInvoice.transaction_id,
+      description: "Invoice INV-1",
+    });
+    expect(detail.transaction.splits.length).toBeGreaterThanOrEqual(2);
+    const editable = await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-03-15",
+      description: "Editable MCP transaction",
+      splits: [
+        { account_id: rentGuid, amount: "5.00" },
+        { account_id: checkingGuid, amount: "-5.00" },
+      ],
+    });
+    const preview = await callTool(stub, accessToken, "update_transaction", {
+      transaction_id: editable.transaction_id,
+      description: "Previewed edit",
+      dry_run: true,
+    });
+    expect(preview.transaction_id).toBe(editable.transaction_id);
+    expect(
+      (
+        await callTool(stub, accessToken, "get_transaction", {
+          transaction_id: editable.transaction_id,
+        })
+      ).transaction.description,
+    ).toBe("Editable MCP transaction");
+    const updated = await callTool(stub, accessToken, "update_transaction", {
+      transaction_id: editable.transaction_id,
+      description: "Edited MCP transaction",
+      date: "2026-03-16",
+      splits: [
+        { account_id: rentGuid, amount: "7.50" },
+        { account_id: checkingGuid, amount: "-7.50" },
+      ],
+    });
+    expect(updated.transaction_id).toBe(editable.transaction_id);
+    expect(
+      (
+        await callTool(stub, accessToken, "get_transaction", {
+          transaction_id: editable.transaction_id,
+        })
+      ).transaction,
+    ).toMatchObject({ description: "Edited MCP transaction", date: "2026-03-16" });
+    const deleted = await callTool(stub, accessToken, "delete_transaction", {
+      transaction_id: editable.transaction_id,
+    });
+    expect(deleted).toMatchObject({
+      transaction_id: editable.transaction_id,
+      deleted: true,
+    });
+
+    expect(
+      await callToolExpectingError(stub, accessToken, "update_invoice", {
+        invoice_id: invoice.invoice_id,
+        notes: "not allowed",
+      }),
+    ).toMatch(/posted invoice cannot be edited/i);
+    expect(
+      await callToolExpectingError(stub, accessToken, "update_bill_line", {
+        bill_id: bill.bill_id,
+        line_id: billLine.line_id,
+        description: "not allowed",
+      }),
+    ).toMatch(/posted bill cannot be edited/i);
+
+    // Web draft header + line editing round-trip.
+    const webDraft = await request(stub, "/app/invoices", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        customer: customer.customer_id,
+        invoice_number: "INV-WEB",
+        date_opened: "2026-03-20",
+      }),
+    });
+    expect(webDraft.status).toBe(302);
+    const webDraftGuid = new URL(
+      webDraft.headers.get("location") ?? "",
+      "https://alice.localhost",
+    ).pathname
+      .split("/")
+      .pop();
+    if (!webDraftGuid) throw new Error("missing web draft id");
+    const webEditPage = await request(stub, `/app/invoices/${webDraftGuid}/edit`, {
+      headers: { cookie },
+    });
+    expect(webEditPage.status).toBe(200);
+    expect(await webEditPage.text()).toContain("Edit invoice");
+    const webHeaderSave = await request(stub, `/app/invoices/${webDraftGuid}`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        customer: customer.customer_id,
+        invoice_number: "INV-WEB-2",
+        date_opened: "2026-03-21",
+        billing_id: "WEB-PO",
+        terms: "",
+        notes: "Edited in browser",
+      }),
+    });
+    expect(webHeaderSave.status).toBe(302);
+    expect(
+      await callTool(stub, accessToken, "get_invoice", { invoice_id: webDraftGuid }),
+    ).toMatchObject({
+      invoice_number: "INV-WEB-2",
+      date_opened: "2026-03-21",
+      billing_id: "WEB-PO",
+      notes: "Edited in browser",
+    });
+    const webLineAdd = await request(stub, `/app/invoices/${webDraftGuid}/lines`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        description: "Browser line",
+        line_date: "2026-03-21",
+        quantity: "1",
+        unit_price: "12.00",
+        income_account: salaryGuid,
+      }),
+    });
+    expect(webLineAdd.status).toBe(302);
+    const webAddedInvoice = await callTool(stub, accessToken, "get_invoice", {
+      invoice_id: webDraftGuid,
+    });
+    const webLineId = webAddedInvoice.lines[0]?.line_id;
+    if (!webLineId) throw new Error("missing web draft line");
+    const webLinePage = await request(
+      stub,
+      `/app/invoices/${webDraftGuid}/lines/${webLineId}/edit`,
+      { headers: { cookie } },
+    );
+    expect(webLinePage.status).toBe(200);
+    expect(await webLinePage.text()).toContain("Edit invoice line");
+    const webLineSave = await request(
+      stub,
+      `/app/invoices/${webDraftGuid}/lines/${webLineId}`,
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          description: "Browser line edited",
+          line_date: "2026-03-22",
+          quantity: "2",
+          unit_price: "6.00",
+          income_account: salaryGuid,
+        }),
+      },
+    );
+    expect(webLineSave.status).toBe(302);
+    expect(
+      await callTool(stub, accessToken, "get_invoice", { invoice_id: webDraftGuid }),
+    ).toMatchObject({
+      total: "12.00",
+      lines: [
+        {
+          line_id: webLineId,
+          description: "Browser line edited",
+          quantity: "2",
+          unit_price: "6.00",
+        },
+      ],
+    });
+    const webBill = await request(stub, "/app/bills", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        vendor: vendor.vendor_id,
+        bill_number: "BILL-WEB",
+        date_opened: "2026-03-22",
+      }),
+    });
+    expect(webBill.status).toBe(302);
+    const webBillGuid = new URL(
+      webBill.headers.get("location") ?? "",
+      "https://alice.localhost",
+    ).pathname
+      .split("/")
+      .pop();
+    if (!webBillGuid) throw new Error("missing web bill id");
+    const webBillSave = await request(stub, `/app/bills/${webBillGuid}`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        vendor: vendor.vendor_id,
+        bill_number: "BILL-WEB-2",
+        date_opened: "2026-03-23",
+        billing_id: "BILL-PO",
+        terms: "",
+        notes: "Bill edited in browser",
+      }),
+    });
+    expect(webBillSave.status).toBe(302);
+    expect(
+      await callTool(stub, accessToken, "get_bill", { bill_id: webBillGuid }),
+    ).toMatchObject({
+      bill_number: "BILL-WEB-2",
+      date_opened: "2026-03-23",
+      billing_id: "BILL-PO",
+      notes: "Bill edited in browser",
+    });
 
     const reverseResponse = await request(
       stub,
