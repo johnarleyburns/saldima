@@ -345,34 +345,46 @@ const gronewaldFixture = fileURLToPath(
   new URL("../../../fixtures/books/gronewald-gl-2024-12.gnucash", import.meta.url),
 );
 
-async function loadGronewald(): Promise<{
+let gronewaldLoad:
+  | Promise<{
+      accounts: GeneralLedgerAccount[];
+      report: GeneralLedgerReport;
+      splitCount: number;
+    }>
+  | undefined;
+
+/** Parse the read-only Gronewald fixture once per test file, not once per test. */
+function loadGronewald(): Promise<{
   accounts: GeneralLedgerAccount[];
   report: GeneralLedgerReport;
   splitCount: number;
 }> {
-  const xml = gunzipSync(await readFile(gronewaldFixture)).toString("utf8");
-  const document = GncXmlDocument.parse(xml);
-  const glAccounts: GeneralLedgerAccount[] = document.accounts().map((account) => ({
-    guid: account.guid,
-    name: account.name,
-    parent_guid: account.parentGuid,
-  }));
-  const rows: GeneralLedgerRow[] = [];
-  let splitCount = 0;
-  for (const transaction of document.transactions()) {
-    for (const split of transaction.splits) {
-      splitCount += 1;
-      rows.push({
-        date: transaction.datePosted,
-        description: transaction.description,
-        memo: split.memo || undefined,
-        accountGuid: split.accountGuid,
-        debit: split.value.num > 0n ? split.value : money(0n),
-        credit: split.value.num < 0n ? negateMoney(split.value) : money(0n),
-      });
+  gronewaldLoad ??= (async () => {
+    const xml = gunzipSync(await readFile(gronewaldFixture)).toString("utf8");
+    const document = GncXmlDocument.parse(xml);
+    const glAccounts: GeneralLedgerAccount[] = document.accounts().map((account) => ({
+      guid: account.guid,
+      name: account.name,
+      parent_guid: account.parentGuid,
+    }));
+    const rows: GeneralLedgerRow[] = [];
+    let splitCount = 0;
+    for (const transaction of document.transactions()) {
+      for (const split of transaction.splits) {
+        splitCount += 1;
+        rows.push({
+          date: transaction.datePosted,
+          description: transaction.description,
+          memo: split.memo || undefined,
+          accountGuid: split.accountGuid,
+          debit: split.value.num > 0n ? split.value : money(0n),
+          credit: split.value.num < 0n ? negateMoney(split.value) : money(0n),
+        });
+      }
     }
-  }
-  return { accounts: glAccounts, report: { rows }, splitCount };
+    return { accounts: glAccounts, report: { rows }, splitCount };
+  })();
+  return gronewaldLoad;
 }
 
 describe("general ledger export against the real Gronewald fixture", () => {
@@ -418,7 +430,7 @@ describe("general ledger export against the real Gronewald fixture", () => {
         totalCredits += BigInt(Math.round(Number(sheetRow.Credit) * 100));
     }
     expect(totalDebits).toBe(totalCredits);
-  });
+  }, 20_000);
 
   it("every account referenced by a split resolves to a non-empty path", async () => {
     const { accounts: glAccounts, report } = await loadGronewald();

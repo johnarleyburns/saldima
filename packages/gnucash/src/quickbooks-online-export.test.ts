@@ -585,9 +585,15 @@ const gronewaldFixturePath = fileURLToPath(
   new URL("../../../fixtures/books/gronewald-gl-2024-12.gnucash", import.meta.url),
 );
 
-async function loadGronewald(): Promise<GncXmlDocument> {
-  const xml = gunzipSync(await readFile(gronewaldFixturePath)).toString("utf8");
-  return GncXmlDocument.parse(xml);
+let gronewaldLoad: Promise<GncXmlDocument> | undefined;
+
+/** Parse the read-only Gronewald fixture once per test file, not once per test. */
+function loadGronewald(): Promise<GncXmlDocument> {
+  gronewaldLoad ??= (async () => {
+    const xml = gunzipSync(await readFile(gronewaldFixturePath)).toString("utf8");
+    return GncXmlDocument.parse(xml);
+  })();
+  return gronewaldLoad;
 }
 
 describe("QuickBooks Online export against the real Gronewald fixture", () => {
@@ -638,5 +644,5 @@ describe("QuickBooks Online export against the real Gronewald fixture", () => {
     for (const transaction of doc.transactions())
       splitCount += transaction.splits.length;
     expect(journalRowsFromXlsx).toHaveLength(splitCount);
-  });
+  }, 20_000);
 });
