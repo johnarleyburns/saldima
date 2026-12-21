@@ -22,6 +22,7 @@ declare module "cloudflare:test" {
   interface ProvidedEnv {
     BOOK: BookNamespaceLike;
     KV: KvNamespaceLike;
+    PROVISION_SECRET: string;
   }
 }
 
@@ -78,7 +79,7 @@ async function setupOwner(stub: Stub): Promise<string> {
   return cookie;
 }
 
-function billing(stub: Stub, body: unknown, secret = "test-provision-secret") {
+function billing(stub: Stub, body: unknown, secret = env.PROVISION_SECRET) {
   return request(stub, "/internal/billing", {
     method: "POST",
     headers: { Authorization: `Bearer ${secret}`, "content-type": "application/json" },
@@ -469,7 +470,7 @@ describe("Subscription billing state in the Book DO", () => {
           R2: {} as never,
           BOOK: env.BOOK,
           STRIPE_WEBHOOK_SECRET: "whsec_test",
-          PROVISION_SECRET: "test-provision-secret",
+          PROVISION_SECRET: env.PROVISION_SECRET,
         },
       );
       expect(webhook.status).toBe(200);
@@ -502,7 +503,7 @@ describe("Subscription billing state in the Book DO", () => {
           R2: {} as never,
           BOOK: env.BOOK,
           STRIPE_WEBHOOK_SECRET: "whsec_test",
-          PROVISION_SECRET: "test-provision-secret",
+          PROVISION_SECRET: env.PROVISION_SECRET,
         },
       );
       expect(again.status).toBe(200);

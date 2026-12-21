@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { MCP_TOOL_DEFINITIONS } from "../apps/web/src/mcp-tools.ts";
+
+const read = (path: string): string =>
+  readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+describe("documentation stays aligned with the shipped MCP/web surface", () => {
+  it("keeps every doc's tool count equal to the actual MCP tool definitions", () => {
+    const count = MCP_TOOL_DEFINITIONS.length;
+    const toolNames = new Set(MCP_TOOL_DEFINITIONS.map((tool) => tool.name));
+    for (const path of [
+      "README.md",
+      "docs/plans/STATUS.md",
+      "docs/plans/gnucash-parity.md",
+      "docs/plans/MCP-GTM.md",
+      "docs/architecture/TECHNICAL-DESIGN.md",
+      "docs/spec/SPEC.md",
+      "docs/spec/DESIGN.md",
+      "docs/environments.md",
+      "marketplace/openai/README.md",
+      "marketplace/openai/saldima/plugin.json",
+    ]) {
+      const text = read(path);
+      expect(text, path).toContain(String(count));
+    }
+    const parity = read("docs/plans/gnucash-parity.md");
+    // Every backticked snake_case tool-like name in the parity matrix must
+    // be a real MCP tool definition (options/params like dry_run are exempt).
+    const exempt = new Set([
+      "dry_run",
+      "allow_overpayment",
+      "as_of",
+      "include_closing",
+      "include_voided",
+      "book_closing",
+    ]);
+    for (const match of parity.matchAll(/`([a-z][a-z0-9_]+)`/g)) {
+      const name = match[1] ?? "";
+      if (!name.includes("_") || exempt.has(name)) continue;
+      expect(toolNames.has(name), `unknown tool ${name}`).toBe(true);
+    }
+  });
+
+  it("keeps markdown parity matrix rows well-formed", () => {
+    for (const line of read("docs/plans/gnucash-parity.md").split("\n")) {
+      if (!line.trim().startsWith("|")) continue;
+      expect(line.split("|").length - 2).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it("documents every MCP tool in the MCP-GTM inventory with matching totals", () => {
+    const text = read("docs/plans/MCP-GTM.md");
+    const start = text.indexOf(`- ${MCP_TOOL_DEFINITIONS.length} tools`);
+    expect(start).toBeGreaterThan(-1);
+    const end = text.indexOf("- Read/write tools", start);
+    const section = text.slice(start, end);
+    const documented = new Set(
+      [...section.matchAll(/`([a-z][a-z0-9_]+)`/g)]
+        .map((match) => match[1] ?? "")
+        .filter((name) => name.includes("_") && name !== "dry_run"),
+    );
+    expect(documented.size).toBe(MCP_TOOL_DEFINITIONS.length);
+    for (const tool of MCP_TOOL_DEFINITIONS) {
+      expect(documented.has(tool.name), tool.name).toBe(true);
+    }
+  });
+});

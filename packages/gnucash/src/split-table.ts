@@ -76,9 +76,9 @@ export interface SplitRecord {
   readonly memo: string;
   /** `""` means absent -- same as `memo`. */
   readonly action: string;
-  /** `"n"` not reconciled, `"c"` cleared, `"y"` reconciled, `"v"` voided -- GnuCash's own codes. */
+  /** `"n"` not reconciled, `"c"` cleared, `"y"` reconciled, `"f"` frozen, `"v"` voided -- GnuCash's own codes. */
   readonly reconcileState: string;
-  /** Set only once `reconcileState` is `"y"`; `null` means absent. */
+  /** Set once `reconcileState` is `"y"` or `"f"`; `null` means absent. */
   readonly reconcileDate: string | null;
   readonly value: Money;
   readonly quantity: Money;

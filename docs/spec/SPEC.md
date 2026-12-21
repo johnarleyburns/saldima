@@ -14,7 +14,7 @@ Nov 20, 2026 · @j
 >
 > **Current product/GTM deltas (2026-12-21):** live production is the existing
 > `saldima-dev` Worker at `https://saldima.com` with auto-deploy after owner
-> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 120
+> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 137
 > annotated tools, public demo at `https://demo.saldima.com`, reviewer demo at
 > `https://reviewer-demo.saldima.com`, and automatic encrypted backups
 > (30 recent versions + 30-day rotating daily copies + write-only monthly
@@ -213,26 +213,26 @@ Everything except Scheme reports and online banking is in scope, phased so the p
 
 | Area | Desktop feature | gnucash-web today | Target | Phase |
 | --- | --- | --- | --- | --- |
-| Accounts | Create, edit, move, hide, delete; all account types; placeholder, tax-related, notes | Browse only | Full | P1 |
+| Accounts | Create, edit, move, hide, delete; all account types; placeholder, hidden, tax-related, notes, color, code/description | Browse only | Full | P1 — **shipped** (accounts, notes/color, tax-related mapping, all 18 creatable types) |
 | Accounts | New book from template (personal, small business, insurance agency), opening balances | None | Full | P1 |
-| Register | Multi-split transactions; basic ledger, auto-split and journal views | Two-split add/edit | Full | P2 |
-| Register | Autocomplete from past transactions, num/action, notes, memo | Partial | Full | P2 |
-| Register | Void, reverse, duplicate, delete, jump to other account | Edit only | Full | P2 |
-| Reports | Balance sheet, income statement (profit and loss) | None | Rebuilt in TypeScript; CSV and PDF | P2 |
+| Register | Multi-split transactions; basic ledger, auto-split and journal views | Two-split add/edit | Full | P2 — **shipped** (multi-split journal/register, running balances, split quantities) |
+| Register | Autocomplete from past transactions, num/action, notes, memo | Partial | Full | P2 — **num, split memo/action, split quantity and transaction notes shipped on web + MCP; description autocomplete not built** |
+| Register | Void, reverse, duplicate, delete, jump to other account | Edit only | Full | P2 — **all shipped on web + MCP (with explicit delete confirmation)** |
+| Reports | Balance sheet, income statement (profit and loss) | None | Rebuilt in TypeScript; CSV and PDF | P2 — **shipped with CSV/Excel, print/PDF and optional Report currency** |
 | Sync | Upload from and download to desktop GnuCash, XML and SQLite | None | Full, with leases and three-way merge | P3 |
 | Backup | Snapshots and restore | None | Hourly R2 snapshots, one-click restore | P3 |
 | Reconcile | Reconcile window against a statement balance and date | None | Full, phone and desktop | P4 |
 | Register | Find and filter (date, amount, text, account, reconcile status) | Basic | Full, saved searches | P4 |
 | Register | Linked files and URLs on transactions | None | Full | P5 |
 | Scheduled | Scheduled transactions and Since Last Run | None | Full | P5 — **shipped** (web #98, iOS #79, Android #51), ahead of schedule |
-| Import | CSV, OFX/QFX and QIF import with the matcher | None | Full | P5 — **shipped on web** (#52); export still open |
+| Import | CSV, OFX/QFX and QIF import with the matcher | None | Full | P5 — **shipped** (CSV/QIF/OFX-QFX statement import, GnuCash XML/SQLite, QuickBooks IIF; QIF/CSV/IIF/QBO/SQLite/XML export) |
 | Budgets | Budgets by period, budget report | None | Full | P5 — **shipped** (web #102/#103, iOS #81/#82, Android #53), ahead of schedule |
-| Reports | Cash flow, trial balance, transaction report, account summary, general journal, charts | None | Rebuilt in TypeScript | P5 |
-| Currencies | Multiple currencies, exchange rates, trading accounts | None | Full | P6 — **price database, manual-rate conversion, multi-currency report conversion and Trading account type shipped**; automated trading-account workflows not built |
-| Investments | Securities, price database, online quotes, lots, capital gains, stock splits, portfolio reports | CLI price update | Full | P6 — **security editor, price database, lot support, split quantities and portfolio report shipped**; capital-gains reports, stock-split helper UI and online quotes not built |
+| Reports | Cash flow, trial balance, transaction report, account summary, general journal, charts | None | Rebuilt in TypeScript | P5 — **shipped including General Ledger, Average Balance, charts and budget statements** |
+| Currencies | Multiple currencies, exchange rates, trading accounts | None | Full | P6 — **price database, manual-rate conversion, multi-currency report conversion, Trading account type and trading-account exchange workflow shipped** |
+| Investments | Securities, price database, online quotes, lots, capital gains, stock splits, portfolio reports | CLI price update | Full | P6 — **security editor, price database, lot support, split quantities, capital-gains report, stock-split helper and portfolio report shipped**; online quote fetching not built |
 | Tools | Loan and mortgage assistant, financial calculator, close book | None | Full | P6 — **all three shipped** (web + MCP) |
-| Business | Customers, vendors, employees, jobs; invoices, bills, vouchers, credit notes, payments, PDF invoices | None | Full | P7 — **customers, vendors, employees, jobs, invoices, bills with line tax/discount/currency pricing, payments via lots and printable browser Print/Save-as-PDF pages shipped**; native credit-note/unposting/overpayment documents, employee/job-owned vouchers and custom PDF layout templates not built (negative invoice/bill lines are a workaround) |
-| Business | Billing terms, tax tables, A/R and A/P aging, sales tax report | None | Full | P7 — **billing terms (including Proximo discounts), tax tables and A/R/A/P aging shipped**; a dedicated sales-tax/GST-VAT report is not built |
+| Business | Customers, vendors, employees, jobs; invoices, bills, vouchers, credit notes, payments, PDF invoices | None | Full | P7 — **customers, vendors, employees, jobs, job invoices, vendor job bills, employee vouchers, credit notes, unposting, payments/prepayments/overpayments, credit application/refunds, full customer/vendor fields and printable browser Print/Save-as-PDF pages shipped**; custom PDF layout templates not built |
+| Business | Billing terms, tax tables, A/R and A/P aging, sales tax report | None | Full | P7 — **billing terms (including Proximo discounts), tax tables, A/R/A/P aging and Sales Tax Summary (GST/VAT) shipped** |
 | Out | Custom Scheme reports, Guile scripting | — | Out; offer a read-only SQL/CSV export instead | — |
 | Out | HBCI/AqBanking online banking | — | Out; bank feeds may come later via an aggregator | — |
 | Check printing | One built-in preset (Quicken/voucher-style check layout), print-styled HTML, no new book data | — | **Shipped on web only** (#108/#109) — reversing this spec's earlier "Out" call. Owner decision, recorded here: web-only, since check printing needs a printer attached to the device, not a realistic phone workflow; mobile apps intentionally do not get this feature. | — |

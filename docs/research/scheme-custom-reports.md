@@ -106,4 +106,6 @@ This matches the current parity matrix: Saldima ships broad GnuCash workflow
 parity (including SQLite export/import, business objects, lots/payments,
 aging, budgets, scheduled transactions, securities/portfolio, and reports), and
 the deliberate non-goals remain custom Scheme reports and online banking beyond
-SimpleFIN.
+SimpleFIN; the matrix also records the remaining non-Scheme gaps (online quote
+fetching, custom PDF invoice layout templates, and desktop report presentation
+variants beyond the shipped built-in reports/charts).

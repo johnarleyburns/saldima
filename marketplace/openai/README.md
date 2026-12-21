@@ -19,7 +19,7 @@ cd marketplace/openai/saldima
 zip -r ~/saldima-openai-plugin-1.0.0.zip plugin.json mcp.json assets
 ```
 
-Current plugin metadata covers the 120-tool MCP surface (see `plugin.json` release notes). The submission portal will also require a reviewer-accessible demo recording
+Current plugin metadata covers the 137-tool MCP surface (see `plugin.json` release notes). The submission portal will also require a reviewer-accessible demo recording
 URL and reviewer credentials in **Review details**; never put credentials in the
 ZIP. For the dedicated reviewer tenant use `https://reviewer-demo.saldima.com`
 and the login details stored locally in `~/.saldima-reviewer-demo.txt` (leave

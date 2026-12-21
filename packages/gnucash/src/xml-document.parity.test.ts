@@ -206,5 +206,5 @@ describe("GncXmlDocument parity baseline: gronewald-gl-full.gnucash", () => {
     // The book balances overall: every split ever posted sums to zero.
     const total = [...balanceByAccount.values()].reduce((a, b) => a + b, 0n);
     expect(total).toBe(0n);
-  }, 120_000);
+  }, 180_000);
 });

@@ -221,6 +221,7 @@ describe("large-book SQLite storage in the Book Durable Object", () => {
     const posted = await form(stub, "/app/journal", cookie, {
       date: "2024-06-01",
       description: "Added after large-book import",
+      notes: "Large book note",
       "split-account-0": BANK,
       "split-amount-0": "12.34",
       "split-account-1": INCOME,
@@ -238,6 +239,13 @@ describe("large-book SQLite storage in the Book Durable Object", () => {
     ).text();
     expect(search).toContain("1 match for");
     expect(search).toContain("Added after large-book import");
+    const notesSearch = await (
+      await request(stub, `/app/journal?q=${encodeURIComponent("Large book note")}`, {
+        headers: { cookie },
+      })
+    ).text();
+    expect(notesSearch).toContain("1 match for");
+    expect(notesSearch).toContain("Added after large-book import");
 
     // Date-range filtering exercises the indexed date_posted bounds rather
     // than a substr(...) full scan.
@@ -256,6 +264,10 @@ describe("large-book SQLite storage in the Book Durable Object", () => {
 
     const createdGuid = /href="\/app\/journal\/([0-9a-f]{32})"/.exec(search)?.[1];
     if (!createdGuid) throw new Error("missing created transaction link");
+    const detailPosted = await (
+      await request(stub, `/app/journal/${createdGuid}`, { headers: { cookie } })
+    ).text();
+    expect(detailPosted).toContain("Large book note");
     const voided = await form(stub, `/app/journal/${createdGuid}/void`, cookie, {
       reason: "Disposable void test",
     });
@@ -294,6 +306,7 @@ describe("large-book SQLite storage in the Book Durable Object", () => {
       `<gnc:count-data cd:type="transaction">${transactionCount + 2}</gnc:count-data>`,
     );
     expect(exported).toContain("Added after large-book import");
+    expect(exported).toContain("Large book note");
     expect(exported).toContain("Reversal of added transaction");
     expect(exported).toContain("<slot:key>reversed-by</slot:key>");
     expect(exported.match(/<gnc:transaction /g)?.length).toBe(transactionCount + 2);
@@ -355,6 +368,7 @@ describe("large-book SQLite storage in the Book Durable Object", () => {
       date: "2024-06-04",
       description: "Edited transaction",
       num: "E1",
+      notes: "Edited large note",
       "split-account-0": BANK,
       "split-amount-0": "9.99",
       "split-account-1": INCOME,
@@ -371,6 +385,7 @@ describe("large-book SQLite storage in the Book Durable Object", () => {
       })
     ).text();
     expect(detailEdited).toContain("Edited transaction");
+    expect(detailEdited).toContain("Edited large note");
     const confirmDelete = await request(
       stub,
       `/app/journal/${freshGuid}/delete/confirm`,

@@ -553,7 +553,7 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(120);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(137);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);
@@ -580,6 +580,13 @@ describe("MCP tool titles and annotations", () => {
       "cash_flow_statement",
       "account_summary",
       "transaction_report",
+      "general_ledger",
+      "average_balance",
+      "sales_tax_summary",
+      "business_summary",
+      "budget_income_statement",
+      "budget_balance_sheet",
+      "chart_report",
       "tax_schedule",
       "list_customers",
       "get_invoice",
@@ -604,6 +611,7 @@ describe("MCP tool titles and annotations", () => {
       "close_book",
       "create_transaction",
       "update_transaction",
+      "duplicate_transaction",
       "delete_transaction",
       "switch_book",
       "void_transaction",
@@ -631,6 +639,7 @@ describe("MCP tool titles and annotations", () => {
       "update_invoice_line",
       "delete_invoice_line",
       "post_invoice",
+      "unpost_invoice",
       "delete_invoice",
       "create_bill",
       "update_bill",
@@ -638,6 +647,7 @@ describe("MCP tool titles and annotations", () => {
       "update_bill_line",
       "delete_bill_line",
       "post_bill",
+      "unpost_bill",
       "delete_bill",
       "close_book",
     ]) {
@@ -648,6 +658,7 @@ describe("MCP tool titles and annotations", () => {
     }
     for (const dryRunToolName of [
       "update_transaction",
+      "duplicate_transaction",
       "delete_transaction",
       "void_transaction",
       "unvoid_transaction",
@@ -676,6 +687,7 @@ describe("MCP tool titles and annotations", () => {
       "update_invoice_line",
       "delete_invoice_line",
       "post_invoice",
+      "unpost_invoice",
       "delete_invoice",
       "create_bill",
       "update_bill",
@@ -683,6 +695,7 @@ describe("MCP tool titles and annotations", () => {
       "update_bill_line",
       "delete_bill_line",
       "post_bill",
+      "unpost_bill",
       "delete_bill",
     ]) {
       expect(

@@ -1363,8 +1363,10 @@ describe("xml-document statement, customer, invoice and vendor coverage", () => 
     doc.deleteBillEntry("missing");
     doc.deleteBillEntry(guid("153"));
     doc.deleteBill("missing");
-    doc.deleteBill(invAttr);
-    expect(doc.invoice(invAttr)).toBeUndefined();
+    expect(() => doc.deleteBill(invAttr)).toThrow(/unpost/);
+    expect(doc.invoice(invAttr)?.guid).toBe(invAttr);
+    doc.deleteBill(invOwnerless);
+    expect(doc.invoice(invOwnerless)).toBeUndefined();
   });
 
   it("handles vendor sparse reads, updates, in-use checks and bill entries", () => {

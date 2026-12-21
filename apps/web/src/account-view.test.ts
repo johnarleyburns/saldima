@@ -116,6 +116,8 @@ describe("toAccountView", () => {
       type: "BANK",
       code: "101",
       description: "Primary checking account",
+      notes: "",
+      color: null,
       placeholder: false,
       hidden: false,
       currency: "USD",

@@ -202,7 +202,12 @@ export function businessPostingSplits(
   lines: readonly BusinessPostingInput[],
   kind: "invoice" | "bill",
   controlAccountGuid: string,
+  options: { readonly creditNote?: boolean } = {},
 ): { readonly total: Money; readonly splits: BusinessPostingSplit[] } {
+  const sign = (value: Money, invoiceSign: 1 | -1): Money => {
+    const base = invoiceSign === 1 ? value : negateMoney(value);
+    return options.creditNote ? negateMoney(base) : base;
+  };
   let total = money(0n);
   const splits: BusinessPostingSplit[] = [];
   for (const line of lines) {
@@ -210,7 +215,7 @@ export function businessPostingSplits(
     if (line.net.num !== 0n) {
       splits.push({
         accountGuid: line.accountGuid,
-        value: kind === "invoice" ? negateMoney(line.net) : line.net,
+        value: sign(line.net, kind === "invoice" ? -1 : 1),
       });
     }
   }
@@ -220,13 +225,13 @@ export function businessPostingSplits(
     if (tax.amount.num === 0n) continue;
     splits.push({
       accountGuid: tax.accountGuid,
-      value: kind === "invoice" ? negateMoney(tax.amount) : tax.amount,
+      value: sign(tax.amount, kind === "invoice" ? -1 : 1),
     });
   }
   if (total.num !== 0n) {
     splits.push({
       accountGuid: controlAccountGuid,
-      value: kind === "invoice" ? total : negateMoney(total),
+      value: sign(total, kind === "invoice" ? 1 : -1),
     });
   }
   return { total, splits };
