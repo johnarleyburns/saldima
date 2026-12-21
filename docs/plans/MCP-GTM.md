@@ -49,8 +49,8 @@ What already exists in this repo:
   logging of MCP writes. Tenant `Book` DOs retain isolated per-book data and
   remain the credential/token authority; the gateway only routes tenant-scoped
   tokens.
-- 137 tools (`apps/web/src/mcp-tools.ts`):
-  - read/query (54): `list_accounts`, `find_account`,
+- 147 tools (`apps/web/src/mcp-tools.ts`):
+  - read/query (61): `list_accounts`, `find_account`,
     `search_transactions`, `get_transaction`, `get_account_balance`,
     `trial_balance`, `balance_sheet`, `income_statement`,
     `cash_flow_statement`, `account_summary`, `transaction_report`,
@@ -66,8 +66,10 @@ What already exists in this repo:
     `owner_report`, `portfolio_report`, `financial_calculator`,
     `loan_repayment_schedule`, `txf_export`, `list_saved_reports`,
     `multicolumn_report`, `list_securities`, `list_billing_terms`,
-    `list_tax_tables`, `list_employees`, `list_jobs`;
-  - write/action (83): `create_book`, `switch_book`, `create_account`,
+    `list_tax_tables`, `list_employees`, `list_jobs`, `get_book_options`,
+    `advanced_portfolio`, `investment_lots`, `ifrs_cost_basis`,
+    `price_scatter`, `balance_forecast`, `transaction_breakdown`;
+  - write/action (86): `create_book`, `switch_book`, `create_account`,
     `update_account`, `delete_account`, `close_book`, `create_transaction`,
     `update_transaction`, `duplicate_transaction`, `delete_transaction`,
     `void_transaction`,
@@ -93,7 +95,8 @@ What already exists in this repo:
     `create_tax_table`, `update_tax_table`, `delete_tax_table`,
     `create_employee`, `update_employee`, `delete_employee`, `create_job`,
     `update_job`, `delete_job`, `create_security`, `update_security`,
-    `delete_security`, `save_report`, `delete_saved_report`.
+    `delete_security`, `save_report`, `delete_saved_report`,
+    `create_opening_balance`, `update_book_options`, `fetch_quotes`.
   - applicable write tools support `dry_run` previews, and draft invoice/bill
     header/line updates are draft-only while posted documents are immutable
     until an explicit unpost action returns them to drafts.
@@ -119,7 +122,9 @@ MCP universal gateway branch):
    production `email:` indexes, including `test3-dev.saldima.com`).
 2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
    `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
-   `openWorldHint: false`) for all 137 tools; tests assert every tool has them.
+   `openWorldHint`) for all 147 tools; `fetch_quotes` is the one external-network
+   tool (`openWorldHint: true`), the rest are `openWorldHint: false`; tests
+   assert every tool has them.
 3. **[Closed] No reviewer-friendly login path.** Book DO internal gateway
    auth honors `REVIEWER_DEMO_HOST` for the isolated reviewer demo tenant so
    password-only login works there, and `DEMO_HOST` powers a public one-click
@@ -347,7 +352,7 @@ login without moving or losing their data.
 
 - Extend `McpToolDefinition` with optional `title` and
   `annotations: { readOnlyHint, destructiveHint, openWorldHint }`, and populate
-  every one of the 137 tools:
+  every one of the 147 tools:
   - Read-only tools (`list_*`, `find_account`, `search_transactions`,
     `get_*`, reports, `convert_money`): `readOnlyHint: true`,
     `destructiveHint: false`, `openWorldHint: false`; add human-readable
@@ -507,7 +512,7 @@ for the vertical plan.
       callback `https://claude.ai/api/mcp/auth_callback`; loopback ports for
       Claude Code.
 - [x] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
-      and test them (done for all 137 tools).
+      and test them (done for all 147 tools).
 - [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
       promotion), use cases, company/contact, seven compliance attestations.
 - [x] Isolated public demo (`https://demo.saldima.com`) and reviewer demo
@@ -596,7 +601,7 @@ for the vertical plan.
 - Existing production KV email indexes backfilled for 7 tenants / 3 distinct
   customer emails; gateway fallback scans `tenant:<id>` records; test3-dev
   existing book covered by workerd test and manual KV migration.
-- Tool annotations/titles added for all MCP tools at the time (37, now 137);
+- Tool annotations/titles added for all MCP tools at the time (37, now 147);
   descriptions adjusted to remove model-instruction wording.
 - Tests added: `apps/web/src/mcp-gateway.test.ts`,
   `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
@@ -663,6 +668,17 @@ for the vertical plan.
   matrix, status, architecture/spec/environment docs, guide/help copy and
   marketplace metadata (rebuild the upload ZIP from the updated
   `plugin.json`/`mcp.json`/`assets/`).
+- Sixth release parity audit/pass (2026-12-21): expanded to 147 tools with
+  `create_opening_balance`, `get_book_options`, `update_book_options`,
+  `fetch_quotes`, `advanced_portfolio`, `investment_lots`, `ifrs_cost_basis`,
+  `price_scatter`, `balance_forecast` and `transaction_breakdown`; added full
+  GnuCash Income Tax Info fields, equity-type/Opening Balance helper, Book
+  Options company details and built-in invoice/bill print layouts (Classic,
+  Compact, Formal, Tax Invoice), online quote fetching via a fixed Yahoo
+  Finance endpoint, Advanced Portfolio/Investment Lots/IFRS/Price Scatter /
+  Balance Forecast / Transaction Breakdown reports on web and MCP, and
+  aligned all docs, guide/help copy and marketplace metadata. Only Scheme
+  custom reports and non-SimpleFIN online banking remain out of scope.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.
@@ -693,7 +709,7 @@ for the vertical plan.
   does not depend on approval timing.
 - **MCP spec evolution:** keep Streamable HTTP and current OAuth discovery
   metadata; avoid legacy SSE-only paths; monitor directory tool-scan changes.
-- **Tool count/quality:** 137 tools covers the shipped web book operations;
+- **Tool count/quality:** 147 tools covers the shipped web book operations;
   every tool must keep narrow descriptions and accurate side-effect
   annotations. Consider grouping or hiding rarely used write tools only if
   review feedback shows confusion, and keep the README limitations list

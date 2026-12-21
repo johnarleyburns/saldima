@@ -53,6 +53,16 @@ import {
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
 import { ownerReport } from "./business-reports.ts";
 import {
+  balanceForecastReport,
+  transactionBreakdownReport,
+} from "./forecast-reports.ts";
+import {
+  advancedPortfolioReport,
+  ifrsCostBasisReport,
+  investmentLotsReport,
+  priceScatterReport,
+} from "./investment-reports.ts";
+import {
   averageBalanceReport,
   type BusinessSummaryKind,
   budgetBalanceSheet,
@@ -362,6 +372,12 @@ const RAW_TOOL_DEFINITIONS = [
     inputSchema: schema({}),
   },
   {
+    name: "get_book_options",
+    description:
+      "Read this book's GnuCash Book Options -> Business company details plus Saldima's invoice print style and footer.",
+    inputSchema: schema({}),
+  },
+  {
     name: "create_book",
     description:
       'Create a new book (company) in this workspace -- a separate chart of accounts, ledger and reports from every other book here, the same as GnuCash\'s "New File". Does not switch to it: call switch_book with the returned book_id to start operating on it.',
@@ -440,9 +456,27 @@ const RAW_TOOL_DEFINITIONS = [
           type: "boolean",
           description: "A placeholder account holds no transactions, only children.",
         },
+        equity_type: {
+          type: ["string", "null"],
+          description:
+            'GnuCash equity-type slot (e.g. "opening-balance"), or null for none.',
+        },
+        tax_related: {
+          type: "boolean",
+          description: "GnuCash income-tax related flag (independent of the tax code).",
+        },
         tax_us_code: {
           type: ["string", "null"],
           description: "GnuCash income-tax line code (Schedule C/E), or null for none.",
+        },
+        tax_us_payer_name_source: {
+          type: ["string", "null"],
+          description:
+            'GnuCash Income Tax Info payer-name-source (often "current" or "parent").',
+        },
+        tax_us_copy_number: {
+          type: ["string", "null"],
+          description: "GnuCash Income Tax Info integer copy-number, as text.",
         },
         dry_run: {
           type: "boolean",
@@ -451,6 +485,59 @@ const RAW_TOOL_DEFINITIONS = [
       },
       ["name", "type"],
     ),
+  },
+  {
+    name: "create_opening_balance",
+    description:
+      "Desktop GnuCash's opening-balance helper: posts a balanced \"Opening Balance\" transaction against an account and the per-currency Equity Opening Balances account (creating that equity account with GnuCash's opening-balance equity-type slot if needed). Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        account_id: {
+          type: "string",
+          description: "The currency account receiving the opening balance.",
+        },
+        date: { type: "string", description: "Posting date, YYYY-MM-DD." },
+        amount: {
+          type: "string",
+          description:
+            'Signed opening balance in the account currency, e.g. "1250.00".',
+        },
+        description: {
+          type: "string",
+          description:
+            'Optional transaction description; defaults to "Opening Balance".',
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate and preview without saving. Default false.",
+        },
+      },
+      ["account_id", "date", "amount"],
+    ),
+  },
+  {
+    name: "update_book_options",
+    description:
+      "Update GnuCash Book Options -> Business (company name, ID, address, phone, fax, website, email, contact) plus Saldima's invoice print style (classic, compact, formal, tax) and footer. Omitted fields stay unchanged; null clears an entry. Use dry_run to preview.",
+    inputSchema: schema({
+      company_name: { type: ["string", "null"] },
+      company_address: { type: ["string", "null"] },
+      company_id: { type: ["string", "null"] },
+      company_phone: { type: ["string", "null"] },
+      company_fax: { type: ["string", "null"] },
+      company_website_url: { type: ["string", "null"] },
+      company_email: { type: ["string", "null"] },
+      company_contact_person: { type: ["string", "null"] },
+      invoice_style: {
+        type: ["string", "null"],
+        enum: ["classic", "compact", "formal", "tax", null],
+      },
+      invoice_footer: { type: ["string", "null"] },
+      dry_run: {
+        type: "boolean",
+        description: "If true, validate and preview without saving. Default false.",
+      },
+    }),
   },
   {
     name: "create_transaction",
@@ -936,9 +1023,41 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "fetch_quotes",
+    description:
+      'Online quote fetching (desktop GnuCash Price Database -> Get Quotes): fetches current security prices for the given ticker symbols from Yahoo Finance\'s public chart endpoint and records them in the Price Database with source "yahoo". Fixed provider URL; symbol-validated; no arbitrary URLs. Use dry_run to fetch and preview without saving.',
+    inputSchema: schema(
+      {
+        symbols: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: { type: "string" },
+          description:
+            'Ticker symbols such as ["AAPL", "BRK-B"]; stored as commodities in the NASDAQ namespace unless an existing commodity has another space.',
+        },
+        currency: {
+          type: "string",
+          description:
+            "ISO 4217 currency for the new prices; defaults to the book currency.",
+        },
+        commodity_space: {
+          type: "string",
+          description: "Commodity namespace for the symbols; defaults to NASDAQ.",
+        },
+        dry_run: {
+          type: "boolean",
+          description:
+            "If true, fetch and preview quotes without saving. Default false.",
+        },
+      },
+      ["symbols"],
+    ),
+  },
+  {
     name: "create_price",
     description:
-      'Adds a manual price (exchange rate or security price) to the price database, source always "user:price-editor" -- there is no online quote fetching.',
+      'Adds a manual price (exchange rate or security price) to the price database; manual prices default to source "user:price-editor". Use fetch_quotes to download current security quotes.',
     inputSchema: schema(
       {
         commodity_space: {
@@ -961,6 +1080,11 @@ const RAW_TOOL_DEFINITIONS = [
         value: {
           type: "string",
           description: 'How much currency per unit of commodity, e.g. "1.08".',
+        },
+        source: {
+          type: "string",
+          description:
+            'Optional GnuCash price source; defaults to "user:price-editor" (quote fetching records "yahoo").',
         },
         dry_run: {
           type: "boolean",
@@ -1747,9 +1871,27 @@ const RAW_TOOL_DEFINITIONS = [
           type: "boolean",
           description: "Placeholder accounts group children and hold no postings.",
         },
+        equity_type: {
+          type: ["string", "null"],
+          description:
+            'GnuCash equity-type slot (e.g. "opening-balance"), or null to clear.',
+        },
+        tax_related: {
+          type: "boolean",
+          description: "GnuCash income-tax related flag.",
+        },
         tax_us_code: {
           type: ["string", "null"],
           description: "GnuCash tax-US code for Schedule C/E, or null to clear.",
+        },
+        tax_us_payer_name_source: {
+          type: ["string", "null"],
+          description:
+            'GnuCash Income Tax Info payer-name-source (often "current" or "parent"), or null to clear.',
+        },
+        tax_us_copy_number: {
+          type: ["string", "null"],
+          description: "GnuCash Income Tax Info integer copy-number, or null to clear.",
         },
         dry_run: {
           type: "boolean",
@@ -2825,7 +2967,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "portfolio_report",
     description:
-      "Portfolio report for Stock and Mutual Fund accounts: units held, book value, nearest stored price, market value and unrealized gain as of a date (never online quotes).",
+      "Portfolio report for Stock and Mutual Fund accounts: units held, book value, nearest stored price, market value and unrealized gain as of a date, using the Price Database (use fetch_quotes to refresh online prices).",
     inputSchema: schema({
       as_of: { type: "string", description: "YYYY-MM-DD; defaults today." },
       currency: {
@@ -2833,6 +2975,125 @@ const RAW_TOOL_DEFINITIONS = [
         description: "Report currency; defaults book currency.",
       },
     }),
+  },
+  {
+    name: "advanced_portfolio",
+    description:
+      "Desktop GnuCash's Advanced Portfolio report: per-security units, nearest price, market value, cost basis (average, FIFO or FILO), money in/out, realized/unrealized/total gain, income, brokerage fees, total return and rate of return.",
+    inputSchema: schema(
+      {
+        as_of: { type: "string", description: "As-of date, YYYY-MM-DD." },
+        currency: { type: "string", description: "ISO 4217 report currency." },
+        basis_method: {
+          type: "string",
+          enum: ["average", "fifo", "filo"],
+          description: "Cost basis method; defaults to average.",
+        },
+        include_zero_shares: { type: "boolean" },
+        include_brokerage: { type: "boolean" },
+      },
+      ["as_of", "currency"],
+    ),
+  },
+  {
+    name: "balance_forecast",
+    description:
+      "Desktop GnuCash's Balance Forecast report: projects selected BANK/CASH account balances across day/week/month points from posted entries plus enabled scheduled-transaction occurrences, with minimum and ending balance.",
+    inputSchema: schema(
+      {
+        from: { type: "string", description: "Start date, YYYY-MM-DD." },
+        to: {
+          type: "string",
+          description: "End date, YYYY-MM-DD; must be on/after from.",
+        },
+        interval: {
+          type: "string",
+          enum: ["day", "week", "month"],
+          description: "Interval between points; defaults to month.",
+        },
+        currency: { type: "string", description: "ISO 4217 report currency." },
+        account_id: {
+          type: "string",
+          description:
+            "Optional one BANK/CASH account guid; defaults all BANK/CASH accounts.",
+        },
+      },
+      ["from", "to", "currency"],
+    ),
+  },
+  {
+    name: "transaction_breakdown",
+    description:
+      "Desktop GnuCash's Transaction Breakdown Report: for one account, one row per posted non-void transaction in a period with columns for each other linked account and totals.",
+    inputSchema: schema(
+      {
+        account_id: { type: "string", description: "Account guid to break down." },
+        from: { type: "string", description: "Start date, YYYY-MM-DD." },
+        to: { type: "string", description: "End date, YYYY-MM-DD." },
+        description_filter: {
+          type: "string",
+          description: "Optional case-insensitive description substring filter.",
+        },
+      },
+      ["account_id", "from", "to"],
+    ),
+  },
+  {
+    name: "investment_lots",
+    description:
+      "Desktop GnuCash's Investment Lots report: for each GnuCash lot, bought/sold units and values, sold cost basis, remaining basis/value, realized/unrealized gains and ROI.",
+    inputSchema: schema(
+      {
+        as_of: {
+          type: "string",
+          description: "As-of date, YYYY-MM-DD; defaults to all time.",
+        },
+        currency: { type: "string", description: "ISO 4217 report currency." },
+        include_closed: { type: "boolean" },
+      },
+      ["currency"],
+    ),
+  },
+  {
+    name: "ifrs_cost_basis",
+    description:
+      "Desktop GnuCash's IFRS weighted-average cost basis report: per-transaction average cost basis, basis of sale, proceeds, realized gain and cumulative gross/net profit and total return, for one or all Stock/Mutual Fund accounts.",
+    inputSchema: schema(
+      {
+        from: { type: "string", description: "Optional start date, YYYY-MM-DD." },
+        to: { type: "string", description: "Optional end date, YYYY-MM-DD." },
+        account_id: {
+          type: "string",
+          description: "Optional Stock/Mutual Fund account guid.",
+        },
+        currency: { type: "string", description: "ISO 4217 report currency." },
+      },
+      ["currency"],
+    ),
+  },
+  {
+    name: "price_scatter",
+    description:
+      "Desktop GnuCash's Price scatter plot report data: dates/prices for a commodity in a currency from the Price Database, actual transactions, or same-day weighted-average trades, optionally inverted.",
+    inputSchema: schema(
+      {
+        commodity_space: {
+          type: "string",
+          description: "Commodity namespace, e.g. NASDAQ.",
+        },
+        commodity_id: { type: "string", description: "Commodity symbol, e.g. ACME." },
+        currency: { type: "string", description: "ISO 4217 quote currency." },
+        from: { type: "string", description: "Start date, YYYY-MM-DD." },
+        to: { type: "string", description: "End date, YYYY-MM-DD." },
+        source: {
+          type: "string",
+          enum: ["pricedb", "actual-transactions", "weighted-average"],
+          description: "Price source; defaults to pricedb.",
+        },
+        invert: { type: "boolean" },
+      },
+      ["commodity_space", "commodity_id", "currency", "from", "to"],
+    ),
   },
   {
     name: "financial_calculator",
@@ -3283,6 +3544,44 @@ const TOOL_METADATA = {
   create_book: { title: "Create book", readOnly: false, destructive: false },
   switch_book: { title: "Switch active book", readOnly: false, destructive: false },
   create_account: { title: "Create account", readOnly: false, destructive: false },
+  create_opening_balance: {
+    title: "Create opening balance transaction",
+    readOnly: false,
+    destructive: false,
+  },
+  get_book_options: { title: "Get book options", readOnly: true, destructive: false },
+  update_book_options: {
+    title: "Update book options",
+    readOnly: false,
+    destructive: false,
+  },
+  fetch_quotes: { title: "Fetch online quotes", readOnly: false, destructive: false },
+  advanced_portfolio: {
+    title: "Advanced Portfolio report",
+    readOnly: true,
+    destructive: false,
+  },
+  balance_forecast: {
+    title: "Balance Forecast report",
+    readOnly: true,
+    destructive: false,
+  },
+  transaction_breakdown: {
+    title: "Transaction Breakdown report",
+    readOnly: true,
+    destructive: false,
+  },
+  investment_lots: {
+    title: "Investment Lots report",
+    readOnly: true,
+    destructive: false,
+  },
+  ifrs_cost_basis: {
+    title: "IFRS cost basis report",
+    readOnly: true,
+    destructive: false,
+  },
+  price_scatter: { title: "Price scatter report", readOnly: true, destructive: false },
   create_transaction: { title: "Post transaction", readOnly: false, destructive: true },
   update_transaction: {
     title: "Update transaction",
@@ -3617,7 +3916,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] =
       annotations: {
         readOnlyHint: metadata.readOnly,
         destructiveHint: metadata.destructive,
-        openWorldHint: false,
+        openWorldHint: tool.name === "fetch_quotes",
       },
     };
   });
@@ -5943,6 +6242,531 @@ export function toolPortfolioReport(
     total_market_value: format(report.totalMarketValue),
     total_unrealized_gain: format(report.totalUnrealizedGain),
     unpriced_accounts: report.unpricedAccounts,
+  };
+}
+
+export function toolBalanceForecastReport(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  args: {
+    readonly from: string;
+    readonly to: string;
+    readonly interval?: "day" | "week" | "month";
+    readonly currency: string;
+    readonly account_id?: string;
+  },
+): {
+  from: string;
+  to: string;
+  interval: string;
+  currency: string;
+  account_ids: string[];
+  points: Array<{
+    date: string;
+    balance: string;
+    scheduled_change: string;
+  }>;
+  scheduled_occurrences: Array<{
+    date: string;
+    scheduled_transaction_id: string;
+    name: string;
+    amount: string;
+  }>;
+  minimum_balance: string;
+  ending_balance: string;
+} {
+  const report = balanceForecastReport(document, accounts, {
+    from: args.from,
+    to: args.to,
+    interval: args.interval ?? "month",
+    currency: args.currency,
+    ...(args.account_id !== undefined ? { accountGuids: [args.account_id] } : {}),
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    from: report.from,
+    to: report.to,
+    interval: report.interval,
+    currency: report.currency,
+    account_ids: [...report.accountGuids],
+    points: report.points.map((point) => ({
+      date: point.date,
+      balance: moneyText(point.balance),
+      scheduled_change: moneyText(point.scheduledChange),
+    })),
+    scheduled_occurrences: report.scheduledOccurrences.map((occurrence) => ({
+      date: occurrence.date,
+      scheduled_transaction_id: occurrence.scheduledTransactionGuid,
+      name: occurrence.name,
+      amount: moneyText(occurrence.amount),
+    })),
+    minimum_balance: moneyText(report.minimumBalance),
+    ending_balance: moneyText(report.endingBalance),
+  };
+}
+
+export function toolTransactionBreakdownReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly account_id: string;
+    readonly from: string;
+    readonly to: string;
+    readonly description_filter?: string;
+  },
+): {
+  account_id: string;
+  from: string;
+  to: string;
+  columns: Array<{ account_id: string; account: string }>;
+  rows: Array<{
+    transaction_id: string;
+    date: string;
+    num: string;
+    description: string;
+    total: string;
+    amounts: Record<string, string>;
+  }>;
+  totals: { total: string; by_account: Record<string, string> };
+} {
+  const report = transactionBreakdownReport(accounts, splits, {
+    accountGuid: args.account_id,
+    from: args.from,
+    to: args.to,
+    ...(args.description_filter !== undefined
+      ? { descriptionFilter: args.description_filter }
+      : {}),
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  const amounts: Record<string, string> = {};
+  for (const column of report.columns) {
+    amounts[column.accountGuid] = moneyText(
+      report.rows.reduce(
+        (sum, row) => addMoney(sum, row.amounts.get(column.accountGuid) ?? money(0n)),
+        money(0n),
+      ),
+    );
+  }
+  const totalsByAccount: Record<string, string> = {};
+  for (const [guid, value] of report.totals.byAccount) {
+    totalsByAccount[guid] = moneyText(value);
+  }
+  return {
+    account_id: report.accountGuid,
+    from: report.from,
+    to: report.to,
+    columns: report.columns.map((column) => ({
+      account_id: column.accountGuid,
+      account: column.account,
+    })),
+    rows: report.rows.map((row) => {
+      const rowAmounts: Record<string, string> = {};
+      for (const column of report.columns) {
+        rowAmounts[column.accountGuid] = moneyText(
+          row.amounts.get(column.accountGuid) ?? money(0n),
+        );
+      }
+      return {
+        transaction_id: row.transactionGuid,
+        date: row.date,
+        num: row.num,
+        description: row.description,
+        total: moneyText(row.total),
+        amounts: rowAmounts,
+      };
+    }),
+    totals: {
+      total: moneyText(report.totals.total),
+      by_account: totalsByAccount,
+    },
+  };
+}
+
+export function toolGetBookOptions(document: GncXmlDocument): {
+  company_name: string;
+  company_address: string;
+  company_id: string;
+  company_phone: string;
+  company_fax: string;
+  company_website_url: string;
+  company_email: string;
+  company_contact_person: string;
+  invoice_style: string;
+  invoice_footer: string;
+} {
+  const info = document.bookBusinessInfo();
+  return {
+    company_name: info.companyName,
+    company_address: info.companyAddress,
+    company_id: info.companyId,
+    company_phone: info.companyPhone,
+    company_fax: info.companyFax,
+    company_website_url: info.companyWebsiteUrl,
+    company_email: info.companyEmail,
+    company_contact_person: info.companyContactPerson,
+    invoice_style: info.invoiceStyle,
+    invoice_footer: info.invoiceFooter,
+  };
+}
+
+function ratePercent(rate: Money | null): string | null {
+  if (rate === null) return null;
+  const percent = multiplyMoney(rate, money(100n));
+  return `${formatRational(percent, 4)}%`;
+}
+
+export function toolAdvancedPortfolioReport(
+  document: GncXmlDocument,
+  args: {
+    readonly as_of: string;
+    readonly currency: string;
+    readonly basis_method?: "average" | "fifo" | "filo";
+    readonly include_zero_shares?: boolean;
+    readonly include_brokerage?: boolean;
+  },
+): {
+  as_of: string;
+  currency: string;
+  basis_method: string;
+  holdings: Array<{
+    account_id: string;
+    account_path: string;
+    symbol: string;
+    units: string;
+    price: string | null;
+    price_date: string | null;
+    market_value: string | null;
+    basis: string;
+    money_in: string;
+    money_out: string;
+    realized_gain: string;
+    unrealized_gain: string | null;
+    total_gain: string;
+    rate_of_gain: string | null;
+    income: string;
+    brokerage: string;
+    total_return: string;
+    rate_of_return: string | null;
+    income_account_ids: string[];
+  }>;
+  totals: {
+    basis: string;
+    market_value: string;
+    money_in: string;
+    money_out: string;
+    realized_gain: string;
+    unrealized_gain: string;
+    total_gain: string;
+    income: string;
+    brokerage: string;
+    total_return: string;
+    rate_of_gain: string | null;
+    rate_of_return: string | null;
+  };
+  unpriced_accounts: number;
+} {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(args.as_of)) {
+    throw new GncXmlError("as_of must be YYYY-MM-DD");
+  }
+  const report = advancedPortfolioReport(document, {
+    asOf: args.as_of,
+    currency: args.currency,
+    ...(args.basis_method !== undefined ? { basisMethod: args.basis_method } : {}),
+    ...(args.include_zero_shares !== undefined
+      ? { includeZeroShares: args.include_zero_shares }
+      : {}),
+    ...(args.include_brokerage !== undefined
+      ? { includeBrokerage: args.include_brokerage }
+      : {}),
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  const quantityText = (value: Money): string =>
+    formatDecimal(value, 6).replace(/0+$/, "").replace(/\.$/, "");
+  return {
+    as_of: report.asOf,
+    currency: report.currency,
+    basis_method: report.basisMethod,
+    holdings: report.holdings.map((row) => ({
+      account_id: row.accountGuid,
+      account_path: row.account,
+      symbol: row.symbol,
+      units: quantityText(row.units),
+      price: row.price ? formatRational(row.price, 8) : null,
+      price_date: row.priceDate,
+      market_value: row.marketValue ? moneyText(row.marketValue) : null,
+      basis: moneyText(row.basis),
+      money_in: moneyText(row.moneyIn),
+      money_out: moneyText(row.moneyOut),
+      realized_gain: moneyText(row.realizedGain),
+      unrealized_gain: row.unrealizedGain ? moneyText(row.unrealizedGain) : null,
+      total_gain: moneyText(row.totalGain),
+      rate_of_gain: ratePercent(row.rateOfGain),
+      income: moneyText(row.income),
+      brokerage: moneyText(row.brokerage),
+      total_return: moneyText(row.totalReturn),
+      rate_of_return: ratePercent(row.rateOfReturn),
+      income_account_ids: [...row.incomeAccountGuids],
+    })),
+    totals: {
+      basis: moneyText(report.totals.basis),
+      market_value: moneyText(report.totals.marketValue),
+      money_in: moneyText(report.totals.moneyIn),
+      money_out: moneyText(report.totals.moneyOut),
+      realized_gain: moneyText(report.totals.realizedGain),
+      unrealized_gain: moneyText(report.totals.unrealizedGain),
+      total_gain: moneyText(report.totals.totalGain),
+      income: moneyText(report.totals.income),
+      brokerage: moneyText(report.totals.brokerage),
+      total_return: moneyText(report.totals.totalReturn),
+      rate_of_gain: ratePercent(report.totals.rateOfGain),
+      rate_of_return: ratePercent(report.totals.rateOfReturn),
+    },
+    unpriced_accounts: report.unpricedAccounts,
+  };
+}
+
+export function toolInvestmentLotsReport(
+  document: GncXmlDocument,
+  args: {
+    readonly as_of?: string;
+    readonly currency: string;
+    readonly include_closed?: boolean;
+  },
+): {
+  as_of: string;
+  currency: string;
+  rows: Array<{
+    lot_id: string;
+    account_id: string;
+    account_path: string;
+    symbol: string;
+    title: string;
+    opened: string;
+    closed: string | null;
+    bought_units: string;
+    bought_value: string;
+    sold_splits: number;
+    sold_units: string;
+    sold_basis: string;
+    sold_value: string;
+    end_units: string;
+    end_basis: string;
+    end_price: string | null;
+    end_value: string | null;
+    realized_gain: string;
+    realized_roi: string | null;
+    unrealized_gain: string | null;
+    unrealized_roi: string | null;
+  }>;
+  totals: {
+    bought_value: string;
+    sold_value: string;
+    sold_basis: string;
+    realized_gain: string;
+    end_basis: string;
+    end_value: string;
+    unrealized_gain: string;
+  };
+} {
+  const asOf = args.as_of ?? "9999-12-31";
+  if (asOf !== "9999-12-31" && !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
+    throw new GncXmlError("as_of must be YYYY-MM-DD");
+  }
+  const report = investmentLotsReport(document, {
+    asOf,
+    currency: args.currency,
+    ...(args.include_closed !== undefined
+      ? { includeClosed: args.include_closed }
+      : {}),
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  const quantityText = (value: Money): string =>
+    formatDecimal(value, 6).replace(/0+$/, "").replace(/\.$/, "");
+  const rateText = (value: Money | null): string | null =>
+    value === null ? null : ratePercent(value);
+  return {
+    as_of: report.asOf,
+    currency: report.currency,
+    rows: report.rows.map((row) => ({
+      lot_id: row.lotGuid,
+      account_id: row.accountGuid,
+      account_path: row.account,
+      symbol: row.symbol,
+      title: row.title,
+      opened: row.opened,
+      closed: row.closed,
+      bought_units: quantityText(row.boughtUnits),
+      bought_value: moneyText(row.boughtValue),
+      sold_splits: row.soldSplits,
+      sold_units: quantityText(row.soldUnits),
+      sold_basis: moneyText(row.soldBasis),
+      sold_value: moneyText(row.soldValue),
+      end_units: quantityText(row.endUnits),
+      end_basis: moneyText(row.endBasis),
+      end_price: row.endPrice ? formatRational(row.endPrice, 8) : null,
+      end_value: row.endValue ? moneyText(row.endValue) : null,
+      realized_gain: moneyText(row.realizedGain),
+      realized_roi: rateText(row.realizedRoi),
+      unrealized_gain: row.unrealizedGain ? moneyText(row.unrealizedGain) : null,
+      unrealized_roi: rateText(row.unrealizedRoi),
+    })),
+    totals: {
+      bought_value: moneyText(report.totals.boughtValue),
+      sold_value: moneyText(report.totals.soldValue),
+      sold_basis: moneyText(report.totals.soldBasis),
+      realized_gain: moneyText(report.totals.realizedGain),
+      end_basis: moneyText(report.totals.endBasis),
+      end_value: moneyText(report.totals.endValue),
+      unrealized_gain: moneyText(report.totals.unrealizedGain),
+    },
+  };
+}
+
+export function toolIfrsCostBasisReport(
+  document: GncXmlDocument,
+  args: {
+    readonly from?: string;
+    readonly to?: string;
+    readonly account_id?: string;
+    readonly currency: string;
+  },
+): {
+  from: string | null;
+  to: string | null;
+  account_id: string | null;
+  currency: string;
+  rows: Array<{
+    date: string;
+    transaction_id: string;
+    description: string;
+    type: string;
+    trans_units: string;
+    cumulative_units: string;
+    purchase_value: string;
+    purchase_cost: string;
+    dividends: string;
+    proceeds_value: string;
+    proceeds_cost: string;
+    cumulative_average_cost_basis: string;
+    average_cost_per_unit: string | null;
+    average_cost_basis_of_sale: string;
+    net_proceeds: string;
+    gain_post_commission: string;
+    gain_pre_commission: string;
+    cumulative_gross_profit: string;
+    cumulative_net_profit: string;
+    cumulative_total_return: string;
+  }>;
+  accounts: Array<{
+    account_id: string;
+    account_path: string;
+    symbol: string;
+    ending_units: string;
+    ending_average_cost_basis: string;
+    realized_gain: string;
+    total_return: string;
+  }>;
+} {
+  if (args.from !== undefined) requiredDateArg("from", args.from);
+  if (args.to !== undefined) requiredDateArg("to", args.to);
+  const report = ifrsCostBasisReport(document, {
+    ...(args.from !== undefined ? { from: args.from } : {}),
+    ...(args.to !== undefined ? { to: args.to } : {}),
+    ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+    currency: args.currency,
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  const quantityText = (value: Money): string =>
+    formatDecimal(value, 6).replace(/0+$/, "").replace(/\.$/, "");
+  return {
+    from: report.from ?? null,
+    to: report.to ?? null,
+    account_id: report.accountGuid,
+    currency: report.currency,
+    rows: report.rows.map((row) => ({
+      date: row.date,
+      transaction_id: row.transactionGuid,
+      description: row.description,
+      type: row.type,
+      trans_units: quantityText(row.transUnits),
+      cumulative_units: quantityText(row.cumulativeUnits),
+      purchase_value: moneyText(row.purchaseValue),
+      purchase_cost: moneyText(row.purchaseCost),
+      dividends: moneyText(row.dividends),
+      proceeds_value: moneyText(row.proceedsValue),
+      proceeds_cost: moneyText(row.proceedsCost),
+      cumulative_average_cost_basis: moneyText(row.cumulativeAverageCostBasis),
+      average_cost_per_unit: row.averageCostPerUnit
+        ? formatRational(row.averageCostPerUnit, 8)
+        : null,
+      average_cost_basis_of_sale: moneyText(row.averageCostBasisOfSale),
+      net_proceeds: moneyText(row.netProceeds),
+      gain_post_commission: moneyText(row.gainPostCommission),
+      gain_pre_commission: moneyText(row.gainPreCommission),
+      cumulative_gross_profit: moneyText(row.cumulativeGrossProfit),
+      cumulative_net_profit: moneyText(row.cumulativeNetProfit),
+      cumulative_total_return: moneyText(row.cumulativeTotalReturn),
+    })),
+    accounts: report.accounts.map((account) => ({
+      account_id: account.accountGuid,
+      account_path: account.account,
+      symbol: account.symbol,
+      ending_units: quantityText(account.endingUnits),
+      ending_average_cost_basis: moneyText(account.endingAverageCostBasis),
+      realized_gain: moneyText(account.realizedGain),
+      total_return: moneyText(account.totalReturn),
+    })),
+  };
+}
+
+export function toolPriceScatterReport(
+  document: GncXmlDocument,
+  args: {
+    readonly commodity_space: string;
+    readonly commodity_id: string;
+    readonly currency: string;
+    readonly from: string;
+    readonly to: string;
+    readonly source?: "pricedb" | "actual-transactions" | "weighted-average";
+    readonly invert?: boolean;
+  },
+): {
+  commodity: string;
+  currency: string;
+  from: string;
+  to: string;
+  source: string;
+  invert: boolean;
+  points: Array<{
+    date: string;
+    time: string;
+    value: string;
+    transaction_id: string | null;
+  }>;
+} {
+  requiredDateArg("from", args.from);
+  requiredDateArg("to", args.to);
+  const report = priceScatterReport(document, {
+    commodity: { space: args.commodity_space, id: args.commodity_id },
+    currency: { space: "CURRENCY", id: args.currency },
+    from: args.from,
+    to: args.to,
+    ...(args.source !== undefined ? { source: args.source } : {}),
+    ...(args.invert !== undefined ? { invert: args.invert } : {}),
+  });
+  return {
+    commodity: `${report.commodity.space}:${report.commodity.id}`,
+    currency: report.currency.id,
+    from: report.from,
+    to: report.to,
+    source: report.source,
+    invert: report.invert,
+    points: report.points.map((point) => ({
+      date: point.date,
+      time: point.time,
+      value: formatRational(point.value, 8),
+      transaction_id: point.transactionGuid,
+    })),
   };
 }
 

@@ -103,6 +103,37 @@ export interface XmlLot {
   readonly invoiceGuid: string | null;
 }
 
+export const INVOICE_PRINT_STYLES = ["classic", "compact", "formal", "tax"] as const;
+export type InvoicePrintStyle = (typeof INVOICE_PRINT_STYLES)[number];
+
+/** GnuCash Book Options -> Business (plus Saldima's invoice print settings). */
+export interface BookBusinessInfo {
+  readonly companyName: string;
+  readonly companyAddress: string;
+  readonly companyId: string;
+  readonly companyPhone: string;
+  readonly companyFax: string;
+  readonly companyWebsiteUrl: string;
+  readonly companyEmail: string;
+  readonly companyContactPerson: string;
+  readonly invoiceStyle: InvoicePrintStyle;
+  readonly invoiceFooter: string;
+}
+
+export interface UpdateBookBusinessInfoInput {
+  /** `null` or `""` clears the entry. */
+  readonly companyName?: string | null;
+  readonly companyAddress?: string | null;
+  readonly companyId?: string | null;
+  readonly companyPhone?: string | null;
+  readonly companyFax?: string | null;
+  readonly companyWebsiteUrl?: string | null;
+  readonly companyEmail?: string | null;
+  readonly companyContactPerson?: string | null;
+  readonly invoiceStyle?: InvoicePrintStyle | null;
+  readonly invoiceFooter?: string | null;
+}
+
 export interface XmlAccount {
   readonly guid: string;
   readonly name: string;
@@ -119,12 +150,17 @@ export interface XmlAccount {
   readonly hidden: boolean;
   readonly placeholder: boolean;
   /**
+   * GnuCash's `equity-type` KVP slot (e.g. `"opening-balance"` for the
+   * dedicated equity account `gnc_account_create_opening_balance` posts
+   * against). `null` when unset.
+   */
+  readonly equityType: string | null;
+  /**
    * Real desktop GnuCash's own "Income Tax Info" flag (`tax-related`, a
    * flat KVP slot -- confirmed against `libgnucash/engine/Account.cpp`'s
    * `xaccAccountGetTaxRelated`/`SetTaxRelated`; see `tax-lines.ts`'s module
-   * doc for the full research trail). True whenever {@linkcode taxUsCode}
-   * is set; exposed separately because real GnuCash tracks it separately
-   * (a tax-related account can in principle carry no code yet).
+   * doc for the full research trail). Tracked separately from the tax code,
+   * matching GnuCash (a tax-related account can carry no code yet).
    */
   readonly taxRelated: boolean;
   /**
@@ -133,6 +169,16 @@ export interface XmlAccount {
    * understands. `null` when the account has no tax-line mapping set.
    */
   readonly taxUsCode: string | null;
+  /**
+   * The `tax-US` frame's `payer-name-source` entry (GnuCash's Income Tax
+   * Info dialog; typically `"current"` or `"parent"`). `null` when unset.
+   */
+  readonly taxUsPayerNameSource: string | null;
+  /**
+   * The `tax-US` frame's `copy-number` integer entry as its textual form,
+   * e.g. `"2"`. `null` when unset.
+   */
+  readonly taxUsCopyNumber: string | null;
 }
 
 export interface XmlSplit {
@@ -367,8 +413,8 @@ export interface BudgetPeriodRange {
 /**
  * A GnuCash `GNCPrice`: one entry in the book's price database, recording
  * `value` units of `currency` per unit of `commodity` as of `time`.
- * Milestone 1 (issue tracked in the repo): every price this engine
- * creates has `source: "user:price-editor"` -- no online quote fetching.
+ * Manual prices use `source: "user:price-editor"`; online quote fetching
+ * records the provider name (currently `"yahoo"`).
  */
 export interface XmlPrice {
   readonly guid: string;
@@ -388,6 +434,8 @@ export interface CreatePriceInput {
   readonly time: string;
   readonly type?: string;
   readonly value: Money;
+  /** Defaults to `"user:price-editor"`; quote fetching passes its provider name. */
+  readonly source?: string;
 }
 
 export interface UpdatePriceInput {
@@ -964,6 +1012,11 @@ export interface CreateAccountInput {
   readonly color?: string;
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
+  readonly equityType?: string | null;
+  readonly taxRelated?: boolean;
+  readonly taxUsCode?: string | null;
+  readonly taxUsPayerNameSource?: string | null;
+  readonly taxUsCopyNumber?: string | null;
 }
 
 export interface UpdateAccountInput {
@@ -979,15 +1032,29 @@ export interface UpdateAccountInput {
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
   /**
+   * Sets (`"opening-balance"` or another GnuCash equity type) or clears
+   * (`null`) the account's `equity-type` slot.
+   */
+  readonly equityType?: string | null;
+  /**
+   * Sets the flat `tax-related` flag independently of the tax code.
+   * Passing `taxUsCode` without `taxRelated` keeps the convenience
+   * behaviour of setting the flag to true when a code is set; clearing the
+   * only remaining tax-US entry clears the flag unless this is passed
+   * explicitly.
+   */
+  readonly taxRelated?: boolean;
+  /**
    * Sets (a real TXF code string, e.g. `"N293"`) or clears (`null`) this
    * account's tax-line mapping -- see {@linkcode XmlAccount.taxUsCode}.
-   * Setting a code also sets the real `tax-related` flag to `true`;
-   * clearing it (`null`) clears both, removing the `tax-US` frame once
-   * nothing else is left in it -- so a book that never uses this feature
-   * never gains the slot, and desktop GnuCash's own other `tax-US`
-   * entries (`payer-name-source`, `copy-number`) are never deleted.
+   * Other `tax-US` entries (`payer-name-source`, `copy-number`, or any
+   * unknown slot desktop GnuCash stores) are preserved.
    */
   readonly taxUsCode?: string | null;
+  /** Sets or clears the `tax-US` frame's `payer-name-source` entry. */
+  readonly taxUsPayerNameSource?: string | null;
+  /** Sets or clears the `tax-US` frame's integer `copy-number` entry. */
+  readonly taxUsCopyNumber?: string | null;
 }
 
 export interface PostSplitInput {
@@ -1701,6 +1768,44 @@ function readFrameSlotEntries(owner: XmlNode, frameKey: string): Map<string, str
     if (key && valueNode) entries.set(key, decoded(valueNode));
   }
   return entries;
+}
+
+/** Finds a frame entry's `<slot:value type="frame">` node inside a slots node. */
+function findFrameValue(
+  slots: XmlNode | undefined,
+  frameKey: string,
+): XmlNode | undefined {
+  if (!slots) return undefined;
+  const slot = findSlot(slots, frameKey);
+  const value = slot ? first(slot, "value") : undefined;
+  return value && value.attributes.type === "frame" ? value : undefined;
+}
+
+/** Finds or creates a frame entry's `<slot:value type="frame">` node; repairs malformed existing slots. */
+function findOrCreateFrameValue(slots: XmlNode, frameKey: string): XmlNode {
+  const existing = findSlot(slots, frameKey);
+  if (existing) {
+    const value = first(existing, "value");
+    if (value && value.attributes.type === "frame") return value;
+    removeChild(slots, existing);
+  }
+  const created = node("slot:value", { type: "frame" });
+  slots.children.push(node("slot", {}, [leaf("slot:key", frameKey), created]));
+  return created;
+}
+
+/** Removes a frame slot once it has no entries left, keeping other slots untouched. */
+function pruneEmptyFrameSlot(slots: XmlNode, frameKey: string): void {
+  const slot = findSlot(slots, frameKey);
+  if (!slot) return;
+  const value = first(slot, "value");
+  if (
+    !value ||
+    value.attributes.type !== "frame" ||
+    children(value, "slot").length === 0
+  ) {
+    removeChild(slots, slot);
+  }
 }
 
 /** Finds one entry's own `<slot>` node (not its parent frame) inside a frame value. */
@@ -2845,8 +2950,13 @@ export class GncXmlDocument {
       color: readStringSlot(accountNode, "color"),
       hidden: readBooleanSlot(accountNode, "hidden"),
       placeholder: readBooleanSlot(accountNode, "placeholder"),
+      equityType: readStringSlot(accountNode, "equity-type"),
       taxRelated: readBooleanSlot(accountNode, "tax-related"),
       taxUsCode: readFrameSlotEntries(accountNode, "tax-US").get("code") ?? null,
+      taxUsPayerNameSource:
+        readFrameSlotEntries(accountNode, "tax-US").get("payer-name-source") ?? null,
+      taxUsCopyNumber:
+        readFrameSlotEntries(accountNode, "tax-US").get("copy-number") ?? null,
     };
   }
 
@@ -2875,12 +2985,19 @@ export class GncXmlDocument {
     if (input.parentGuid) order.push({ scalar: "parent" });
     order.push({ scalar: "code" }, { scalar: "description" });
     this.accountOrder.set(guid, order);
-    if (input.hidden || input.placeholder || input.notes || input.color) {
+    if (
+      input.hidden ||
+      input.placeholder ||
+      input.notes ||
+      input.color ||
+      input.equityType
+    ) {
       const slots = this.ensureAccountSlots(guid, accountNode);
       if (input.placeholder) setBooleanSlot(slots, "placeholder", true);
       if (input.hidden) setBooleanSlot(slots, "hidden", true);
       if (input.notes) setStringSlot(slots, "notes", input.notes);
       if (input.color) setStringSlot(slots, "color", input.color);
+      if (input.equityType) setStringSlot(slots, "equity-type", input.equityType);
     }
     this.insertAccountNode(accountNode);
     this.accountNodes.set(guid, accountNode);
@@ -2894,6 +3011,23 @@ export class GncXmlDocument {
       code: input.code ?? "",
       description: input.description ?? "",
     });
+    if (
+      input.taxRelated !== undefined ||
+      input.taxUsCode !== undefined ||
+      input.taxUsPayerNameSource !== undefined ||
+      input.taxUsCopyNumber !== undefined
+    ) {
+      this.updateAccount(guid, {
+        ...(input.taxRelated !== undefined ? { taxRelated: input.taxRelated } : {}),
+        ...(input.taxUsCode !== undefined ? { taxUsCode: input.taxUsCode } : {}),
+        ...(input.taxUsPayerNameSource !== undefined
+          ? { taxUsPayerNameSource: input.taxUsPayerNameSource }
+          : {}),
+        ...(input.taxUsCopyNumber !== undefined
+          ? { taxUsCopyNumber: input.taxUsCopyNumber }
+          : {}),
+      });
+    }
     return this.readAccount(guid);
   }
 
@@ -2974,7 +3108,11 @@ export class GncXmlDocument {
     if (
       patch.hidden !== undefined ||
       patch.placeholder !== undefined ||
+      patch.equityType !== undefined ||
+      patch.taxRelated !== undefined ||
       patch.taxUsCode !== undefined ||
+      patch.taxUsPayerNameSource !== undefined ||
+      patch.taxUsCopyNumber !== undefined ||
       patch.notes !== undefined ||
       patch.color !== undefined
     ) {
@@ -2982,7 +3120,17 @@ export class GncXmlDocument {
       if (patch.hidden !== undefined) setBooleanSlot(slots, "hidden", patch.hidden);
       if (patch.placeholder !== undefined)
         setBooleanSlot(slots, "placeholder", patch.placeholder);
-      if (patch.taxUsCode !== undefined) this.setTaxUsCode(slots, patch.taxUsCode);
+      if (patch.equityType !== undefined) {
+        setStringSlot(slots, "equity-type", patch.equityType ? patch.equityType : null);
+      }
+      if (
+        patch.taxRelated !== undefined ||
+        patch.taxUsCode !== undefined ||
+        patch.taxUsPayerNameSource !== undefined ||
+        patch.taxUsCopyNumber !== undefined
+      ) {
+        this.setTaxUsFields(slots, patch);
+      }
       if (patch.notes !== undefined) {
         setStringSlot(slots, "notes", patch.notes ? patch.notes : null);
       }
@@ -2995,41 +3143,81 @@ export class GncXmlDocument {
   }
 
   /**
-   * Writes the real `tax-related` flat slot plus the `tax-US` frame's
-   * `code` entry -- see {@linkcode XmlAccount.taxUsCode} and `tax-lines.ts`
-   * for the schema this mirrors. `null` clears the flag and the `code`
-   * leaf, matching desktop GnuCash's own `xaccAccountSetTaxUSCode(account,
-   * NULL)` behaviour, while keeping any other `tax-US` entries it holds.
+   * Writes GnuCash's real `tax-related` flat slot and the `tax-US` frame's
+   * `code`, `payer-name-source` and `copy-number` entries. Unknown entries
+   * desktop GnuCash (or a future version) stored in that frame are kept
+   * verbatim -- only the requested entries are touched -- and the frame
+   * disappears once its last entry is removed. `taxRelated` is honored
+   * independently when supplied; otherwise setting a code turns it on and
+   * removing the last tax-US entry turns it off.
    */
-  private setTaxUsCode(slots: XmlNode, taxUsCode: string | null): void {
-    setBooleanSlot(slots, "tax-related", taxUsCode !== null);
+  private setTaxUsFields(
+    slots: XmlNode,
+    patch: {
+      readonly taxRelated?: boolean;
+      readonly taxUsCode?: string | null;
+      readonly taxUsPayerNameSource?: string | null;
+      readonly taxUsCopyNumber?: string | null;
+    },
+  ): void {
     const frameSlot = findSlot(slots, "tax-US");
-    if (taxUsCode === null) {
-      // Only the `code` leaf is this app's to clear. Desktop GnuCash's
-      // own Income Tax Info dialog also keeps `payer-name-source` and
-      // `copy-number` in this same frame -- slots this app doesn't model
-      // and so must never delete (CLAUDE.md: keep what we do not model).
-      // The frame itself goes only once nothing else is left in it.
-      if (!frameSlot) return;
-      const frameValue = first(frameSlot, "value");
-      if (frameValue) removeFrameEntry(frameValue, "code");
-      if (!frameValue || children(frameValue, "slot").length === 0) {
-        removeChild(slots, frameSlot);
-      }
-      return;
-    }
     const frameValue = frameSlot ? first(frameSlot, "value") : undefined;
-    if (frameSlot && frameValue) {
-      setFrameEntry(frameValue, "code", "string", taxUsCode);
-      return;
+    const validFrame =
+      frameValue && frameValue.attributes.type === "frame" ? frameValue : undefined;
+    const changes: Array<[string, string | null | undefined, string]> = [
+      ["code", patch.taxUsCode, "string"],
+      ["payer-name-source", patch.taxUsPayerNameSource, "string"],
+      ["copy-number", patch.taxUsCopyNumber, "integer"],
+    ];
+    let nextFrame = validFrame;
+    for (const [key, raw, type] of changes) {
+      if (raw === undefined) continue;
+      const value = raw === null || raw === "" ? null : raw;
+      if (value !== null && key === "copy-number" && !/^\d+$/.test(value)) {
+        throw new GncXmlError("taxUsCopyNumber must be a whole number");
+      }
+      if (value === null) {
+        if (nextFrame) {
+          removeFrameEntry(nextFrame, key);
+          // Drop malformed entries with the same key only when rebuilding.
+        }
+        continue;
+      }
+      if (!nextFrame) {
+        if (frameSlot) removeChild(slots, frameSlot);
+        const frameValueNode = frameSlotValue([{ key, type, text: value }]);
+        const slotNode = node("slot", {}, [leaf("slot:key", "tax-US"), frameValueNode]);
+        slots.children.push(slotNode);
+        nextFrame = frameValueNode;
+      } else {
+        setFrameEntry(nextFrame, key, type, value);
+      }
     }
-    if (frameSlot) removeChild(slots, frameSlot); // malformed existing frame; rebuild cleanly
-    slots.children.push(
-      node("slot", {}, [
-        leaf("slot:key", "tax-US"),
-        frameSlotValue([{ key: "code", type: "string", text: taxUsCode }]),
-      ]),
-    );
+    if (nextFrame && children(nextFrame, "slot").length === 0) {
+      const currentSlot = findSlot(slots, "tax-US");
+      if (currentSlot) removeChild(slots, currentSlot);
+      nextFrame = undefined;
+    } else if (frameSlot && !validFrame && nextFrame === undefined) {
+      removeChild(slots, frameSlot);
+    }
+    const hasTaxEntries = Boolean(nextFrame && children(nextFrame, "slot").length > 0);
+    if (patch.taxRelated !== undefined) {
+      setBooleanSlot(slots, "tax-related", patch.taxRelated);
+    } else if (patch.taxUsCode !== undefined) {
+      // Preserve the long-standing convenience behaviour: setting a code
+      // marks the account tax-related; clearing the only remaining tax-US
+      // entry clears the flag. Other tax-US entries keep it set.
+      setBooleanSlot(
+        slots,
+        "tax-related",
+        patch.taxUsCode !== null && patch.taxUsCode !== "" ? true : hasTaxEntries,
+      );
+    } else if (
+      patch.taxUsPayerNameSource !== undefined ||
+      patch.taxUsCopyNumber !== undefined
+    ) {
+      if (hasTaxEntries) setBooleanSlot(slots, "tax-related", true);
+    }
   }
 
   deleteAccount(guid: string): void {
@@ -5643,6 +5831,92 @@ export class GncXmlDocument {
     setGuidSlot(slots, "default-budget", guid);
   }
 
+  // MARK: book options / business info
+
+  /**
+   * Reads desktop GnuCash's Book Options -> Business values from the real
+   * slot path `book:slots/options/Business/<key>` (`gnc:book-get-option-value`),
+   * plus Saldima's invoice print style/footer stored in the same frame.
+   */
+  bookBusinessInfo(): BookBusinessInfo {
+    const slots = first(this.book, "slots");
+    const options = findFrameValue(slots, "options");
+    const business = findFrameValue(options, "Business");
+    const entries = new Map<string, string>();
+    if (business) {
+      for (const entry of children(business, "slot")) {
+        const key = decoded(first(entry, "key"));
+        const value = first(entry, "value");
+        if (key && value) entries.set(key, decoded(value));
+      }
+    }
+    const text = (key: string): string => entries.get(key) ?? "";
+    const styleRaw = entries.get("Invoice Style") ?? "classic";
+    const invoiceStyle: InvoicePrintStyle = (
+      INVOICE_PRINT_STYLES as readonly string[]
+    ).includes(styleRaw)
+      ? (styleRaw as InvoicePrintStyle)
+      : "classic";
+    return {
+      companyName: text("Company Name"),
+      companyAddress: text("Company Address"),
+      companyId: text("Company ID"),
+      companyPhone: text("Company Phone Number"),
+      companyFax: text("Company Fax Number"),
+      companyWebsiteUrl: text("Company Website URL"),
+      companyEmail: text("Company Email Address"),
+      companyContactPerson: text("Company Contact Person"),
+      invoiceStyle,
+      invoiceFooter: text("Invoice Footer"),
+    };
+  }
+
+  /**
+   * Updates only the supplied Business options, preserving every other
+   * book/options slot and unknown option entry. Empty/null values remove
+   * their entry; empty frames and an empty `book:slots` node are pruned.
+   */
+  updateBookBusinessInfo(patch: UpdateBookBusinessInfoInput): BookBusinessInfo {
+    if (patch.invoiceStyle !== undefined && patch.invoiceStyle !== null) {
+      if (!(INVOICE_PRINT_STYLES as readonly string[]).includes(patch.invoiceStyle)) {
+        throw new GncXmlError(
+          `Invoice style must be one of ${INVOICE_PRINT_STYLES.join(", ")}`,
+        );
+      }
+    }
+    const keys: Array<[keyof UpdateBookBusinessInfoInput, string]> = [
+      ["companyName", "Company Name"],
+      ["companyAddress", "Company Address"],
+      ["companyId", "Company ID"],
+      ["companyPhone", "Company Phone Number"],
+      ["companyFax", "Company Fax Number"],
+      ["companyWebsiteUrl", "Company Website URL"],
+      ["companyEmail", "Company Email Address"],
+      ["companyContactPerson", "Company Contact Person"],
+      ["invoiceStyle", "Invoice Style"],
+      ["invoiceFooter", "Invoice Footer"],
+    ];
+    const hasChange = keys.some(([field]) => patch[field] !== undefined);
+    if (!hasChange) return this.bookBusinessInfo();
+    const slots = findOrCreateSlots(this.book, "book");
+    const options = findOrCreateFrameValue(slots, "options");
+    const business = findOrCreateFrameValue(options, "Business");
+    for (const [field, key] of keys) {
+      const raw = patch[field];
+      if (raw === undefined) continue;
+      const value = raw === null ? null : String(raw);
+      if (value === null || value === "") {
+        removeFrameEntry(business, key);
+      } else {
+        setFrameEntry(business, key, "string", value);
+      }
+    }
+    pruneEmptyFrameSlot(options, "Business");
+    pruneEmptyFrameSlot(slots, "options");
+    if (slots.children.length === 0) removeChild(this.book, slots);
+    return this.bookBusinessInfo();
+  }
+
   // MARK: price database
 
   private findPricedbNode(): XmlNode | undefined {
@@ -5675,8 +5949,7 @@ export class GncXmlDocument {
       commodityNode("price:commodity", input.commodity),
       commodityNode("price:currency", input.currency),
       node("price:time", {}, [leaf("ts:date", input.time)]),
-      // Milestone 1: every price this engine creates is user-entered.
-      leaf("price:source", "user:price-editor"),
+      leaf("price:source", input.source ?? "user:price-editor"),
     ];
     if (input.type) priceChildren.push(leaf("price:type", input.type));
     priceChildren.push(leaf("price:value", rationalText(input.value)));

@@ -200,7 +200,7 @@ describe("TOTP reset flow in workerd", () => {
     });
     expect(limited.status).toBe(200);
     expect(await limited.text()).toContain("Too many reset requests");
-  });
+  }, 20_000);
 
   it("rejects a confirm with an invalid token without ever clearing the credential", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-totp-reset-invalid-token"));

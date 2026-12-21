@@ -37,6 +37,8 @@ interface ExecLike {
 export const AUDIT_ACTIONS = [
   "create_account",
   "update_account",
+  "create_opening_balance",
+  "update_book_options",
   "delete_account",
   "create_transaction",
   "update_transaction",
@@ -114,6 +116,7 @@ export const AUDIT_ACTIONS = [
   "delete_budget",
   "update_budget_amount",
   "create_price",
+  "fetch_quotes",
   "update_price",
   "delete_price",
   "create_book",

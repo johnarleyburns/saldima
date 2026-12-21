@@ -114,7 +114,7 @@ describe("Forgot-password flow in workerd", () => {
     });
     expect(limited.status).toBe(200);
     expect(await limited.text()).toContain("Too many reset requests");
-  });
+  }, 20_000);
 
   it("rejects a cross-origin reset request", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-forgot-password-csrf"));

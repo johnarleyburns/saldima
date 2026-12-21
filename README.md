@@ -19,12 +19,14 @@ early-stage foundation. As of this writing, the app has:
 - **Real double-entry accounting**: every creatable GnuCash account type
   (Assets, Bank, Cash, Checking, Savings, Money Market, Credit, Credit Line,
   Liability, A/Receivable, A/Payable, Stock, Mutual Fund, Currency, Equity,
-  Income, Expense and Trading) with account notes/color, transactions and
-  splits (including notes, split memo/action, full transaction editing,
-  duplication and deletion from web and MCP), plus manual
+  Income, Expense and Trading) with account notes/color, GnuCash's full
+  Income Tax Info (tax-related flag, tax-US code, payer-name-source,
+  copy-number), equity-type/Opening Balance helper, Book Options company
+  details, transactions and splits (including notes, split memo/action, full
+  transaction editing, duplication and deletion from web and MCP), plus manual
   reconciliation (GnuCash's Reconcile window), void/unvoid, scheduled
   transactions, Close Book closing entries and a multi-currency price database
-  with currency conversion.
+  with currency conversion and online quote fetching.
 - **Invoicing, bills, customers and vendors** as real GnuCash business
   objects — full customer/vendor contact, address, shipping, terms,
   tax-included/tax-table override, discount and credit-limit fields; job
@@ -38,17 +40,19 @@ early-stage foundation. As of this writing, the app has:
 - **Financial reports** — trial balance, balance sheet, income statement,
   cash flow statement, equity statement, General Ledger, Average Balance,
   Sales Tax Summary (GST/VAT), account summary, transaction report,
-  reconciliation report, Customer/Vendor/Employee/Job Owner Report, Customer/Vendor/
-  Employee/Job Summary reports, future scheduled transactions summary,
-  capital gains, portfolio report, A/R and A/P aging, income/expense/assets/liabilities/net-worth/cash-flow
-  charts, budget reports (including Budget Income Statement and Budget Balance
-  Sheet) and Schedule C/E tax schedules — with GAAP-informed formatting,
-  year-to-date defaults, and drill-down from a report line straight into the
-  account register.
+  Transaction Breakdown, reconciliation report,
+  Customer/Vendor/Employee/Job Owner Report, Customer/Vendor/Employee/Job
+  Summary reports, future scheduled transactions summary, Capital Gains,
+  Portfolio Report, Advanced Portfolio, Investment Lots, IFRS weighted-average
+  cost basis, Price Scatter, Balance Forecast, A/R and A/P aging,
+  income/expense/assets/liabilities/net-worth/cash-flow charts, budget reports
+  (including Budget Income Statement and Budget Balance Sheet) and Schedule C/E
+  tax schedules — with GAAP-informed formatting, year-to-date defaults, and
+  drill-down from a report line straight into the account register.
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 137
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 147
   annotated tools covering accounts, transactions/splits (including full
   transaction detail, editing and deletion, plus optional split quantities
   for securities/foreign currency), reconciliation (n/c/y/f), void/unvoid/
@@ -65,15 +69,19 @@ early-stage foundation. As of this writing, the app has:
   prepayment lots) applied through GnuCash lots, prepayments, credit
   application and prepayment refunds, lot listing, stock splits and
   trading-account exchanges, book management
-  (`list_books`/`create_book`/`switch_book`), the core reports plus General
-  Ledger, Average Balance, Sales Tax Summary, Customer/Vendor/Employee/Job
-  Summary, Budget Income Statement/Balance Sheet, charts, Capital Gains,
-  Equity Statement, Reconciliation Report, Customer/Vendor/Employee/Job Owner Report,
-  Future Scheduled Transactions Summary, A/R and A/P Aging, Portfolio Report,
-  multicolumn and saved reports, financial/loan calculators and Schedule C/E
-  tax schedules including TXF. Core reports accept an optional report
-  currency. Writes support `dry_run` previews where applicable and are
-  recorded in the audit log, with tenant-isolated token routing.
+  (`list_books`/`create_book`/`switch_book`), full account Income Tax Info and
+  `create_opening_balance`, `get_book_options`/`update_book_options`, online
+  quote fetching (`fetch_quotes`), the core reports plus General Ledger,
+  Average Balance, Sales Tax Summary, Customer/Vendor/Employee/Job Summary,
+  Budget Income Statement/Balance Sheet, charts, Capital Gains, Portfolio
+  Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter,
+  Balance Forecast, Transaction Breakdown, Equity Statement, Reconciliation
+  Report, Customer/Vendor/Employee/Job Owner Report, Future Scheduled
+  Transactions Summary, A/R and A/P Aging, multicolumn and saved reports,
+  financial/loan calculators and Schedule C/E tax schedules including TXF.
+  Core reports accept an optional report currency. Writes support `dry_run`
+  previews where applicable and are recorded in the audit log, with
+  tenant-isolated token routing.
 - **SimpleFIN bank-linking** with a chunked, month-by-month historical
   backfill.
 - A **security pass** covering login/TOTP brute-force throttling, OAuth/DCR
@@ -156,6 +164,8 @@ early-stage foundation. As of this writing, the app has:
   Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation
   Report, Customer/Vendor/Employee/Job Owner Report, Customer/Vendor/Employee/Job Summary,
   Future Scheduled Transactions Summary, Capital Gains, Portfolio Report,
+  Advanced Portfolio, Investment Lots, IFRS weighted-average cost basis,
+  Price Scatter, Balance Forecast, Transaction Breakdown,
   A/R and A/P Aging with aging buckets, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts,
   monthly Multicolumn reports, Saved report configurations, per-budget Budget
   Reports plus Budget Income Statement and Budget Balance Sheet, and Schedule
@@ -163,8 +173,9 @@ early-stage foundation. As of this writing, the app has:
   Sheet, Income Statement, Trial Balance, Account Summary and Transaction
   Report) accept an optional Report currency to convert each account's
   commodity using nearest stored prices; Multicolumn reports accept a report
-  currency over MCP. Custom Scheme/Guile reports are not supported (see
-  `docs/research/scheme-custom-reports.md` for the feasibility/impact
+  currency over MCP. Custom Scheme/Guile reports and online banking beyond
+  SimpleFIN are not supported (see
+  `docs/research/scheme-custom-reports.md` for the Scheme feasibility/impact
   investigation).
   Closing entries from Tools → Close Book are excluded from the Income
   Statement and Transaction Report by default (with include options on the
@@ -186,8 +197,11 @@ early-stage foundation. As of this writing, the app has:
   credit application through lots, prepayment refunds, explicit unposting back
   to editable drafts (blocked while payments/credits exist), and printable
   browser Print / Save as PDF pages. Posted documents are immutable ledger
-  history until explicitly unposted. Custom PDF invoice layout templates are
-  not offered beyond the built-in printable pages.
+  history until explicitly unposted. Settings → Company & invoice details stores
+  GnuCash Book Options → Business company name/ID/address/phone/fax/website/
+  email/contact and offers four built-in print layouts — Classic, Compact,
+  Formal and Tax Invoice — with a custom footer; each document prints through
+  the browser's Print / Save as PDF.
 - **Investments and tools:** the Security Editor manages commodities,
   accounts can post split quantities (shares/FX), the Portfolio Report values
   Stock/Mutual Fund accounts from stored prices, the lot-based Capital Gains
@@ -199,12 +213,16 @@ early-stage foundation. As of this writing, the app has:
   available on web as well as MCP. Scheduled transactions support recurrence,
   full in-place editing, split arithmetic formulas (decimal literals,
   plus, minus, times, divide, exponent and parentheses), split memo/action, postpone,
-  enable/disable/delete and due approve/skip. Prices keep exact rational
-  precision and convert using nearest stored prices in either direction;
-  online quote fetching is not built. Budgets support create/edit/delete,
-  per-period amounts, recurrence editing, notes, a default budget, a Budget
-  Report, Budget Income Statement and Budget Balance Sheet. Online banking is
-  SimpleFIN only.
+  enable/disable/delete and due approve/skip. Accounts carry GnuCash's full
+  Income Tax Info (tax-related flag, tax-US code, payer-name-source,
+  copy-number) and an equity-type/Opening Balance helper from web and MCP.
+  Prices keep exact rational precision and convert using nearest stored prices
+  in either direction; Price Database → Get Quotes (MCP `fetch_quotes`) fetches
+  current security prices from a fixed symbol-validated Yahoo Finance endpoint
+  with source `yahoo`, while manual prices remain `user:price-editor`. Budgets
+  support create/edit/delete, per-period amounts, recurrence editing, notes, a
+  default budget, a Budget Report, Budget Income Statement and Budget Balance
+  Sheet. Online banking is SimpleFIN only.
 - **MCP approvals:** write tools with a `dry_run` field can preview changes, and
   every applied mutation is audited, but Saldima does not force a second
   confirmation prompt for every tool call; whether an assistant asks before
@@ -324,7 +342,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 137 MCP tools include `title` and explicit `annotations`
+- All 147 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 

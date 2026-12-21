@@ -147,6 +147,9 @@ export function ensureSqliteBookSchema(sql: BookSqlLike): void {
     placeholder INTEGER NOT NULL DEFAULT 0,
     tax_related INTEGER NOT NULL DEFAULT 0,
     tax_us_code TEXT,
+    tax_us_payer_name_source TEXT,
+    tax_us_copy_number TEXT,
+    equity_type TEXT,
     field_order TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (book_id, guid)
   )`);
@@ -248,6 +251,15 @@ function ensureAccountColumns(sql: BookSqlLike): void {
   }
   if (!columns.includes("color")) {
     sql.exec("ALTER TABLE gcw_lb_accounts ADD COLUMN color TEXT");
+  }
+  if (!columns.includes("tax_us_payer_name_source")) {
+    sql.exec("ALTER TABLE gcw_lb_accounts ADD COLUMN tax_us_payer_name_source TEXT");
+  }
+  if (!columns.includes("tax_us_copy_number")) {
+    sql.exec("ALTER TABLE gcw_lb_accounts ADD COLUMN tax_us_copy_number TEXT");
+  }
+  if (!columns.includes("equity_type")) {
+    sql.exec("ALTER TABLE gcw_lb_accounts ADD COLUMN equity_type TEXT");
   }
 }
 
@@ -727,6 +739,9 @@ export async function importPlainXmlToSqlite(
         0,
         0,
         0,
+        null,
+        null,
+        null,
         null,
         orderText(order),
       ]);
@@ -1208,6 +1223,9 @@ export async function importPlainXmlToSqlite(
           "placeholder",
           "tax_related",
           "tax_us_code",
+          "tax_us_payer_name_source",
+          "tax_us_copy_number",
+          "equity_type",
           "field_order",
         ],
         accountRows,
@@ -1308,6 +1326,9 @@ interface AccountRow {
   placeholder: number;
   tax_related: number;
   tax_us_code: string | null;
+  tax_us_payer_name_source: string | null;
+  tax_us_copy_number: string | null;
+  equity_type: string | null;
   field_order: string;
 }
 
@@ -1387,7 +1408,7 @@ const SPLIT_COLUMNS =
   "ord, guid, tx_guid, account_guid, memo, action, reconcile_state, reconcile_date, value_num, value_den, quantity_num, quantity_den, lot_guid, void_former_value_num, void_former_value_den, void_former_quantity_num, void_former_quantity_den";
 
 const ACCOUNT_COLUMNS =
-  "guid, name, type, parent_guid, commodity_space, commodity_id, commodity_scu, code, description, notes, color, hidden, placeholder, tax_related, tax_us_code, field_order";
+  "guid, name, type, parent_guid, commodity_space, commodity_id, commodity_scu, code, description, notes, color, hidden, placeholder, tax_related, tax_us_code, tax_us_payer_name_source, tax_us_copy_number, equity_type, field_order";
 
 const PRICE_COLUMNS =
   "guid, commodity_space, commodity_id, currency_space, currency_id, time, source, type, value_num, value_den";
@@ -1674,6 +1695,9 @@ export class SqliteBookDocument extends GncXmlDocument {
       placeholder: asBool(row.placeholder),
       taxRelated: asBool(row.tax_related),
       taxUsCode: asNullableString(row.tax_us_code),
+      taxUsPayerNameSource: asNullableString(row.tax_us_payer_name_source),
+      taxUsCopyNumber: asNullableString(row.tax_us_copy_number),
+      equityType: asNullableString(row.equity_type),
     };
   }
 
@@ -1689,10 +1713,32 @@ export class SqliteBookDocument extends GncXmlDocument {
       "code",
       "description",
     ];
+    const inputTaxCode =
+      input.taxUsCode === undefined ||
+      input.taxUsCode === null ||
+      input.taxUsCode === ""
+        ? null
+        : input.taxUsCode;
+    const inputPayer =
+      input.taxUsPayerNameSource === undefined ||
+      input.taxUsPayerNameSource === null ||
+      input.taxUsPayerNameSource === ""
+        ? null
+        : input.taxUsPayerNameSource;
+    const inputCopy =
+      input.taxUsCopyNumber === undefined ||
+      input.taxUsCopyNumber === null ||
+      input.taxUsCopyNumber === ""
+        ? null
+        : input.taxUsCopyNumber;
+    const inputTaxRelated =
+      input.taxRelated !== undefined
+        ? input.taxRelated
+        : Boolean(inputTaxCode || inputPayer || inputCopy);
     this.sql.exec(
       `INSERT INTO gcw_lb_accounts
-       (book_id, ord, guid, name, type, parent_guid, commodity_space, commodity_id, commodity_scu, code, description, notes, color, hidden, placeholder, tax_related, tax_us_code, field_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (book_id, ord, guid, name, type, parent_guid, commodity_space, commodity_id, commodity_scu, code, description, notes, color, hidden, placeholder, tax_related, tax_us_code, tax_us_payer_name_source, tax_us_copy_number, equity_type, field_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       this.bookId,
       this.maxOrd("gcw_lb_accounts") + 1,
       guid,
@@ -1708,8 +1754,11 @@ export class SqliteBookDocument extends GncXmlDocument {
       input.color ?? null,
       input.hidden ? 1 : 0,
       input.placeholder ? 1 : 0,
-      0,
-      null,
+      inputTaxRelated ? 1 : 0,
+      inputTaxCode,
+      inputPayer,
+      inputCopy,
+      input.equityType ?? null,
       orderText(order),
     );
     this.accountsCache = null;
@@ -1738,9 +1787,35 @@ export class SqliteBookDocument extends GncXmlDocument {
       order = addOrderField(order, "description");
     }
     const taxUsCode =
-      patch.taxUsCode !== undefined ? patch.taxUsCode : current.taxUsCode;
+      patch.taxUsCode !== undefined
+        ? patch.taxUsCode === null || patch.taxUsCode === ""
+          ? null
+          : patch.taxUsCode
+        : current.taxUsCode;
+    const taxUsPayerNameSource =
+      patch.taxUsPayerNameSource !== undefined
+        ? patch.taxUsPayerNameSource === null || patch.taxUsPayerNameSource === ""
+          ? null
+          : patch.taxUsPayerNameSource
+        : current.taxUsPayerNameSource;
+    const taxUsCopyNumber =
+      patch.taxUsCopyNumber !== undefined
+        ? patch.taxUsCopyNumber === null || patch.taxUsCopyNumber === ""
+          ? null
+          : patch.taxUsCopyNumber
+        : current.taxUsCopyNumber;
+    const hasTaxEntries = Boolean(taxUsCode || taxUsPayerNameSource || taxUsCopyNumber);
     const taxRelated =
-      patch.taxUsCode !== undefined ? patch.taxUsCode !== null : current.taxRelated;
+      patch.taxRelated !== undefined
+        ? patch.taxRelated
+        : patch.taxUsCode !== undefined
+          ? taxUsCode !== null || hasTaxEntries
+          : patch.taxUsPayerNameSource !== undefined ||
+              patch.taxUsCopyNumber !== undefined
+            ? hasTaxEntries
+              ? true
+              : current.taxRelated
+            : current.taxRelated;
     const next: XmlAccount = {
       ...current,
       name: patch.name ?? current.name,
@@ -1755,10 +1830,18 @@ export class SqliteBookDocument extends GncXmlDocument {
       placeholder: patch.placeholder ?? current.placeholder,
       taxUsCode,
       taxRelated,
+      taxUsPayerNameSource,
+      taxUsCopyNumber,
+      equityType:
+        patch.equityType === undefined
+          ? current.equityType
+          : patch.equityType === null || patch.equityType === ""
+            ? null
+            : patch.equityType,
     };
     this.sql.exec(
       `UPDATE gcw_lb_accounts
-       SET name = ?, type = ?, parent_guid = ?, code = ?, description = ?, notes = ?, color = ?, hidden = ?, placeholder = ?, tax_related = ?, tax_us_code = ?, field_order = ?
+       SET name = ?, type = ?, parent_guid = ?, code = ?, description = ?, notes = ?, color = ?, hidden = ?, placeholder = ?, tax_related = ?, tax_us_code = ?, tax_us_payer_name_source = ?, tax_us_copy_number = ?, equity_type = ?, field_order = ?
        WHERE book_id = ? AND guid = ?`,
       next.name,
       next.type,
@@ -1771,6 +1854,9 @@ export class SqliteBookDocument extends GncXmlDocument {
       next.placeholder ? 1 : 0,
       next.taxRelated ? 1 : 0,
       next.taxUsCode,
+      next.taxUsPayerNameSource,
+      next.taxUsCopyNumber,
+      next.equityType,
       orderText(order),
       this.bookId,
       guid,
@@ -2975,6 +3061,9 @@ export class SqliteBookDocument extends GncXmlDocument {
       asBool(row.placeholder) ||
       asBool(row.tax_related) ||
       row.tax_us_code !== null ||
+      row.tax_us_payer_name_source !== null ||
+      row.tax_us_copy_number !== null ||
+      row.equity_type !== null ||
       (row.notes !== null && row.notes !== "") ||
       (row.color !== null && row.color !== "") ||
       statementRows.length > 0
@@ -2998,8 +3087,25 @@ export class SqliteBookDocument extends GncXmlDocument {
         out +=
           '<slot><slot:key>tax-related</slot:key><slot:value type="string">true</slot:value></slot>';
       }
-      if (row.tax_us_code !== null) {
-        out += `<slot><slot:key>tax-US</slot:key><slot:value type="frame"><slot><slot:key>code</slot:key><slot:value type="string">${xmlEscape(row.tax_us_code)}</slot:value></slot></slot:value></slot>`;
+      if (row.equity_type !== null) {
+        out += `<slot><slot:key>equity-type</slot:key><slot:value type="string">${xmlEscape(row.equity_type)}</slot:value></slot>`;
+      }
+      if (
+        row.tax_us_code !== null ||
+        row.tax_us_payer_name_source !== null ||
+        row.tax_us_copy_number !== null
+      ) {
+        out += '<slot><slot:key>tax-US</slot:key><slot:value type="frame">';
+        if (row.tax_us_code !== null) {
+          out += `<slot><slot:key>code</slot:key><slot:value type="string">${xmlEscape(row.tax_us_code)}</slot:value></slot>`;
+        }
+        if (row.tax_us_payer_name_source !== null) {
+          out += `<slot><slot:key>payer-name-source</slot:key><slot:value type="string">${xmlEscape(row.tax_us_payer_name_source)}</slot:value></slot>`;
+        }
+        if (row.tax_us_copy_number !== null) {
+          out += `<slot><slot:key>copy-number</slot:key><slot:value type="integer">${xmlEscape(row.tax_us_copy_number)}</slot:value></slot>`;
+        }
+        out += "</slot:value></slot>";
       }
       for (const statement of statementRows) {
         out += this.serializeStatementSlot(statement);

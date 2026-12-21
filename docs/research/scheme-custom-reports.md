@@ -102,10 +102,12 @@ isolated container service with its own threat model, license review, cost cap
 and disclosure — never as code loaded into the tenant DO — and in the meantime
 keep improving declarative saved/multicolumn reports and open downloads.
 
-This matches the current parity matrix: Saldima ships broad GnuCash workflow
-parity (including SQLite export/import, business objects, lots/payments,
-aging, budgets, scheduled transactions, securities/portfolio, and reports), and
-the deliberate non-goals remain custom Scheme reports and online banking beyond
-SimpleFIN; the matrix also records the remaining non-Scheme gaps (online quote
-fetching, custom PDF invoice layout templates, and desktop report presentation
-variants beyond the shipped built-in reports/charts).
+This matches the current parity matrix: Saldima ships full built-in GnuCash
+workflow parity (including SQLite export/import, business objects, lots and
+payments, aging, budgets, scheduled transactions, securities/portfolio,
+online quote fetching, Book Options company details and built-in invoice/bill
+print layouts, full account Income Tax Info and Opening Balance helper, the
+Advanced Portfolio/Investment Lots/IFRS Cost Basis/Price Scatter/Balance
+Forecast/Transaction Breakdown reports, and the core report suite), and the
+only deliberate product non-goals remain custom Scheme reports and online
+banking beyond SimpleFIN.

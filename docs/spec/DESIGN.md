@@ -22,16 +22,20 @@ High-level and low-level design behind the spec. TypeScript on Cloudflare Worker
 > **Current production deltas (2026-12-21):** one existing `saldima-dev`
 > Worker serves apex `saldima.com/*` + wildcard `*.saldima.com/*`; new signups
 > use `<name>.saldima.com` (no `-dev` suffix) while old hosts remain intact.
-> Universal MCP at `https://mcp.saldima.com/mcp` has 137 annotated tools
+> Universal MCP at `https://mcp.saldima.com/mcp` has 147 annotated tools
 > (including transaction detail/edit/delete, full customer/vendor fields and
 > full employee/job fields, billing terms, tax tables, draft/post/unpost invoices, bills, job
 > invoices, vendor job bills, employee vouchers and credit notes with draft
 > header/line editing, lot payments, overpayments/prepayments, credit
 > application/refunds and lot listing, stock splits and trading-account
-> exchanges, account/budget/price/statement/security CRUD, budget notes/default
+> exchanges, full account Income Tax Info/equity-type/Opening Balance helper,
+> Book Options company details, online quote fetching,
+> account/budget/price/statement/security CRUD, budget notes/default
 > budget, scheduled formulas/postpone, General Ledger, Average Balance, Sales Tax
 > Summary, Business Summary, Budget Income Statement/Balance Sheet, Capital
-> Gains, charts, aging/portfolio/owner/equity/multicolumn/saved reports,
+> Gains, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter,
+> Balance Forecast, Transaction Breakdown, charts,
+> aging/portfolio/owner/equity/multicolumn/saved reports,
 > financial and loan calculators, Reconciliation Report, Future Scheduled
 > Transactions Summary, Close Book, core reports with optional report-currency
 > conversion and Schedule C/E tax schedules with TXF) and
@@ -57,7 +61,7 @@ Saldima is a stateless edge Worker in front of one stateful Durable Object per b
 
 ### Non-goals (for now)
 
-Real-time co-editing; Scheme custom reports; bank feeds; offline editing in the browser.
+Real-time co-editing; Scheme custom reports; bank feeds beyond SimpleFIN; offline editing in the browser.
 
 ### Key flows
 

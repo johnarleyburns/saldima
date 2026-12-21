@@ -38,6 +38,7 @@ import {
   type BusinessEntryDiscountHow,
   type BusinessEntryDiscountType,
   businessPostingSplits,
+  createOpeningBalance,
   equalsMoney,
   evaluateScheduledFormula,
   formatDecimal,
@@ -46,6 +47,8 @@ import {
   GncXmlError,
   type Guid,
   gncTimestamp,
+  INVOICE_PRINT_STYLES,
+  type InvoicePrintStyle,
   type Money,
   money,
   multiplyMoney,
@@ -162,7 +165,23 @@ export interface CreateAccountArgs {
   readonly color?: string;
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
+  readonly equity_type?: string | null;
+  readonly tax_related?: boolean;
   readonly tax_us_code?: string | null;
+  readonly tax_us_payer_name_source?: string | null;
+  readonly tax_us_copy_number?: string | null;
+}
+
+function validateTaxUsCopyNumber(
+  value: string | null | undefined,
+): string | null | undefined {
+  if (value === undefined || value === null || value === "")
+    return value === undefined ? undefined : null;
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new GncXmlError("tax_us_copy_number must be a whole number.");
+  }
+  return trimmed;
 }
 
 export function toolCreateAccount(
@@ -209,6 +228,13 @@ export function toolCreateAccount(
   ) {
     throw new GncXmlError('Choose a valid tax line, or null for "Not tax-related".');
   }
+  const copyNumber = validateTaxUsCopyNumber(args.tax_us_copy_number);
+  const equityType =
+    args.equity_type === undefined
+      ? undefined
+      : args.equity_type === null || args.equity_type.trim() === ""
+        ? null
+        : args.equity_type.trim();
   const account = document.createAccount(
     {
       name,
@@ -221,15 +247,138 @@ export function toolCreateAccount(
       ...(args.color !== undefined ? { color: args.color } : {}),
       ...(args.hidden !== undefined ? { hidden: args.hidden } : {}),
       ...(args.placeholder !== undefined ? { placeholder: args.placeholder } : {}),
+      ...(equityType !== undefined ? { equityType } : {}),
+      ...(args.tax_related !== undefined ? { taxRelated: args.tax_related } : {}),
+      ...(args.tax_us_code !== undefined
+        ? { taxUsCode: args.tax_us_code === "" ? null : args.tax_us_code }
+        : {}),
+      ...(args.tax_us_payer_name_source !== undefined
+        ? {
+            taxUsPayerNameSource:
+              args.tax_us_payer_name_source === ""
+                ? null
+                : args.tax_us_payer_name_source,
+          }
+        : {}),
+      ...(copyNumber !== undefined ? { taxUsCopyNumber: copyNumber } : {}),
     },
     newGuid(),
   );
-  if (args.tax_us_code !== undefined) {
-    document.updateAccount(account.guid, {
-      taxUsCode: args.tax_us_code === "" ? null : args.tax_us_code,
-    });
-  }
   return { account_id: account.guid, path: accountPathOrGuid(document, account.guid) };
+}
+
+// MARK: - create_opening_balance
+
+export interface CreateOpeningBalanceArgs {
+  readonly account_id: string;
+  readonly date: string;
+  readonly amount: string;
+  readonly description?: string;
+}
+
+export function toolCreateOpeningBalance(
+  document: GncXmlDocument,
+  visibleRows: readonly AccountRowLike[],
+  args: CreateOpeningBalanceArgs,
+): {
+  transaction_id: string;
+  account_id: string;
+  equity_account_id: string;
+  equity_account_name: string;
+  created_equity_account: boolean;
+  date: string;
+  amount: string;
+} {
+  const account = document.account(args.account_id);
+  if (!account || !visibleRows.some((row) => row.guid === args.account_id)) {
+    throw new GncXmlError("Choose a valid account.");
+  }
+  requireIsoDate("date", args.date);
+  const amount = parseAmount("amount", args.amount);
+  const result = createOpeningBalance(
+    document,
+    {
+      accountGuid: args.account_id,
+      date: args.date,
+      amount,
+      ...(args.description !== undefined ? { description: args.description } : {}),
+    },
+    {
+      transaction: newGuid(),
+      targetSplit: newGuid(),
+      equitySplit: newGuid(),
+      equityAccount: newGuid(),
+    },
+  );
+  return {
+    transaction_id: result.transactionGuid,
+    account_id: args.account_id,
+    equity_account_id: result.equityAccountGuid,
+    equity_account_name: result.equityAccountName,
+    created_equity_account: result.createdEquityAccount,
+    date: args.date,
+    amount: formatMoney(amount, FRACTION),
+  };
+}
+
+// MARK: - update_book_options
+
+export interface UpdateBookOptionsArgs {
+  readonly company_name?: string | null;
+  readonly company_address?: string | null;
+  readonly company_id?: string | null;
+  readonly company_phone?: string | null;
+  readonly company_fax?: string | null;
+  readonly company_website_url?: string | null;
+  readonly company_email?: string | null;
+  readonly company_contact_person?: string | null;
+  readonly invoice_style?: string | null;
+  readonly invoice_footer?: string | null;
+}
+
+export function toolUpdateBookOptions(
+  document: GncXmlDocument,
+  args: UpdateBookOptionsArgs,
+): ReturnType<GncXmlDocument["bookBusinessInfo"]> {
+  const style = args.invoice_style;
+  if (style !== undefined && style !== null && style !== "") {
+    if (!(INVOICE_PRINT_STYLES as readonly string[]).includes(style)) {
+      throw new GncXmlError(
+        `invoice_style must be one of ${INVOICE_PRINT_STYLES.join(", ")}`,
+      );
+    }
+  }
+  const patch = {
+    ...(args.company_name !== undefined ? { companyName: args.company_name } : {}),
+    ...(args.company_address !== undefined
+      ? { companyAddress: args.company_address }
+      : {}),
+    ...(args.company_id !== undefined ? { companyId: args.company_id } : {}),
+    ...(args.company_phone !== undefined ? { companyPhone: args.company_phone } : {}),
+    ...(args.company_fax !== undefined ? { companyFax: args.company_fax } : {}),
+    ...(args.company_website_url !== undefined
+      ? { companyWebsiteUrl: args.company_website_url }
+      : {}),
+    ...(args.company_email !== undefined ? { companyEmail: args.company_email } : {}),
+    ...(args.company_contact_person !== undefined
+      ? { companyContactPerson: args.company_contact_person }
+      : {}),
+    ...(args.invoice_style !== undefined
+      ? {
+          invoiceStyle:
+            args.invoice_style === null || args.invoice_style === ""
+              ? null
+              : (args.invoice_style as InvoicePrintStyle),
+        }
+      : {}),
+    ...(args.invoice_footer !== undefined
+      ? { invoiceFooter: args.invoice_footer }
+      : {}),
+  };
+  if (Object.keys(patch).length === 0) {
+    throw new GncXmlError("Provide at least one book option to update.");
+  }
+  return document.updateBookBusinessInfo(patch);
 }
 
 // MARK: - create_transaction / import_transaction
@@ -863,6 +1012,7 @@ export interface CreatePriceArgs {
   readonly time: string;
   readonly type?: string;
   readonly value: string;
+  readonly source?: string;
 }
 
 export function toolCreatePrice(
@@ -885,6 +1035,7 @@ export function toolCreatePrice(
       currency: { space: args.currency_space, id: args.currency_id },
       time,
       ...(args.type !== undefined ? { type: args.type } : {}),
+      ...(args.source !== undefined ? { source: args.source } : {}),
       value,
     },
     newGuid(),
@@ -1466,7 +1617,11 @@ export interface UpdateAccountArgs {
   readonly color?: string | null;
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
+  readonly equity_type?: string | null;
+  readonly tax_related?: boolean;
   readonly tax_us_code?: string | null;
+  readonly tax_us_payer_name_source?: string | null;
+  readonly tax_us_copy_number?: string | null;
 }
 
 export function toolUpdateAccount(
@@ -1490,7 +1645,11 @@ export function toolUpdateAccount(
     color?: string | null;
     hidden?: boolean;
     placeholder?: boolean;
+    equityType?: string | null;
+    taxRelated?: boolean;
     taxUsCode?: string | null;
+    taxUsPayerNameSource?: string | null;
+    taxUsCopyNumber?: string | null;
   } = {};
   let finalName = account.name;
   if (args.name !== undefined) {
@@ -1554,6 +1713,13 @@ export function toolUpdateAccount(
   if (args.color !== undefined) patch.color = args.color;
   if (args.hidden !== undefined) patch.hidden = args.hidden;
   if (args.placeholder !== undefined) patch.placeholder = args.placeholder;
+  if (args.equity_type !== undefined) {
+    patch.equityType =
+      args.equity_type === null || args.equity_type.trim() === ""
+        ? null
+        : args.equity_type.trim();
+  }
+  if (args.tax_related !== undefined) patch.taxRelated = args.tax_related;
   if (args.tax_us_code !== undefined) {
     if (
       args.tax_us_code !== null &&
@@ -1565,6 +1731,12 @@ export function toolUpdateAccount(
     }
     patch.taxUsCode = args.tax_us_code === "" ? null : args.tax_us_code;
   }
+  if (args.tax_us_payer_name_source !== undefined) {
+    patch.taxUsPayerNameSource =
+      args.tax_us_payer_name_source === "" ? null : args.tax_us_payer_name_source;
+  }
+  const copyNumber = validateTaxUsCopyNumber(args.tax_us_copy_number);
+  if (copyNumber !== undefined) patch.taxUsCopyNumber = copyNumber;
   if (Object.keys(patch).length === 0) {
     throw new GncXmlError("Provide at least one field to update.");
   }
