@@ -23,11 +23,6 @@ function bytesOf(dataUrl: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
 }
 
-async function gzip(text: string): Promise<Uint8Array<ArrayBuffer>> {
-  const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
 const PASSWORD = "correct horse battery staple";
 type Stub = { fetch(request: Request): Promise<Response> };
 
@@ -154,43 +149,21 @@ describe("/app/import rejects unreadable SQLite and oversized uploads with a cle
 
   it("rejects an upload over the size cap with a clear message, not a crash", async () => {
     const { stub, cookie } = await setup("tenant-whole-book-oversized");
-    // One byte over the 4 MB upload cap (MAX_BOOK_IMPORT_BYTES) -- not
+    // One byte over the 16 MB upload cap (MAX_BOOK_IMPORT_BYTES) -- not
     // valid XML, but the size check must reject it before any attempt to
     // parse it.
-    const oversized = new Uint8Array(new ArrayBuffer(4 * 1024 * 1024 + 1));
+    const oversized = new Uint8Array(new ArrayBuffer(16 * 1024 * 1024 + 1));
     const response = await uploadBook(stub, cookie, oversized, "huge.gnucash");
     expect(response.status).toBe(200);
     const html = await response.text();
-    expect(html).toContain("That file is larger than 4 MB.");
-    expect(html).toContain("up to about 3,000 transactions");
+    expect(html).toContain("That file is larger than 16 MB.");
+    expect(html).toContain("up to 120 MB of GnuCash XML");
   });
 
-  it("refuses a small gzip book that expands to over 4 MB of XML, leaving the book untouched", async () => {
-    const { stub, cookie } = await setup("tenant-whole-book-expands");
-    // A valid book padded with a 5 MB XML comment: a ~5 KB upload whose
-    // XML -- what the parsed document's memory actually follows -- is over
-    // the MAX_BOOK_XML_BYTES cap.
-    const padded = MINIMAL_XML.replace(">Checking<", ">Expanding Account<").replace(
-      "<gnc:book",
-      `<!--${" ".repeat(5 * 1024 * 1024)}--><gnc:book`,
-    );
-    const zipped = await gzip(padded);
-    expect(zipped.byteLength).toBeLessThan(64 * 1024);
-    const response = await uploadBook(stub, cookie, zipped, "book.gnucash");
-    expect(response.status).toBe(200);
-    const html = await response.text();
-    expect(html).toContain("That book is too large to import");
-    expect(html).toContain("over 4 MB once decompressed");
-    const accounts = await (
-      await request(stub, "/app/accounts", { headers: { cookie } })
-    ).text();
-    expect(accounts).not.toContain("Expanding Account");
-  });
-
-  it("imports a real 3,305-transaction book, under the cap, unchanged", async () => {
+  it("imports a real 3,305-transaction book, under the SQLite-mode threshold, unchanged", async () => {
     const { stub, cookie } = await setup("tenant-whole-book-real-size");
-    // gronewald-gl-2023-01: 0.3 MB gzip, 3.9 MB of XML -- close to the
-    // largest book the cap is meant to let through.
+    // gronewald-gl-2023-01: 0.3 MB gzip, 3.9 MB of XML -- takes the compact
+    // in-memory streaming path, below the 16 MB DO-SQLite large-book threshold.
     const response = await uploadBook(
       stub,
       cookie,

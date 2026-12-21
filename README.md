@@ -33,15 +33,21 @@ early-stage foundation. As of this writing, the app has:
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 77
-  annotated tools covering accounts, transactions/splits, reconciliation,
-  void/unvoid/reverse, scheduled transactions, budget editing and budget
-  reports, Close Book, prices and currency conversion, statements,
-  customers/vendors, draft/post invoices and bills, book management
-  (`list_books`/`create_book`/`switch_book`), the core reports,
-  Reconciliation Report, Future Scheduled Transactions Summary and Schedule
-  C/E tax schedules. Writes support `dry_run` previews where applicable and
-  are recorded in the audit log, with tenant-isolated token routing.
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 111
+  annotated tools covering accounts, transactions/splits (including optional
+  split quantities for securities/foreign currency), reconciliation,
+  void/unvoid/reverse, scheduled transactions (including arithmetic formulas
+  and Postpone), budget editing, budget notes, default budget and budget
+  reports, Close Book, prices/currency conversion, securities, statements,
+  customers/vendors/employees/jobs, billing terms, tax tables, draft/post
+  invoices and bills plus invoice/bill payments applied through GnuCash lots,
+  book management (`list_books`/`create_book`/`switch_book`), the core
+  reports, Reconciliation Report, Future Scheduled Transactions Summary,
+  A/R and A/P Aging, Portfolio Report, multicolumn and saved reports,
+  financial/loan calculators and Schedule C/E tax schedules including TXF.
+  Core reports accept an optional report currency. Writes support `dry_run`
+  previews where applicable and are recorded in the audit log, with
+  tenant-isolated token routing.
 - **SimpleFIN bank-linking** with a chunked, month-by-month historical
   backfill.
 - A **security pass** covering login/TOTP brute-force throttling, OAuth/DCR
@@ -87,41 +93,59 @@ early-stage foundation. As of this writing, the app has:
 
 ### Known limitations and import caps
 
-- **Whole-book GnuCash import** is capped at 4 MB of decompressed GnuCash XML
-  (about 3,000 transactions) for XML (plain or gzip) and SQLite uploads. Larger
-  books are refused without changing the current book; export a shorter date
-  range from desktop GnuCash to import in parts. Bank-statement (QIF/CSV/OFX)
-  and QuickBooks IIF imports are capped at 1 MB / 2,000 rows. Importing
-  replaces the active book's accounts and transactions, so create a fresh empty
-  book first if you want to keep existing hand-entered data separate.
-- **Export format:** `.gnucash` export is GnuCash XML (plus per-account QIF/CSV,
-  QuickBooks IIF, and QuickBooks CSV/Excel). SQLite books can be imported and
-  saved as GnuCash XML, but exporting back to SQLite is not offered.
-- **Reports:** the core reports (trial balance, balance sheet, income
-  statement, cash flow statement, account summary, transaction report),
-  Reconciliation Report, Future Scheduled Transactions Summary, per-budget
-  Budget Reports and Schedule C/E tax schedules are built. Business/aging
-  reports, saved report configurations, multicolumn reports and TXF export are
-  not built yet. Custom Scheme/Guile reports are not supported. Closing entries
-  from Tools → Close Book are excluded from the Income Statement and
-  Transaction Report by default (with include options on the Transaction
-  Report) and included in Trial Balance/Balance Sheet raw balances like
-  GnuCash.
-- **Business features:** customers, vendors, draft invoices/bills, line items,
-  one-way posting to the ledger and printable invoice/bill pages (browser
-  Print / Save as PDF) are built. Invoice/bill payments applied to specific
-  invoices, lots, credit notes, billing terms, tax tables, employees/jobs,
-  aging reports and custom PDF invoice layouts are not built yet.
-- **Other desktop GnuCash modules:** investments/securities/lots/capital
-  gains/stock splits/portfolio reports and trading accounts, the loan/mortgage
-  assistant, and the financial calculator are not built. Scheduled transactions
-  support recurrence and full in-place editing of dates/currency/description/
-  template splits, but not algebraic formulas or postpone. Budgets support
-  create/edit/delete, per-period amounts and recurrence editing (start, period
-  type, multiplier, weekend adjustment), but not notes or a default budget.
-  Online banking is SimpleFIN only. Multi-currency reports do not convert per
-  commodity; the web Prices → Convert money page and MCP `convert_money` tool
-  perform single conversions from stored prices.
+- **Whole-book GnuCash import** accepts GnuCash XML up to 120 MB decompressed
+  (gzip uploads up to 16 MB), which covers the 102,429-transaction Gronewald
+  fixture (~119 MB XML in ~10 MB gzip). Plain-ledger XML books at or above
+  16 MB decompressed are streamed into the `Book` Durable Object's built-in
+  SQLite storage (`apps/web/src/sqlite-book-store.ts`) rather than parsed into
+  an in-memory document. Rich books that use modelled/unmodelled KVP slots,
+  business objects, lots, scheduled transactions, budgets or a price database
+  fall back to the compact in-memory document and stay subject to the same
+  120 MB XML cap. GnuCash SQLite book uploads still use the older sql.js
+  conversion path and remain capped at 4 MB upload / 4 MB converted XML for
+  now. Larger books are refused without changing the current book; export a
+  shorter date range from desktop GnuCash to import in parts. Bank-statement
+  (QIF/CSV/OFX) and QuickBooks IIF imports are capped at 1 MB / 2,000 rows.
+  Importing replaces the active book's accounts and transactions, so create a
+  fresh empty book first if you want to keep existing hand-entered data
+  separate.
+- **Export format:** `.gnucash` export is offered as both gzip GnuCash XML and
+  a real GnuCash SQLite book (both open in desktop GnuCash), plus per-account
+  QIF/CSV, QuickBooks IIF, QuickBooks Online CSV/Excel, general-ledger
+  CSV/Excel, Schedule C/E CSV/Excel/TXF and full-book encrypted backups. The
+  SQLite download is not available for a book currently held in large-book
+  DO-SQLite mode (the route returns a clear 409 pointing at the XML export,
+  which desktop GnuCash opens directly).
+- **Reports:** Trial Balance, Balance Sheet, Income Statement, Cash Flow
+  Statement, Account Summary, Transaction Report, Reconciliation Report,
+  Future Scheduled Transactions Summary, Portfolio Report, A/R and A/P Aging
+  with aging buckets, monthly Multicolumn reports, Saved report
+  configurations, per-budget Budget Reports and Schedule C/E tax schedules
+  (CSV/Excel/TXF) are built. Core reports accept an optional Report currency
+  to convert each account's commodity using nearest stored prices. Custom
+  Scheme/Guile reports are not supported (see `docs/research/
+  scheme-custom-reports.md` for the feasibility/impact investigation).
+  Closing entries from Tools → Close Book are excluded from the Income
+  Statement and Transaction Report by default (with include options on the
+  Transaction Report) and included in Trial Balance/Balance Sheet raw
+  balances like GnuCash.
+- **Business features:** customers, vendors, employees, jobs, billing terms
+  and tax tables have CRUD pages and MCP tools; invoices and bills support
+  draft creation, line items, posting to the ledger with real GnuCash lots,
+  full or partial payments applied to a specific invoice/bill, and printable
+  browser Print / Save as PDF pages. Credit notes are entered as negative
+  invoice/bill lines, matching GnuCash's model. Custom PDF invoice layout
+  templates are not offered beyond the built-in printable pages.
+- **Investments and tools:** the Security Editor manages commodities,
+  accounts can post split quantities (shares/FX), and the Portfolio Report
+  values Stock/Mutual Fund accounts from stored prices; the Financial
+  Calculator and Loan Repayment Calculator are built. Exact capital-gains
+  lot reports, stock-split helper workflows and automated trading-account
+  workflows beyond the creatable Trading account type are not built.
+  Scheduled transactions support recurrence, full in-place editing, arithmetic
+  formulas, postpone, enable/disable/delete and due approve/skip. Budgets
+  support create/edit/delete, per-period amounts, recurrence editing, notes,
+  a default budget and a Budget Report. Online banking is SimpleFIN only.
 - **MCP approvals:** write tools with a `dry_run` field can preview changes, and
   every applied mutation is audited, but Saldima does not force a second
   confirmation prompt for every tool call; whether an assistant asks before
@@ -241,7 +265,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 77 MCP tools include `title` and explicit `annotations`
+- All 111 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 
@@ -317,13 +341,17 @@ not yet cover. Don't conflate the two: most of the app still runs on
 server-held-key storage, not the vault.
 
 The decrypted book lives in the `Book` Durable Object's memory
-(`BookXmlStore`) only while that DO instance is active. It is cleared
-explicitly on logout, and by an idle-eviction alarm that clears it after
-150 seconds (2.5 minutes) without a request — a concrete, owned bound,
-rather than leaning only on Cloudflare's own incidental DO eviction
+(`BookXmlStore`) only while that DO instance is active, except that
+large-book SQLite mode also keeps its normalized ledger rows in the DO's
+built-in SQLite so they survive eviction. The in-memory document cache is
+cleared explicitly on logout, and by an idle-eviction alarm that clears it
+after 150 seconds (2.5 minutes) without a request — a concrete, owned
+bound, rather than leaning only on Cloudflare's own incidental DO eviction
 (observed in the 70-140s range of inactivity). Both bring the decrypted
-book's in-memory lifetime back to roughly "while someone is actively using
-it," not "until the platform happens to reclaim the instance."
+in-memory document's lifetime back to roughly "while someone is actively
+using it," not "until the platform happens to reclaim the instance"; the
+DO-SQLite large-book rows are instead server-side working data until the
+book is deleted/replaced, like the `gcw_*` tables.
 
 Be honest about what that buys you: this JavaScript/V8 runtime has no
 manual memory control and immutable, garbage-collected strings, so there
@@ -340,12 +368,35 @@ Per-book encryption keys (envelope encryption, replacing today's single
 
 ## Book size and scaling
 
-Every open book's parsed representation lives in its `Book` Durable Object's
-memory for the DO's lifetime (see `BookXmlStore` above), bounded by a
-128MB hard ceiling per DO. `packages/gnucash/src/memory-budget.ts` holds
-the current real, measured cap on how large a book can be imported and
-served — see that file and [`CLAUDE.md`](CLAUDE.md) for the current number
-and how it was measured.
+Most books are small enough to live as a compact `GncXmlDocument` in their
+`Book` Durable Object's memory for the DO's lifetime (see `BookXmlStore`
+above), bounded by Cloudflare's 128MB hard ceiling per DO. Plain GnuCash
+ledgers whose decompressed XML is 16 MB or larger use **large-book SQLite
+storage** instead: the streaming importer writes commodities, accounts,
+transactions, splits and per-account/day balance totals into `gcw_lb_*`
+tables in the DO's built-in SQLite under a staging generation id, then swaps
+one metadata row to promote the new generation atomically. Reads go through
+a `GncXmlDocument`-compatible SQLite facade; XML export streams joined rows
+through `CompressionStream`; initial gzip uploads are saved to R2 as the
+user's original encrypted-gzip version; version restore streams an older
+large version back into SQLite. Every save still writes a new app-encrypted,
+versioned XML snapshot to R2. The large-book tables live in the DO's
+platform-managed SQLite storage, not app-encrypted R2 objects, and rich
+book objects (slots, lots, business features, scheduled transactions,
+budgets, prices) fall back to the in-memory path and are guarded from
+silent loss in large-book mode.
+
+`packages/gnucash/src/memory-budget.ts` holds the current real, measured
+caps on how large an in-memory/streamed XML import may be — 120 MB
+decompressed XML, 16 MB compressed upload, with the older 4 MB cap still on
+SQLite imports — see that file and [`CLAUDE.md`](CLAUDE.md) for how they
+were measured. Local `workerd` verification of the full
+`gronewald-gl-full.gnucash` fixture imported it through DO SQLite in ~19-20s
+(119 MB XML, 102,429 transactions, 256,232 splits), served account/report
+pages in ~50–200 ms and the first journal page in ~1–3s, and streamed a
+~119 MB XML export in ~11s; all 102,429 transactions round-tripped
+field-for-field against the original. This is local disposable-book
+verification, not a production deployment measurement.
 
 `GncXmlDocument` itself is a compact, columnar, typed-array-backed
 structure — guid/string/money interning, dense per-row tables for
@@ -377,21 +428,14 @@ one realistic fiscal year — smaller wins there because that one-year
 window still covers roughly half of this particular fixture's two-year
 span, not because the scoped query itself is less effective.
 
-That still leaves the underlying parsed representation itself: a
-sufficiently large, long-lived book's compact form can still exceed the
-128MB ceiling on its own, however much smaller it now is than the DOM
-tree it replaced (`memory-budget.ts`'s header has the real before/after
-numbers — roughly 2.4-3.6x less retained memory per byte of XML,
-depending on whether V8's separately-tracked "external" memory is
-counted alongside the regular heap).
-The only path to a genuinely unlimited book size regardless of how
-compact that representation gets is a streaming _importer_ — never
-holding a whole uploaded file in memory at once during import/save, which
-is unrelated to and unchanged by the compact-representation work above.
-That is a substantial, separate piece of work (the import/save path, not
-the already-converted read paths), not yet built, and is tracked here as
-a known future enhancement rather than something planned for the near
-term.
+The compact in-memory representation is now paired with the streaming
+importer/serializer (`parseChunks`/`readBookXmlChunks`/`serializeChunks`,
+avoiding the ~125 MB XML string and ~2.66M-node DOM; full Gronewald retains
+~56.7 MiB with an ~84 MiB import peak in Node measurements) and the
+DO-SQLite large-book path above for plain ledgers beyond the in-memory
+comfort zone. Rich books above 120 MB XML are still refused rather than
+risking the DO memory limit, and a book can still grow past the cap later
+through repeated statement/IIF edits; those limits are unchanged.
 
 ## Licence
 

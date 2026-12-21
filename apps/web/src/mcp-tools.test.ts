@@ -318,6 +318,7 @@ describe("toolListBudgets / toolGetBudget", () => {
         description: "",
         period_count: 2,
         recurrence: budget.recurrence,
+        is_default: false,
       },
     ]);
 
@@ -331,8 +332,8 @@ describe("toolListBudgets / toolGetBudget", () => {
         account_id: rentGuid,
         account_path: "Rent",
         amounts: [
-          { period_index: 0, budgeted: null, actual: "0.00" },
-          { period_index: 1, budgeted: "25.00", actual: "20.00" },
+          { period_index: 0, budgeted: null, actual: "0.00", note: null },
+          { period_index: 1, budgeted: "25.00", actual: "20.00", note: null },
         ],
       },
     ]);
@@ -504,7 +505,7 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(77);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(111);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);

@@ -324,8 +324,8 @@ describe("MCP read-only tools (workerd)", () => {
         account_id: rentGuid,
         account_path: "Expenses:Rent",
         amounts: [
-          { period_index: 0, budgeted: null, actual: "0.00" },
-          { period_index: 1, budgeted: "25.00", actual: "0.00" },
+          { period_index: 0, budgeted: null, actual: "0.00", note: null },
+          { period_index: 1, budgeted: "25.00", actual: "0.00", note: null },
         ],
       },
     ]);

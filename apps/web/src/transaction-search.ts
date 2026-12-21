@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { GncXmlDocument, XmlTransaction } from "@saldima/gnucash";
+import { SqliteBookDocument } from "./sqlite-book-store.ts";
 
 export interface SearchTransactionsOptions {
   /** Substring to match against description, split memo or account name (case-insensitive). */
@@ -66,6 +67,19 @@ export function searchTransactions(
       totalMatched: page.totalMatched,
       ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
     };
+  }
+
+  if (document instanceof SqliteBookDocument) {
+    const result = document.searchTransactions({
+      query: needle,
+      ...(options.accountGuid !== undefined
+        ? { accountGuid: options.accountGuid }
+        : {}),
+      ...(options.from !== undefined ? { from: options.from } : {}),
+      ...(options.to !== undefined ? { to: options.to } : {}),
+      ...(options.limit !== undefined ? { limit: options.limit } : {}),
+    });
+    return result;
   }
 
   const accountNames = new Map(document.accounts().map((a) => [a.guid, a.name]));

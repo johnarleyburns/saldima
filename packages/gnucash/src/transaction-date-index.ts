@@ -1,50 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Secondary indices over `TransactionTable`/`SplitTable`'s existing rows --
- * never a second copy of a transaction or split's own data -- so
- * `GncXmlDocument.transactionsMatching` can find which rows match an
- * account/date filter *before* paying to materialize a single
- * `XmlTransaction`, instead of `transactions()`'s own approach (materialize
- * all 102,429 rows in `gronewald-gl-full.gnucash`, then filter/sort/slice
- * in JS) -- the dominant cost every list-shaped call site audited for
- * "Option 2" pagination pays today (the Journal/register, Transaction
- * Report/GL export, Cash Flow Statement, QIF/CSV register export, the
- * reconcile window, and bank-import duplicate detection).
+ * Secondary indices over `TransactionTable`/`SplitTable` rows so
+ * `GncXmlDocument.transactionsMatching` can find matching rows before
+ * materializing them.
  *
- * Unlike {@linkcode AccountBalanceIndex} (which only ever needs to answer
- * "what's the total"), these call sites need the actual matching rows back,
- * so this index stores row *references* (`txIndex`), not a running sum.
- *
- * One global, date-sorted list of every transaction (for the no-account-filter
- * case -- e.g. opening the Journal with no filters at all, which still needs
- * every transaction in sorted order to find the newest 200), plus one
- * date-sorted list per account (deduplicated -- a transaction with two splits
- * in the same account appears once in that account's list, not twice).
- *
- * Sort order matches `apps/web/src/transaction-search.ts`'s own
- * `searchTransactions` comparator exactly, so switching a call site from
- * filtering a full `transactions()` call to this index is behavior-preserving
- * by construction: newest-first by the transaction's full `datePosted`
- * timestamp (not just the day), with guid ascending as the tie-break for two
- * transactions sharing the exact same timestamp. Each entry is stored
- * **ascending** by `(datePosted, guid DESCENDING)` -- reversing a slice of
- * that order for output yields exactly "newest first, guid ascending among
- * ties", without a second sort at read time.
- *
- * Mutation mirrors `AccountBalanceIndex`'s own proven shape and the same
- * documented tradeoff: {@linkcode insert}/{@linkcode remove} are O(n) worst
- * case (shifting array elements), paid once at `postTransaction`/
- * `deleteTransaction` time, not on every later read; {@linkcode build} is
- * the separate O(n log n) bulk-construction path `reindex()` uses for the
- * initial load, since recording every split one at a time would be O(n^2)
- * for a book this size. `voidTransaction`/`unvoidTransaction` never touch
- * this index at all: voiding zeroes a split's value in place without moving
- * its date, guid, or account -- confirmed by reading both mutators -- so a
- * voided transaction keeps its exact position here (it still belongs in the
- * register, with a void marker, which `GncXmlDocument.readTransaction`
- * already handles).
+ * The index stores only compact row ids and metadata: sorted `Uint32Array`
+ * lists of transaction indices (global and per account), date strings in a
+ * flat `StringPool`, and each transaction's 16 raw GUID bytes for the
+ * deterministic guid tie-break. It never duplicates transaction text into
+ * per-entry objects. On `gronewald-gl-full.gnucash` this reduces the index
+ * from ~15 MB of entry objects/strings to ~4 MB.
  */
+
+import { StringPool } from "./string-pool.ts";
 
 export interface TransactionIndexEntry {
   readonly txIndex: number;
@@ -55,160 +24,267 @@ export interface TransactionIndexEntry {
 }
 
 export interface TransactionIndexQuery {
-  /** Only transactions with a split touching this account. */
   readonly accountGuid?: string;
-  /** Inclusive lower bound, `YYYY-MM-DD`. */
   readonly from?: string;
-  /** Inclusive upper bound, `YYYY-MM-DD`. */
   readonly to?: string;
-  /** Materialize at most this many rows (newest-first within the matched range). Omit for every match. */
   readonly limit?: number;
-  /** Resume after a previous page's {@linkcode TransactionIndexResult.nextCursor}. */
   readonly cursor?: number;
 }
 
 export interface TransactionIndexResult {
-  /** Matching row indices, newest-first, capped at `limit` if given. */
   readonly txIndices: readonly number[];
-  /** How many rows matched the account/date filter in total, independent of `limit`. */
   readonly totalMatched: number;
-  /** Present iff there are older matching rows beyond this page -- pass back as `cursor` for the next page. */
   readonly nextCursor?: number;
 }
 
-interface Entry {
-  readonly txIndex: number;
-  readonly guid: string;
-  readonly datePosted: string;
-  readonly day: string;
+const GUID_BYTES = 32;
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Ascending: `datePosted` first, then `guid` DESCENDING for exact-timestamp ties -- see the module doc. */
-function compareAscending(a: Entry, b: Entry): number {
-  const byDate = a.datePosted.localeCompare(b.datePosted);
-  if (byDate !== 0) return byDate;
-  return b.guid.localeCompare(a.guid);
-}
+class TxList {
+  private data = new Uint32Array(16);
+  length = 0;
 
-/** First index whose `day` is `>= day` (a standard lower-bound binary search). */
-function lowerBoundByDay(list: readonly Entry[], day: string): number {
-  let low = 0;
-  let high = list.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if ((list[mid] as Entry).day < day) low = mid + 1;
-    else high = mid;
+  push(value: number): void {
+    this.ensure(this.length + 1);
+    this.data[this.length] = value;
+    this.length += 1;
   }
-  return low;
-}
 
-/** First index whose `day` is `> day` -- the exclusive upper bound of everything `<= day`. */
-function upperBoundByDay(list: readonly Entry[], day: string): number {
-  let low = 0;
-  let high = list.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if ((list[mid] as Entry).day <= day) low = mid + 1;
-    else high = mid;
+  get(index: number): number {
+    return this.data[index] as number;
   }
-  return low;
-}
 
-/** Inserts `entry` at its correct ascending position (binary search for the slot, then a single splice). */
-function insertSorted(list: Entry[], entry: Entry): void {
-  let low = 0;
-  let high = list.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (compareAscending(list[mid] as Entry, entry) <= 0) low = mid + 1;
-    else high = mid;
+  insertAt(index: number, value: number): void {
+    const newLength = this.length + 1;
+    this.ensure(newLength);
+    if (index < this.length) {
+      this.data.copyWithin(index + 1, index, this.length);
+    }
+    this.data[index] = value;
+    this.length = newLength;
   }
-  list.splice(low, 0, entry);
+
+  removeAt(index: number): void {
+    const count = this.length - index - 1;
+    if (count > 0) this.data.copyWithin(index, index + 1, index + 1 + count);
+    this.length -= 1;
+  }
+
+  sort(compare: (a: number, b: number) => number): void {
+    this.data.subarray(0, this.length).sort(compare);
+  }
+
+  private ensure(needed: number): void {
+    if (needed <= this.data.length) return;
+    let capacity = this.data.length;
+    while (capacity < needed) capacity *= 2;
+    const grown = new Uint32Array(capacity);
+    grown.set(this.data.subarray(0, this.length));
+    this.data = grown;
+  }
 }
 
 export class TransactionDateIndex {
-  private readonly all: Entry[] = [];
-  private readonly byAccount = new Map<string, Entry[]>();
+  private readonly pool = new StringPool();
+  private readonly accountIds = new StringPool();
+  private readonly byAccount = new Map<number, TxList>();
+  private readonly all = new TxList();
+  private guidBytes = new Uint8Array(GUID_BYTES * 64);
+  private dateIds = new Uint32Array(64);
+  private populated: Uint8Array = new Uint8Array(64);
+  private maxIndex = -1;
 
   /**
-   * Builds both indices from every transaction in one O(n log n) pass (push
-   * everything unsorted, sort each list once) -- the fast path for loading a
-   * whole book; inserting one at a time via {@linkcode insert} would cost
-   * O(n^2) for a book `gronewald-gl-full.gnucash`'s size.
+   * Compact incremental builder used by the streaming XML parser: stores
+   * metadata directly in typed columns/lists and avoids one temporary
+   * entry object plus `accountGuids` array per transaction.
    */
+  static builder(): {
+    add(
+      txIndex: number,
+      guid: string,
+      datePosted: string,
+      accountGuids: readonly string[],
+    ): void;
+    finish(): TransactionDateIndex;
+  } {
+    const index = new TransactionDateIndex();
+    const dateValues: string[] = [];
+    return {
+      add(txIndex, guid, datePosted, accountGuids) {
+        const dateId = index.pool.intern(datePosted);
+        if (dateValues.length === dateId) dateValues.push(index.pool.get(dateId));
+        index.setMeta(txIndex, guid, dateId);
+        index.all.push(txIndex);
+        const seenAccountIds: number[] = [];
+        for (const accountGuid of accountGuids) {
+          const accountId = index.accountIds.intern(accountGuid);
+          if (seenAccountIds.includes(accountId)) continue;
+          seenAccountIds.push(accountId);
+          let list = index.byAccount.get(accountId);
+          if (!list) {
+            list = new TxList();
+            index.byAccount.set(accountId, list);
+          }
+          list.push(txIndex);
+        }
+      },
+      finish() {
+        const dateRank = new Int32Array(dateValues.length);
+        const ids = dateValues.map((_, id) => id);
+        ids.sort((a, b) => {
+          const left = dateValues[a] as string;
+          const right = dateValues[b] as string;
+          return left < right ? -1 : left > right ? 1 : 0;
+        });
+        for (let rank = 0; rank < ids.length; rank++) {
+          dateRank[ids[rank] as number] = rank;
+        }
+        const compare = (a: number, b: number): number => {
+          const byDate =
+            (dateRank[index.dateIds[a] as number] as number) -
+            (dateRank[index.dateIds[b] as number] as number);
+          if (byDate !== 0) return byDate;
+          const offsetA = a * GUID_BYTES;
+          const offsetB = b * GUID_BYTES;
+          for (let i = 0; i < GUID_BYTES; i++) {
+            const byteA = index.guidBytes[offsetA + i] as number;
+            const byteB = index.guidBytes[offsetB + i] as number;
+            if (byteA !== byteB) return byteA > byteB ? -1 : 1;
+          }
+          return 0;
+        };
+        index.all.sort(compare);
+        for (const list of index.byAccount.values()) list.sort(compare);
+        return index;
+      },
+    };
+  }
+
+  /** Builds both indices from every transaction in one O(n log n) pass. */
   static build(entries: Iterable<TransactionIndexEntry>): TransactionDateIndex {
     const index = new TransactionDateIndex();
+    const records: Array<{
+      txIndex: number;
+      guid: string;
+      datePosted: string;
+      accountIds: number[];
+    }> = [];
     for (const entry of entries) {
-      const record: Entry = {
+      const dateId = index.pool.intern(entry.datePosted);
+      index.setMeta(entry.txIndex, entry.guid, dateId);
+      const accountIds: number[] = [];
+      const seen = new Set<string>();
+      for (const accountGuid of entry.accountGuids) {
+        if (seen.has(accountGuid)) continue;
+        seen.add(accountGuid);
+        accountIds.push(index.accountIds.intern(accountGuid));
+      }
+      records.push({
         txIndex: entry.txIndex,
         guid: entry.guid,
         datePosted: entry.datePosted,
-        day: entry.datePosted.slice(0, 10),
-      };
-      index.all.push(record);
-      for (const accountGuid of new Set(entry.accountGuids)) {
-        const list = index.byAccount.get(accountGuid);
-        if (list) list.push(record);
-        else index.byAccount.set(accountGuid, [record]);
+        accountIds,
+      });
+    }
+    records.sort((a, b) => {
+      const byDate = compareStrings(a.datePosted, b.datePosted);
+      if (byDate !== 0) return byDate;
+      return compareStrings(b.guid, a.guid);
+    });
+    for (const record of records) {
+      index.all.push(record.txIndex);
+      for (const accountId of record.accountIds) {
+        const list = index.byAccount.get(accountId);
+        if (list) list.push(record.txIndex);
+        else {
+          const created = new TxList();
+          created.push(record.txIndex);
+          index.byAccount.set(accountId, created);
+        }
       }
     }
-    index.all.sort(compareAscending);
-    for (const list of index.byAccount.values()) list.sort(compareAscending);
     return index;
   }
 
-  /** Records one new transaction (e.g. from `postTransaction`), inserting it into the global list and every account list its splits touch. */
+  /** Records one new transaction, inserting it into the global and account lists. */
   insert(entry: TransactionIndexEntry): void {
-    const record: Entry = {
-      txIndex: entry.txIndex,
-      guid: entry.guid,
-      datePosted: entry.datePosted,
-      day: entry.datePosted.slice(0, 10),
-    };
-    insertSorted(this.all, record);
-    for (const accountGuid of new Set(entry.accountGuids)) {
-      const list = this.byAccount.get(accountGuid);
-      if (list) insertSorted(list, record);
-      else this.byAccount.set(accountGuid, [record]);
+    const dateId = this.pool.intern(entry.datePosted);
+    this.setMeta(entry.txIndex, entry.guid, dateId);
+    this.insertSorted(this.all, entry.txIndex, entry);
+    const seen = new Set<string>();
+    for (const accountGuid of entry.accountGuids) {
+      if (seen.has(accountGuid)) continue;
+      seen.add(accountGuid);
+      const accountId = this.accountIds.intern(accountGuid);
+      let list = this.byAccount.get(accountId);
+      if (!list) {
+        list = new TxList();
+        this.byAccount.set(accountId, list);
+      }
+      this.insertSorted(list, entry.txIndex, entry);
     }
   }
 
-  /**
-   * Removes `txIndex` from the global list and from every account list in
-   * `accountGuids` (e.g. from `deleteTransaction`, which already knows which
-   * accounts the deleted transaction's splits touched). Throws a
-   * `RangeError` if `txIndex` isn't in the global list.
-   */
+  /** Removes `txIndex` from the global list and every account list in `accountGuids`. */
   remove(txIndex: number, accountGuids: readonly string[]): void {
-    const globalPosition = this.all.findIndex((entry) => entry.txIndex === txIndex);
+    const globalPosition = this.findPosition(this.all, txIndex);
     if (globalPosition === -1) {
       throw new RangeError(`unknown transaction index: ${txIndex}`);
     }
-    this.all.splice(globalPosition, 1);
-    for (const accountGuid of new Set(accountGuids)) {
-      const list = this.byAccount.get(accountGuid);
+    this.all.removeAt(globalPosition);
+    const seen = new Set<string>();
+    for (const accountGuid of accountGuids) {
+      if (seen.has(accountGuid)) continue;
+      seen.add(accountGuid);
+      const accountId = this.accountIds.lookup(accountGuid);
+      if (accountId === undefined) continue;
+      const list = this.byAccount.get(accountId);
       if (!list) continue;
-      const position = list.findIndex((entry) => entry.txIndex === txIndex);
-      if (position !== -1) list.splice(position, 1);
+      const position = this.findPosition(list, txIndex);
+      if (position !== -1) list.removeAt(position);
     }
   }
 
-  /**
-   * The matching row indices for `query`, newest-first, plus the total
-   * count matched (independent of `limit`) and a cursor for the next older
-   * page if there is one.
-   */
   query(query: TransactionIndexQuery = {}): TransactionIndexResult {
-    const list = query.accountGuid
-      ? (this.byAccount.get(query.accountGuid) ?? [])
-      : this.all;
+    let list: TxList | undefined = this.all;
+    if (query.accountGuid !== undefined) {
+      const accountId = this.accountIds.lookup(query.accountGuid);
+      list = accountId === undefined ? undefined : this.byAccount.get(accountId);
+    }
+    if (!list || list.length === 0) return { txIndices: [], totalMatched: 0 };
 
-    const lowerIndex = query.from ? lowerBoundByDay(list, query.from) : 0;
-    const upperIndexExclusive = query.to
-      ? upperBoundByDay(list, query.to)
-      : list.length;
+    let low = 0;
+    let high = list.length;
+    if (query.from) {
+      const fromDay = query.from.slice(0, 10);
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        const txIndex = list.get(mid);
+        const day = this.pool.get(this.dateIds[txIndex] as number).slice(0, 10);
+        if (day < fromDay) low = mid + 1;
+        else high = mid;
+      }
+    }
+    const lowerIndex = low;
+    let upperLow = lowerIndex;
+    high = list.length;
+    if (query.to) {
+      const toDay = query.to.slice(0, 10);
+      while (upperLow < high) {
+        const mid = (upperLow + high) >>> 1;
+        const txIndex = list.get(mid);
+        const day = this.pool.get(this.dateIds[txIndex] as number).slice(0, 10);
+        if (day <= toDay) upperLow = mid + 1;
+        else high = mid;
+      }
+      high = upperLow;
+    }
+    const upperIndexExclusive = query.to ? high : list.length;
     const totalMatched = Math.max(0, upperIndexExclusive - lowerIndex);
-
     const effectiveUpper =
       query.cursor !== undefined
         ? Math.min(query.cursor, upperIndexExclusive)
@@ -217,15 +293,81 @@ export class TransactionDateIndex {
       query.limit === undefined
         ? lowerIndex
         : Math.max(lowerIndex, effectiveUpper - query.limit);
-
-    const slice = list.slice(sliceStart, effectiveUpper);
-    const txIndices = slice.map((entry) => entry.txIndex).reverse();
+    const txIndices: number[] = [];
+    for (let i = effectiveUpper - 1; i >= sliceStart; i--) {
+      txIndices.push(list.get(i));
+    }
     const nextCursor = sliceStart > lowerIndex ? sliceStart : undefined;
-
     return {
       txIndices,
       totalMatched,
       ...(nextCursor !== undefined ? { nextCursor } : {}),
     };
+  }
+
+  private setMeta(txIndex: number, guid: string, dateId: number): void {
+    if (!Number.isInteger(txIndex) || txIndex < 0) {
+      throw new RangeError(`unknown transaction index: ${txIndex}`);
+    }
+    this.ensureMetaCapacity(txIndex + 1);
+    const offset = txIndex * GUID_BYTES;
+    for (let i = 0; i < GUID_BYTES; i++) {
+      this.guidBytes[offset + i] = guid.charCodeAt(i) & 0xff;
+    }
+    this.dateIds[txIndex] = dateId;
+    this.populated[txIndex] = 1;
+    if (txIndex > this.maxIndex) this.maxIndex = txIndex;
+  }
+
+  private ensureMetaCapacity(needed: number): void {
+    if (needed <= this.populated.length) return;
+    let capacity = this.populated.length;
+    while (capacity < needed) capacity *= 2;
+    const guidBytes = new Uint8Array(capacity * GUID_BYTES);
+    guidBytes.set(this.guidBytes);
+    this.guidBytes = guidBytes;
+    const dateIds = new Uint32Array(capacity);
+    dateIds.set(this.dateIds);
+    this.dateIds = dateIds;
+    const populated = new Uint8Array(capacity);
+    populated.set(this.populated);
+    this.populated = populated;
+  }
+
+  private compareTxToEntry(txIndex: number, guid: string, datePosted: string): number {
+    const existingDate = this.pool.get(this.dateIds[txIndex] as number);
+    const byDate = compareStrings(existingDate, datePosted);
+    if (byDate !== 0) return byDate;
+    const offset = txIndex * GUID_BYTES;
+    for (let i = 0; i < GUID_BYTES; i++) {
+      const byte = this.guidBytes[offset + i] as number;
+      const candidate = guid.charCodeAt(i) & 0xff;
+      if (byte !== candidate) return byte > candidate ? -1 : 1;
+    }
+    return 0;
+  }
+
+  private insertSorted(
+    list: TxList,
+    txIndex: number,
+    entry: TransactionIndexEntry,
+  ): void {
+    let low = 0;
+    let high = list.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const cmp = this.compareTxToEntry(list.get(mid), entry.guid, entry.datePosted);
+      // Same comparator as build: date ascending, guid descending.
+      if (cmp <= 0) low = mid + 1;
+      else high = mid;
+    }
+    list.insertAt(low, txIndex);
+  }
+
+  private findPosition(list: TxList, txIndex: number): number {
+    for (let i = 0; i < list.length; i++) {
+      if (list.get(i) === txIndex) return i;
+    }
+    return -1;
   }
 }

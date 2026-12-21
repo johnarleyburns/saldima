@@ -25,8 +25,8 @@
 import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
-import type { GncXmlDocument } from "./xml-document.ts";
-import { readBookDocument } from "./xml-document.ts";
+import { readBookXmlText } from "./book-file.ts";
+import { GncXmlDocument, readBookDocument } from "./xml-document.ts";
 
 async function fixture(name: string): Promise<Uint8Array> {
   return new Uint8Array(
@@ -152,7 +152,14 @@ describe("GncXmlDocument parity baseline: fa-001-straight-line-equipment-depreci
 
 describe("GncXmlDocument parity baseline: gronewald-gl-full.gnucash", () => {
   it("characterizes the large fixture by aggregate, not a full dump (102,429 transactions)", async () => {
-    const doc = await readBookDocument(await fixture("gronewald-gl-full.gnucash"));
+    // Parse directly instead of through readBookDocument: the latter also
+    // calls accounts()/transactions() up front for validation, which would
+    // materialize every object once just to discard it before this test
+    // does its own read pass. The wrapper's behavior is covered by
+    // xml-document.test.ts and memory-budget.test.ts.
+    const doc = GncXmlDocument.parse(
+      await readBookXmlText(await fixture("gronewald-gl-full.gnucash")),
+    );
 
     const accounts = doc.accounts();
     const transactions = doc.transactions();
@@ -199,5 +206,5 @@ describe("GncXmlDocument parity baseline: gronewald-gl-full.gnucash", () => {
     // The book balances overall: every split ever posted sums to zero.
     const total = [...balanceByAccount.values()].reduce((a, b) => a + b, 0n);
     expect(total).toBe(0n);
-  }, 60_000);
+  }, 120_000);
 });

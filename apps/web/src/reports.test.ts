@@ -563,28 +563,39 @@ const gronewaldFixture = fileURLToPath(
   new URL("../../../fixtures/books/gronewald-gl-2024-12.gnucash", import.meta.url),
 );
 
-async function loadGronewald(): Promise<{
+let gronewaldLoad:
+  | Promise<{
+      accounts: ReportAccount[];
+      splits: ReportSplit[];
+    }>
+  | undefined;
+
+/** Parse the read-only Gronewald fixture once per test file, not once per test. */
+function loadGronewald(): Promise<{
   accounts: ReportAccount[];
   splits: ReportSplit[];
 }> {
-  const xml = gunzipSync(await readFile(gronewaldFixture)).toString("utf8");
-  const document = GncXmlDocument.parse(xml);
-  const accounts: ReportAccount[] = document.accounts().map((account) => ({
-    guid: account.guid,
-    name: account.name,
-    account_type: account.type,
-    parent_guid: account.parentGuid,
-  }));
-  const splits: ReportSplit[] = document.transactions().flatMap((transaction) =>
-    transaction.splits.map((split) => ({
-      accountGuid: split.accountGuid,
-      value: split.value,
-      date: transaction.datePosted,
-      transactionGuid: transaction.guid,
-      description: transaction.description,
-    })),
-  );
-  return { accounts, splits };
+  gronewaldLoad ??= (async () => {
+    const xml = gunzipSync(await readFile(gronewaldFixture)).toString("utf8");
+    const document = GncXmlDocument.parse(xml);
+    const accounts: ReportAccount[] = document.accounts().map((account) => ({
+      guid: account.guid,
+      name: account.name,
+      account_type: account.type,
+      parent_guid: account.parentGuid,
+    }));
+    const splits: ReportSplit[] = document.transactions().flatMap((transaction) =>
+      transaction.splits.map((split) => ({
+        accountGuid: split.accountGuid,
+        value: split.value,
+        date: transaction.datePosted,
+        transactionGuid: transaction.guid,
+        description: transaction.description,
+      })),
+    );
+    return { accounts, splits };
+  })();
+  return gronewaldLoad;
 }
 
 describe("reports against the real Gronewald fixture", () => {

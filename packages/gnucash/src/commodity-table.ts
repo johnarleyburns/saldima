@@ -43,6 +43,7 @@ export class CommodityTable {
   private readonly idId: number[] = [];
   private readonly nameId: (number | null)[] = [];
   private readonly fraction: (number | null)[] = [];
+  private readonly deleted = new Set<number>();
   /** First-occurrence index for each distinct space/id pair; existence-only, see {@linkcode exists}. */
   private readonly firstIndexByKey = new Map<string, number>();
 
@@ -53,7 +54,42 @@ export class CommodityTable {
 
   /** Whether any commodity with this exact `space`/`id` pair has been pushed. */
   exists(space: string, id: string): boolean {
-    return this.firstIndexByKey.has(key(space, id));
+    const index = this.firstIndexByKey.get(key(space, id));
+    return index !== undefined && !this.deleted.has(index);
+  }
+
+  /** Index of the first live commodity with this exact `space`/`id` pair, if any. */
+  indexOf(space: string, id: string): number | undefined {
+    const index = this.firstIndexByKey.get(key(space, id));
+    return index !== undefined && !this.deleted.has(index) ? index : undefined;
+  }
+
+  setName(index: number, name: string | null): void {
+    this.assertValidIndex(index);
+    this.nameId[index] = name === null ? null : this.strings.intern(name);
+  }
+
+  setFraction(index: number, fraction: number | null): void {
+    this.assertValidIndex(index);
+    this.fraction[index] = fraction;
+  }
+
+  delete(index: number): void {
+    this.assertValidIndex(index);
+    const record = this.get(index);
+    this.deleted.add(index);
+    const k = key(record.space, record.id);
+    if (this.firstIndexByKey.get(k) === index) {
+      this.firstIndexByKey.delete(k);
+      for (let candidate = index + 1; candidate < this.spaceId.length; candidate++) {
+        if (this.deleted.has(candidate)) continue;
+        const other = this.get(candidate);
+        if (key(other.space, other.id) === k) {
+          this.firstIndexByKey.set(k, candidate);
+          break;
+        }
+      }
+    }
   }
 
   /** Appends `record` and returns its index. Always creates a new slot; see the class doc. */
@@ -83,7 +119,7 @@ export class CommodityTable {
   /** Every record, in push order, paired with its index. */
   *entries(): IterableIterator<readonly [number, CommodityRecord]> {
     for (let index = 0; index < this.spaceId.length; index++) {
-      yield [index, this.get(index)];
+      if (!this.deleted.has(index)) yield [index, this.get(index)];
     }
   }
 

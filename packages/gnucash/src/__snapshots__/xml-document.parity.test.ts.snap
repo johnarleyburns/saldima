@@ -189,6 +189,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "968e38ee3df96344673b9638a8647ecf",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -207,6 +208,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "afe30e08db2b6e0fc691122f425405a7",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -245,6 +247,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "1c085cc42a9920877e4eb581d0618892",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -263,6 +266,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "5bdcc11934786ad96af74fbcbfb4d07d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -301,6 +305,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "4636ebb5ba6224ec574f8c062bbcd885",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -319,6 +324,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "6abc370c84f1a05a381fabc639952b1e",
           "action": "",
           "guid": "adddd202da1135ab5e7971e20ec1f16c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -357,6 +363,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "2747c42562c25d04fddb33b150411eb3",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -375,6 +382,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "aa24e61fb1301a6398f7434dee4feeb6",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -413,6 +421,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "8cc7f9a3f484237b062312c31a4a5b2e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -431,6 +440,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "9f9d1fc9df70fec4a2f9c71ebde614a9",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -469,6 +479,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "4acffd05b6641d39c71b6b6f0d462feb",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -487,6 +498,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "6c92b05763344d113d174c84b83215e4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -525,6 +537,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "0116aa49b4e693947c38f34fc22937bb",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -543,6 +556,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "304e56966dc945f79ce7d5bab961217c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -581,6 +595,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "0065348fe350f8b47e28c352b8f53193",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -599,6 +614,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "2010dd720c6cb8331ab6c27846a1258e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -637,6 +653,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "580de1ba3fccb255f02ec4c71672551a",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -655,6 +672,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "e017e84d8c22192b0db4b682d690e23b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -693,6 +711,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "8a0e2d2728a806d68bf5dc0e18203207",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -711,6 +730,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "bdd9ec9037fa3a632c8da8bc863deab8",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -749,6 +769,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "0cc3efdf7fffd2c5cb4ca910fb981497",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -767,6 +788,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "ff01b78df1684ab2e28889b97c1c74c2",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -805,6 +827,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "1fe2a40d7c760216574b8eddf0792bdf",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -823,6 +846,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "6fb18403622b75cc2275a2967b92ea24",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -861,6 +885,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "9445cf7ffb46f9f2c9d5bc5e1c8ef18c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -879,6 +904,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "f24ec4a59dc3bc8a8d81020031864985",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -917,6 +943,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "8982206a30a7b5ed7252832b27a2d592",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -935,6 +962,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "bdc6caf292f9b2ced55aace71b687f56",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -953,6 +981,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "caa8c8b6aa69452d4e5f25a7f552d249",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -971,6 +1000,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "e74e067f8d1a92d994ed233c0dbe8d9d",
           "action": "",
           "guid": "f743d52d0e1148cba944d1f88dd18af1",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1009,6 +1039,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "c0f0eaf6f01c0a1212b2abf715434a74",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1027,6 +1058,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "c7278d76d4ea64de9b232e1dbd0235d6",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1065,6 +1097,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "0586050d64eb1dd15fa240966138b3f1",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1083,6 +1116,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "ba329684e69188b9e5bfe085e01bbaa7",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1121,6 +1155,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "250146badf96fc4a84a9584301c4a7fd",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1139,6 +1174,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "32b563cfaed81397562fa058d9716f8e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1177,6 +1213,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "6c42fccf47bc7d9f4775a32ddbff9809",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1195,6 +1232,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "f057ff46941e97bdda1ade14378a7519",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1233,6 +1271,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "5ee055a3e946ceb42ba9ba05ec6ad519",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1251,6 +1290,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "742e151256199c583467b28739da1a16",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1289,6 +1329,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "82066c2253847dd355e83c60400fefe9",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1307,6 +1348,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "f4d6dce8ecb9b8e38faf5b323d2961b6",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1345,6 +1387,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "e20d19e0dc6828ef326c985cd475e1d2",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1363,6 +1406,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "fc253d7436429a8dfc1053330a3e29c4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1401,6 +1445,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "3742674442703c46164b5b08fe93ed24",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1419,6 +1464,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "d1e1d3128f4554b1e82c242f20f72673",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1457,6 +1503,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "9e53b71e0c3c68bdcd730d31d94ab983",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1475,6 +1522,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "c5d643ab04a57fd9cdd7ce7eaef77b59",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1513,6 +1561,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "9ea2422fff4065d155497e0d2f3b27b1",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1531,6 +1580,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "d6cc0d0dcc7c988f2d09bfeef30ff50a",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1569,6 +1619,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "33ca243482a6f16287d316da95257dc0",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1587,6 +1638,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "890687404aae3577cdb06a8ffb1d88cf",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1625,6 +1677,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "663447624c548f8a92067a1760bebab2",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1643,6 +1696,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "7bf9d09297e50763bcdfbc45d31c0edb",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1681,6 +1735,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "18361f380e93ca6194c8b91526e3d52c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1699,6 +1754,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "a9b80a391414ddd5816fa310f0427f7d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1737,6 +1793,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "341a010d86f1df80c9cc8415ad42bac5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1755,6 +1812,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "c64d910655f854308fd0ffba2854f495",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1793,6 +1851,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "41fc1a946cf9bd3bc7e582ff31910db5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1811,6 +1870,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "b03bcb0849a57c2d5dc9ed74c4adf6e3",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1849,6 +1909,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "c0453bca4996e571af29871688b37b70",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1867,6 +1928,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "d1218dc8cfd361568b29565462fdf403",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1905,6 +1967,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "1f9757d1170214bb146dcec57a083c2f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1923,6 +1986,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "88e3f12a4bb051617eb53bc559c80f02",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1961,6 +2025,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "46106305ed5f5fe242e43fc1c4a8fe66",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -1979,6 +2044,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "49509e517854f597b2ff229d845a8959",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2017,6 +2083,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "c33afc0f3f8a8fead3ea4d28fd4ae8a1",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2035,6 +2102,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "feac49a35d7a04a50e6e09afb1668636",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2073,6 +2141,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "d61db7f93951ec26ced8e259f91a396b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2091,6 +2160,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "f20b7be790359518a5edaa85bf06fd85",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2129,6 +2199,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "9fd4556a143c9039976c00884fb41ea4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2147,6 +2218,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "bfdd6dcdfd9b8227635080e9eeb426ee",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2185,6 +2257,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "92bbe1becba4f2cdcdbb5960da8b08d3",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2203,6 +2276,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "c5b72fa17c014952f222f19fc843fe2e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2241,6 +2315,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "004f6bb8599b7baf6af276f3b9b260e1",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2259,6 +2334,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "5c5b1815528b6f9448ad742faac2838c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2297,6 +2373,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "2fdd03dc8a96114b640fe41f4e2c2dfa",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2315,6 +2392,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "54eb0046d979b9cf7e60270142503cde",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2353,6 +2431,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "16a994b51534440f33d402bdaf99743f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2371,6 +2450,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "cd1691fc41a3e09a67b4d69b0fd71bac",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2409,6 +2489,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "7856b22a2ecac04384a21af9a877cce1",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2427,6 +2508,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "ccd527b00ddebd9e7cf3c59656357d66",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2465,6 +2547,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "c85521e994f122478385773b47ef7d04",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2483,6 +2566,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "df945e3f821bc774085fdcd4211521ad",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2521,6 +2605,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "2b88c0e79f2449589a2a3446f20b5c24",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2539,6 +2624,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "c3eaa7e54e2739f2f67b40ba7f06d563",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2577,6 +2663,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "9a2f10325bbc63492f3cbd04aaf6c710",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2595,6 +2682,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "b459e33c10f4ca01fb942db70719bddc",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2633,6 +2721,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "38773169ff377b3d77c25e4366ab8c56",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2651,6 +2740,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "672e64ca40d3755a17b14f5a315d6dd7",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2689,6 +2779,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "e74e067f8d1a92d994ed233c0dbe8d9d",
           "action": "",
           "guid": "36dd89b11ec6a3d63ec1b0d4c31d7e1b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2707,6 +2798,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "400c37e3dfdd28a539baa26d1a67e6cd",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2725,6 +2817,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "ccb1f21382dd654c18895f550d4cf30a",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2743,6 +2836,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "d2288da5b322b8413105497b48ee049b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2781,6 +2875,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "3b2fb540f3fed9c876c0a7fdb1017810",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2799,6 +2894,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "79eb113a472d483d2219359767771313",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2837,6 +2933,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "a819251c914c26e2aa7b89c94b6396e8",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2855,6 +2952,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "f6c8822e794ba6f6761dc2b59550e5af",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2893,6 +2991,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "0096f0e83a91bd45f6e7e24b47c12e87",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2911,6 +3010,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "94c6866cca9615388f7353280c609864",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2949,6 +3049,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "01e84ce919e1a2451e39e7a006a306e5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -2967,6 +3068,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "0513ceed3047af582e4485cb4b980e76",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3005,6 +3107,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "259621dfc60cb4e96d925a90c88660bb",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3023,6 +3126,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "d7303c13d423678cafedcebf6bc7878c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3061,6 +3165,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "a229fa57fe642350b0f68427dd6f442e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3079,6 +3184,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "a820c931f16923daf10551ea8f4c35b1",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3117,6 +3223,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "4c7a52ec38d028368d057c601d6074c2",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3135,6 +3242,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "b7c6f59f84de77ad8eeded316e5985a1",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3173,6 +3281,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "0be3d03db8516d488be38f1189370937",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3191,6 +3300,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "f786b2598e17d2109af11705e1f8b121",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3229,6 +3339,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "a460bbb127efc720ceff0f76d32e2842",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3247,6 +3358,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "df426bf2a7485d931e243b1b9a17d0fd",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3285,6 +3397,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "0ae26b0678d5a8c2ff850b878af10ddc",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3303,6 +3416,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "e36c7d6b182c5f36f706e1ea2ce92c50",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3341,6 +3455,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "78e08c8b7a0fa77d44cb1002c8811528",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3359,6 +3474,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "cb22d2dc5e3e910deac41228fba04df0",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3397,6 +3513,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "6e726faf00809a5302aedfc3ee25a801",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3415,6 +3532,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "781200fe39c616b75a1a8dd4c2ae1a5d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3453,6 +3571,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "0376444e225138777b7c22da380a60a3",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3471,6 +3590,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "a922d591cb198a1cb1ad5b544b6e3e9f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3509,6 +3629,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "04761a8a882d1c793ed2fd698b211dfe",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3527,6 +3648,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "de5c8cd783474c9087d925f2d092e38e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3565,6 +3687,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "47f568a4bae1a13921073e646a446dcd",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3583,6 +3706,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "b9547fb547e8ea34c5718fb693eb2825",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3621,6 +3745,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "d437a5c48ab5426374ebe724da7b81a2",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3639,6 +3764,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "dc8379971d0f0ec1e4bb2082d07d2c51",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3677,6 +3803,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "5d3381443f2cee9829437be761b97fd4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3695,6 +3822,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "a37f79a404228d43de8614a391cd7376",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3733,6 +3861,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "cb61ccc7f176df524442d4a676d2d60e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3751,6 +3880,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "fdd410e684ba40ca42ee203347c8eca8",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3789,6 +3919,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "0a7f603b8a9fe371416c5a4cce4d06ae",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3807,6 +3938,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "4c4e98aa8fd96ee99a9578e4afb8e4df",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3845,6 +3977,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "6a7b005dcbee0e8d663bd6bae69ff8d2",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3863,6 +3996,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "d5d7f430e35f295fd0ce869cf2af24be",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3901,6 +4035,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "3bbb7526bb5ff6efd524943f0da6d18f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3919,6 +4054,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "c22b7b96306a9119a5c7fa4c1ac64f22",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3957,6 +4093,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "b75f06dea4a6305b27eca2e10c78bc48",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -3975,6 +4112,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "e817d63e09b03efae80ba057ef7242f6",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4013,6 +4151,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "7fda23939241d496dcc848b8a5700b82",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4031,6 +4170,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "d0bbe7316d974893a494c1a02aafdc0d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4069,6 +4209,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "20bec303368e0e27c21c93e77c9d4e39",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4087,6 +4228,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "392a7c715d87c9af67fe6f0aef1a7d4c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4105,6 +4247,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "e74e067f8d1a92d994ed233c0dbe8d9d",
           "action": "",
           "guid": "abf1962c9acdf735afb830947ed5d383",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4123,6 +4266,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "f7b2d6d0c2c87693f56b6db1613c496a",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4161,6 +4305,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "68c903440f5e707d1af3de3577363e0d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4179,6 +4324,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "bc39f74f985ff7d22b7b2df9ce8d0687",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4217,6 +4363,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "0ac818440830db09b99ba717d62d0098",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4235,6 +4382,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "e688a9ca7cd544b3efcf7770435a15e2",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4273,6 +4421,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "096c402915bd0567dbbd1860e91dfbec",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4291,6 +4440,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "cf969e92fceeb0a27e52b59e7169965c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4329,6 +4479,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "9713b827c53d427aaa325d817cef4535",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4347,6 +4498,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "bd092a518143774a65874ae663dfa16e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4385,6 +4537,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "19a83664c2223128d52c3b99cdaefccc",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4403,6 +4556,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "e2001b420325fb4313389ebbe53b4502",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4441,6 +4595,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "05f0194c46e20af80356122edd5d8d4c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4459,6 +4614,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "383254b190f921a5d6dbb6b206d873a5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4497,6 +4653,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "067e5a2bbd59feb1d027cdc69ef548a7",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4515,6 +4672,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "957d09c5e5fcef67ff5a5c13f3074f8f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4553,6 +4711,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "afbc0d88a8b639270f13c05ab7a09d68",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4571,6 +4730,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "eef03187d149ba36b17f87cbc2fe5953",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4609,6 +4769,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "25ec51cb0844f2db5bc818aa9f69f22c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4627,6 +4788,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "cb9e53c5831d001d1b8af8b9134b282b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4665,6 +4827,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "977ba8bf4e02a148e2182e96848470a5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4683,6 +4846,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "b0f650643d33093d8a793d9f02360603",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4721,6 +4885,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "1f49075b928a4fbd9076b58f6dcd0e00",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4739,6 +4904,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "d8649af726b0812ce6e7a6c91c4808ee",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4777,6 +4943,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "10e71c146a4bdad0f21cfa14322e9388",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4795,6 +4962,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "df4fe3f32bb3b97e16ea76e5d24671da",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4833,6 +5001,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "401d4cb73e7cdc20c6f2f23afb087175",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4851,6 +5020,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "781743054d689dc307cf4ede5cb8ee42",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4889,6 +5059,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "516a30175123ecce036eb6cbb2de307c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4907,6 +5078,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "539e2a61b463118f95ceebe121a4570f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4945,6 +5117,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "2ed2b9658b7a21394084cd2e1471ed98",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -4963,6 +5136,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "53da0230c7475f61f45ebd6a26f58144",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5001,6 +5175,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "0f6aebf4b47367da6e46df044a6cb15a",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5019,6 +5194,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "bad1e02499dce21ab68126287af58d18",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5057,6 +5233,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "c97e2ec9343c66f0d9c0bd0eac608a3f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5075,6 +5252,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "eaeb122d320b52804b4e551b6ad6a863",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5113,6 +5291,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "754fbfe847dc977fe42cc13e1fe3f24a",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5131,6 +5310,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "ea7d535d12eac3991ccaa204bcbc8349",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5169,6 +5349,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "0fba21bedf19f94e55316bfedb112978",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5187,6 +5368,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "632aaf9da93e42e042da05d1e9e2ceff",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5225,6 +5407,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "69a55d88066cbf2fec89415b28734f5d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5243,6 +5426,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "af34fdff0e2b50a5745dc58f18509e28",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5281,6 +5465,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "3fab838573056d931be61a1d0af49b8f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5299,6 +5484,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "d0ea278b8b9510cf7a3dee9dac2304bd",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5337,6 +5523,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "0fce38709f43d160664da71b059218d6",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5355,6 +5542,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "bd60b68777980c713eedbb8e3bf2ad36",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5393,6 +5581,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "1a1dfc6a598a889e275acc7ed4e7afb3",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5411,6 +5600,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "e90526d7235e8dfe4e9cd7ade9fd19b8",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5449,6 +5639,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "a329b48e755ecf191e6db6d3d25aaf68",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5467,6 +5658,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "abde2608fba20d331bbb08dec74e4d91",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5505,6 +5697,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "168655b3f62f3e9b67fe10f445173117",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5523,6 +5716,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "4a6a4677f7b66881304dabc43ceb562f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5561,6 +5755,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "15d07b7d3aae7dfd7b52aba0a909c6c8",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5579,6 +5774,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "29e758c9231d0c105e84f001602db41a",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5617,6 +5813,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "b6f5d74de548be6b08ff66e1229ee174",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5635,6 +5832,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "f0d747579b62e719eb4e32bc05d1250b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5673,6 +5871,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "1ae253e23c5bb21f05236482b294acd0",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5691,6 +5890,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "7faf10edf3d9b7028cdc3b84cbaac5bf",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5729,6 +5929,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "566ab75b07a61bbdee70cbfbf08475cf",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5747,6 +5948,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "e0a1f1bbf8a2a48bcba1ba39e0c0b4ac",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5785,6 +5987,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "0202772540fed0e5862bbabd79aebd40",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5803,6 +6006,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "fa46ecd510ae9d9ece39257d0d7c747f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5841,6 +6045,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "0da443b5ff7e356eec59a3f724327cf4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5859,6 +6064,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "d1ad60f35afd9a51d6653c146969b9c4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5897,6 +6103,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "8a8d8a828da2fde4121baab33d1a8ed3",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5915,6 +6122,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "ef6d316d66db8b0cbb6d88da99ff3333",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5953,6 +6161,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "25e01c1c69f726be18a24c660354678f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -5971,6 +6180,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "d61dbb3d77ba6cc9ba25c7a0bcef9432",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6009,6 +6219,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "61dcae4857499d55c92513ffebc8d47c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6027,6 +6238,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "d000467ba4aad42b26012159d0e455c9",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6065,6 +6277,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "0e81e5ba80269be32f97409323e9b2c0",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6083,6 +6296,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "55496fad1faabdd11c65e6dc8d061fe6",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6121,6 +6335,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "c983ddf4f0ad0efb91ddbb8beffdb031",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6139,6 +6354,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "d0eafd0e67c4572ea6dba7d49fc2b073",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6177,6 +6393,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "27507162655dd379e5261c425a4180b3",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6195,6 +6412,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "7a2a73e5215112771677b70206ed87d4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6233,6 +6451,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "28aeea28438da292160776e479735da4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6251,6 +6470,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "4e6ccc68d34e148ea55ee5372a88ba63",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6289,6 +6509,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "96d1e426b0122702ed95fb28be7ff8b3",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6307,6 +6528,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "b86c742b5f5d2565869f81de2f283336",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6345,6 +6567,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "6080c0522e8c7ffed109b796ed7f60bf",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6363,6 +6586,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "c014243a48f2c2eb4ac18fa7e2502ed8",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6401,6 +6625,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "e233e25f3f737e730287ab5779d87773",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6419,6 +6644,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "ecd1f4b7ab310b183f3db243a0ecd451",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6457,6 +6683,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "23140a61a817295d40d3804b122d2749",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6475,6 +6702,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "90e5d0297064b784cbe3eaa2e80db5ec",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6513,6 +6741,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "76914c5980383ebdddfaab6b78d78973",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6531,6 +6760,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "f1f8755d2c6c50051d111de60b542085",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6569,6 +6799,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "df3d25e948db760ab4d01a8309997c59",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6587,6 +6818,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "ebf8dbfa4ce67b0961727b0b16940a5c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6625,6 +6857,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "3f22670121468a480f67afe339d18b13",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6643,6 +6876,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "df966c1085f4b406bace17ae8cf54c65",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6681,6 +6915,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "38a889d16e15a09c56746a259a83db4b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6699,6 +6934,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "f89c1ce1a442c92498752ba91cfdb185",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6737,6 +6973,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "0058d0d57691955c6325b148194fd2dd",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6755,6 +6992,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "7da6c9dce9c4680ebdcf4ea51a4d7fce",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6793,6 +7031,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "4f12cdfff6bc6cc3b9e6b0f4f9d8b3ca",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6811,6 +7050,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "d05581bfcefb7aceecf46f1db0356d4d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6849,6 +7089,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "38ceee28becd79d7397e6e024693ab1c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6867,6 +7108,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "768412052c71509f21144f2b16fb3a6e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6905,6 +7147,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "42893912e7f3dfc3b730102b2a319fbb",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6923,6 +7166,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "6d793d958e75bc506aeaa1426749ca62",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6961,6 +7205,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "0397203baebf3f8dee6b35ffaad472ca",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -6979,6 +7224,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "c887a86d136a8b60b5b35e9c2c84c9e5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7017,6 +7263,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "0e2d9225ea5471e089a921f5e1ce026d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7035,6 +7282,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "1f1136320ca0cf920850635a1132aec4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7073,6 +7321,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "99246bddbf7dea128b38cdfa822ab51f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7091,6 +7340,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "fde0372d551341ec26b1ba682a073bd8",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7129,6 +7379,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "184794b7f4dd60972055572281d312bc",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7147,6 +7398,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "46b6fa0255109d88169763db2e3af0fc",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7185,6 +7437,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "424220682e105c082d9224dc04c8e1dd",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7203,6 +7456,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "eedbda62535391f838e7c657e4276819",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7241,6 +7495,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "4df6460652aa7ed3c1ec507cf7449c75",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7259,6 +7514,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "915b974a565f5afef7b0420612a880d3",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7297,6 +7553,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "261066ee1dee1135e42dd052e91babdf",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7315,6 +7572,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "7ff2051b693cd1d045bb7e09aa399c0d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7353,6 +7611,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "a41ac883b883de6024927074955a91c4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7371,6 +7630,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "e5335ba28e3bbc6d3e3aeeeb33706e45",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7409,6 +7669,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "18cb04f9ba336d82dd88ccdcfac909b6",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7427,6 +7688,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "a26a66f84b4df9de22061f13f5bfd64d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7465,6 +7727,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "0e18e1276d32328e57149abc332bb209",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7483,6 +7746,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "148df80101ec78b30a579cc124e5ff9e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7521,6 +7785,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "20b2c29de0e223d63d83c261a7ea58c7",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7539,6 +7804,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "be33ca9f198f353c647521f3d7572d10",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7577,6 +7843,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "92c81adb0eca397d9baa3010cb3d3087",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7595,6 +7862,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "e005b0a533d14460b4bb67edc7fb2378",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7633,6 +7901,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "41017f0fcdffbf17f5b671fbaf19ca75",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7651,6 +7920,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "c9755b1c531a4fea9189a469b6ba988f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7689,6 +7959,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "55fc91dd0d3e7de3a38420ea0af0678d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7707,6 +7978,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b5e69708ba111accd1bde48b7f586142",
           "action": "",
           "guid": "ac31a92715f8d29166c9c956d77035bb",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7745,6 +8017,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "b1fa607c8f62734ddd4c9e25104d9b16",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7763,6 +8036,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "caef4f8403f3a74c85774ff6f54e0ab5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7801,6 +8075,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "102a9558fa77c3f3c59f60f9427a0b3b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7819,6 +8094,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "96b356f9b3e8c137802a68cb8292bfd5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7857,6 +8133,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "4b8a8880c49c73c46889c34844159b68",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7875,6 +8152,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "90c105703f60e1f9e0c6528c3df7ebda",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7913,6 +8191,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "c984d4cda4e13f31dd90f255ddf42559",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7931,6 +8210,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "fd073393478796c1df5719bb3afbdd3c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7969,6 +8249,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "10f39168ab7606f12a5c9a87bc036033",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -7987,6 +8268,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "d7a5c16da21fff14687e77c222048d3b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8025,6 +8307,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "3e4e26ca0534d62587320fbf65f23bbf",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8043,6 +8326,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "bac812398885d86ff27eaab1bba31ba4",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8081,6 +8365,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "29e28608fbda3c4f07d2ee8eda2fa26b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8099,6 +8384,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "cf2d4600642df476fab815eccdeb2826",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8137,6 +8423,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "113964ac57daac6af094deedc96b2410",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8155,6 +8442,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "4b8020d7811e4f08952543dbc66d7019",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8193,6 +8481,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "9b1ec2de7767117afbe15a1332e4e574",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8211,6 +8500,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "d70e0a24350e1bb91b4a41abdac69f39",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8249,6 +8539,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "d0d0d317231f7e1d7e5017464170d9a9",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8267,6 +8558,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "d8fe76847678dcfa8c85a9da133c8dbf",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8305,6 +8597,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "e121633f8db2862825023c49de9898dc",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8323,6 +8616,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "e475a72bf56e18fe449d5b05fdeb5ff1",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8361,6 +8655,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "3c1a023387db5f1c7766aefe4f44e363",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8379,6 +8674,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "de15662cbcde745facbf7bffe85ef0ab",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8417,6 +8713,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "2b40f707813bd7ee40bc94d3fbbf6611",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8435,6 +8732,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "7cf977a05809f1cb81214fec2dda9f21",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8453,6 +8751,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "a13bb1439786ff8650e53070a7d5c5bb",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8471,6 +8770,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "e74e067f8d1a92d994ed233c0dbe8d9d",
           "action": "",
           "guid": "a3636e8d98e25741a71bc21bb2ff4ec0",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8509,6 +8809,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "46fa92bf5773e04b5dbfa3fb00e73efa",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8527,6 +8828,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "91173a71a8af619f958c54959b3e7ebe",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8565,6 +8867,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "1ecd6bf9a4e2a9a9fedb948bc0e4861f",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8583,6 +8886,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "fd6d8db2b55f829d1b87088749febe21",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8621,6 +8925,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "404fd92572b554a6fc00b647bae200e6",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8639,6 +8944,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "fe7806912feae2191b7915e0dd5a5671",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8677,6 +8983,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "a2204a842060e88d6ceb60b09f79946e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8695,6 +9002,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "ec59c8debbd18c4ee87ffafe28fa8c34",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8733,6 +9041,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "4d6a9b512aff8b58014d1a8b737991d2",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8751,6 +9060,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "6704b986a3f4d69ac12907a3a7979179",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8789,6 +9099,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "b6f63f4ebc12bd12f3953a8bad432759",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8807,6 +9118,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "e90f3d953416af9d99bf6ee7566862a8",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8845,6 +9157,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "7cc563273156b9484b90f4510b82b895",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8863,6 +9176,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "ecdb07f43d8f4fa7d682ff0cd30425bd",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8901,6 +9215,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "4588a92364f10edfcfef50bfb7f98fc2",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8919,6 +9234,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "ceecfc8e4a9088134943ab3f5327f98d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8957,6 +9273,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "24770e338757eb64930e4bb66cf3c72b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -8975,6 +9292,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "c2b08524a693e15b6482efccfb1cefde",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9013,6 +9331,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "35b2d89404a40c79cff39c930a324dac",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9031,6 +9350,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "e9d918463ab3a1804876ad50633a2c86",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9069,6 +9389,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "028aaad0d6096d995cb867818cf1ebde",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9087,6 +9408,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "25ea766b302b16e5909c47cf08e2f136",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9125,6 +9447,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "2fcd533d999e74aba1c003005d913851",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9143,6 +9466,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "e8c9b1cd2622717a43cc6eff2b63bd98",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9181,6 +9505,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "8cd02f7044f2317002ba956bf21855cd",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9199,6 +9524,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "aa0ef4cd70d9be3662c109c906dafc2b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9237,6 +9563,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "5c9e3be6377d5aa8cbd75ceb041c7df0",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9255,6 +9582,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "a7ee8f96bbfdaecee9dae67367e76354",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9293,6 +9621,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "03f15ffdd0a824b95c9ef1653184cc24",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9311,6 +9640,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "2ada5350e344cdf9a3a46fd9da7fb42b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9349,6 +9679,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "6002702b71fe1c5acc05f8e4bc75f152",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9367,6 +9698,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "bb517bea2fde15db59a73b6dfbcc12ab",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9405,6 +9737,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "a10c08ab798614f1dd08ad6e494eacf8",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9423,6 +9756,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "b1909c52d44913aec4a935e1d4f64242",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9461,6 +9795,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "7bd50856dc29fba2ab149a3b2f216fb0",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9479,6 +9814,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "99ece443f0c7b71297a275f8115f9843",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9517,6 +9853,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "9f211947801e3daf469cbebfd59b9553",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9535,6 +9872,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "e42787d2a3976f7cc93e17c289f66e4b",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9573,6 +9911,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "3ce335cc8159e4eee3cdbc7b2c1c4475",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9591,6 +9930,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "6e3bafaef04c0a2e003a7ce47b9fd448",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9629,6 +9969,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "a3008c2de327b4858aa6cac450c5075d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9647,6 +9988,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "ed9af2029d8475e1416e5dff04b66b36",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9685,6 +10027,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "590775858552dc3c198999cf01d3f301",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9703,6 +10046,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "cfc51ff50e639ac470c0cfe2a7335b7e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9741,6 +10085,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "8eccaa024c60fdf5ce97cccb65b5f137",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9759,6 +10104,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "d158532c7a1be3e63ddaf74e9285a2b7",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9797,6 +10143,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "7078128f4b687ed6fb998327c0f0ea96",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9815,6 +10162,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "85c438d5c6aeffbef9855bd7e12428df",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9853,6 +10201,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "3957baac17371b5d4b5d61ac9f1d6dbc",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9871,6 +10220,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "459aee6865a984217d9eed8dd481132d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9909,6 +10259,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "8cb8bf1ebe41938bff82db801ce24572",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9927,6 +10278,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "cc06e16b41981e1cf1b2366827f6a26e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9965,6 +10317,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "0ac7f2766743743f7693ef457c7a0623",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -9983,6 +10336,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "89db7eced489da6df414f1415d94a4ec",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10021,6 +10375,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "2f34caaea7100ce04eb99b7d13fdc30c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10039,6 +10394,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "dc77cad3a3860ad1ec3039a9d85b52d5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10077,6 +10433,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "7932b14976155383052f6d8878ff109c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10095,6 +10452,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "def9f7c43a44da9fe9f2b7bc4886a94e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10133,6 +10491,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "4df6900aae6c2e16273de39800a88f56",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10151,6 +10510,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "611012e35d17e126b3f84900ebdee95d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10189,6 +10549,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "3f7be968466618469bb7dfb95821bf35",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10207,6 +10568,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "a53015ae0c1ee03217f56cb55c6afb2e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10245,6 +10607,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "a2105d15aab68976cea0ea7abc607eb5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10263,6 +10626,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "ac13c613d5190d8f593008351b24abcc",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10301,6 +10665,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "0b5a74301f8962664d656b4ee961aa87",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10319,6 +10684,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "697062a0c0e39550f661133df02527e0",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10357,6 +10723,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "5119fc8dbc4a8ae5cc2a3e0526f3e3ed",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10375,6 +10742,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "ba7cc697fd67c5e6bdb34bb96dee153c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10393,6 +10761,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "e74e067f8d1a92d994ed233c0dbe8d9d",
           "action": "",
           "guid": "c06e0f41091a1c4d34b22d40ab412e0e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10411,6 +10780,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "ee97a9e6cd89c0b3c9d176c2a7a6fd4e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10449,6 +10819,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "42f513440d98ef3dac94f789a3e5267a",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10467,6 +10838,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "ef65d6f07a5214599acd2e6e28b88b25",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10505,6 +10877,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "72f295459c073637b422a2a748aaca05",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10523,6 +10896,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "9ed7bd39156d0584f4b3e372c5811bfa",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10561,6 +10935,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "2f707642859bbe76fe723827583f089a",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10579,6 +10954,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "fb14c8be2a27dc41fd0760b90161c491",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10617,6 +10993,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "844c5647f40b19ba26f3be0862ae6c74",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10635,6 +11012,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1e68589da1eac3cf2b64b473b1893238",
           "action": "",
           "guid": "8c6e194ceee4b97f15876912ce6a33a7",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10673,6 +11051,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "a0365a1de17fe3822bd10e5f4d9ecdeb",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10691,6 +11070,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "c6eb718cf5bb052cc943d4087f0ad6dc",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10729,6 +11109,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "7adcea09c111f1cb9df375063f9e5dd4",
           "action": "",
           "guid": "12a7b58cf06e233bd993d9e60f25895c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10747,6 +11128,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "8e92baea015c556dc1ba239eab02980f",
           "action": "",
           "guid": "bd361ab5b9a37acaea8a6f2c46f3085d",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10785,6 +11167,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "b15228223064d28177fb67dd13773dde",
           "action": "",
           "guid": "8dde4f71c93d0f09b4ac08055a8e391e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -10803,6 +11186,7 @@ exports[`GncXmlDocument parity baseline: fa-001-straight-line-equipment-deprecia
           "accountGuid": "1a486414cd94ad48dc650706ca725f4f",
           "action": "",
           "guid": "8e21f9a4e7220df16c7410355a94a8d5",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -11262,12 +11646,15 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "bill": {
         "active": true,
         "billNumber": "BILL-1",
+        "billingId": "",
         "dateOpened": "2025-03-03 15:59:00 +0000",
         "datePosted": "2025-03-04 10:59:00 +0000",
         "guid": "e5246c955bcf4f6a9d07fa29ddcc9ec7",
         "notes": "",
         "payableAccountGuid": "4ddfda6d88a8423e8d78821ad4f0d65f",
+        "postLotGuid": "08dbddb15df64e6f9c4681814c040d8b",
         "postedTransactionGuid": "a87ccfebc227495ca42f08e2c63e91c0",
+        "termsGuid": null,
         "vendorGuid": "302d4647ee00404bac62a9f797ef98e3",
       },
       "entries": [],
@@ -11357,14 +11744,17 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "entries": [],
       "invoice": {
         "active": true,
+        "billingId": "",
         "customerGuid": "853dbf8f547c48f9913352aba61aaf66",
         "dateOpened": "2025-03-06 15:59:00 +0000",
         "datePosted": null,
         "guid": "91046a6303fb4351b86d5da08cb928e1",
         "invoiceNumber": "EXP-1",
         "notes": "",
+        "postLotGuid": null,
         "postedTransactionGuid": null,
         "receivableAccountGuid": null,
+        "termsGuid": null,
       },
     },
     {
@@ -11387,14 +11777,17 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       ],
       "invoice": {
         "active": true,
+        "billingId": "",
         "customerGuid": "2c5e2ca09b2745f49833305be12a7b8c",
         "dateOpened": "2025-03-05 15:59:00 +0000",
         "datePosted": null,
         "guid": "c19cf39506a84f6d932590259bd026f4",
         "invoiceNumber": "INV-2",
         "notes": "",
+        "postLotGuid": null,
         "postedTransactionGuid": null,
         "receivableAccountGuid": null,
+        "termsGuid": null,
       },
     },
     {
@@ -11417,14 +11810,17 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       ],
       "invoice": {
         "active": true,
+        "billingId": "REF-1",
         "customerGuid": "d2fcdb93bf7c4dbe9600109d6e6ace35",
         "dateOpened": "2025-03-01 15:59:00 +0000",
         "datePosted": "2025-03-02 10:59:00 +0000",
         "guid": "c285d60e62d14ffb8ba59ed06f556075",
         "invoiceNumber": "INV-1",
         "notes": "Thanks for your business",
+        "postLotGuid": "b8c9f7f44559471f96e4f21eea710733",
         "postedTransactionGuid": "49e3bbd2ab64407b918954623696d7b8",
         "receivableAccountGuid": "73c3f853fba74363afa5212ab910f302",
+        "termsGuid": "5bfc92ee31014ded9f1f82517a68d911",
       },
     },
   ],
@@ -11592,6 +11988,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "7933216930ff4999aa2880d1c13330ed",
           "action": "",
           "guid": "2c626fbcebbc459ab72d7439e78fb59d",
+          "lotGuid": null,
           "memo": "fee",
           "quantity": {
             "denom": 100n,
@@ -11610,6 +12007,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "40b4e395e4534999a219b9230107a490",
           "action": "",
           "guid": "d3b564ba2d3b4c4c8b83769915ea8a9c",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -11648,6 +12046,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "07aa90d7739245edb10c933f635d95cb",
           "action": "",
           "guid": "294d49678caa4a64ad99b5240149d184",
+          "lotGuid": null,
           "memo": "to broker",
           "quantity": {
             "denom": 100n,
@@ -11666,6 +12065,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "97473e2955a742ff9da5a1f2044e7d05",
           "action": "Buy",
           "guid": "3dc8008cc11443e69dd16b04c6eceea8",
+          "lotGuid": "d76e1804287d4901bc2fde2bcf70ac23",
           "memo": "10 sh",
           "quantity": {
             "denom": 1000n,
@@ -11704,6 +12104,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "e3cd074731414f0d912165ffc0b8f74d",
           "action": "Invoice",
           "guid": "041c7f2397a24429aa298353b1f7f5b6",
+          "lotGuid": null,
           "memo": "posted",
           "quantity": {
             "denom": 100n,
@@ -11722,6 +12123,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "89705b07daf548a39e11b84ecd79c81f",
           "action": "Invoice",
           "guid": "8bedee7c4f58472e907f7ba6b969275c",
+          "lotGuid": null,
           "memo": "posted",
           "quantity": {
             "denom": 100n,
@@ -11740,6 +12142,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "73c3f853fba74363afa5212ab910f302",
           "action": "Invoice",
           "guid": "8c22fc48859b4cc699ca37370b0abf34",
+          "lotGuid": "b8c9f7f44559471f96e4f21eea710733",
           "memo": "posted",
           "quantity": {
             "denom": 100n,
@@ -11778,6 +12181,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "e3cd074731414f0d912165ffc0b8f74d",
           "action": "",
           "guid": "44e1bb5b55484e54be72e0aefe3bde6d",
+          "lotGuid": null,
           "memo": "gross & net",
           "quantity": {
             "denom": 100n,
@@ -11796,6 +12200,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "07aa90d7739245edb10c933f635d95cb",
           "action": "Deposit",
           "guid": "b083317524794616a5e76e1542108b14",
+          "lotGuid": null,
           "memo": "January pay",
           "quantity": {
             "denom": 100n,
@@ -11834,6 +12239,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "1fae9141ed584cd7bde46dfb818ef72d",
           "action": "",
           "guid": "707539e4c3ba40deb96f7c03c2307905",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -11852,6 +12258,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "05725eff89c74d088966f5abaf687a2b",
           "action": "",
           "guid": "b253917617674aedb6c05e7233df0069",
+          "lotGuid": null,
           "memo": "weekly shop",
           "quantity": {
             "denom": 100n,
@@ -11870,6 +12277,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "05725eff89c74d088966f5abaf687a2b",
           "action": "",
           "guid": "c9f0a975810e40d49b7f50cf2722e0ac",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -11908,6 +12316,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "07aa90d7739245edb10c933f635d95cb",
           "action": "Payment",
           "guid": "09d0d76161b949f3842c841f173a5050",
+          "lotGuid": null,
           "memo": "part",
           "quantity": {
             "denom": 100n,
@@ -11926,6 +12335,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "73c3f853fba74363afa5212ab910f302",
           "action": "Payment",
           "guid": "3963492b2e6c4c8782b95b7c26377627",
+          "lotGuid": "b8c9f7f44559471f96e4f21eea710733",
           "memo": "part",
           "quantity": {
             "denom": 100n,
@@ -11964,6 +12374,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "05725eff89c74d088966f5abaf687a2b",
           "action": "",
           "guid": "ee1bd7a4cfd345e3b441d5c736419124",
+          "lotGuid": null,
           "memo": "oops",
           "quantity": {
             "denom": 100n,
@@ -11988,6 +12399,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "1fae9141ed584cd7bde46dfb818ef72d",
           "action": "",
           "guid": "f24f5c04f98c43d8a9726954b9aa6341",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -12032,6 +12444,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "07aa90d7739245edb10c933f635d95cb",
           "action": "",
           "guid": "09edf6b25e7d4eeab17e777c7f5e8672",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -12050,6 +12463,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "e1cb7c41bce744d5bb992eb33b723d11",
           "action": "",
           "guid": "c7d10a83f01343bc84f6002bace9ed48",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -12088,6 +12502,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "97473e2955a742ff9da5a1f2044e7d05",
           "action": "Sell",
           "guid": "aee61882cfb447aa9238cfea974819e0",
+          "lotGuid": "d76e1804287d4901bc2fde2bcf70ac23",
           "memo": "4 sh",
           "quantity": {
             "denom": 1000n,
@@ -12106,6 +12521,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "07aa90d7739245edb10c933f635d95cb",
           "action": "",
           "guid": "c9ce8a16225c4bf7aad12b703ecd3692",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,
@@ -12144,6 +12560,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "89705b07daf548a39e11b84ecd79c81f",
           "action": "Bill",
           "guid": "c457acf81376485aa90fc276a47405af",
+          "lotGuid": null,
           "memo": "bill posted",
           "quantity": {
             "denom": 100n,
@@ -12162,6 +12579,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "4ddfda6d88a8423e8d78821ad4f0d65f",
           "action": "Bill",
           "guid": "d1a3988e2eae4529a2c5da05be168acb",
+          "lotGuid": "08dbddb15df64e6f9c4681814c040d8b",
           "memo": "bill posted",
           "quantity": {
             "denom": 100n,
@@ -12180,6 +12598,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "05725eff89c74d088966f5abaf687a2b",
           "action": "Bill",
           "guid": "dc1a04b418d7492895f6a86f2051d2ef",
+          "lotGuid": null,
           "memo": "bill posted",
           "quantity": {
             "denom": 100n,
@@ -12218,6 +12637,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "40b4e395e4534999a219b9230107a490",
           "action": "",
           "guid": "6d9fdea3d4dc4d3ea6858a822880684f",
+          "lotGuid": null,
           "memo": "1000 EUR @ 1.08",
           "quantity": {
             "denom": 100n,
@@ -12236,6 +12656,7 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
           "accountGuid": "07aa90d7739245edb10c933f635d95cb",
           "action": "",
           "guid": "91c4f5799b0c4ee996e3ce044fb6c91e",
+          "lotGuid": null,
           "memo": "",
           "quantity": {
             "denom": 100n,

@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { type BookSnapshot, GncXmlDocument, writeGnuCashXml } from "@saldima/gnucash";
+import {
+  type BookSnapshot,
+  GncXmlDocument,
+  readBookDocument,
+  readBookXmlChunks,
+  writeGnuCashXml,
+} from "@saldima/gnucash";
 import type { BookBackupMirror } from "./book-backups.ts";
 import { decryptBookBytes, encryptBookBytes } from "./book-encryption.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
+import {
+  bookXmlByteLength,
+  SQLITE_BOOK_THRESHOLD_BYTES,
+  SqliteBookDocument,
+  type SqliteBookStore,
+} from "./sqlite-book-store.ts";
 
 /** How many past versions of a book are kept for rollback; older ones are pruned. */
 const MAX_VERSIONS = 30;
@@ -31,24 +43,35 @@ function versionTimestamp(id: string): string | null {
   return match?.[1] ?? null;
 }
 
-function arrayBufferCopy(bytes: Uint8Array): ArrayBuffer {
-  const copy = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(copy).set(bytes);
-  return copy;
+/**
+ * Streams text chunks through `CompressionStream("gzip")` with real
+ * backpressure (the source only pulls the next XML chunk when asked), so a
+ * large book's XML is compressed as it is generated instead of first
+ * materializing its 100+ MB XML string/byte array in the Durable Object.
+ */
+export function gzipTextChunks(chunks: Iterable<string>): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  const iterator = chunks[Symbol.iterator]();
+  const source = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const next = iterator.next();
+      if (next.done) controller.close();
+      else controller.enqueue(encoder.encode(next.value));
+    },
+    cancel() {
+      iterator.return?.();
+    },
+  });
+  return source.pipeThrough(
+    new CompressionStream("gzip") as unknown as ReadableWritablePair<
+      Uint8Array,
+      Uint8Array
+    >,
+  );
 }
 
-async function gzip(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([arrayBufferCopy(bytes)])
-    .stream()
-    .pipeThrough(new CompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([arrayBufferCopy(bytes)])
-    .stream()
-    .pipeThrough(new DecompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+async function gzipChunks(chunks: Iterable<string>): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(gzipTextChunks(chunks)).arrayBuffer());
 }
 
 export interface BookVersion {
@@ -61,15 +84,19 @@ export interface BookVersion {
 /**
  * The live, per-book GnuCash XML document for one tenant's Book Durable
  * Object. The cloud copy (R2) is always an encrypted, versioned object --
- * never plaintext at rest. Opening a book downloads and decrypts its latest
- * version into the Durable Object's own (in-memory) working copy; saving
- * re-encrypts and writes a *new* version rather than overwriting, so earlier
- * versions stay available as backups, pruned to the most recent
- * `MAX_VERSIONS`. Documents are cached in memory for the life of the DO
- * instance and reloaded from R2 (never recreated) after an eviction. That
- * cache is also the decrypted book's exposure window: `clear`/`clearAll`
- * let `book.ts` end it early (logout, idle-eviction alarm) instead of
- * relying only on the platform's own, incidental DO eviction.
+ * never plaintext at rest. Opening a small/rich book downloads and decrypts
+ * its latest version into the Durable Object's own (in-memory) working copy;
+ * a large plain ledger instead has its rows in the DO's built-in SQLite
+ * (`gcw_lb_*` tables) and `BookXmlStore` hands back a lightweight
+ * `SqliteBookDocument` facade over them. Saving re-encrypts and writes a
+ * *new* R2 version rather than overwriting, so earlier versions stay
+ * available as backups, pruned to the most recent `MAX_VERSIONS`. In-memory
+ * documents are cached for the life of the DO instance and reloaded from R2
+ * (never recreated) after an eviction; SQLite facades are cheap to
+ * recreate from the DO's persisted tables. `clear`/`clearAll` drop the
+ * in-memory cache early (logout, idle-eviction alarm) instead of relying only
+ * on the platform's own, incidental DO eviction, while the DO-SQLite rows
+ * remain the book's persisted working copy until replaced/deleted.
  */
 export class BookXmlStore {
   private readonly cache = new Map<string, GncXmlDocument>();
@@ -79,11 +106,19 @@ export class BookXmlStore {
     private readonly tenantId: string,
     private readonly masterKey: string,
     private readonly backup?: BookBackupMirror,
+    private readonly sqliteBooks?: SqliteBookStore,
   ) {}
 
   async get(bookId: string): Promise<GncXmlDocument | null> {
     const cached = this.cache.get(bookId);
     if (cached) return cached;
+    if (this.sqliteBooks?.has(bookId)) {
+      const sqliteDocument = this.sqliteBooks.get(bookId);
+      if (sqliteDocument) {
+        this.cache.set(bookId, sqliteDocument);
+        return sqliteDocument;
+      }
+    }
     const latest = await this.latestVersionKey(bookId);
     if (!latest) return null;
     const document = await this.loadKey(latest);
@@ -123,8 +158,27 @@ export class BookXmlStore {
     versionId: string,
     now: string,
   ): Promise<GncXmlDocument | null> {
-    const document = await this.getVersion(bookId, versionId);
-    if (!document) return null;
+    if (versionTimestamp(versionId) === null) return null;
+    const key = `${versionPrefix(this.tenantId, bookId)}${versionId}`;
+    const object = await this.bucket.get(key);
+    if (!object) return null;
+    const encrypted = new Uint8Array(await object.arrayBuffer());
+    const gzipped = await decryptBookBytes(this.masterKey, this.tenantId, encrypted);
+    if (this.sqliteBooks && bookXmlByteLength(gzipped) >= SQLITE_BOOK_THRESHOLD_BYTES) {
+      let imported: SqliteBookDocument | null = null;
+      try {
+        imported = await this.sqliteBooks.importXml(bookId, readBookXmlChunks(gzipped));
+      } catch {
+        // Rich book (slots/business/scheduled/budgets/prices): restore it
+        // through the in-memory compact document instead. Staging rows
+        // were cleaned up, so the live book is still untouched.
+      }
+      if (imported) {
+        await this.saveGzippedBook(bookId, gzipped, imported, now);
+        return imported;
+      }
+    }
+    const document = await readBookDocument(gzipped);
     await this.save(bookId, document, now);
     return document;
   }
@@ -134,8 +188,7 @@ export class BookXmlStore {
     if (!object) return null;
     const encrypted = new Uint8Array(await object.arrayBuffer());
     const gzipped = await decryptBookBytes(this.masterKey, this.tenantId, encrypted);
-    const xml = new TextDecoder().decode(await gunzip(gzipped));
-    return GncXmlDocument.parse(xml);
+    return readBookDocument(gzipped);
   }
 
   /** Replaces the whole book (a new company, or an import) with a fresh document. */
@@ -151,12 +204,41 @@ export class BookXmlStore {
 
   /** Persists a new version (never overwrites) and prunes beyond `MAX_VERSIONS`. */
   async save(bookId: string, document: GncXmlDocument, now: string): Promise<void> {
-    const gzipped = await gzip(new TextEncoder().encode(document.serialize()));
+    const gzipped = await gzipChunks(document.serializeChunks());
+    await this.saveGzippedBook(bookId, gzipped, document, now);
+  }
+
+  /**
+   * Persists a fresh import from its already-gzipped uploaded XML bytes,
+   * skipping a full XML re-serialization/recompression on import. Used only
+   * when the upload was already a valid gzip XML book.
+   */
+  async saveImportedGzippedXml(
+    bookId: string,
+    gzippedXml: Uint8Array,
+    document: GncXmlDocument,
+    now: string,
+  ): Promise<void> {
+    await this.saveGzippedBook(bookId, gzippedXml, document, now);
+  }
+
+  private async saveGzippedBook(
+    bookId: string,
+    gzipped: Uint8Array,
+    document: GncXmlDocument,
+    now: string,
+  ): Promise<void> {
     const encrypted = await encryptBookBytes(this.masterKey, this.tenantId, gzipped);
     await this.bucket.put(versionKey(this.tenantId, bookId, now), encrypted, {
       httpMetadata: { contentType: "application/octet-stream" },
     });
     this.cache.set(bookId, document);
+    if (!(document instanceof SqliteBookDocument)) {
+      // Replacing a large-book SQLite copy with an ordinary in-memory
+      // document (import, restore, or a cloned rich-feature edit) must not
+      // leave the old `gcw_lb_*` rows shadowing the R2 version on next get.
+      this.sqliteBooks?.remove(bookId);
+    }
     await this.pruneOldVersions(bookId);
     if (this.backup) {
       try {
@@ -174,6 +256,7 @@ export class BookXmlStore {
 
   async delete(bookId: string): Promise<void> {
     this.clear(bookId);
+    this.sqliteBooks?.remove(bookId);
     const keys = await this.allVersionKeys(bookId);
     for (const key of keys) await this.bucket.delete(key);
   }

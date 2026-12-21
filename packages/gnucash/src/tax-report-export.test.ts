@@ -8,6 +8,7 @@ import {
   type ScheduleExportRow,
   serializeScheduleCsv,
   serializeScheduleXlsx,
+  serializeTaxTxf,
 } from "./tax-report-export.ts";
 
 const ROWS: ScheduleExportRow[] = [
@@ -172,5 +173,50 @@ describe("serializeScheduleXlsx", () => {
     });
     expect(bytes[0]).toBe(0x50);
     expect(bytes[1]).toBe(0x4b);
+  });
+});
+
+describe("serializeTaxTxf", () => {
+  it("writes V042 header and signed TS records", () => {
+    const text = serializeTaxTxf(
+      [
+        {
+          code: "N293",
+          kind: "income",
+          accountName: "Sales",
+          amount: money(15000n, 100n),
+        },
+        {
+          code: "N304",
+          kind: "expense",
+          accountName: "Advertising",
+          amount: money(2500n, 100n),
+        },
+      ],
+      { preparedDate: "12/20/2026" },
+    );
+    expect(text).toBe(
+      [
+        "V042",
+        "ASaldima",
+        "12/20/2026",
+        "^",
+        "TS",
+        "N293",
+        "C0",
+        "L1",
+        "$150.00",
+        "^",
+        "TS",
+        "N304",
+        "C0",
+        "L1",
+        "$-25.00",
+        "^",
+      ].join("\n") + "\n",
+    );
+    expect(() => serializeTaxTxf([], { preparedDate: "2026-12-20" })).toThrow(
+      /preparedDate/,
+    );
   });
 });

@@ -64,6 +64,12 @@ export function multiplyMoney(a: Money, b: Money): Money {
   return normalizeMoney({ num: a.num * b.num, denom: a.denom * b.denom });
 }
 
+/** Exact rational division; throws on division by zero. */
+export function divideMoney(a: Money, b: Money): Money {
+  if (b.num === 0n) throw new RangeError("division by zero");
+  return normalizeMoney({ num: a.num * b.denom, denom: a.denom * b.num });
+}
+
 export function multiplyInt(value: Money, factor: bigint): Money {
   return normalizeMoney({ num: value.num * factor, denom: value.denom });
 }

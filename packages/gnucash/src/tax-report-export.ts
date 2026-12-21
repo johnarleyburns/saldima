@@ -159,3 +159,49 @@ export function serializeScheduleXlsx(
   }) as unknown as Uint8Array;
   return buffer;
 }
+
+/**
+ * One account's TXF contribution for the Schedule C / Schedule E tax-line
+ * codes. `amount` follows the report's own display convention (income
+ * positive, expense positive); {@linkcode serializeTaxTxf} applies TXF's
+ * sign convention itself (income positive, expense negative).
+ */
+export interface TxfAccountEntry {
+  readonly code: string;
+  readonly kind: "income" | "expense";
+  readonly accountName: string;
+  readonly amount: Money;
+}
+
+export interface TxfExportOptions {
+  /** Preparer date in `MM/DD/YYYY` form, written as TXF's third header line. */
+  readonly preparedDate: string;
+}
+
+/**
+ * Serializes Schedule C/E tax-line accounts into Intuit/TurboTax TXF
+ * (`V042`), matching desktop GnuCash's Tax Schedule Report/TXF Export
+ * shape: `V042`, an `A` producer line, the date, `^`, then one `TS` record
+ * per account (`TS`, code, `C0`, `L1`, `$value`, `^`). Expense amounts are
+ * written negative and income positive, the way TXF expects them.
+ */
+export function serializeTaxTxf(
+  entries: readonly TxfAccountEntry[],
+  options: TxfExportOptions,
+): string {
+  if (!/^\d{2}\/\d{2}\/\d{4}$/.test(options.preparedDate)) {
+    throw new RangeError("preparedDate must be MM/DD/YYYY");
+  }
+  const lines = ["V042", "ASaldima", options.preparedDate, "^"];
+  for (const entry of entries) {
+    if (!/^N\d{3}$/.test(entry.code)) {
+      throw new RangeError(`invalid TXF code "${entry.code}"`);
+    }
+    const txfAmount =
+      entry.kind === "expense"
+        ? { num: -entry.amount.num, denom: entry.amount.denom }
+        : entry.amount;
+    lines.push("TS", entry.code, "C0", "L1", `$${formatMoney(txfAmount, 100n)}`, "^");
+  }
+  return `${lines.join("\n")}\n`;
+}

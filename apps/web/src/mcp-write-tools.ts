@@ -36,6 +36,7 @@
 import {
   addMoney,
   equalsMoney,
+  formatDecimal,
   formatMoney,
   type GncXmlDocument,
   GncXmlError,
@@ -46,6 +47,7 @@ import {
   negateMoney,
   newGuid,
   type PeriodType,
+  parseDecimal,
   parseMoneyHalfUp,
   subtractMoney,
   taxLineByCode,
@@ -59,11 +61,13 @@ import {
   type BillLineView,
   billDetailView,
   billLineView,
+  billOutstandingBalance,
   type CustomerView,
   type InvoiceDetailView,
   type InvoiceLineView,
   invoiceDetailView,
   invoiceLineView,
+  invoiceOutstandingBalance,
   toCustomerView,
   toVendorView,
   type VendorView,
@@ -143,11 +147,13 @@ export interface TransactionSplitArg {
   readonly account_id: string;
   readonly amount: string;
   readonly memo?: string;
+  readonly quantity?: string;
 }
 
 interface BuiltSplit {
   readonly accountGuid: string;
   readonly value: Money;
+  readonly quantity?: Money;
   readonly memo: string;
 }
 
@@ -165,7 +171,20 @@ function buildTransactionSplits(
     if (equalsMoney(value, money(0n))) {
       throw new GncXmlError("A split's amount must not be zero.");
     }
-    return { accountGuid: split.account_id, value, memo: split.memo ?? "" };
+    let quantity: Money | undefined;
+    if (split.quantity !== undefined) {
+      try {
+        quantity = parseDecimal(split.quantity);
+      } catch {
+        throw new GncXmlError(`"${split.quantity}" is not a valid decimal quantity`);
+      }
+    }
+    return {
+      accountGuid: split.account_id,
+      value,
+      memo: split.memo ?? "",
+      ...(quantity !== undefined ? { quantity } : {}),
+    };
   });
   const total = built.reduce((sum, split) => addMoney(sum, split.value), money(0n));
   if (!equalsMoney(total, money(0n))) {
@@ -189,6 +208,7 @@ function postBuiltSplits(
       splits: built.map((split) => ({
         accountGuid: split.accountGuid,
         value: split.value,
+        ...(split.quantity !== undefined ? { quantity: split.quantity } : {}),
         memo: split.memo,
       })),
     },
@@ -198,7 +218,11 @@ function postBuiltSplits(
 
 export interface TransactionPreview {
   readonly currency: string;
-  readonly splits: ReadonlyArray<{ accountPath: string; amount: string }>;
+  readonly splits: ReadonlyArray<{
+    accountPath: string;
+    amount: string;
+    quantity?: string;
+  }>;
   readonly balanced: true;
 }
 
@@ -212,6 +236,9 @@ function previewTransaction(
     splits: built.map((split) => ({
       accountPath: accountPathOrGuid(document, split.accountGuid),
       amount: formatMoney(split.value, FRACTION),
+      ...(split.quantity !== undefined
+        ? { quantity: formatDecimal(split.quantity, 6) }
+        : {}),
     })),
     balanced: true,
   };
@@ -1217,9 +1244,8 @@ export function toolDeleteAccount(
     throw new GncXmlError("Move or delete this account's children before deleting it.");
   }
   if (
-    document
-      .transactions()
-      .some((tx) => tx.splits.some((split) => split.accountGuid === args.account_id))
+    document.transactionsMatching({ accountGuid: args.account_id, limit: 1 })
+      .totalMatched > 0
   ) {
     throw new GncXmlError("This account has transactions and cannot be deleted.");
   }
@@ -1800,7 +1826,9 @@ export function toolPostInvoice(
     },
     { transaction: txGuid, splits: splits.map(() => newGuid()) },
   );
-  document.markInvoicePosted(invoice.guid, args.posted_date, txGuid, receivable.guid);
+  document.markInvoicePosted(invoice.guid, args.posted_date, txGuid, receivable.guid, {
+    lotGuid: newGuid(),
+  });
   return {
     invoice_id: invoice.guid,
     transaction_id: txGuid,
@@ -1967,7 +1995,9 @@ export function toolPostBill(
     },
     { transaction: txGuid, splits: splits.map(() => newGuid()) },
   );
-  document.markBillPosted(bill.guid, args.posted_date, txGuid, payable.guid);
+  document.markBillPosted(bill.guid, args.posted_date, txGuid, payable.guid, {
+    lotGuid: newGuid(),
+  });
   return {
     bill_id: bill.guid,
     transaction_id: txGuid,
@@ -2117,4 +2147,619 @@ export function toolCloseBook(
     accounts_closed: accountsClosed,
     closing_transactions: closingTransactions,
   };
+}
+
+// MARK: - invoice and bill payments, billing terms, tax tables, employees and jobs
+
+export function toolPayInvoice(
+  document: GncXmlDocument,
+  defaultCurrency: string,
+  args: {
+    readonly invoice_id: string;
+    readonly account_id: string;
+    readonly amount?: string;
+    readonly date: string;
+    readonly description?: string;
+  },
+): {
+  invoice_id: string;
+  transaction_id: string;
+  amount: string;
+  outstanding: string;
+  date: string;
+} {
+  const invoice = document.invoice(args.invoice_id);
+  if (!invoice) throw new GncXmlError(`unknown invoice_id "${args.invoice_id}"`);
+  if (!invoice.datePosted || !invoice.postLotGuid || !invoice.receivableAccountGuid) {
+    throw new GncXmlError("Post the invoice before recording a payment.");
+  }
+  const account = document.account(args.account_id);
+  if (!account || account.placeholder) {
+    throw new GncXmlError("Choose a valid payment account.");
+  }
+  requireIsoDate("date", args.date);
+  const outstanding = invoiceOutstandingBalance(document, invoice);
+  const amount = parseAmount(
+    "amount",
+    args.amount ?? formatMoney(outstanding, FRACTION),
+  );
+  if (
+    amount.num <= 0n ||
+    amount.num * outstanding.denom > outstanding.num * amount.denom
+  ) {
+    throw new GncXmlError(
+      "Payment must be greater than zero and no more than the outstanding balance.",
+    );
+  }
+  const transactionId = newGuid();
+  document.postTransaction(
+    {
+      currency: { space: "CURRENCY", id: defaultCurrency },
+      datePosted: gncTimestamp(args.date),
+      dateEntered: gncTimestamp(args.date),
+      description: args.description ?? `Payment for Invoice ${invoice.invoiceNumber}`,
+      splits: [
+        { accountGuid: account.guid, value: amount },
+        {
+          accountGuid: invoice.receivableAccountGuid,
+          value: negateMoney(amount),
+          lotGuid: invoice.postLotGuid,
+        },
+      ],
+    },
+    { transaction: transactionId, splits: [newGuid(), newGuid()] },
+  );
+  return {
+    invoice_id: invoice.guid,
+    transaction_id: transactionId,
+    amount: formatMoney(amount, FRACTION),
+    outstanding: formatMoney(subtractMoney(outstanding, amount), FRACTION),
+    date: args.date,
+  };
+}
+
+export function toolPayBill(
+  document: GncXmlDocument,
+  defaultCurrency: string,
+  args: {
+    readonly bill_id: string;
+    readonly account_id: string;
+    readonly amount?: string;
+    readonly date: string;
+    readonly description?: string;
+  },
+): {
+  bill_id: string;
+  transaction_id: string;
+  amount: string;
+  outstanding: string;
+  date: string;
+} {
+  const bill = document.bill(args.bill_id);
+  if (!bill) throw new GncXmlError(`unknown bill_id "${args.bill_id}"`);
+  if (!bill.datePosted || !bill.postLotGuid || !bill.payableAccountGuid) {
+    throw new GncXmlError("Post the bill before recording a payment.");
+  }
+  const account = document.account(args.account_id);
+  if (!account || account.placeholder) {
+    throw new GncXmlError("Choose a valid payment account.");
+  }
+  requireIsoDate("date", args.date);
+  const outstanding = billOutstandingBalance(document, bill);
+  const amount = parseAmount(
+    "amount",
+    args.amount ?? formatMoney(outstanding, FRACTION),
+  );
+  if (
+    amount.num <= 0n ||
+    amount.num * outstanding.denom > outstanding.num * amount.denom
+  ) {
+    throw new GncXmlError(
+      "Payment must be greater than zero and no more than the outstanding balance.",
+    );
+  }
+  const transactionId = newGuid();
+  document.postTransaction(
+    {
+      currency: { space: "CURRENCY", id: defaultCurrency },
+      datePosted: gncTimestamp(args.date),
+      dateEntered: gncTimestamp(args.date),
+      description: args.description ?? `Payment for Bill ${bill.billNumber}`,
+      splits: [
+        {
+          accountGuid: bill.payableAccountGuid,
+          value: amount,
+          lotGuid: bill.postLotGuid,
+        },
+        { accountGuid: account.guid, value: negateMoney(amount) },
+      ],
+    },
+    { transaction: transactionId, splits: [newGuid(), newGuid()] },
+  );
+  return {
+    bill_id: bill.guid,
+    transaction_id: transactionId,
+    amount: formatMoney(amount, FRACTION),
+    outstanding: formatMoney(subtractMoney(outstanding, amount), FRACTION),
+    date: args.date,
+  };
+}
+
+export function toolCreateBillTerm(
+  document: GncXmlDocument,
+  args: {
+    readonly name: string;
+    readonly description?: string | undefined;
+    readonly due_days?: number | undefined;
+    readonly discount_days?: number | undefined;
+    readonly discount?: string | undefined;
+    readonly cutoff_day?: number | undefined;
+    readonly due_day?: number | undefined;
+  },
+): { billing_term_id: string; name: string } {
+  if (!args.name.trim()) throw new GncXmlError("Enter a billing terms name.");
+  if ((args.cutoff_day !== undefined) !== (args.due_day !== undefined)) {
+    throw new GncXmlError("Proximo terms require both cutoff_day and due_day.");
+  }
+  const term = document.createBillTerm(
+    {
+      name: args.name,
+      ...(args.description !== undefined ? { description: args.description } : {}),
+      ...(args.due_days !== undefined ? { dueDays: args.due_days } : {}),
+      ...(args.discount_days !== undefined ? { discountDays: args.discount_days } : {}),
+      ...(args.discount !== undefined ? { discount: parseDecimal(args.discount) } : {}),
+      ...(args.cutoff_day !== undefined ? { cutoffDay: args.cutoff_day } : {}),
+      ...(args.due_day !== undefined ? { dueDay: args.due_day } : {}),
+    },
+    newGuid(),
+  );
+  return { billing_term_id: term.guid, name: term.name };
+}
+
+export function toolUpdateBillTerm(
+  document: GncXmlDocument,
+  args: {
+    readonly billing_term_id: string;
+    readonly name?: string | undefined;
+    readonly description?: string | undefined;
+    readonly due_days?: number | undefined;
+    readonly discount_days?: number | undefined;
+    readonly discount?: string | undefined;
+    readonly cutoff_day?: number | undefined;
+    readonly due_day?: number | undefined;
+  },
+): { billing_term_id: string; name: string } {
+  if (!document.billTerm(args.billing_term_id)) {
+    throw new GncXmlError(`unknown billing_term_id "${args.billing_term_id}"`);
+  }
+  const patch: {
+    name?: string;
+    description?: string;
+    dueDays?: number;
+    discountDays?: number;
+    discount?: Money;
+    cutoffDay?: number;
+    dueDay?: number;
+  } = {};
+  if (args.name !== undefined) patch.name = args.name;
+  if (args.description !== undefined) patch.description = args.description;
+  if (args.due_days !== undefined) patch.dueDays = args.due_days;
+  if (args.discount_days !== undefined) patch.discountDays = args.discount_days;
+  if (args.discount !== undefined) patch.discount = parseDecimal(args.discount);
+  if (args.cutoff_day !== undefined) patch.cutoffDay = args.cutoff_day;
+  if (args.due_day !== undefined) patch.dueDay = args.due_day;
+  if (Object.keys(patch).length === 0) {
+    throw new GncXmlError("Provide at least one field to update.");
+  }
+  const term = document.updateBillTerm(args.billing_term_id, patch);
+  return { billing_term_id: term.guid, name: term.name };
+}
+
+export function toolDeleteBillTerm(
+  document: GncXmlDocument,
+  args: { readonly billing_term_id: string },
+): { billing_term_id: string; deleted: true } {
+  if (!document.billTerm(args.billing_term_id)) {
+    throw new GncXmlError(`unknown billing_term_id "${args.billing_term_id}"`);
+  }
+  if (document.billTermInUse(args.billing_term_id)) {
+    throw new GncXmlError(
+      "This billing term is used by an invoice, bill, customer or vendor and cannot be deleted.",
+    );
+  }
+  document.deleteBillTerm(args.billing_term_id);
+  return { billing_term_id: args.billing_term_id, deleted: true };
+}
+
+export interface TaxTableEntryArg {
+  readonly account_id: string;
+  readonly type?: "PERCENT" | "VALUE" | undefined;
+  readonly amount: string;
+}
+
+function parseTaxTableEntries(
+  document: GncXmlDocument,
+  entries: readonly TaxTableEntryArg[],
+): Array<{ accountGuid: string; type: "PERCENT" | "VALUE"; amount: Money }> {
+  return entries.map((entry) => {
+    if (!document.account(entry.account_id)) {
+      throw new GncXmlError(`unknown tax-table account "${entry.account_id}"`);
+    }
+    let amount: Money;
+    try {
+      amount = parseDecimal(entry.amount);
+    } catch {
+      throw new GncXmlError(`invalid tax-table amount "${entry.amount}"`);
+    }
+    return {
+      accountGuid: entry.account_id,
+      type: entry.type ?? "PERCENT",
+      amount,
+    };
+  });
+}
+
+export function toolCreateTaxTable(
+  document: GncXmlDocument,
+  args: { readonly name: string; readonly entries: readonly TaxTableEntryArg[] },
+): {
+  tax_table_id: string;
+  name: string;
+  entries: Array<{ account_id: string; type: "PERCENT" | "VALUE"; amount: string }>;
+} {
+  if (!args.name.trim()) throw new GncXmlError("Enter a tax table name.");
+  const table = document.createTaxTable(
+    { name: args.name, entries: parseTaxTableEntries(document, args.entries) },
+    newGuid(),
+  );
+  return {
+    tax_table_id: table.guid,
+    name: table.name,
+    entries: table.entries.map((entry) => ({
+      account_id: entry.accountGuid,
+      type: entry.type,
+      amount: formatDecimal(entry.amount, 6),
+    })),
+  };
+}
+
+export function toolUpdateTaxTable(
+  document: GncXmlDocument,
+  args: {
+    readonly tax_table_id: string;
+    readonly name?: string | undefined;
+    readonly entries?: readonly TaxTableEntryArg[] | undefined;
+  },
+): { tax_table_id: string; name: string } {
+  if (!document.taxTable(args.tax_table_id)) {
+    throw new GncXmlError(`unknown tax_table_id "${args.tax_table_id}"`);
+  }
+  if (args.name === undefined && args.entries === undefined) {
+    throw new GncXmlError("Provide at least one field to update.");
+  }
+  const table = document.updateTaxTable(args.tax_table_id, {
+    ...(args.name !== undefined ? { name: args.name } : {}),
+    ...(args.entries !== undefined
+      ? { entries: parseTaxTableEntries(document, args.entries) }
+      : {}),
+  });
+  return { tax_table_id: table.guid, name: table.name };
+}
+
+export function toolDeleteTaxTable(
+  document: GncXmlDocument,
+  args: { readonly tax_table_id: string },
+): { tax_table_id: string; deleted: true } {
+  if (!document.taxTable(args.tax_table_id)) {
+    throw new GncXmlError(`unknown tax_table_id "${args.tax_table_id}"`);
+  }
+  document.deleteTaxTable(args.tax_table_id);
+  return { tax_table_id: args.tax_table_id, deleted: true };
+}
+
+function parseOptionalDecimal(
+  label: string,
+  text: string | undefined,
+): Money | undefined {
+  if (text === undefined) return undefined;
+  try {
+    return parseDecimal(text);
+  } catch {
+    throw new GncXmlError(`"${text}" is not a valid decimal for ${label}`);
+  }
+}
+
+export function toolCreateEmployee(
+  document: GncXmlDocument,
+  defaultCurrency: string,
+  args: {
+    readonly username: string;
+    readonly employee_number?: string | undefined;
+    readonly address_name?: string | undefined;
+    readonly address_line1?: string | undefined;
+    readonly address_line2?: string | undefined;
+    readonly phone?: string | undefined;
+    readonly email?: string | undefined;
+    readonly language?: string | undefined;
+    readonly acl?: string | undefined;
+    readonly active?: boolean | undefined;
+    readonly workday?: string | undefined;
+    readonly rate?: string | undefined;
+    readonly currency?: string | undefined;
+    readonly ccard_account_id?: string | undefined;
+  },
+): { employee_id: string; username: string } {
+  if (!args.username.trim()) throw new GncXmlError("Enter an employee username.");
+  if (args.ccard_account_id && !document.account(args.ccard_account_id)) {
+    throw new GncXmlError(`unknown ccard_account_id "${args.ccard_account_id}"`);
+  }
+  const workday = parseOptionalDecimal("workday", args.workday);
+  const rate = parseOptionalDecimal("rate", args.rate);
+  const employee = document.createEmployee(
+    {
+      username: args.username,
+      employeeId: args.employee_number ?? "",
+      ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
+      ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
+      ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
+      ...(args.phone !== undefined ? { phone: args.phone } : {}),
+      ...(args.email !== undefined ? { email: args.email } : {}),
+      ...(args.language !== undefined ? { language: args.language } : {}),
+      ...(args.acl !== undefined ? { acl: args.acl } : {}),
+      ...(args.active !== undefined ? { active: args.active } : {}),
+      ...(workday !== undefined ? { workday } : {}),
+      ...(rate !== undefined ? { rate } : {}),
+      currency: { space: "CURRENCY", id: args.currency ?? defaultCurrency },
+      ccardGuid: args.ccard_account_id ?? null,
+    },
+    newGuid(),
+  );
+  return { employee_id: employee.guid, username: employee.username };
+}
+
+export function toolUpdateEmployee(
+  document: GncXmlDocument,
+  args: {
+    readonly employee_id: string;
+    readonly username?: string | undefined;
+    readonly employee_number?: string | undefined;
+    readonly address_name?: string | undefined;
+    readonly address_line1?: string | undefined;
+    readonly address_line2?: string | undefined;
+    readonly phone?: string | undefined;
+    readonly email?: string | undefined;
+    readonly language?: string | undefined;
+    readonly acl?: string | undefined;
+    readonly active?: boolean | undefined;
+    readonly workday?: string | undefined;
+    readonly rate?: string | undefined;
+    readonly currency?: string | undefined;
+    readonly ccard_account_id?: string | null | undefined;
+  },
+): { employee_id: string; username: string } {
+  if (!document.employee(args.employee_id)) {
+    throw new GncXmlError(`unknown employee_id "${args.employee_id}"`);
+  }
+  const workday = parseOptionalDecimal("workday", args.workday);
+  const rate = parseOptionalDecimal("rate", args.rate);
+  const patch: {
+    username?: string;
+    employeeId?: string;
+    addressName?: string;
+    addressLine1?: string;
+    addressLine2?: string;
+    phone?: string;
+    email?: string;
+    language?: string;
+    acl?: string;
+    active?: boolean;
+    workday?: Money;
+    rate?: Money;
+    currency?: { readonly space: string; readonly id: string };
+    ccardGuid?: string | null;
+  } = {};
+  if (args.username !== undefined) patch.username = args.username;
+  if (args.employee_number !== undefined) patch.employeeId = args.employee_number;
+  if (args.address_name !== undefined) patch.addressName = args.address_name;
+  if (args.address_line1 !== undefined) patch.addressLine1 = args.address_line1;
+  if (args.address_line2 !== undefined) patch.addressLine2 = args.address_line2;
+  if (args.phone !== undefined) patch.phone = args.phone;
+  if (args.email !== undefined) patch.email = args.email;
+  if (args.language !== undefined) patch.language = args.language;
+  if (args.acl !== undefined) patch.acl = args.acl;
+  if (args.active !== undefined) patch.active = args.active;
+  if (workday !== undefined) patch.workday = workday;
+  if (rate !== undefined) patch.rate = rate;
+  if (args.currency !== undefined) {
+    patch.currency = { space: "CURRENCY", id: args.currency };
+  }
+  if (args.ccard_account_id !== undefined) patch.ccardGuid = args.ccard_account_id;
+  if (Object.keys(patch).length === 0) {
+    throw new GncXmlError("Provide at least one field to update.");
+  }
+  const employee = document.updateEmployee(args.employee_id, patch);
+  return { employee_id: employee.guid, username: employee.username };
+}
+
+export function toolDeleteEmployee(
+  document: GncXmlDocument,
+  args: { readonly employee_id: string },
+): { employee_id: string; deleted: true } {
+  if (!document.employee(args.employee_id)) {
+    throw new GncXmlError(`unknown employee_id "${args.employee_id}"`);
+  }
+  if (document.employeeInUse(args.employee_id)) {
+    throw new GncXmlError(
+      "This employee is used by a voucher/invoice and cannot be deleted.",
+    );
+  }
+  document.deleteEmployee(args.employee_id);
+  return { employee_id: args.employee_id, deleted: true };
+}
+
+export function toolCreateJob(
+  document: GncXmlDocument,
+  args: {
+    readonly job_number: string;
+    readonly name: string;
+    readonly reference?: string | undefined;
+    readonly owner_id?: string | undefined;
+    readonly owner_type?: "gncCustomer" | "gncVendor" | undefined;
+    readonly active?: boolean | undefined;
+  },
+): { job_id: string; name: string } {
+  if (!args.name.trim()) throw new GncXmlError("Enter a job name.");
+  if (args.owner_id) {
+    const type =
+      args.owner_type ??
+      (document.customer(args.owner_id)
+        ? "gncCustomer"
+        : document.vendor(args.owner_id)
+          ? "gncVendor"
+          : null);
+    if (!type) throw new GncXmlError(`unknown job owner "${args.owner_id}"`);
+  }
+  const job = document.createJob(
+    {
+      jobNumber: args.job_number,
+      name: args.name,
+      ...(args.reference !== undefined ? { reference: args.reference } : {}),
+      ...(args.owner_id ? { ownerGuid: args.owner_id } : {}),
+      ...(args.owner_type ? { ownerType: args.owner_type } : {}),
+      ...(args.active !== undefined ? { active: args.active } : {}),
+    },
+    newGuid(),
+  );
+  return { job_id: job.guid, name: job.name };
+}
+
+export function toolUpdateJob(
+  document: GncXmlDocument,
+  args: {
+    readonly job_id: string;
+    readonly job_number?: string | undefined;
+    readonly name?: string | undefined;
+    readonly reference?: string | undefined;
+    readonly owner_id?: string | undefined;
+    readonly owner_type?: "gncCustomer" | "gncVendor" | undefined;
+    readonly active?: boolean | undefined;
+  },
+): { job_id: string; name: string } {
+  if (!document.job(args.job_id))
+    throw new GncXmlError(`unknown job_id "${args.job_id}"`);
+  const patch: {
+    jobNumber?: string;
+    name?: string;
+    reference?: string;
+    ownerGuid?: string;
+    ownerType?: string;
+    active?: boolean;
+  } = {};
+  if (args.job_number !== undefined) patch.jobNumber = args.job_number;
+  if (args.name !== undefined) patch.name = args.name;
+  if (args.reference !== undefined) patch.reference = args.reference;
+  if (args.owner_id !== undefined) patch.ownerGuid = args.owner_id;
+  if (args.owner_type !== undefined) patch.ownerType = args.owner_type;
+  if (args.active !== undefined) patch.active = args.active;
+  if (Object.keys(patch).length === 0) {
+    throw new GncXmlError("Provide at least one field to update.");
+  }
+  const job = document.updateJob(args.job_id, patch);
+  return { job_id: job.guid, name: job.name };
+}
+
+export function toolDeleteJob(
+  document: GncXmlDocument,
+  args: { readonly job_id: string },
+): { job_id: string; deleted: true } {
+  if (!document.job(args.job_id))
+    throw new GncXmlError(`unknown job_id "${args.job_id}"`);
+  document.deleteJob(args.job_id);
+  return { job_id: args.job_id, deleted: true };
+}
+
+export function toolSetBudgetNote(
+  document: GncXmlDocument,
+  args: {
+    readonly budget_id: string;
+    readonly account_id: string;
+    readonly period_index: number;
+    readonly note: string | null;
+  },
+): {
+  budget_id: string;
+  account_id: string;
+  period_index: number;
+  note: string | null;
+} {
+  if (!document.budget(args.budget_id)) {
+    throw new GncXmlError(`unknown budget_id "${args.budget_id}"`);
+  }
+  document.setBudgetNote(args.budget_id, args.account_id, args.period_index, args.note);
+  return {
+    budget_id: args.budget_id,
+    account_id: args.account_id,
+    period_index: args.period_index,
+    note: args.note,
+  };
+}
+
+export function toolSetDefaultBudget(
+  document: GncXmlDocument,
+  args: { readonly budget_id: string | null },
+): { budget_id: string | null } {
+  document.setDefaultBudget(args.budget_id);
+  return { budget_id: args.budget_id };
+}
+
+export function toolCreateSecurity(
+  document: GncXmlDocument,
+  args: {
+    readonly space: string;
+    readonly id: string;
+    readonly name?: string | undefined;
+    readonly fraction?: number | undefined;
+  },
+): { space: string; id: string; name: string | null; fraction: number | null } {
+  const commodity = document.createCommodity({
+    space: args.space,
+    id: args.id,
+    ...(args.name !== undefined ? { name: args.name } : {}),
+    ...(args.fraction !== undefined ? { fraction: args.fraction } : {}),
+  });
+  return {
+    space: commodity.space,
+    id: commodity.id,
+    name: commodity.name,
+    fraction: commodity.fraction,
+  };
+}
+
+export function toolUpdateSecurity(
+  document: GncXmlDocument,
+  args: {
+    readonly space: string;
+    readonly id: string;
+    readonly name?: string | undefined;
+    readonly fraction?: number | undefined;
+  },
+): { space: string; id: string; name: string | null; fraction: number | null } {
+  const commodity = document.updateCommodity(args.space, args.id, {
+    ...(args.name !== undefined ? { name: args.name } : {}),
+    ...(args.fraction !== undefined ? { fraction: args.fraction } : {}),
+  });
+  return {
+    space: commodity.space,
+    id: commodity.id,
+    name: commodity.name,
+    fraction: commodity.fraction,
+  };
+}
+
+export function toolDeleteSecurity(
+  document: GncXmlDocument,
+  args: { readonly space: string; readonly id: string },
+): { space: string; id: string; deleted: true } {
+  document.deleteCommodity(args.space, args.id);
+  return { space: args.space, id: args.id, deleted: true };
 }

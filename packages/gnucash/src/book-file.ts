@@ -217,6 +217,54 @@ async function decodeXmlBook(
  * a {@linkcode BookSnapshot} projection. Rejects SQLite books, which have
  * no XML text to return.
  */
+/**
+ * Yields a GnuCash XML file's text in bounded chunks (plain or gzip),
+ * enforcing `maxXmlBytes` as decompressed bytes arrive so an oversized
+ * upload is rejected without ever holding the whole XML text. This is the
+ * ingestion path `GncXmlDocument.parseAsyncChunks` streams directly into
+ * compact columns.
+ */
+export async function* readBookXmlChunks(
+  bytes: Uint8Array,
+  options: ReadBookOptions = {},
+): AsyncGenerator<string> {
+  if ((await detectBookFormat(bytes)) === "sqlite") {
+    throw new BookFormatError("SQLite books have no XML text");
+  }
+  const limit = options.maxXmlBytes ?? Number.POSITIVE_INFINITY;
+  const decoder = new TextDecoder();
+  if (isGzip(bytes)) {
+    const reader = gunzipStream(bytes).getReader();
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limit) throw new BookTooLargeError(limit);
+        const text = decoder.decode(value, { stream: true });
+        if (text) yield text;
+      }
+      const tail = decoder.decode();
+      if (tail) yield tail;
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+    return;
+  }
+  if (bytes.byteLength > limit) throw new BookTooLargeError(limit);
+  const CHUNK = 64 * 1024;
+  for (let offset = 0; offset < bytes.byteLength; offset += CHUNK) {
+    const end = Math.min(bytes.byteLength, offset + CHUNK);
+    const text = decoder.decode(bytes.subarray(offset, end), {
+      stream: end < bytes.byteLength,
+    });
+    if (text) yield text;
+  }
+  const tail = decoder.decode();
+  if (tail) yield tail;
+}
+
 export async function readBookXmlText(
   bytes: Uint8Array,
   options: ReadBookOptions = {},

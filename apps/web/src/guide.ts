@@ -132,7 +132,7 @@ const STEPS: readonly GuideStep[] = [
   {
     id: "reports",
     heading: "Run a report",
-    body: `<p class="section-lede">Saldima's Reports page includes Balance Sheet and Trial Balance under Assets &amp; Liabilities; Income Statement and Cash Flow Statement under Income &amp; Expense; and Account Summary, Transaction Report, Reconciliation Report and Future Scheduled Transactions Summary under More reports, plus a Budget Report from each budget. Every report reads the exact same posted splits as Accounts and the Journal -- there's no separate reporting database to keep in sync. Business/aging reports, multicolumn and saved reports, and TXF export aren't built yet.</p>
+    body: `<p class="section-lede">Saldima's Reports page includes Balance Sheet and Trial Balance under Assets &amp; Liabilities; Income Statement and Cash Flow Statement under Income &amp; Expense; and Account Summary, Transaction Report, Reconciliation Report and Future Scheduled Transactions Summary under More reports, plus a Budget Report from each budget. Every report reads the exact same posted splits as Accounts and the Journal -- there's no separate reporting database to keep in sync. A/R and A/P Aging, Portfolio Report, monthly Multicolumn reports, Saved report configurations, optional report-currency conversion and Schedule C/E TXF export are built too. Custom Scheme/Guile reports are not supported.</p>
 <p>Each report has its own date range (or as-of date for the Balance Sheet) and a full account-by-account breakdown, plus a "Print / Save as PDF" link that drops the app's own navigation so your browser's built-in Print-to-PDF produces a clean page for an accountant.</p>`,
     shots: [
       {
@@ -169,7 +169,7 @@ const STEPS: readonly GuideStep[] = [
   {
     id: "import",
     heading: "Already use GnuCash? Import your file",
-    body: `<p class="section-lede">This is Saldima's headline promise: Accounts &rarr; Import takes the real <code>.gnucash</code> file you already have -- XML (plain or gzip-compressed, the format desktop GnuCash saves by default) or SQLite -- and replaces the active book's accounts and transactions with it. Nothing to re-enter by hand and nothing proprietary to migrate into. Whole-book import is currently capped at 4 MB of decompressed GnuCash XML (about 3,000 transactions); larger books are refused without changing the current book.</p>
+    body: `<p class="section-lede">This is Saldima's headline promise: Accounts &rarr; Import takes the real <code>.gnucash</code> file you already have -- XML (plain or gzip-compressed, the format desktop GnuCash saves by default) or SQLite -- and replaces the active book's accounts and transactions with it. Nothing to re-enter by hand and nothing proprietary to migrate into. Whole-book import accepts GnuCash XML up to 120 MB decompressed (gzip uploads up to 16 MB; plain ledgers from 16 MB up are stored in this book's Durable Object SQLite storage), and GnuCash SQLite file uploads up to 4 MB; larger books are refused without changing the current book.</p>
 <p>Importing only ever touches the one book you have active when you do it, so it's safe to create a fresh, empty book first (Books &rarr; New Book) just to hold the import, if you'd rather keep a hand-entered book separate. And it runs the other direction too: every book has a one-click, lossless <code>.gnucash</code> export, so you're never stuck inside Saldima if you ever want your file back out.</p>`,
     shots: [
       {
