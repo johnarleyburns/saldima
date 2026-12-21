@@ -35,7 +35,11 @@
 
 import {
   addMoney,
+  type BusinessEntryDiscountHow,
+  type BusinessEntryDiscountType,
+  businessPostingSplits,
   equalsMoney,
+  evaluateScheduledFormula,
   formatDecimal,
   formatMoney,
   type GncXmlDocument,
@@ -44,7 +48,6 @@ import {
   gncTimestamp,
   type Money,
   money,
-  multiplyMoney,
   negateMoney,
   newGuid,
   type PeriodType,
@@ -94,6 +97,55 @@ function requireIsoDate(label: string, value: string): string {
   return value;
 }
 
+interface BusinessLinePricingArgs {
+  readonly tax_table_id?: string | null;
+  readonly taxable?: boolean;
+  readonly tax_included?: boolean;
+  readonly discount?: string;
+  readonly discount_type?: BusinessEntryDiscountType;
+  readonly discount_how?: BusinessEntryDiscountHow;
+}
+
+function parseDiscountValue(text: string, type: BusinessEntryDiscountType): Money {
+  let value: Money;
+  try {
+    value =
+      type === "PERCENT"
+        ? parseMoneyHalfUp(text, 10_000n)
+        : parseMoneyHalfUp(text, FRACTION);
+  } catch {
+    throw new GncXmlError(`"${text}" is not a valid discount.`);
+  }
+  if (value.num < 0n) throw new GncXmlError("Discount cannot be negative.");
+  if (type === "PERCENT" && value.num > value.denom * 100n) {
+    throw new GncXmlError("Discount percentage cannot exceed 100.");
+  }
+  return value;
+}
+
+function validateBusinessDiscountType(value: string): BusinessEntryDiscountType {
+  if (value !== "PERCENT" && value !== "AMOUNT") {
+    throw new GncXmlError("Choose a valid discount type.");
+  }
+  return value;
+}
+
+function validateBusinessDiscountHow(value: string): BusinessEntryDiscountHow {
+  if (value !== "PRETAX" && value !== "POSTTAX") {
+    throw new GncXmlError("Choose a valid discount timing.");
+  }
+  return value;
+}
+
+function validateTaxTableId(
+  document: GncXmlDocument,
+  value: string | null,
+): string | null {
+  if (value === null || value === "") return null;
+  if (!document.taxTable(value)) throw new GncXmlError("Choose a valid tax table.");
+  return value;
+}
+
 // MARK: - create_account
 
 export interface CreateAccountArgs {
@@ -101,9 +153,13 @@ export interface CreateAccountArgs {
   readonly type: string;
   readonly parent_id?: string;
   readonly currency?: string;
+  readonly commodity_space?: string;
+  readonly commodity_id?: string;
   readonly code?: string;
   readonly description?: string;
+  readonly hidden?: boolean;
   readonly placeholder?: boolean;
+  readonly tax_us_code?: string | null;
 }
 
 export function toolCreateAccount(
@@ -128,18 +184,46 @@ export function toolCreateAccount(
       `An account named "${name}" already exists under that parent.`,
     );
   }
+  let commodity = { space: "CURRENCY", id: args.currency ?? defaultCurrency };
+  if (args.commodity_space !== undefined || args.commodity_id !== undefined) {
+    if (!args.commodity_space?.trim() || !args.commodity_id?.trim()) {
+      throw new GncXmlError("Provide both commodity_space and commodity_id.");
+    }
+    commodity = { space: args.commodity_space.trim(), id: args.commodity_id.trim() };
+    if (
+      !document
+        .commodities()
+        .some((entry) => entry.space === commodity.space && entry.id === commodity.id)
+    ) {
+      throw new GncXmlError(`unknown commodity ${commodity.space}:${commodity.id}`);
+    }
+  }
+  if (
+    args.tax_us_code !== undefined &&
+    args.tax_us_code !== null &&
+    args.tax_us_code !== "" &&
+    !taxLineByCode(args.tax_us_code)
+  ) {
+    throw new GncXmlError('Choose a valid tax line, or null for "Not tax-related".');
+  }
   const account = document.createAccount(
     {
       name,
       type: args.type,
       parentGuid: args.parent_id ?? null,
-      commodity: { space: "CURRENCY", id: args.currency ?? defaultCurrency },
+      commodity,
       ...(args.code !== undefined ? { code: args.code } : {}),
       ...(args.description !== undefined ? { description: args.description } : {}),
+      ...(args.hidden !== undefined ? { hidden: args.hidden } : {}),
       ...(args.placeholder !== undefined ? { placeholder: args.placeholder } : {}),
     },
     newGuid(),
   );
+  if (args.tax_us_code !== undefined) {
+    document.updateAccount(account.guid, {
+      taxUsCode: args.tax_us_code === "" ? null : args.tax_us_code,
+    });
+  }
   return { account_id: account.guid, path: accountPathOrGuid(document, account.guid) };
 }
 
@@ -751,23 +835,56 @@ const SCHEDULED_PERIOD_TYPES = [
 export interface ScheduledSplitArg {
   readonly account_id: string;
   readonly amount: string;
+  readonly formula?: string;
+  readonly memo?: string;
+  readonly action?: string;
 }
 
 function buildTemplateSplits(
   visibleRows: readonly AccountRowLike[],
   splits: readonly ScheduledSplitArg[],
-): Array<{ accountGuid: string; value: Money }> {
+): Array<{
+  accountGuid: string;
+  value: Money;
+  formula?: string;
+  memo?: string;
+  action?: string;
+}> {
   if (splits.length < 2) throw new GncXmlError("Use at least two splits.");
   const known = new Set(visibleRows.map((row) => row.guid));
   const built = splits.map((split) => {
     if (!known.has(split.account_id)) {
       throw new GncXmlError(`unknown account_id "${split.account_id}"`);
     }
-    const value = parseAmount("a split", split.amount);
-    if (equalsMoney(value, money(0n))) {
+    const rawValue = parseAmount("a split", split.amount);
+    if (equalsMoney(rawValue, money(0n))) {
       throw new GncXmlError("A split's amount must not be zero.");
     }
-    return { accountGuid: split.account_id, value };
+    let value = rawValue;
+    let formula: string | undefined;
+    if (split.formula !== undefined && split.formula.trim() !== "") {
+      formula = split.formula.trim();
+      let evaluated: Money;
+      try {
+        evaluated = evaluateScheduledFormula(formula);
+      } catch {
+        throw new GncXmlError(`Invalid split formula "${split.formula}".`);
+      }
+      const magnitude = evaluated.num < 0n ? negateMoney(evaluated) : evaluated;
+      if (equalsMoney(magnitude, money(0n))) {
+        throw new GncXmlError("A split's formula must not evaluate to zero.");
+      }
+      value = rawValue.num >= 0n ? magnitude : negateMoney(magnitude);
+    }
+    return {
+      accountGuid: split.account_id,
+      value,
+      ...(formula !== undefined ? { formula } : {}),
+      ...(split.memo !== undefined && split.memo !== "" ? { memo: split.memo } : {}),
+      ...(split.action !== undefined && split.action !== ""
+        ? { action: split.action }
+        : {}),
+    };
   });
   const total = built.reduce((sum, split) => addMoney(sum, split.value), money(0n));
   if (!equalsMoney(total, money(0n))) {
@@ -917,6 +1034,9 @@ export interface ScheduledTransactionSettingsView {
     readonly account_id: string;
     readonly account_path: string;
     readonly amount: string;
+    readonly formula: string | null;
+    readonly memo: string;
+    readonly action: string;
   }>;
 }
 
@@ -942,6 +1062,9 @@ function scheduledSettingsView(
       account_id: split.accountGuid,
       account_path: accountPathOrGuid(document, split.accountGuid),
       amount: formatMoney(split.value, FRACTION),
+      formula: split.formula ?? null,
+      memo: split.memo ?? "",
+      action: split.action ?? "",
     })),
   };
 }
@@ -1004,7 +1127,13 @@ export function toolUpdateScheduledTransaction(
     weekendAdjust?: WeekendAdjust;
     end?: { readonly occurrences: number } | { readonly date: string } | null;
     currency?: { readonly space: string; readonly id: string };
-    templateSplits?: Array<{ readonly accountGuid: string; readonly value: Money }>;
+    templateSplits?: Array<{
+      readonly accountGuid: string;
+      readonly value: Money;
+      readonly formula?: string;
+      readonly memo?: string;
+      readonly action?: string;
+    }>;
   } = {};
   if (args.name !== undefined) {
     const name = args.name.trim();
@@ -1648,6 +1777,7 @@ export interface UpdateCustomerArgs {
   readonly email?: string;
   readonly notes?: string;
   readonly active?: boolean;
+  readonly currency?: string;
 }
 
 export function toolUpdateCustomer(
@@ -1667,6 +1797,7 @@ export function toolUpdateCustomer(
     email?: string;
     notes?: string;
     active?: boolean;
+    currency?: { space: string; id: string };
   } = {};
   if (args.name !== undefined) {
     const name = args.name.trim();
@@ -1681,6 +1812,11 @@ export function toolUpdateCustomer(
   if (args.email !== undefined) patch.email = args.email;
   if (args.notes !== undefined) patch.notes = args.notes;
   if (args.active !== undefined) patch.active = args.active;
+  if (args.currency !== undefined) {
+    const currency = args.currency.trim();
+    if (!currency) throw new GncXmlError("Enter a valid currency.");
+    patch.currency = { space: "CURRENCY", id: currency };
+  }
   if (Object.keys(patch).length === 0) {
     throw new GncXmlError("Provide at least one field to update.");
   }
@@ -1703,7 +1839,9 @@ export function toolDeleteCustomer(
 export interface CreateVendorArgs {
   readonly name: string;
   readonly vendor_number?: string;
+  readonly address_name?: string;
   readonly address_line1?: string;
+  readonly address_line2?: string;
   readonly phone?: string;
   readonly email?: string;
   readonly notes?: string;
@@ -1723,7 +1861,9 @@ export function toolCreateVendor(
     {
       name,
       ...(args.vendor_number !== undefined ? { vendorNumber: args.vendor_number } : {}),
+      ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
       ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
+      ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
       ...(args.phone !== undefined ? { phone: args.phone } : {}),
       ...(args.email !== undefined ? { email: args.email } : {}),
       ...(args.notes !== undefined ? { notes: args.notes } : {}),
@@ -1738,11 +1878,14 @@ export interface UpdateVendorArgs {
   readonly vendor_id: string;
   readonly name?: string;
   readonly vendor_number?: string;
+  readonly address_name?: string;
   readonly address_line1?: string;
+  readonly address_line2?: string;
   readonly phone?: string;
   readonly email?: string;
   readonly notes?: string;
   readonly active?: boolean;
+  readonly currency?: string;
 }
 
 export function toolUpdateVendor(
@@ -1755,11 +1898,14 @@ export function toolUpdateVendor(
   const patch: {
     name?: string;
     vendorNumber?: string;
+    addressName?: string;
     addressLine1?: string;
+    addressLine2?: string;
     phone?: string;
     email?: string;
     notes?: string;
     active?: boolean;
+    currency?: { space: string; id: string };
   } = {};
   if (args.name !== undefined) {
     const name = args.name.trim();
@@ -1767,11 +1913,18 @@ export function toolUpdateVendor(
     patch.name = name;
   }
   if (args.vendor_number !== undefined) patch.vendorNumber = args.vendor_number;
+  if (args.address_name !== undefined) patch.addressName = args.address_name;
   if (args.address_line1 !== undefined) patch.addressLine1 = args.address_line1;
+  if (args.address_line2 !== undefined) patch.addressLine2 = args.address_line2;
   if (args.phone !== undefined) patch.phone = args.phone;
   if (args.email !== undefined) patch.email = args.email;
   if (args.notes !== undefined) patch.notes = args.notes;
   if (args.active !== undefined) patch.active = args.active;
+  if (args.currency !== undefined) {
+    const currency = args.currency.trim();
+    if (!currency) throw new GncXmlError("Enter a valid currency.");
+    patch.currency = { space: "CURRENCY", id: currency };
+  }
   if (Object.keys(patch).length === 0) {
     throw new GncXmlError("Provide at least one field to update.");
   }
@@ -1798,6 +1951,8 @@ export interface CreateInvoiceArgs {
   readonly invoice_number: string;
   readonly date_opened: string;
   readonly notes?: string;
+  readonly terms_id?: string | null;
+  readonly billing_id?: string;
   readonly currency?: string;
 }
 
@@ -1814,12 +1969,21 @@ export function toolCreateInvoice(
   requireIsoDate("date_opened", args.date_opened);
   const currency = (args.currency ?? defaultCurrency).trim();
   if (!currency) throw new GncXmlError("Enter a valid currency.");
+  if (args.terms_id !== undefined && args.terms_id !== null && args.terms_id !== "") {
+    if (!document.billTerm(args.terms_id)) {
+      throw new GncXmlError("Choose a valid billing term.");
+    }
+  }
+  const termsGuid =
+    args.terms_id === undefined || args.terms_id === "" ? null : args.terms_id;
   const invoice = document.createInvoice(
     {
       customerGuid: args.customer_id,
       invoiceNumber,
       dateOpened: args.date_opened,
       ...(args.notes !== undefined ? { notes: args.notes } : {}),
+      ...(termsGuid !== null ? { termsGuid } : {}),
+      ...(args.billing_id !== undefined ? { billingId: args.billing_id } : {}),
       currency: { space: "CURRENCY", id: currency },
     },
     newGuid(),
@@ -1827,7 +1991,7 @@ export function toolCreateInvoice(
   return invoiceDetailView(document, invoice);
 }
 
-export interface AddInvoiceLineArgs {
+export interface AddInvoiceLineArgs extends BusinessLinePricingArgs {
   readonly invoice_id: string;
   readonly date: string;
   readonly description: string;
@@ -1862,6 +2026,16 @@ export function toolAddInvoiceLine(
   if (equalsMoney(quantity, money(0n)) || equalsMoney(unitPrice, money(0n))) {
     throw new GncXmlError("Quantity and unit price must not be zero.");
   }
+  const discountType = validateBusinessDiscountType(args.discount_type ?? "PERCENT");
+  const discountHow = validateBusinessDiscountHow(args.discount_how ?? "PRETAX");
+  const discount =
+    args.discount !== undefined
+      ? parseDiscountValue(args.discount, discountType)
+      : money(0n);
+  const taxTableGuid = validateTaxTableId(
+    document,
+    args.tax_table_id === undefined ? null : args.tax_table_id,
+  );
   const entry = document.addInvoiceEntry(
     {
       invoiceGuid: invoice.guid,
@@ -1870,6 +2044,12 @@ export function toolAddInvoiceLine(
       quantity,
       unitPrice,
       incomeAccountGuid: account.guid,
+      discount,
+      discountType,
+      discountHow,
+      taxable: args.taxable ?? false,
+      taxIncluded: args.tax_included ?? false,
+      taxTableGuid,
     },
     newGuid(),
   );
@@ -1919,23 +2099,32 @@ export function toolPostInvoice(
   if (entries.length === 0) {
     throw new GncXmlError("Add at least one line before posting.");
   }
-  let total = money(0n);
-  const splits = entries.map((entry) => {
-    const amount = multiplyMoney(entry.quantity, entry.unitPrice);
-    total = addMoney(total, amount);
-    return { accountGuid: entry.incomeAccountGuid, value: negateMoney(amount) };
-  });
-  splits.push({ accountGuid: receivable.guid, value: total });
+  const posting = businessPostingSplits(
+    entries.map((entry) => {
+      const totals = document.calculateEntryTotals(entry);
+      return {
+        accountGuid: entry.incomeAccountGuid,
+        net: totals.net,
+        total: totals.total,
+        taxComponents: totals.taxComponents,
+      };
+    }),
+    "invoice",
+    receivable.guid,
+  );
   const txGuid = newGuid();
   document.postTransaction(
     {
-      currency: { space: "CURRENCY", id: defaultCurrency },
+      currency: {
+        space: "CURRENCY",
+        id: invoice.currency?.id ?? defaultCurrency,
+      },
       datePosted: gncTimestamp(args.posted_date),
       dateEntered: gncTimestamp(args.posted_date),
       description: `Invoice ${invoice.invoiceNumber}`,
-      splits,
+      splits: posting.splits,
     },
-    { transaction: txGuid, splits: splits.map(() => newGuid()) },
+    { transaction: txGuid, splits: posting.splits.map(() => newGuid()) },
   );
   document.markInvoicePosted(invoice.guid, args.posted_date, txGuid, receivable.guid, {
     lotGuid: newGuid(),
@@ -1943,7 +2132,7 @@ export function toolPostInvoice(
   return {
     invoice_id: invoice.guid,
     transaction_id: txGuid,
-    total: formatMoney(total, FRACTION),
+    total: formatMoney(posting.total, FRACTION),
     posted_date: args.posted_date,
     receivable_account_id: receivable.guid,
   };
@@ -2027,7 +2216,7 @@ export function toolUpdateInvoice(
   return invoiceDetailView(document, document.updateInvoice(args.invoice_id, patch));
 }
 
-export interface UpdateInvoiceLineArgs {
+export interface UpdateInvoiceLineArgs extends BusinessLinePricingArgs {
   readonly invoice_id: string;
   readonly line_id: string;
   readonly date?: string;
@@ -2044,9 +2233,10 @@ export function toolUpdateInvoiceLine(
   const invoice = document.invoice(args.invoice_id);
   if (!invoice) throw new GncXmlError(`unknown invoice_id "${args.invoice_id}"`);
   if (invoice.datePosted) throw new GncXmlError("A posted invoice cannot be edited.");
-  if (
-    !document.invoiceEntries(invoice.guid).some((entry) => entry.guid === args.line_id)
-  ) {
+  const existing = document
+    .invoiceEntries(invoice.guid)
+    .find((entry) => entry.guid === args.line_id);
+  if (!existing) {
     throw new GncXmlError(`unknown invoice line "${args.line_id}"`);
   }
   const hasField =
@@ -2054,7 +2244,13 @@ export function toolUpdateInvoiceLine(
     args.description !== undefined ||
     args.quantity !== undefined ||
     args.unit_price !== undefined ||
-    args.income_account_id !== undefined;
+    args.income_account_id !== undefined ||
+    args.discount !== undefined ||
+    args.discount_type !== undefined ||
+    args.discount_how !== undefined ||
+    args.taxable !== undefined ||
+    args.tax_included !== undefined ||
+    args.tax_table_id !== undefined;
   if (!hasField) throw new GncXmlError("Provide at least one field to update.");
   const patch: {
     date?: string;
@@ -2062,6 +2258,12 @@ export function toolUpdateInvoiceLine(
     quantity?: Money;
     unitPrice?: Money;
     incomeAccountGuid?: string;
+    discount?: Money;
+    discountType?: BusinessEntryDiscountType;
+    discountHow?: BusinessEntryDiscountHow;
+    taxable?: boolean;
+    taxIncluded?: boolean;
+    taxTableGuid?: string | null;
   } = {};
   if (args.date !== undefined) {
     requireIsoDate("date", args.date);
@@ -2103,6 +2305,26 @@ export function toolUpdateInvoiceLine(
     }
     patch.incomeAccountGuid = account.guid;
   }
+  const discountType =
+    args.discount_type !== undefined
+      ? validateBusinessDiscountType(args.discount_type)
+      : existing.discountType;
+  const discountHow =
+    args.discount_how !== undefined
+      ? validateBusinessDiscountHow(args.discount_how)
+      : existing.discountHow;
+  if (args.discount !== undefined) {
+    patch.discount = parseDiscountValue(args.discount, discountType);
+    patch.discountType = discountType;
+  } else if (args.discount_type !== undefined) {
+    patch.discountType = discountType;
+  }
+  if (args.discount_how !== undefined) patch.discountHow = discountHow;
+  if (args.taxable !== undefined) patch.taxable = args.taxable;
+  if (args.tax_included !== undefined) patch.taxIncluded = args.tax_included;
+  if (args.tax_table_id !== undefined) {
+    patch.taxTableGuid = validateTaxTableId(document, args.tax_table_id);
+  }
   return invoiceLineView(document, document.updateInvoiceEntry(args.line_id, patch));
 }
 
@@ -2111,6 +2333,8 @@ export interface CreateBillArgs {
   readonly bill_number: string;
   readonly date_opened: string;
   readonly notes?: string;
+  readonly terms_id?: string | null;
+  readonly billing_id?: string;
   readonly currency?: string;
 }
 
@@ -2127,12 +2351,21 @@ export function toolCreateBill(
   requireIsoDate("date_opened", args.date_opened);
   const currency = (args.currency ?? defaultCurrency).trim();
   if (!currency) throw new GncXmlError("Enter a valid currency.");
+  if (args.terms_id !== undefined && args.terms_id !== null && args.terms_id !== "") {
+    if (!document.billTerm(args.terms_id)) {
+      throw new GncXmlError("Choose a valid billing term.");
+    }
+  }
+  const termsGuid =
+    args.terms_id === undefined || args.terms_id === "" ? null : args.terms_id;
   const bill = document.createBill(
     {
       vendorGuid: args.vendor_id,
       billNumber,
       dateOpened: args.date_opened,
       ...(args.notes !== undefined ? { notes: args.notes } : {}),
+      ...(termsGuid !== null ? { termsGuid } : {}),
+      ...(args.billing_id !== undefined ? { billingId: args.billing_id } : {}),
       currency: { space: "CURRENCY", id: currency },
     },
     newGuid(),
@@ -2140,7 +2373,7 @@ export function toolCreateBill(
   return billDetailView(document, bill);
 }
 
-export interface AddBillLineArgs {
+export interface AddBillLineArgs extends BusinessLinePricingArgs {
   readonly bill_id: string;
   readonly date: string;
   readonly description: string;
@@ -2175,6 +2408,16 @@ export function toolAddBillLine(
   if (equalsMoney(quantity, money(0n)) || equalsMoney(unitPrice, money(0n))) {
     throw new GncXmlError("Quantity and unit price must not be zero.");
   }
+  const discountType = validateBusinessDiscountType(args.discount_type ?? "PERCENT");
+  const discountHow = validateBusinessDiscountHow(args.discount_how ?? "PRETAX");
+  const discount =
+    args.discount !== undefined
+      ? parseDiscountValue(args.discount, discountType)
+      : money(0n);
+  const taxTableGuid = validateTaxTableId(
+    document,
+    args.tax_table_id === undefined ? null : args.tax_table_id,
+  );
   const entry = document.addBillEntry(
     {
       billGuid: bill.guid,
@@ -2183,6 +2426,12 @@ export function toolAddBillLine(
       quantity,
       unitPrice,
       expenseAccountGuid: account.guid,
+      discount,
+      discountType,
+      discountHow,
+      taxable: args.taxable ?? false,
+      taxIncluded: args.tax_included ?? false,
+      taxTableGuid: taxTableGuid,
     },
     newGuid(),
   );
@@ -2230,23 +2479,32 @@ export function toolPostBill(
   if (entries.length === 0) {
     throw new GncXmlError("Add at least one line before posting.");
   }
-  let total = money(0n);
-  const splits = entries.map((entry) => {
-    const amount = multiplyMoney(entry.quantity, entry.unitPrice);
-    total = addMoney(total, amount);
-    return { accountGuid: entry.expenseAccountGuid, value: amount };
-  });
-  splits.push({ accountGuid: payable.guid, value: negateMoney(total) });
+  const posting = businessPostingSplits(
+    entries.map((entry) => {
+      const totals = document.calculateEntryTotals(entry);
+      return {
+        accountGuid: entry.expenseAccountGuid,
+        net: totals.net,
+        total: totals.total,
+        taxComponents: totals.taxComponents,
+      };
+    }),
+    "bill",
+    payable.guid,
+  );
   const txGuid = newGuid();
   document.postTransaction(
     {
-      currency: { space: "CURRENCY", id: defaultCurrency },
+      currency: {
+        space: "CURRENCY",
+        id: bill.currency?.id ?? defaultCurrency,
+      },
       datePosted: gncTimestamp(args.posted_date),
       dateEntered: gncTimestamp(args.posted_date),
       description: `Bill ${bill.billNumber}`,
-      splits,
+      splits: posting.splits,
     },
-    { transaction: txGuid, splits: splits.map(() => newGuid()) },
+    { transaction: txGuid, splits: posting.splits.map(() => newGuid()) },
   );
   document.markBillPosted(bill.guid, args.posted_date, txGuid, payable.guid, {
     lotGuid: newGuid(),
@@ -2254,7 +2512,7 @@ export function toolPostBill(
   return {
     bill_id: bill.guid,
     transaction_id: txGuid,
-    total: formatMoney(total, FRACTION),
+    total: formatMoney(posting.total, FRACTION),
     posted_date: args.posted_date,
     payable_account_id: payable.guid,
   };
@@ -2334,7 +2592,7 @@ export function toolUpdateBill(
   return billDetailView(document, document.updateBill(args.bill_id, patch));
 }
 
-export interface UpdateBillLineArgs {
+export interface UpdateBillLineArgs extends BusinessLinePricingArgs {
   readonly bill_id: string;
   readonly line_id: string;
   readonly date?: string;
@@ -2351,7 +2609,10 @@ export function toolUpdateBillLine(
   const bill = document.bill(args.bill_id);
   if (!bill) throw new GncXmlError(`unknown bill_id "${args.bill_id}"`);
   if (bill.datePosted) throw new GncXmlError("A posted bill cannot be edited.");
-  if (!document.billEntries(bill.guid).some((entry) => entry.guid === args.line_id)) {
+  const existing = document
+    .billEntries(bill.guid)
+    .find((entry) => entry.guid === args.line_id);
+  if (!existing) {
     throw new GncXmlError(`unknown bill line "${args.line_id}"`);
   }
   const hasField =
@@ -2359,7 +2620,13 @@ export function toolUpdateBillLine(
     args.description !== undefined ||
     args.quantity !== undefined ||
     args.unit_price !== undefined ||
-    args.expense_account_id !== undefined;
+    args.expense_account_id !== undefined ||
+    args.discount !== undefined ||
+    args.discount_type !== undefined ||
+    args.discount_how !== undefined ||
+    args.taxable !== undefined ||
+    args.tax_included !== undefined ||
+    args.tax_table_id !== undefined;
   if (!hasField) throw new GncXmlError("Provide at least one field to update.");
   const patch: {
     date?: string;
@@ -2367,6 +2634,12 @@ export function toolUpdateBillLine(
     quantity?: Money;
     unitPrice?: Money;
     expenseAccountGuid?: string;
+    discount?: Money;
+    discountType?: BusinessEntryDiscountType;
+    discountHow?: BusinessEntryDiscountHow;
+    taxable?: boolean;
+    taxIncluded?: boolean;
+    taxTableGuid?: string | null;
   } = {};
   if (args.date !== undefined) {
     requireIsoDate("date", args.date);
@@ -2407,6 +2680,26 @@ export function toolUpdateBillLine(
       throw new GncXmlError("Choose a valid expense account.");
     }
     patch.expenseAccountGuid = account.guid;
+  }
+  const discountType =
+    args.discount_type !== undefined
+      ? validateBusinessDiscountType(args.discount_type)
+      : existing.discountType;
+  const discountHow =
+    args.discount_how !== undefined
+      ? validateBusinessDiscountHow(args.discount_how)
+      : existing.discountHow;
+  if (args.discount !== undefined) {
+    patch.discount = parseDiscountValue(args.discount, discountType);
+    patch.discountType = discountType;
+  } else if (args.discount_type !== undefined) {
+    patch.discountType = discountType;
+  }
+  if (args.discount_how !== undefined) patch.discountHow = discountHow;
+  if (args.taxable !== undefined) patch.taxable = args.taxable;
+  if (args.tax_included !== undefined) patch.taxIncluded = args.tax_included;
+  if (args.tax_table_id !== undefined) {
+    patch.taxTableGuid = validateTaxTableId(document, args.tax_table_id);
   }
   return billLineView(document, document.updateBillEntry(args.line_id, patch));
 }
@@ -2694,6 +2987,12 @@ export function toolCreateBillTerm(
   if ((args.cutoff_day !== undefined) !== (args.due_day !== undefined)) {
     throw new GncXmlError("Proximo terms require both cutoff_day and due_day.");
   }
+  if (
+    (args.cutoff_day !== undefined || args.due_day !== undefined) &&
+    args.due_days !== undefined
+  ) {
+    throw new GncXmlError("Proximo terms cannot also specify day-based due days.");
+  }
   const term = document.createBillTerm(
     {
       name: args.name,
@@ -2724,6 +3023,11 @@ export function toolUpdateBillTerm(
 ): { billing_term_id: string; name: string } {
   if (!document.billTerm(args.billing_term_id)) {
     throw new GncXmlError(`unknown billing_term_id "${args.billing_term_id}"`);
+  }
+  const hasDays = args.due_days !== undefined;
+  const hasProximo = args.cutoff_day !== undefined || args.due_day !== undefined;
+  if (hasDays && hasProximo) {
+    throw new GncXmlError("Proximo terms cannot also specify day-based due days.");
   }
   const patch: {
     name?: string;
@@ -2778,11 +3082,21 @@ function parseTaxTableEntries(
     if (!document.account(entry.account_id)) {
       throw new GncXmlError(`unknown tax-table account "${entry.account_id}"`);
     }
+    if (
+      entry.type !== undefined &&
+      entry.type !== "PERCENT" &&
+      entry.type !== "VALUE"
+    ) {
+      throw new GncXmlError(`invalid tax-table type "${String(entry.type)}"`);
+    }
     let amount: Money;
     try {
       amount = parseDecimal(entry.amount);
     } catch {
       throw new GncXmlError(`invalid tax-table amount "${entry.amount}"`);
+    }
+    if (amount.num < 0n) {
+      throw new GncXmlError("Tax-table amounts cannot be negative.");
     }
     return {
       accountGuid: entry.account_id,
@@ -2846,6 +3160,11 @@ export function toolDeleteTaxTable(
   if (!document.taxTable(args.tax_table_id)) {
     throw new GncXmlError(`unknown tax_table_id "${args.tax_table_id}"`);
   }
+  if (document.taxTableInUse(args.tax_table_id)) {
+    throw new GncXmlError(
+      "This tax table is used by an invoice or bill line and cannot be deleted.",
+    );
+  }
   document.deleteTaxTable(args.tax_table_id);
   return { tax_table_id: args.tax_table_id, deleted: true };
 }
@@ -2859,6 +3178,20 @@ function parseOptionalDecimal(
     return parseDecimal(text);
   } catch {
     throw new GncXmlError(`"${text}" is not a valid decimal for ${label}`);
+  }
+}
+
+function validateEmployeeCcardAccount(document: GncXmlDocument, guid: string): void {
+  const account = document.account(guid);
+  if (!account) throw new GncXmlError(`unknown ccard_account_id "${guid}"`);
+  if (
+    account.type !== "CREDIT" &&
+    account.type !== "CREDITLINE" &&
+    account.type !== "LIABILITY"
+  ) {
+    throw new GncXmlError(
+      "Choose a credit card or liability account for the employee's credit card.",
+    );
   }
 }
 
@@ -2883,8 +3216,8 @@ export function toolCreateEmployee(
   },
 ): { employee_id: string; username: string } {
   if (!args.username.trim()) throw new GncXmlError("Enter an employee username.");
-  if (args.ccard_account_id && !document.account(args.ccard_account_id)) {
-    throw new GncXmlError(`unknown ccard_account_id "${args.ccard_account_id}"`);
+  if (args.ccard_account_id) {
+    validateEmployeeCcardAccount(document, args.ccard_account_id);
   }
   const workday = parseOptionalDecimal("workday", args.workday);
   const rate = parseOptionalDecimal("rate", args.rate);
@@ -2964,9 +3297,16 @@ export function toolUpdateEmployee(
   if (workday !== undefined) patch.workday = workday;
   if (rate !== undefined) patch.rate = rate;
   if (args.currency !== undefined) {
-    patch.currency = { space: "CURRENCY", id: args.currency };
+    const currency = args.currency.trim();
+    if (!currency) throw new GncXmlError("Enter a valid currency.");
+    patch.currency = { space: "CURRENCY", id: currency };
   }
-  if (args.ccard_account_id !== undefined) patch.ccardGuid = args.ccard_account_id;
+  if (args.ccard_account_id !== undefined) {
+    if (args.ccard_account_id !== null) {
+      validateEmployeeCcardAccount(document, args.ccard_account_id);
+    }
+    patch.ccardGuid = args.ccard_account_id;
+  }
   if (Object.keys(patch).length === 0) {
     throw new GncXmlError("Provide at least one field to update.");
   }

@@ -2150,7 +2150,23 @@ describe("GncXmlDocument", () => {
         );
       });
 
-      it("returns null when no price exists for the pair", async () => {
+      it("converts using an inverse price when only the reverse pair is stored", async () => {
+        const doc = GncXmlDocument.parse(await loadFixtureXml());
+        doc.createPrice(
+          {
+            commodity: USD,
+            currency: EUR,
+            time: "2026-01-10 00:00:00 +0000",
+            value: money(1n, 2n),
+          },
+          guidFrom("2".repeat(32)),
+        );
+        expect(doc.convertMoney(money(100n, 1n), EUR, USD, "2026-01-10")).toEqual(
+          money(200n, 1n),
+        );
+      });
+
+      it("returns null when no price exists in either direction", async () => {
         const doc = GncXmlDocument.parse(await loadFixtureXml());
         expect(doc.convertMoney(money(50n, 1n), EUR, USD, "2026-01-10")).toBeNull();
       });

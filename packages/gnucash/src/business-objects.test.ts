@@ -363,3 +363,151 @@ describe("budget notes, default budget and security editor", () => {
     );
   });
 });
+
+describe("deep GnuCash business parity fixes", () => {
+  it("round-trips Proximo discounts, customer/vendor currency, tax-table usage and scheduled formula/memo/action", async () => {
+    const doc = GncXmlDocument.parse(await fidelityXml());
+
+    // Proximo terms may carry GnuCash's discount-days and discount fields.
+    const prox = doc.createBillTerm(
+      {
+        name: "Proximo 2/10",
+        cutoffDay: 25,
+        dueDay: 15,
+        discountDays: 5,
+        discount: money(2n),
+      },
+      guid("9"),
+    );
+    expect(prox).toMatchObject({
+      cutoffDay: 25,
+      dueDay: 15,
+      discountDays: 5,
+      discount: money(2n),
+      dueDays: null,
+    });
+    const updatedProx = doc.updateBillTerm(prox.guid, { discount: money(3n) });
+    expect(updatedProx).toMatchObject({
+      cutoffDay: 25,
+      dueDay: 15,
+      discountDays: 5,
+      discount: money(3n),
+      dueDays: null,
+    });
+    expect(doc.serialize()).toContain("bt-prox:discount");
+
+    // Customer and vendor currency can be updated and survives round-trip.
+    const customer = doc.customers()[0];
+    const vendor = doc.vendors()[0];
+    if (!customer || !vendor) throw new Error("fixture missing business owner");
+    doc.updateCustomer(customer.guid, {
+      currency: { space: "CURRENCY", id: "EUR" },
+    });
+    doc.updateVendor(vendor.guid, {
+      currency: { space: "CURRENCY", id: "GBP" },
+    });
+    expect(doc.customer(customer.guid)?.currency).toEqual({
+      space: "CURRENCY",
+      id: "EUR",
+    });
+    expect(doc.vendor(vendor.guid)?.currency).toEqual({
+      space: "CURRENCY",
+      id: "GBP",
+    });
+
+    // A tax table referenced by an invoice line is reported in use.
+    const usedTableGuid = doc
+      .invoices()
+      .flatMap((invoice) => doc.invoiceEntries(invoice.guid))
+      .map((entry) => entry.taxTableGuid)
+      .find((value): value is string => value !== null);
+    if (!usedTableGuid) throw new Error("fixture has no taxed invoice line");
+    expect(doc.taxTableInUse(usedTableGuid)).toBe(true);
+    const unused = doc.createTaxTable({ name: "Unused table", entries: [] }, guid("8"));
+    expect(doc.taxTableInUse(unused.guid)).toBe(false);
+
+    // Scheduled template formulas evaluate when posted, and memo/action carry over.
+    const schedule = doc.createScheduledTransaction(
+      {
+        name: "Formula rent with memo",
+        description: "Formula rent with memo",
+        currency: { space: "CURRENCY", id: "USD" },
+        start: "2025-06-01",
+        recurrence: {
+          periodType: "month",
+          multiplier: 1,
+          start: "2025-06-01",
+          weekendAdjust: "none",
+        },
+        templateSplits: [
+          {
+            accountGuid: "0bf92cc5de994e20a036a76ffabfcb87",
+            value: money(1n),
+            formula: "100/3",
+            memo: "Rent memo",
+            action: "Rent",
+          },
+          {
+            accountGuid: "07aa90d7739245edb10c933f635d95cb",
+            value: money(-1n),
+            formula: "100/3",
+            memo: "Bank memo",
+            action: "Withdraw",
+          },
+        ],
+      },
+      {
+        scheduledTransaction: guid("7"),
+        templateAccount: guid("6"),
+        templateTransaction: guid("5"),
+        templateSplits: [guid("4"), guid("3")],
+        templateRoot: guid("2"),
+      },
+    );
+    expect(schedule.templateSplits[0]).toMatchObject({
+      formula: "100/3",
+      memo: "Rent memo",
+      action: "Rent",
+    });
+    expect(
+      equalsMoney(schedule.templateSplits[0]?.value ?? money(0n), money(100n, 3n)),
+    ).toBe(true);
+    expect(
+      equalsMoney(schedule.templateSplits[1]?.value ?? money(0n), money(-100n, 3n)),
+    ).toBe(true);
+
+    const reparsedBeforePost = GncXmlDocument.parse(doc.serialize());
+    expect(reparsedBeforePost.customer(customer.guid)?.currency?.id).toBe("EUR");
+    expect(reparsedBeforePost.vendor(vendor.guid)?.currency?.id).toBe("GBP");
+    expect(reparsedBeforePost.billTerm(prox.guid)).toMatchObject({
+      cutoffDay: 25,
+      dueDay: 15,
+      discountDays: 5,
+      discount: money(3n),
+    });
+    expect(
+      reparsedBeforePost.scheduledTransaction(schedule.guid)?.templateSplits[0],
+    ).toMatchObject({
+      formula: "100/3",
+      memo: "Rent memo",
+      action: "Rent",
+    });
+
+    const posted = reparsedBeforePost.postScheduledInstance(
+      schedule.guid,
+      "2025-06-01",
+      {
+        transaction: guid("1"),
+        splits: [guid("a"), guid("b")],
+      },
+    );
+    expect(equalsMoney(posted.splits[0]?.value ?? money(0n), money(100n, 3n))).toBe(
+      true,
+    );
+    expect(equalsMoney(posted.splits[1]?.value ?? money(0n), money(-100n, 3n))).toBe(
+      true,
+    );
+    expect(posted.splits[0]).toMatchObject({ memo: "Rent memo", action: "Rent" });
+    expect(posted.splits[1]).toMatchObject({ memo: "Bank memo", action: "Withdraw" });
+  });
+});

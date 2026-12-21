@@ -2,6 +2,7 @@
 
 import { GncXmlDocument, newGuid, writeGnuCashXml } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
+import { toolGetBill, toolGetInvoice } from "./mcp-tools.ts";
 import {
   toolAddBillLine,
   toolAddInvoiceLine,
@@ -9,7 +10,9 @@ import {
   toolCreateBillTerm,
   toolCreateCustomer,
   toolCreateInvoice,
+  toolCreateTaxTable,
   toolCreateVendor,
+  toolPostBill,
   toolPostInvoice,
   toolUpdateBill,
   toolUpdateBillLine,
@@ -40,6 +43,8 @@ function fixture() {
   const sales = make("Sales", "INCOME");
   const rent = make("Rent", "EXPENSE");
   const ar = make("Accounts Receivable", "RECEIVABLE");
+  const ap = make("Accounts Payable", "PAYABLE");
+  const tax = make("Sales Tax Payable", "LIABILITY");
   const customer = toolCreateCustomer(document, "USD", { name: "Acme" });
   const secondCustomer = toolCreateCustomer(document, "USD", { name: "Beta" });
   const vendor = toolCreateVendor(document, "USD", { name: "Landlord" });
@@ -80,6 +85,8 @@ function fixture() {
     salesGuid: sales.guid,
     rentGuid: rent.guid,
     receivableGuid: ar.guid,
+    payableGuid: ap.guid,
+    taxGuid: tax.guid,
     customerId: customer.customer_id,
     secondCustomerId: secondCustomer.customer_id,
     vendorId: vendor.vendor_id,
@@ -378,5 +385,193 @@ describe("MCP draft invoice and bill editing tools", () => {
         description: "x",
       }),
     ).toThrow(/unknown bill_id/);
+  });
+});
+
+describe("invoice/bill tax tables, discounts and foreign-currency posting", () => {
+  it("applies tax and discounts to line views and posts precise tax splits", () => {
+    const data = fixture();
+    const table = toolCreateTaxTable(data.document, {
+      name: "VAT 10%",
+      entries: [{ account_id: data.taxGuid, type: "PERCENT", amount: "10" }],
+    });
+    const foreignInvoice = toolCreateInvoice(data.document, "USD", {
+      customer_id: data.customerId,
+      invoice_number: "INV-EUR",
+      date_opened: "2026-03-01",
+      currency: "EUR",
+      notes: "Euro invoice",
+    });
+    const discounted = toolAddInvoiceLine(data.document, {
+      invoice_id: foreignInvoice.invoice_id,
+      date: "2026-03-01",
+      description: "Taxed discounted line",
+      quantity: "2",
+      unit_price: "50.00",
+      income_account_id: data.salesGuid,
+      tax_table_id: table.tax_table_id,
+      taxable: true,
+      discount: "10",
+      discount_type: "PERCENT",
+      discount_how: "PRETAX",
+    });
+    expect(discounted).toMatchObject({
+      amount: "99.00",
+      net_amount: "90.00",
+      tax: "9.00",
+      discount_amount: "10.00",
+      discount: "10",
+      discount_type: "PERCENT",
+      discount_how: "PRETAX",
+      taxable: true,
+      tax_included: false,
+      tax_table_id: table.tax_table_id,
+    });
+
+    const included = toolAddInvoiceLine(data.document, {
+      invoice_id: foreignInvoice.invoice_id,
+      date: "2026-03-01",
+      description: "Tax-included line",
+      quantity: "1",
+      unit_price: "110.00",
+      income_account_id: data.salesGuid,
+      tax_table_id: table.tax_table_id,
+      taxable: true,
+      tax_included: true,
+    });
+    expect(included).toMatchObject({
+      amount: "110.00",
+      net_amount: "100.00",
+      tax: "10.00",
+    });
+    const invoiceView = toolGetInvoice(data.document, {
+      invoice_id: foreignInvoice.invoice_id,
+    });
+    expect(invoiceView).toMatchObject({
+      currency: "EUR",
+      total: "209.00",
+    });
+    expect(invoiceView.lines).toHaveLength(2);
+    expect(invoiceView.lines).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          line_id: discounted.line_id,
+          discount_type: "PERCENT",
+        }),
+        expect.objectContaining({
+          line_id: included.line_id,
+          tax_included: true,
+        }),
+      ]),
+    );
+
+    const postedInvoice = toolPostInvoice(
+      data.document,
+      {
+        invoice_id: foreignInvoice.invoice_id,
+        receivable_account_id: data.receivableGuid,
+        posted_date: "2026-03-02",
+      },
+      "USD",
+    );
+    expect(postedInvoice.total).toBe("209.00");
+    const invoiceTx = data.document.transaction(postedInvoice.transaction_id);
+    expect(invoiceTx?.currency?.id).toBe("EUR");
+    const invoiceSplitPairs = invoiceTx?.splits.map((split) => ({
+      accountGuid: split.accountGuid,
+      value: split.value,
+    }));
+    expect(invoiceSplitPairs).toHaveLength(4);
+    expect(invoiceSplitPairs).toEqual(
+      expect.arrayContaining([
+        { accountGuid: data.salesGuid, value: { num: -90n, denom: 1n } },
+        { accountGuid: data.salesGuid, value: { num: -100n, denom: 1n } },
+        { accountGuid: data.taxGuid, value: { num: -19n, denom: 1n } },
+        { accountGuid: data.receivableGuid, value: { num: 209n, denom: 1n } },
+      ]),
+    );
+
+    const foreignBill = toolCreateBill(data.document, "USD", {
+      vendor_id: data.vendorId,
+      bill_number: "BILL-GBP",
+      date_opened: "2026-03-03",
+      currency: "GBP",
+    });
+    const billLine = toolAddBillLine(data.document, {
+      bill_id: foreignBill.bill_id,
+      date: "2026-03-03",
+      description: "Taxed bill line",
+      quantity: "1",
+      unit_price: "100.00",
+      expense_account_id: data.rentGuid,
+      tax_table_id: table.tax_table_id,
+      taxable: true,
+      discount: "5",
+      discount_type: "AMOUNT",
+      discount_how: "PRETAX",
+    });
+    expect(billLine).toMatchObject({
+      amount: "104.50",
+      net_amount: "95.00",
+      tax: "9.50",
+      discount_amount: "5.00",
+    });
+    expect(toolGetBill(data.document, { bill_id: foreignBill.bill_id })).toMatchObject({
+      currency: "GBP",
+      total: "104.50",
+    });
+    const postedBill = toolPostBill(
+      data.document,
+      {
+        bill_id: foreignBill.bill_id,
+        payable_account_id: data.payableGuid,
+        posted_date: "2026-03-04",
+      },
+      "USD",
+    );
+    expect(postedBill.total).toBe("104.50");
+    const billTx = data.document.transaction(postedBill.transaction_id);
+    expect(billTx?.currency?.id).toBe("GBP");
+    expect(
+      billTx?.splits.map((split) => ({
+        accountGuid: split.accountGuid,
+        value: split.value,
+      })),
+    ).toEqual([
+      { accountGuid: data.rentGuid, value: { num: 95n, denom: 1n } },
+      { accountGuid: data.taxGuid, value: { num: 19n, denom: 2n } },
+      { accountGuid: data.payableGuid, value: { num: -209n, denom: 2n } },
+    ]);
+
+    expect(() =>
+      toolUpdateInvoiceLine(data.document, {
+        invoice_id: data.invoiceId,
+        line_id: data.invoiceLineId,
+        discount_type: "BOGUS" as never,
+      }),
+    ).toThrow(/discount type/);
+    expect(() =>
+      toolUpdateInvoiceLine(data.document, {
+        invoice_id: data.invoiceId,
+        line_id: data.invoiceLineId,
+        discount: "150",
+        discount_type: "PERCENT",
+      }),
+    ).toThrow(/cannot exceed 100/);
+    expect(() =>
+      toolUpdateInvoiceLine(data.document, {
+        invoice_id: data.invoiceId,
+        line_id: data.invoiceLineId,
+        tax_table_id: "f".repeat(32),
+      }),
+    ).toThrow(/tax table/);
+    expect(() =>
+      toolUpdateBillLine(data.document, {
+        bill_id: data.billId,
+        line_id: data.billLineId,
+        discount: "-1",
+        discount_type: "AMOUNT",
+      }),
+    ).toThrow(/negative/);
   });
 });

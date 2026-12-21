@@ -11647,6 +11647,10 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
         "active": true,
         "billNumber": "BILL-1",
         "billingId": "",
+        "currency": {
+          "id": "USD",
+          "space": "CURRENCY",
+        },
         "dateOpened": "2025-03-03 15:59:00 +0000",
         "datePosted": "2025-03-04 10:59:00 +0000",
         "guid": "e5246c955bcf4f6a9d07fa29ddcc9ec7",
@@ -11719,6 +11723,10 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "addressLine1": "",
       "addressLine2": "",
       "addressName": "",
+      "currency": {
+        "id": "USD",
+        "space": "CURRENCY",
+      },
       "customerNumber": "C002",
       "email": "",
       "guid": "4ffe9ec3bdc0433589d975d76632a484",
@@ -11731,6 +11739,10 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "addressLine1": "201 Nowhere street",
       "addressLine2": "Suite 5",
       "addressName": "Bill & Bob",
+      "currency": {
+        "id": "USD",
+        "space": "CURRENCY",
+      },
       "customerNumber": "C001",
       "email": "bb@example.test",
       "guid": "d2fcdb93bf7c4dbe9600109d6e6ace35",
@@ -11745,6 +11757,10 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "invoice": {
         "active": true,
         "billingId": "",
+        "currency": {
+          "id": "USD",
+          "space": "CURRENCY",
+        },
         "customerGuid": "853dbf8f547c48f9913352aba61aaf66",
         "dateOpened": "2025-03-06 15:59:00 +0000",
         "datePosted": null,
@@ -11762,6 +11778,12 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
         {
           "date": "2025-03-05 15:59:00 +0000",
           "description": "Draft line",
+          "discount": {
+            "denom": 100n,
+            "num": 0n,
+          },
+          "discountHow": "PRETAX",
+          "discountType": "PERCENT",
           "guid": "fb0225637aa84b2e96e28e42936c86a6",
           "incomeAccountGuid": "e3cd074731414f0d912165ffc0b8f74d",
           "invoiceGuid": "c19cf39506a84f6d932590259bd026f4",
@@ -11769,6 +11791,9 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
             "denom": 1n,
             "num": 1n,
           },
+          "taxIncluded": false,
+          "taxTableGuid": null,
+          "taxable": true,
           "unitPrice": {
             "denom": 100n,
             "num": 9999n,
@@ -11778,6 +11803,10 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "invoice": {
         "active": true,
         "billingId": "",
+        "currency": {
+          "id": "USD",
+          "space": "CURRENCY",
+        },
         "customerGuid": "2c5e2ca09b2745f49833305be12a7b8c",
         "dateOpened": "2025-03-05 15:59:00 +0000",
         "datePosted": null,
@@ -11795,6 +11824,12 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
         {
           "date": "2025-03-01 15:59:00 +0000",
           "description": "Consulting",
+          "discount": {
+            "denom": 1n,
+            "num": 10n,
+          },
+          "discountHow": "PRETAX",
+          "discountType": "PERCENT",
           "guid": "5cb11f72124546d6ae0d1fd636fc91df",
           "incomeAccountGuid": "e3cd074731414f0d912165ffc0b8f74d",
           "invoiceGuid": "c285d60e62d14ffb8ba59ed06f556075",
@@ -11802,6 +11837,9 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
             "denom": 1n,
             "num": 10n,
           },
+          "taxIncluded": false,
+          "taxTableGuid": "89a6e6ee755a42fa98290bdf765dd9c8",
+          "taxable": true,
           "unitPrice": {
             "denom": 100n,
             "num": 15000n,
@@ -11811,6 +11849,10 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
       "invoice": {
         "active": true,
         "billingId": "REF-1",
+        "currency": {
+          "id": "USD",
+          "space": "CURRENCY",
+        },
         "customerGuid": "d2fcdb93bf7c4dbe9600109d6e6ace35",
         "dateOpened": "2025-03-01 15:59:00 +0000",
         "datePosted": "2025-03-02 10:59:00 +0000",
@@ -12682,6 +12724,12 @@ exports[`GncXmlDocument parity baseline: sqlite-fidelity.gnucash > characterizes
     {
       "active": true,
       "addressLine1": "1 Supply way",
+      "addressLine2": "",
+      "addressName": "Dep Vendor",
+      "currency": {
+        "id": "USD",
+        "space": "CURRENCY",
+      },
       "email": "",
       "guid": "302d4647ee00404bac62a9f797ef98e3",
       "name": "Dependable vendor",

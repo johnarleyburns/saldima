@@ -24,17 +24,21 @@
 
 import {
   ACCOUNT_TYPES,
-  addDays,
   addMoney,
+  businessDueDate,
   financialCalculator,
   formatDecimal,
   formatMoney,
+  formatRational,
   type GncXmlDocument,
   GncXmlError,
+  isAssetAccountType,
+  isLiabilityAccountType,
   loanRepaymentSchedule,
   type Money,
   money,
   multiplyMoney,
+  negateMoney,
   parseDecimal,
   serializeTaxTxf,
   TEMPLATE_IDS,
@@ -317,13 +321,13 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "list_prices",
     description:
-      "List the price database (desktop GnuCash's Price Database, Tools menu): manual exchange rates and security prices.",
+      "List the price database (desktop GnuCash's Price Database, Tools menu): manual exchange rates and security prices with full exact rational precision.",
     inputSchema: schema({}),
   },
   {
     name: "list_scheduled_transactions",
     description:
-      "List recurring/scheduled transactions (desktop GnuCash's Scheduled Transactions) and their template splits.",
+      "List recurring/scheduled transactions (desktop GnuCash's Scheduled Transactions) and their template splits, including formula, memo and action fields.",
     inputSchema: schema({}),
   },
   {
@@ -393,11 +397,25 @@ const RAW_TOOL_DEFINITIONS = [
           description:
             'ISO 4217 code, e.g. "USD"; defaults to the book\'s own currency.',
         },
+        commodity_space: {
+          type: "string",
+          description:
+            "Existing commodity namespace (e.g. CURRENCY, NASDAQ) for stocks/funds/foreign currency accounts.",
+        },
+        commodity_id: {
+          type: "string",
+          description: "Existing commodity symbol (e.g. USD, ACME).",
+        },
         code: { type: "string", description: "Account code / number." },
         description: { type: "string" },
+        hidden: { type: "boolean", description: "Hide this account from pickers." },
         placeholder: {
           type: "boolean",
           description: "A placeholder account holds no transactions, only children.",
+        },
+        tax_us_code: {
+          type: ["string", "null"],
+          description: "GnuCash income-tax line code (Schedule C/E), or null for none.",
         },
         dry_run: {
           type: "boolean",
@@ -893,7 +911,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "convert_money",
     description:
-      "Converts an amount between two commodities using the price database's nearest-in-time price (desktop GnuCash's own lookup algorithm). Returns an error -- never a silent 1:1 guess -- when no price exists for that pair; use create_price first.",
+      "Converts an amount between two commodities using the price database's nearest-in-time price (desktop GnuCash's own lookup algorithm, including the reciprocal pair when only one direction is stored). Returns an error -- never a silent 1:1 guess -- when no price exists for that pair; use create_price first.",
     inputSchema: schema(
       {
         amount: {
@@ -906,10 +924,11 @@ const RAW_TOOL_DEFINITIONS = [
         to_id: { type: "string", description: 'e.g. "USD".' },
         as_of: {
           type: "string",
-          description: "Use the price nearest this date, YYYY-MM-DD.",
+          description:
+            "Use the price nearest this date, YYYY-MM-DD; defaults to today.",
         },
       },
-      ["amount", "from_space", "from_id", "to_space", "to_id", "as_of"],
+      ["amount", "from_space", "from_id", "to_space", "to_id"],
     ),
   },
   {
@@ -1004,6 +1023,13 @@ const RAW_TOOL_DEFINITIONS = [
                 description:
                   'Signed decimal amount in the schedule\'s currency, e.g. "-42.50" or "42.50".',
               },
+              formula: {
+                type: "string",
+                description:
+                  "Optional arithmetic formula evaluated when posting (numbers, + - * / ^, parentheses); its positive magnitude overrides amount while the sign still comes from amount.",
+              },
+              memo: { type: "string", description: "Optional split memo." },
+              action: { type: "string", description: "Optional split action." },
             },
             required: ["account_id", "amount"],
           },
@@ -1126,6 +1152,13 @@ const RAW_TOOL_DEFINITIONS = [
                 description:
                   'Signed decimal amount in the schedule\'s currency, e.g. "-42.50" or "42.50".',
               },
+              formula: {
+                type: "string",
+                description:
+                  "Optional arithmetic formula evaluated when posting (numbers, + - * / ^, parentheses); its positive magnitude overrides amount while the sign still comes from amount.",
+              },
+              memo: { type: "string", description: "Optional split memo." },
+              action: { type: "string", description: "Optional split action." },
             },
             required: ["account_id", "amount"],
           },
@@ -1688,7 +1721,8 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "update_customer",
-    description: "Updates a customer's contact details, number, notes or active flag.",
+    description:
+      "Updates a customer's contact details, number, currency, notes or active flag.",
     inputSchema: schema(
       {
         customer_id: { type: "string", description: "From list_customers." },
@@ -1700,6 +1734,10 @@ const RAW_TOOL_DEFINITIONS = [
         phone: { type: "string" },
         email: { type: "string" },
         notes: { type: "string" },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code for this customer's invoices.",
+        },
         active: { type: "boolean" },
         dry_run: {
           type: "boolean",
@@ -1730,7 +1768,9 @@ const RAW_TOOL_DEFINITIONS = [
       {
         name: { type: "string" },
         vendor_number: { type: "string" },
+        address_name: { type: "string" },
         address_line1: { type: "string" },
+        address_line2: { type: "string" },
         phone: { type: "string" },
         email: { type: "string" },
         notes: { type: "string" },
@@ -1748,16 +1788,23 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "update_vendor",
-    description: "Updates a vendor's contact details, number, notes or active flag.",
+    description:
+      "Updates a vendor's contact details, number, currency, notes or active flag.",
     inputSchema: schema(
       {
         vendor_id: { type: "string", description: "From list_vendors." },
         name: { type: "string" },
         vendor_number: { type: "string" },
+        address_name: { type: "string" },
         address_line1: { type: "string" },
+        address_line2: { type: "string" },
         phone: { type: "string" },
         email: { type: "string" },
         notes: { type: "string" },
+        currency: {
+          type: "string",
+          description: "ISO 4217 code for this vendor's bills.",
+        },
         active: { type: "boolean" },
         dry_run: {
           type: "boolean",
@@ -1790,6 +1837,11 @@ const RAW_TOOL_DEFINITIONS = [
         invoice_number: { type: "string" },
         date_opened: { type: "string", description: "YYYY-MM-DD." },
         notes: { type: "string" },
+        terms_id: {
+          type: ["string", "null"],
+          description: "Billing-terms guid, or null for none.",
+        },
+        billing_id: { type: "string", description: "Customer reference / PO." },
         currency: {
           type: "string",
           description: "ISO 4217 code; defaults to book currency.",
@@ -1829,7 +1881,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "add_invoice_line",
     description:
-      "Adds a line item to a draft invoice (quantity × unit_price credited to an income account). Posted invoices cannot be edited.",
+      "Adds a line item to a draft invoice (quantity × unit_price credited to an income account), with optional tax table/taxable/tax-included pricing and percent/amount discount. Posted invoices cannot be edited.",
     inputSchema: schema(
       {
         invoice_id: { type: "string", description: "From list_invoices." },
@@ -1838,6 +1890,36 @@ const RAW_TOOL_DEFINITIONS = [
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         income_account_id: { type: "string", description: "Income account guid." },
+        tax_table_id: {
+          type: ["string", "null"],
+          description:
+            "Tax-table guid to apply (see list_tax_tables), or null for none.",
+        },
+        taxable: {
+          type: "boolean",
+          description: "Whether this line is subject to its tax table.",
+        },
+        tax_included: {
+          type: "boolean",
+          description: "True when the unit price already includes tax.",
+        },
+        discount: {
+          type: "string",
+          description:
+            'Discount percent (e.g. "10") or amount (e.g. "5.00"), default 0.',
+        },
+        discount_type: {
+          type: "string",
+          enum: ["PERCENT", "AMOUNT"],
+          description:
+            "Whether discount is a percentage or fixed amount. Default PERCENT.",
+        },
+        discount_how: {
+          type: "string",
+          enum: ["PRETAX", "POSTTAX"],
+          description:
+            "Apply discount before (PRETAX) or after (POSTTAX) tax. Default PRETAX.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -1856,7 +1938,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_invoice_line",
     description:
-      "Updates a draft invoice line's description, date, quantity, unit price or income account. Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
+      "Updates a draft invoice line's description, date, quantity, unit price, income account, tax table/taxable/tax-included pricing or discount. Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
     inputSchema: schema(
       {
         invoice_id: { type: "string", description: "From list_invoices." },
@@ -1866,6 +1948,36 @@ const RAW_TOOL_DEFINITIONS = [
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         income_account_id: { type: "string", description: "Income account guid." },
+        tax_table_id: {
+          type: ["string", "null"],
+          description:
+            "Tax-table guid to apply (see list_tax_tables), or null for none.",
+        },
+        taxable: {
+          type: "boolean",
+          description: "Whether this line is subject to its tax table.",
+        },
+        tax_included: {
+          type: "boolean",
+          description: "True when the unit price already includes tax.",
+        },
+        discount: {
+          type: "string",
+          description:
+            'Discount percent (e.g. "10") or amount (e.g. "5.00"), default 0.',
+        },
+        discount_type: {
+          type: "string",
+          enum: ["PERCENT", "AMOUNT"],
+          description:
+            "Whether discount is a percentage or fixed amount. Default PERCENT.",
+        },
+        discount_how: {
+          type: "string",
+          enum: ["PRETAX", "POSTTAX"],
+          description:
+            "Apply discount before (PRETAX) or after (POSTTAX) tax. Default PRETAX.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -1933,6 +2045,11 @@ const RAW_TOOL_DEFINITIONS = [
         bill_number: { type: "string" },
         date_opened: { type: "string", description: "YYYY-MM-DD." },
         notes: { type: "string" },
+        terms_id: {
+          type: ["string", "null"],
+          description: "Billing-terms guid, or null for none.",
+        },
+        billing_id: { type: "string", description: "Vendor reference / PO." },
         currency: {
           type: "string",
           description: "ISO 4217 code; defaults to book currency.",
@@ -1972,7 +2089,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "add_bill_line",
     description:
-      "Adds a line item to a draft bill (quantity × unit_price debited to an expense account). Posted bills cannot be edited.",
+      "Adds a line item to a draft bill (quantity × unit_price debited to an expense account), with optional tax table/taxable/tax-included pricing and percent/amount discount. Posted bills cannot be edited.",
     inputSchema: schema(
       {
         bill_id: { type: "string", description: "From list_bills." },
@@ -1981,6 +2098,36 @@ const RAW_TOOL_DEFINITIONS = [
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         expense_account_id: { type: "string", description: "Expense account guid." },
+        tax_table_id: {
+          type: ["string", "null"],
+          description:
+            "Tax-table guid to apply (see list_tax_tables), or null for none.",
+        },
+        taxable: {
+          type: "boolean",
+          description: "Whether this line is subject to its tax table.",
+        },
+        tax_included: {
+          type: "boolean",
+          description: "True when the unit price already includes tax.",
+        },
+        discount: {
+          type: "string",
+          description:
+            'Discount percent (e.g. "10") or amount (e.g. "5.00"), default 0.',
+        },
+        discount_type: {
+          type: "string",
+          enum: ["PERCENT", "AMOUNT"],
+          description:
+            "Whether discount is a percentage or fixed amount. Default PERCENT.",
+        },
+        discount_how: {
+          type: "string",
+          enum: ["PRETAX", "POSTTAX"],
+          description:
+            "Apply discount before (PRETAX) or after (POSTTAX) tax. Default PRETAX.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -1999,7 +2146,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_bill_line",
     description:
-      "Updates a draft bill line's description, date, quantity, unit price or expense account. Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
+      "Updates a draft bill line's description, date, quantity, unit price, expense account, tax table/taxable/tax-included pricing or discount. Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
     inputSchema: schema(
       {
         bill_id: { type: "string", description: "From list_bills." },
@@ -2009,6 +2156,36 @@ const RAW_TOOL_DEFINITIONS = [
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         expense_account_id: { type: "string", description: "Expense account guid." },
+        tax_table_id: {
+          type: ["string", "null"],
+          description:
+            "Tax-table guid to apply (see list_tax_tables), or null for none.",
+        },
+        taxable: {
+          type: "boolean",
+          description: "Whether this line is subject to its tax table.",
+        },
+        tax_included: {
+          type: "boolean",
+          description: "True when the unit price already includes tax.",
+        },
+        discount: {
+          type: "string",
+          description:
+            'Discount percent (e.g. "10") or amount (e.g. "5.00"), default 0.',
+        },
+        discount_type: {
+          type: "string",
+          enum: ["PERCENT", "AMOUNT"],
+          description:
+            "Whether discount is a percentage or fixed amount. Default PERCENT.",
+        },
+        discount_how: {
+          type: "string",
+          enum: ["PRETAX", "POSTTAX"],
+          description:
+            "Apply discount before (PRETAX) or after (POSTTAX) tax. Default PRETAX.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -2266,6 +2443,9 @@ const RAW_TOOL_DEFINITIONS = [
             "ar-aging",
             "ap-aging",
             "portfolio",
+            "owner",
+            "equity-statement",
+            "multicolumn",
           ],
         },
         params: {
@@ -2450,7 +2630,8 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "delete_tax_table",
-    description: "Delete a tax table.",
+    description:
+      "Delete an unused tax table; refused while any invoice or bill line uses it.",
     inputSchema: schema(
       { tax_table_id: { type: "string" }, dry_run: { type: "boolean" } },
       ["tax_table_id"],
@@ -2467,7 +2648,10 @@ const RAW_TOOL_DEFINITIONS = [
     inputSchema: schema(
       {
         username: { type: "string" },
-        employee_id: { type: "string" },
+        employee_number: {
+          type: "string",
+          description: "Human-facing employee number/ID (not the GUID).",
+        },
         address_name: { type: "string" },
         address_line1: { type: "string" },
         address_line2: { type: "string" },
@@ -2492,7 +2676,10 @@ const RAW_TOOL_DEFINITIONS = [
       {
         employee_id: { type: "string" },
         username: { type: "string" },
-        new_employee_id: { type: "string" },
+        employee_number: {
+          type: "string",
+          description: "Replacement human-facing employee number/ID.",
+        },
         address_name: { type: "string" },
         address_line1: { type: "string" },
         address_line2: { type: "string" },
@@ -2504,7 +2691,7 @@ const RAW_TOOL_DEFINITIONS = [
         workday: { type: "string" },
         rate: { type: "string" },
         currency: { type: "string" },
-        ccard_account_id: { type: "string" },
+        ccard_account_id: { type: ["string", "null"] },
         dry_run: { type: "boolean" },
       },
       ["employee_id"],
@@ -3043,7 +3230,14 @@ export function toolTrialBalance(
   accounts: readonly ReportAccount[],
   totals: ReadonlyMap<string, Money>,
 ): {
-  rows: Array<{ name: string; type: string; debit: string; credit: string }>;
+  rows: Array<{
+    account_id: string;
+    name: string;
+    type: string;
+    placeholder: boolean;
+    debit: string;
+    credit: string;
+  }>;
   totalDebits: string;
   totalCredits: string;
   balanced: boolean;
@@ -3051,8 +3245,10 @@ export function toolTrialBalance(
   const trial = trialBalanceFromTotals(accounts, totals);
   return {
     rows: trial.rows.map((row) => ({
+      account_id: row.guid,
       name: row.name,
       type: row.type,
+      placeholder: row.placeholder,
       debit: formatMoney(row.debit, FRACTION),
       credit: formatMoney(row.credit, FRACTION),
     })),
@@ -3063,6 +3259,53 @@ export function toolTrialBalance(
 }
 
 /** See {@linkcode toolTrialBalance}'s doc on `totals`. */
+export interface StatementReportRow {
+  readonly account_id: string;
+  readonly name: string;
+  readonly type: string;
+  readonly section: "ASSET" | "LIABILITY" | "EQUITY" | "INCOME" | "EXPENSE";
+  readonly depth: number;
+  readonly placeholder: boolean;
+  readonly amount: string;
+}
+
+function statementReportRows(
+  accounts: readonly ReportAccount[],
+  totals: ReadonlyMap<string, Money>,
+  include: (accountType: string) => StatementReportRow["section"] | null,
+): StatementReportRow[] {
+  const summary = accountSummaryFromTotals(accounts, totals);
+  const sectionOrder: Record<StatementReportRow["section"], number> = {
+    ASSET: 0,
+    LIABILITY: 1,
+    EQUITY: 2,
+    INCOME: 0,
+    EXPENSE: 1,
+  };
+  const rows: StatementReportRow[] = [];
+  for (const row of summary.rows) {
+    if (row.total.num === 0n) continue;
+    const section = include(row.accountType);
+    if (!section) continue;
+    const negate =
+      section === "LIABILITY" || section === "EQUITY" || section === "INCOME";
+    rows.push({
+      account_id: row.guid,
+      name: row.name,
+      type: row.accountType,
+      section,
+      depth: row.depth,
+      placeholder: row.placeholder,
+      amount: formatMoney(negate ? negateMoney(row.total) : row.total, FRACTION),
+    });
+  }
+  // Stable sort by report section keeps asset/liability/equity (or
+  // revenue/expense) grouped in statement order while preserving the
+  // account-summary pre-order within each section.
+  rows.sort((left, right) => sectionOrder[left.section] - sectionOrder[right.section]);
+  return rows;
+}
+
 export function toolBalanceSheet(
   accounts: readonly ReportAccount[],
   totals: ReadonlyMap<string, Money>,
@@ -3073,8 +3316,18 @@ export function toolBalanceSheet(
   retainedEarnings: string;
   total: string;
   balanced: boolean;
+  rows: StatementReportRow[];
 } {
   const sheet = balanceSheetFromTotals(accounts, totals);
+  const rows = statementReportRows(accounts, totals, (type) =>
+    isAssetAccountType(type)
+      ? "ASSET"
+      : isLiabilityAccountType(type)
+        ? "LIABILITY"
+        : type === "EQUITY"
+          ? "EQUITY"
+          : null,
+  );
   return {
     assets: formatMoney(sheet.assets, FRACTION),
     liabilities: formatMoney(sheet.liabilities, FRACTION),
@@ -3082,6 +3335,7 @@ export function toolBalanceSheet(
     retainedEarnings: formatMoney(sheet.retainedEarnings, FRACTION),
     total: formatMoney(sheet.total, FRACTION),
     balanced: sheet.balanced,
+    rows,
   };
 }
 
@@ -3093,12 +3347,21 @@ export function toolBalanceSheet(
 export function toolIncomeStatement(
   accounts: readonly ReportAccount[],
   totals: ReadonlyMap<string, Money>,
-): { revenue: string; expenses: string; netIncome: string } {
+): {
+  revenue: string;
+  expenses: string;
+  netIncome: string;
+  rows: StatementReportRow[];
+} {
   const pnl = incomeStatementFromTotals(accounts, totals);
+  const rows = statementReportRows(accounts, totals, (type) =>
+    type === "INCOME" ? "INCOME" : type === "EXPENSE" ? "EXPENSE" : null,
+  );
   return {
     revenue: formatMoney(pnl.revenue, FRACTION),
     expenses: formatMoney(pnl.expenses, FRACTION),
     netIncome: formatMoney(pnl.netIncome, FRACTION),
+    rows,
   };
 }
 
@@ -3526,7 +3789,7 @@ export function toolListPrices(document: GncXmlDocument): {
       time: price.time,
       source: price.source,
       type: price.type,
-      value: formatMoney(price.value, FRACTION),
+      value: formatRational(price.value),
     })),
   };
 }
@@ -3584,6 +3847,9 @@ export function toolListScheduledTransactions(document: GncXmlDocument): {
       account_id: string;
       account_path: string;
       amount: string;
+      formula: string | null;
+      memo: string;
+      action: string;
     }>;
   }>;
 } {
@@ -3606,6 +3872,9 @@ export function toolListScheduledTransactions(document: GncXmlDocument): {
         account_id: split.accountGuid,
         account_path: accountPathOrGuid(document, split.accountGuid),
         amount: formatMoney(split.value, FRACTION),
+        formula: split.formula ?? null,
+        memo: split.memo ?? "",
+        action: split.action ?? "",
       })),
     })),
   };
@@ -3629,6 +3898,7 @@ export interface CustomerView {
   readonly email: string;
   readonly notes: string;
   readonly active: boolean;
+  readonly currency: string | null;
 }
 
 export function toCustomerView(customer: XmlCustomer): CustomerView {
@@ -3643,6 +3913,7 @@ export function toCustomerView(customer: XmlCustomer): CustomerView {
     email: customer.email,
     notes: customer.notes,
     active: customer.active,
+    currency: customer.currency?.id ?? null,
   };
 }
 
@@ -3650,11 +3921,14 @@ export interface VendorView {
   readonly vendor_id: string;
   readonly name: string;
   readonly vendor_number: string;
+  readonly address_name: string;
   readonly address_line1: string;
+  readonly address_line2: string;
   readonly phone: string;
   readonly email: string;
   readonly notes: string;
   readonly active: boolean;
+  readonly currency: string | null;
 }
 
 export function toVendorView(vendor: XmlVendor): VendorView {
@@ -3662,11 +3936,14 @@ export function toVendorView(vendor: XmlVendor): VendorView {
     vendor_id: vendor.guid,
     name: vendor.name,
     vendor_number: vendor.vendorNumber,
+    address_name: vendor.addressName,
     address_line1: vendor.addressLine1,
+    address_line2: vendor.addressLine2,
     phone: vendor.phone,
     email: vendor.email,
     notes: vendor.notes,
     active: vendor.active,
+    currency: vendor.currency?.id ?? null,
   };
 }
 
@@ -3678,6 +3955,15 @@ export interface InvoiceLineView {
   readonly quantity: string;
   readonly unit_price: string;
   readonly amount: string;
+  readonly discount: string;
+  readonly discount_type: string;
+  readonly discount_how: string;
+  readonly discount_amount: string;
+  readonly net_amount: string;
+  readonly tax: string;
+  readonly taxable: boolean;
+  readonly tax_included: boolean;
+  readonly tax_table_id: string | null;
   readonly income_account_id: string;
   readonly income_account_path: string;
 }
@@ -3687,6 +3973,7 @@ export interface InvoiceSummaryView {
   readonly invoice_number: string;
   readonly customer_id: string;
   readonly customer_name: string | null;
+  readonly currency: string | null;
   readonly date_opened: string;
   readonly date_posted: string | null;
   readonly notes: string;
@@ -3708,7 +3995,7 @@ function invoiceTotal(document: GncXmlDocument, invoice: XmlInvoice): Money {
   return document
     .invoiceEntries(invoice.guid)
     .reduce(
-      (total, entry) => addMoney(total, multiplyMoney(entry.quantity, entry.unitPrice)),
+      (total, entry) => addMoney(total, document.calculateEntryTotals(entry).total),
       money(0n),
     );
 }
@@ -3742,6 +4029,7 @@ function invoiceSummaryView(
     invoice_number: invoice.invoiceNumber,
     customer_id: invoice.customerGuid,
     customer_name: document.customer(invoice.customerGuid)?.name ?? null,
+    currency: invoice.currency?.id ?? null,
     date_opened: invoice.dateOpened,
     date_posted: invoice.datePosted,
     notes: invoice.notes,
@@ -3760,6 +4048,7 @@ export function invoiceLineView(
   document: GncXmlDocument,
   entry: XmlInvoiceEntry,
 ): InvoiceLineView {
+  const totals = document.calculateEntryTotals(entry);
   return {
     line_id: entry.guid,
     invoice_id: entry.invoiceGuid,
@@ -3767,7 +4056,16 @@ export function invoiceLineView(
     description: entry.description,
     quantity: formatQuantityValue(entry.quantity),
     unit_price: formatMoney(entry.unitPrice, FRACTION),
-    amount: formatMoney(multiplyMoney(entry.quantity, entry.unitPrice), FRACTION),
+    amount: formatMoney(totals.total, FRACTION),
+    discount: formatQuantityValue(entry.discount),
+    discount_type: entry.discountType,
+    discount_how: entry.discountHow,
+    discount_amount: formatMoney(totals.discount, FRACTION),
+    net_amount: formatMoney(totals.net, FRACTION),
+    tax: formatMoney(totals.tax, FRACTION),
+    taxable: entry.taxable,
+    tax_included: entry.taxIncluded,
+    tax_table_id: entry.taxTableGuid,
     income_account_id: entry.incomeAccountGuid,
     income_account_path: accountPathOrGuid(document, entry.incomeAccountGuid),
   };
@@ -3793,6 +4091,15 @@ export interface BillLineView {
   readonly quantity: string;
   readonly unit_price: string;
   readonly amount: string;
+  readonly discount: string;
+  readonly discount_type: string;
+  readonly discount_how: string;
+  readonly discount_amount: string;
+  readonly net_amount: string;
+  readonly tax: string;
+  readonly taxable: boolean;
+  readonly tax_included: boolean;
+  readonly tax_table_id: string | null;
   readonly expense_account_id: string;
   readonly expense_account_path: string;
 }
@@ -3802,6 +4109,7 @@ export interface BillSummaryView {
   readonly bill_number: string;
   readonly vendor_id: string;
   readonly vendor_name: string | null;
+  readonly currency: string | null;
   readonly date_opened: string;
   readonly date_posted: string | null;
   readonly notes: string;
@@ -3823,7 +4131,7 @@ function billTotal(document: GncXmlDocument, bill: XmlBill): Money {
   return document
     .billEntries(bill.guid)
     .reduce(
-      (total, entry) => addMoney(total, multiplyMoney(entry.quantity, entry.unitPrice)),
+      (total, entry) => addMoney(total, document.calculateEntryTotals(entry).total),
       money(0n),
     );
 }
@@ -3834,6 +4142,7 @@ function billSummaryView(document: GncXmlDocument, bill: XmlBill): BillSummaryVi
     bill_number: bill.billNumber,
     vendor_id: bill.vendorGuid,
     vendor_name: document.vendor(bill.vendorGuid)?.name ?? null,
+    currency: bill.currency?.id ?? null,
     date_opened: bill.dateOpened,
     date_posted: bill.datePosted,
     notes: bill.notes,
@@ -3852,6 +4161,7 @@ export function billLineView(
   document: GncXmlDocument,
   entry: XmlBillEntry,
 ): BillLineView {
+  const totals = document.calculateEntryTotals(entry);
   return {
     line_id: entry.guid,
     bill_id: entry.billGuid,
@@ -3859,7 +4169,16 @@ export function billLineView(
     description: entry.description,
     quantity: formatQuantityValue(entry.quantity),
     unit_price: formatMoney(entry.unitPrice, FRACTION),
-    amount: formatMoney(multiplyMoney(entry.quantity, entry.unitPrice), FRACTION),
+    amount: formatMoney(totals.total, FRACTION),
+    discount: formatQuantityValue(entry.discount),
+    discount_type: entry.discountType,
+    discount_how: entry.discountHow,
+    discount_amount: formatMoney(totals.discount, FRACTION),
+    net_amount: formatMoney(totals.net, FRACTION),
+    tax: formatMoney(totals.tax, FRACTION),
+    taxable: entry.taxable,
+    tax_included: entry.taxIncluded,
+    tax_table_id: entry.taxTableGuid,
     expense_account_id: entry.expenseAccountGuid,
     expense_account_path: accountPathOrGuid(document, entry.expenseAccountGuid),
   };
@@ -4298,10 +4617,7 @@ export function toolAgingReport(
       const isInvoice = args.kind === "receivable";
       const terms = entry.termsGuid ? document.billTerm(entry.termsGuid) : undefined;
       const base = (entry.datePosted ?? entry.dateOpened).slice(0, 10);
-      const dueDate =
-        terms?.dueDays !== null && terms?.dueDays !== undefined
-          ? addDays(base, terms.dueDays)
-          : base;
+      const dueDate = businessDueDate(terms, base);
       return {
         guid: entry.guid,
         kind: (isInvoice ? "invoice" : "bill") as "invoice" | "bill",

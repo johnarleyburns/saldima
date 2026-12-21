@@ -301,8 +301,14 @@ describe("MCP read-only tools (workerd)", () => {
           end_type: "",
           "split-account-0": rentGuid,
           "split-amount-0": "20.00",
+          "split-formula-0": "10+10",
+          "split-memo-0": "Rent memo",
+          "split-action-0": "Rent",
           "split-account-1": checkingGuid,
           "split-amount-1": "-20.00",
+          "split-formula-1": "10+10",
+          "split-memo-1": "Bank memo",
+          "split-action-1": "Withdraw",
         }),
       },
       "carol.localhost",
@@ -355,11 +361,21 @@ describe("MCP read-only tools (workerd)", () => {
       name: "Rent",
       enabled: true,
       template_splits: [
-        { account_id: rentGuid, account_path: "Expenses:Rent", amount: "20.00" },
+        {
+          account_id: rentGuid,
+          account_path: "Expenses:Rent",
+          amount: "20.00",
+          formula: "10+10",
+          memo: "Rent memo",
+          action: "Rent",
+        },
         {
           account_id: checkingGuid,
           account_path: "Assets:Bank:Checking",
           amount: "-20.00",
+          formula: "10+10",
+          memo: "Bank memo",
+          action: "Withdraw",
         },
       ],
     });
@@ -378,6 +394,9 @@ describe("MCP read-only tools (workerd)", () => {
     expect(editHtml).toContain('name="weekend_adjust"');
     expect(editHtml).toContain('name="end_type"');
     expect(editHtml).toContain('name="split-account-0"');
+    expect(editHtml).toContain('name="split-formula-0"');
+    expect(editHtml).toContain('name="split-memo-0"');
+    expect(editHtml).toContain('name="split-action-0"');
     expect(editHtml).toContain("20.00");
     expect(editHtml).not.toContain("can't be changed here");
 
@@ -397,8 +416,14 @@ describe("MCP read-only tools (workerd)", () => {
       advance_remind_days: "4",
       "split-account-0": rentGuid,
       "split-amount-0": "35.00",
+      "split-formula-0": "20+15",
+      "split-memo-0": "Updated rent",
+      "split-action-0": "Rent",
       "split-account-1": checkingGuid,
       "split-amount-1": "-35.00",
+      "split-formula-1": "20+15",
+      "split-memo-1": "Updated bank",
+      "split-action-1": "Withdraw",
     });
     const updatedSchedule = await request(
       stub,
@@ -435,17 +460,28 @@ describe("MCP read-only tools (workerd)", () => {
       advance_create_days: 3,
       advance_remind_days: 4,
       template_splits: [
-        { account_id: rentGuid, account_path: "Expenses:Rent", amount: "35.00" },
+        {
+          account_id: rentGuid,
+          account_path: "Expenses:Rent",
+          amount: "35.00",
+          formula: "20+15",
+          memo: "Updated rent",
+          action: "Rent",
+        },
         {
           account_id: checkingGuid,
           account_path: "Assets:Bank:Checking",
           amount: "-35.00",
+          formula: "20+15",
+          memo: "Updated bank",
+          action: "Withdraw",
         },
       ],
     });
 
     const invalidBody = new URLSearchParams(updateBody);
     invalidBody.set("split-amount-1", "-10.00");
+    invalidBody.set("split-formula-1", "10");
     const invalidUpdate = await request(
       stub,
       `/app/scheduled/${scheduleId}/edit`,
@@ -1580,11 +1616,27 @@ describe("MCP write tools (workerd)", () => {
       from: "2026-01-01",
       to: "2026-12-31",
     });
-    expect(pnl).toEqual({
+    expect(pnl).toMatchObject({
       revenue: "2000.00",
       expenses: "500.00",
       netIncome: "1500.00",
     });
+    expect(pnl.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "Salary",
+          type: "INCOME",
+          section: "INCOME",
+          amount: "2000.00",
+        }),
+        expect.objectContaining({
+          name: "Rent",
+          type: "EXPENSE",
+          section: "EXPENSE",
+          amount: "500.00",
+        }),
+      ]),
+    );
     const ledgerDefault = await callTool(stub, accessToken, "transaction_report", {
       from: "2026-01-01",
       to: "2026-12-31",
@@ -1629,6 +1681,187 @@ describe("MCP write tools (workerd)", () => {
     });
     expect(noOpClose.status).toBe(200);
     expect(await noOpClose.text()).toContain("nothing was posted");
+  });
+
+  it("supports tax/discount invoicing, Proximo discounts, customer currency and tax-table guards on web and MCP", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-deep-parity"));
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
+    const checkingGuid = await accountGuid(stub, cookie, "Assets:Bank:Checking");
+    const salaryGuid = await accountGuid(stub, cookie, "Income:Salary");
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+
+    const taxAccount = await callTool(stub, accessToken, "create_account", {
+      name: "Sales Tax Payable",
+      type: "LIABILITY",
+      code: "2200",
+      description: "Sales tax collected",
+      hidden: false,
+    });
+
+    // The web tax-table form validates account GUIDs instead of accepting raw text.
+    const invalidTax = await request(stub, "/app/tax-tables", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        name: "Bad table",
+        entries: `${"f".repeat(32)},PERCENT,7`,
+      }),
+    });
+    expect(invalidTax.status).toBe(200);
+    expect(await invalidTax.text()).toContain("Unknown tax-table account");
+
+    const validTax = await request(stub, "/app/tax-tables", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        name: "Sales 7%",
+        entries: `${taxAccount.account_id},PERCENT,7`,
+      }),
+    });
+    expect(validTax.status).toBe(302);
+    const { tax_tables } = await callTool(stub, accessToken, "list_tax_tables", {});
+    const table = tax_tables.find(
+      (entry: { name: string }) => entry.name === "Sales 7%",
+    );
+    if (!table) throw new Error("missing created tax table");
+    expect(table.entries[0]).toMatchObject({
+      account_id: taxAccount.account_id,
+      type: "PERCENT",
+    });
+
+    // Proximo billing terms carry discount days and discount percent through the web form.
+    const proximo = await request(stub, "/app/billing-terms", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        name: "Proximo 2/10",
+        description: "Proximo with discount",
+        term_kind: "proximo",
+        due_days: "",
+        discount_days: "5",
+        discount: "2",
+        due_day: "15",
+        cutoff_day: "25",
+      }),
+    });
+    expect(proximo.status).toBe(302);
+    const { billing_terms } = await callTool(
+      stub,
+      accessToken,
+      "list_billing_terms",
+      {},
+    );
+    const term = billing_terms.find(
+      (entry: { name: string }) => entry.name === "Proximo 2/10",
+    );
+    expect(term).toMatchObject({
+      due_days: null,
+      discount_days: 5,
+      discount: "2.0000",
+      cutoff_day: 25,
+      due_day: 15,
+    });
+
+    const customer = await callTool(stub, accessToken, "create_customer", {
+      name: "Euro Client",
+      currency: "EUR",
+      address_name: "Billing",
+      address_line1: "1 Main St",
+      address_line2: "Suite 2",
+      email: "euro@example.test",
+    });
+    expect(customer).toMatchObject({
+      currency: "EUR",
+      address_name: "Billing",
+      address_line2: "Suite 2",
+    });
+    expect(
+      await callTool(stub, accessToken, "update_customer", {
+        customer_id: customer.customer_id,
+        currency: "GBP",
+        address_name: "Billing 2",
+      }),
+    ).toMatchObject({ currency: "GBP", address_name: "Billing 2" });
+
+    const invoice = await callTool(stub, accessToken, "create_invoice", {
+      customer_id: customer.customer_id,
+      invoice_number: "INV-TAX-1",
+      date_opened: "2026-03-01",
+      terms_id: term.billing_term_id,
+      billing_id: "PO-TAX",
+      currency: "EUR",
+    });
+    expect(invoice).toMatchObject({
+      currency: "EUR",
+      terms_id: term.billing_term_id,
+      billing_id: "PO-TAX",
+    });
+    const line = await callTool(stub, accessToken, "add_invoice_line", {
+      invoice_id: invoice.invoice_id,
+      date: "2026-03-01",
+      description: "Taxed consulting",
+      quantity: "1",
+      unit_price: "100.00",
+      income_account_id: salaryGuid,
+      taxable: true,
+      tax_table_id: table.tax_table_id,
+      discount: "10",
+      discount_type: "PERCENT",
+      discount_how: "PRETAX",
+    });
+    expect(line).toMatchObject({
+      discount_amount: "10.00",
+      net_amount: "90.00",
+      tax: "6.30",
+    });
+    const detail = await callTool(stub, accessToken, "get_invoice", {
+      invoice_id: invoice.invoice_id,
+    });
+    expect(detail).toMatchObject({ total: "96.30", currency: "EUR" });
+    const posted = await callTool(stub, accessToken, "post_invoice", {
+      invoice_id: invoice.invoice_id,
+      receivable_account_id: checkingGuid,
+      posted_date: "2026-03-05",
+    });
+    expect(posted).toMatchObject({ total: "96.30", posted_date: "2026-03-05" });
+    const postedTransaction = await callTool(stub, accessToken, "get_transaction", {
+      transaction_id: posted.transaction_id,
+    });
+    expect(postedTransaction.transaction.currency).toBe("EUR");
+    expect(postedTransaction.transaction.splits).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ accountGuid: salaryGuid, amount: "-90.00" }),
+        expect.objectContaining({
+          accountGuid: taxAccount.account_id,
+          amount: "-6.30",
+        }),
+        expect.objectContaining({ accountGuid: checkingGuid, amount: "96.30" }),
+      ]),
+    );
+
+    expect(
+      await callToolExpectingError(stub, accessToken, "delete_tax_table", {
+        tax_table_id: table.tax_table_id,
+      }),
+    ).toMatch(/used by an invoice or bill line/);
+    const blockedWebDelete = await request(
+      stub,
+      `/app/tax-tables/${table.tax_table_id}/delete`,
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({}),
+      },
+    );
+    expect(blockedWebDelete.status).toBe(200);
+    expect(await blockedWebDelete.text()).toContain("used by an invoice or bill line");
+
+    expect(
+      await callToolExpectingError(stub, accessToken, "create_employee", {
+        username: "badcard",
+        ccard_account_id: checkingGuid,
+      }),
+    ).toMatch(/credit card or liability/);
   });
 
   it("rejects an unauthenticated create_account call the same way it rejects every read tool", async () => {

@@ -6,6 +6,7 @@ import {
   addMoney,
   equalsMoney,
   formatMoney,
+  formatRational,
   money,
   multiplyMoney,
   negateMoney,
@@ -187,3 +188,17 @@ function compareAbsolute(
   if (left === right) return 0;
   return left < right ? -1 : 1;
 }
+
+describe("formatRational", () => {
+  it("keeps donor precision for decimal inputs", () => {
+    expect(formatRational(parseDecimal("0.000123456789"))).toBe("0.000123456789");
+    expect(formatRational(parseDecimal("1.0850"))).toBe("1.085");
+    expect(formatRational(money(0n, 1n))).toBe("0");
+  });
+
+  it("rounds non-terminating rationals to maxPlaces and rejects bad maxPlaces", () => {
+    expect(formatRational(money(1n, 3n), 4)).toBe("0.3333");
+    expect(formatRational(money(-2n, 3n), 4)).toBe("-0.6667");
+    expect(() => formatRational(money(1n, 3n), -1)).toThrow(RangeError);
+  });
+});

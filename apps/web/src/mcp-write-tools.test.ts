@@ -17,12 +17,15 @@ import {
   toolConvertMoney,
   toolCreateAccount,
   toolCreateBill,
+  toolCreateBillTerm,
   toolCreateBudget,
   toolCreateCustomer,
+  toolCreateEmployee,
   toolCreateInvoice,
   toolCreatePrice,
   toolCreateScheduledTransaction,
   toolCreateStatement,
+  toolCreateTaxTable,
   toolCreateTransaction,
   toolCreateVendor,
   toolDeleteAccount,
@@ -35,6 +38,7 @@ import {
   toolDeletePrice,
   toolDeleteScheduledTransaction,
   toolDeleteStatement,
+  toolDeleteTaxTable,
   toolDeleteVendor,
   toolDisableScheduledTransaction,
   toolEnableScheduledTransaction,
@@ -47,8 +51,10 @@ import {
   toolSkipScheduledInstance,
   toolUnvoidTransaction,
   toolUpdateAccount,
+  toolUpdateBillTerm,
   toolUpdateBudget,
   toolUpdateCustomer,
+  toolUpdateEmployee,
   toolUpdatePrice,
   toolUpdateScheduledTransaction,
   toolUpdateStatement,
@@ -934,8 +940,22 @@ describe("toolUpdateScheduledTransaction / enable / disable / delete", () => {
       },
       end: null,
       template_splits: [
-        { account_id: rentGuid, account_path: "Rent", amount: "20.00" },
-        { account_id: bankGuid, account_path: "Checking", amount: "-20.00" },
+        {
+          account_id: rentGuid,
+          account_path: "Rent",
+          amount: "20.00",
+          formula: null,
+          memo: "",
+          action: "",
+        },
+        {
+          account_id: bankGuid,
+          account_path: "Checking",
+          amount: "-20.00",
+          formula: null,
+          memo: "",
+          action: "",
+        },
       ],
     });
     expect(document.scheduledTransaction(id)).toMatchObject({
@@ -1080,9 +1100,30 @@ describe("toolUpdateScheduledTransaction / enable / disable / delete", () => {
       },
       end: { occurrences: 6 },
       template_splits: [
-        { account_id: rentGuid, account_path: "Rent", amount: "30.00" },
-        { account_id: salesGuid, account_path: "Sales", amount: "10.00" },
-        { account_id: bankGuid, account_path: "Checking", amount: "-40.00" },
+        {
+          account_id: rentGuid,
+          account_path: "Rent",
+          amount: "30.00",
+          formula: null,
+          memo: "",
+          action: "",
+        },
+        {
+          account_id: salesGuid,
+          account_path: "Sales",
+          amount: "10.00",
+          formula: null,
+          memo: "",
+          action: "",
+        },
+        {
+          account_id: bankGuid,
+          account_path: "Checking",
+          amount: "-40.00",
+          formula: null,
+          memo: "",
+          action: "",
+        },
       ],
     });
     expect(document.transaction(posted.transaction_id)).toEqual(postedBefore);
@@ -1743,5 +1784,294 @@ describe("toolCloseBook and budget recurrence updates", () => {
         multiplier: 0,
       }),
     ).toThrow(/whole number/);
+  });
+});
+
+describe("deep GnuCash parity write tools", () => {
+  it("create_account supports commodities, hidden/placeholder and tax codes", () => {
+    const { document } = buildFixture();
+    const created = toolCreateAccount(
+      document,
+      visibleRows(document),
+      ACCOUNT_TYPES,
+      "USD",
+      {
+        name: "Scoped income",
+        type: "INCOME",
+        commodity_space: "CURRENCY",
+        commodity_id: "USD",
+        code: "4000",
+        description: "Scoped income account",
+        hidden: true,
+        placeholder: false,
+        tax_us_code: "N293",
+      },
+    );
+    expect(document.account(created.account_id)).toMatchObject({
+      name: "Scoped income",
+      code: "4000",
+      description: "Scoped income account",
+      hidden: true,
+      placeholder: false,
+      taxUsCode: "N293",
+      commodity: { space: "CURRENCY", id: "USD" },
+    });
+    expect(() =>
+      toolCreateAccount(document, visibleRows(document), ACCOUNT_TYPES, "USD", {
+        name: "Bad commodity",
+        type: "BANK",
+        commodity_space: "NASDAQ",
+        commodity_id: "NOPE",
+      }),
+    ).toThrow(/unknown commodity/);
+    expect(() =>
+      toolCreateAccount(document, visibleRows(document), ACCOUNT_TYPES, "USD", {
+        name: "Bad tax code",
+        type: "INCOME",
+        tax_us_code: "NOT_A_CODE",
+      }),
+    ).toThrow(/valid tax line/);
+  });
+
+  it("updates customer and vendor currency and address fields", () => {
+    const { document } = buildFixture();
+    const customer = toolCreateCustomer(document, "USD", { name: "Euro Client" });
+    expect(customer.currency).toBe("USD");
+    expect(
+      toolUpdateCustomer(document, {
+        customer_id: customer.customer_id,
+        currency: "EUR",
+        address_name: "Billing",
+        address_line2: "Second floor",
+        active: false,
+      }),
+    ).toMatchObject({
+      currency: "EUR",
+      address_name: "Billing",
+      address_line2: "Second floor",
+      active: false,
+    });
+
+    const vendor = toolCreateVendor(document, "USD", {
+      name: "Pound Vendor",
+      address_name: "Supplier",
+      address_line2: "Unit 4",
+    });
+    expect(vendor).toMatchObject({
+      currency: "USD",
+      address_name: "Supplier",
+      address_line2: "Unit 4",
+    });
+    expect(
+      toolUpdateVendor(document, {
+        vendor_id: vendor.vendor_id,
+        currency: "GBP",
+        active: false,
+      }),
+    ).toMatchObject({ currency: "GBP", active: false });
+  });
+
+  it("validates tax table entries and blocks deleting an in-use tax table", () => {
+    const { document, salesGuid } = buildFixture();
+    const taxAccount = toolCreateAccount(
+      document,
+      visibleRows(document),
+      ACCOUNT_TYPES,
+      "USD",
+      { name: "Tax Payable", type: "LIABILITY" },
+    );
+    expect(() =>
+      toolCreateTaxTable(document, {
+        name: "Negative",
+        entries: [{ account_id: taxAccount.account_id, type: "PERCENT", amount: "-1" }],
+      }),
+    ).toThrow(/cannot be negative/);
+    expect(() =>
+      toolCreateTaxTable(document, {
+        name: "Missing account",
+        entries: [{ account_id: "f".repeat(32), type: "PERCENT", amount: "5" }],
+      }),
+    ).toThrow(/unknown tax-table account/);
+
+    const table = toolCreateTaxTable(document, {
+      name: "Sales 5%",
+      entries: [{ account_id: taxAccount.account_id, type: "PERCENT", amount: "5" }],
+    });
+    const customer = toolCreateCustomer(document, "USD", { name: "Taxed" });
+    const invoice = toolCreateInvoice(document, "USD", {
+      customer_id: customer.customer_id,
+      invoice_number: "INV-TAX",
+      date_opened: "2026-03-01",
+    });
+    const line = toolAddInvoiceLine(document, {
+      invoice_id: invoice.invoice_id,
+      date: "2026-03-01",
+      description: "Taxed line",
+      quantity: "1",
+      unit_price: "100.00",
+      income_account_id: salesGuid,
+      taxable: true,
+      tax_table_id: table.tax_table_id,
+    });
+    expect(line.tax).toBe("5.00");
+    expect(() =>
+      toolDeleteTaxTable(document, { tax_table_id: table.tax_table_id }),
+    ).toThrow(/used by an invoice or bill line/);
+    toolDeleteInvoiceLine(document, {
+      invoice_id: invoice.invoice_id,
+      line_id: line.line_id,
+    });
+    expect(toolDeleteTaxTable(document, { tax_table_id: table.tax_table_id })).toEqual({
+      tax_table_id: table.tax_table_id,
+      deleted: true,
+    });
+  });
+
+  it("supports Proximo discounts on billing terms", () => {
+    const { document } = buildFixture();
+    const term = toolCreateBillTerm(document, {
+      name: "Proximo 2%",
+      cutoff_day: 25,
+      due_day: 15,
+      discount_days: 5,
+      discount: "2",
+    });
+    expect(document.billTerm(term.billing_term_id)).toMatchObject({
+      cutoffDay: 25,
+      dueDay: 15,
+      discountDays: 5,
+      discount: money(2n),
+      dueDays: null,
+    });
+    toolUpdateBillTerm(document, {
+      billing_term_id: term.billing_term_id,
+      discount: "3",
+    });
+    expect(document.billTerm(term.billing_term_id)).toMatchObject({
+      cutoffDay: 25,
+      dueDay: 15,
+      discountDays: 5,
+      discount: money(3n),
+      dueDays: null,
+    });
+  });
+
+  it("validates employee credit-card account types and currency updates", () => {
+    const { document, bankGuid } = buildFixture();
+    const card = toolCreateAccount(
+      document,
+      visibleRows(document),
+      ACCOUNT_TYPES,
+      "USD",
+      { name: "Company Card", type: "CREDIT" },
+    );
+    expect(() =>
+      toolCreateEmployee(document, "USD", {
+        username: "badcard",
+        ccard_account_id: bankGuid,
+      }),
+    ).toThrow(/credit card or liability/);
+    const employee = toolCreateEmployee(document, "USD", {
+      username: "goodcard",
+      employee_number: "E-100",
+      ccard_account_id: card.account_id,
+    });
+    expect(document.employee(employee.employee_id)).toMatchObject({
+      employeeId: "E-100",
+      ccardGuid: card.account_id,
+      currency: { space: "CURRENCY", id: "USD" },
+    });
+    toolUpdateEmployee(document, {
+      employee_id: employee.employee_id,
+      currency: "EUR",
+      ccard_account_id: null,
+    });
+    expect(document.employee(employee.employee_id)).toMatchObject({
+      ccardGuid: null,
+      currency: { space: "CURRENCY", id: "EUR" },
+    });
+  });
+
+  it("creates, updates and posts scheduled formulas with memo and action", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const created = toolCreateScheduledTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        name: "Formula rent",
+        description: "Formula rent",
+        start: "2026-03-01",
+        period_type: "month",
+        splits: [
+          {
+            account_id: rentGuid,
+            amount: "1",
+            formula: "100/3",
+            memo: "Rent memo",
+            action: "Rent",
+          },
+          {
+            account_id: bankGuid,
+            amount: "-1",
+            formula: "100/3",
+            memo: "Bank memo",
+            action: "Withdraw",
+          },
+        ],
+      },
+    );
+    expect(
+      document.scheduledTransaction(created.scheduled_transaction_id)
+        ?.templateSplits[0],
+    ).toMatchObject({
+      formula: "100/3",
+      memo: "Rent memo",
+      action: "Rent",
+    });
+    const updated = toolUpdateScheduledTransaction(
+      document,
+      {
+        scheduled_transaction_id: created.scheduled_transaction_id,
+        splits: [
+          {
+            account_id: rentGuid,
+            amount: "1",
+            formula: "100/4",
+            memo: "Updated memo",
+            action: "Rent",
+          },
+          {
+            account_id: bankGuid,
+            amount: "-1",
+            formula: "100/4",
+            memo: "Bank memo",
+            action: "Withdraw",
+          },
+        ],
+      },
+      visibleRows(document),
+    );
+    expect(updated.template_splits[0]).toMatchObject({
+      formula: "100/4",
+      amount: "25.00",
+      memo: "Updated memo",
+      action: "Rent",
+    });
+    const posted = toolApproveScheduledInstance(document, {
+      scheduled_transaction_id: created.scheduled_transaction_id,
+      date: "2026-03-01",
+    });
+    const transaction = document.transaction(posted.transaction_id);
+    expect(transaction?.splits[0]).toMatchObject({
+      memo: "Updated memo",
+      action: "Rent",
+      value: money(25n),
+    });
+    expect(transaction?.splits[1]).toMatchObject({
+      memo: "Bank memo",
+      action: "Withdraw",
+      value: money(-25n),
+    });
   });
 });
