@@ -5,6 +5,7 @@ import {
   type Money,
   money,
   newGuid,
+  parseDecimal,
   TEMPLATE_IDS,
   writeGnuCashXml,
 } from "@saldima/gnucash";
@@ -209,20 +210,33 @@ describe("toolGetAccountBalance", () => {
 });
 
 describe("report tools", () => {
-  it("trial_balance ties out", () => {
+  it("trial_balance ties out and includes account ids and placeholder flags", () => {
     const { document } = buildFixture();
     const accounts = reportAccounts(document);
     const result = toolTrialBalance(accounts, accountBalanceTotals(document, accounts));
     expect(result.balanced).toBe(true);
     expect(result.totalDebits).toBe("100.00");
+    expect(result.rows.find((row) => row.name === "Checking")).toMatchObject({
+      account_id: document.accounts().find((a) => a.name === "Checking")?.guid,
+      placeholder: false,
+    });
   });
 
-  it("balance_sheet balances", () => {
+  it("balance_sheet balances and returns account rows", () => {
     const { document } = buildFixture();
     const accounts = reportAccounts(document);
     const result = toolBalanceSheet(accounts, accountBalanceTotals(document, accounts));
     expect(result.assets).toBe("80.00");
     expect(result.balanced).toBe(true);
+    expect(result.rows).toContainEqual({
+      account_id: document.accounts().find((a) => a.name === "Checking")?.guid,
+      name: "Checking",
+      type: "BANK",
+      section: "ASSET",
+      depth: 0,
+      placeholder: false,
+      amount: "80.00",
+    });
   });
 
   it("income_statement nets revenue and expenses", () => {
@@ -236,6 +250,26 @@ describe("report tools", () => {
       revenue: "100.00",
       expenses: "20.00",
       netIncome: "80.00",
+      rows: [
+        {
+          account_id: document.accounts().find((a) => a.name === "Sales")?.guid,
+          name: "Sales",
+          type: "INCOME",
+          section: "INCOME",
+          depth: 0,
+          placeholder: false,
+          amount: "100.00",
+        },
+        {
+          account_id: document.accounts().find((a) => a.name === "Rent")?.guid,
+          name: "Rent",
+          type: "EXPENSE",
+          section: "EXPENSE",
+          depth: 0,
+          placeholder: false,
+          amount: "20.00",
+        },
+      ],
     });
   });
 
@@ -433,6 +467,20 @@ describe("toolListPrices", () => {
         value: "1.08",
       },
     ]);
+  });
+
+  it("keeps full price precision instead of rounding to cents", () => {
+    const { document } = buildFixture();
+    document.createPrice(
+      {
+        commodity: { space: "CURRENCY", id: "EUR" },
+        currency: USD,
+        time: "2026-01-01 00:00:00 +0000",
+        value: parseDecimal("0.000123456789"),
+      },
+      newGuid(),
+    );
+    expect(toolListPrices(document).prices[0]?.value).toBe("0.000123456789");
   });
 
   it("returns an empty list for a book with no prices", () => {

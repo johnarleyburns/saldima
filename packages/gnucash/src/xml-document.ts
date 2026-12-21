@@ -24,12 +24,20 @@ import {
   text,
   type XmlNode,
 } from "./book-file.ts";
+import {
+  type BusinessEntryDiscountHow,
+  type BusinessEntryDiscountType,
+  type BusinessEntryPricingFields,
+  type BusinessEntryTotals,
+  calculateBusinessEntry,
+} from "./business-entry.ts";
 import { type CommodityRecord, CommodityTable } from "./commodity-table.ts";
 import { evaluateScheduledFormula } from "./formula.ts";
 import { gncTimestamp } from "./gnc-date.ts";
 import { type Guid, isGuid } from "./guid.ts";
 import {
   addMoney,
+  divideMoney,
   equalsMoney,
   formatMoney,
   type Money,
@@ -219,14 +227,15 @@ export interface XmlScheduledSplit {
    * magnitude; `value`'s sign decides which side (debit vs credit) it is.
    */
   readonly formula?: string;
+  readonly memo?: string;
+  readonly action?: string;
 }
 
 /**
  * A GnuCash `GncSchedXaction` (desktop's "Scheduled Transactions"): a
  * recurrence rule plus a template of splits that `postScheduledInstance`
- * turns into a real transaction when due. Milestone 1 (issue tracked in
- * the repo): fixed amounts only, no algebraic formulas; no deferred
- * ("postpone") instances.
+ * turns into a real transaction when due. Template splits support fixed
+ * amounts or arithmetic formulas, and instances may be postponed.
  */
 export interface XmlScheduledTransaction {
   readonly guid: string;
@@ -318,9 +327,8 @@ export interface DueScheduledInstance {
  * A GnuCash `GncBudget` (desktop's "Budgets"): a recurrence plus a count of
  * periods. Per-account-per-period budgeted amounts live on the budget's own
  * KVP frame (`budgetAmount`/`setBudgetAmount`), not here -- matching real
- * GnuCash, where an unset period is simply absent, never a zero. Milestone
- * 1 (issue tracked in the repo): no per-period notes, no book-level
- * default-budget option.
+ * GnuCash, where an unset period is simply absent, never a zero. Per-period
+ * notes and the book-level default-budget option live in their own KVP slots.
  */
 export interface XmlBudget {
   readonly guid: string;
@@ -444,6 +452,7 @@ export interface XmlCustomer {
   readonly email: string;
   readonly notes: string;
   readonly active: boolean;
+  readonly currency: CommodityRef | null;
 }
 
 export interface CreateCustomerInput {
@@ -468,6 +477,7 @@ export interface UpdateCustomerInput {
   readonly email?: string;
   readonly notes?: string;
   readonly active?: boolean;
+  readonly currency?: CommodityRef;
 }
 
 /** One line on an invoice: a `GncEntry` business object. */
@@ -479,6 +489,12 @@ export interface XmlInvoiceEntry {
   readonly quantity: Money;
   readonly unitPrice: Money;
   readonly incomeAccountGuid: string;
+  readonly discount: Money;
+  readonly discountType: BusinessEntryDiscountType;
+  readonly discountHow: BusinessEntryDiscountHow;
+  readonly taxable: boolean;
+  readonly taxIncluded: boolean;
+  readonly taxTableGuid: string | null;
 }
 
 export interface CreateInvoiceEntryInput {
@@ -488,6 +504,12 @@ export interface CreateInvoiceEntryInput {
   readonly quantity: Money;
   readonly unitPrice: Money;
   readonly incomeAccountGuid: string;
+  readonly discount?: Money;
+  readonly discountType?: BusinessEntryDiscountType;
+  readonly discountHow?: BusinessEntryDiscountHow;
+  readonly taxable?: boolean;
+  readonly taxIncluded?: boolean;
+  readonly taxTableGuid?: string | null;
 }
 
 /**
@@ -500,6 +522,7 @@ export interface XmlInvoice {
   readonly guid: string;
   readonly invoiceNumber: string;
   readonly customerGuid: string;
+  readonly currency: CommodityRef | null;
   readonly dateOpened: string;
   readonly datePosted: string | null;
   readonly notes: string;
@@ -541,6 +564,12 @@ export interface UpdateInvoiceEntryInput {
   readonly quantity?: Money;
   readonly unitPrice?: Money;
   readonly incomeAccountGuid?: string;
+  readonly discount?: Money;
+  readonly discountType?: BusinessEntryDiscountType;
+  readonly discountHow?: BusinessEntryDiscountHow;
+  readonly taxable?: boolean;
+  readonly taxIncluded?: boolean;
+  readonly taxTableGuid?: string | null;
 }
 
 /** A GnuCash `GncVendor` business object: who a bill is owed to. */
@@ -548,17 +577,22 @@ export interface XmlVendor {
   readonly guid: string;
   readonly name: string;
   readonly vendorNumber: string;
+  readonly addressName: string;
   readonly addressLine1: string;
+  readonly addressLine2: string;
   readonly phone: string;
   readonly email: string;
   readonly notes: string;
   readonly active: boolean;
+  readonly currency: CommodityRef | null;
 }
 
 export interface CreateVendorInput {
   readonly name: string;
   readonly vendorNumber?: string;
+  readonly addressName?: string;
   readonly addressLine1?: string;
+  readonly addressLine2?: string;
   readonly phone?: string;
   readonly email?: string;
   readonly notes?: string;
@@ -568,11 +602,14 @@ export interface CreateVendorInput {
 export interface UpdateVendorInput {
   readonly name?: string;
   readonly vendorNumber?: string;
+  readonly addressName?: string;
   readonly addressLine1?: string;
+  readonly addressLine2?: string;
   readonly phone?: string;
   readonly email?: string;
   readonly notes?: string;
   readonly active?: boolean;
+  readonly currency?: CommodityRef;
 }
 
 /**
@@ -589,6 +626,12 @@ export interface XmlBillEntry {
   readonly quantity: Money;
   readonly unitPrice: Money;
   readonly expenseAccountGuid: string;
+  readonly discount: Money;
+  readonly discountType: BusinessEntryDiscountType;
+  readonly discountHow: BusinessEntryDiscountHow;
+  readonly taxable: boolean;
+  readonly taxIncluded: boolean;
+  readonly taxTableGuid: string | null;
 }
 
 export interface CreateBillEntryInput {
@@ -598,6 +641,12 @@ export interface CreateBillEntryInput {
   readonly quantity: Money;
   readonly unitPrice: Money;
   readonly expenseAccountGuid: string;
+  readonly discount?: Money;
+  readonly discountType?: BusinessEntryDiscountType;
+  readonly discountHow?: BusinessEntryDiscountHow;
+  readonly taxable?: boolean;
+  readonly taxIncluded?: boolean;
+  readonly taxTableGuid?: string | null;
 }
 
 /**
@@ -611,6 +660,7 @@ export interface XmlBill {
   readonly guid: string;
   readonly billNumber: string;
   readonly vendorGuid: string;
+  readonly currency: CommodityRef | null;
   readonly dateOpened: string;
   readonly datePosted: string | null;
   readonly notes: string;
@@ -649,6 +699,12 @@ export interface UpdateBillEntryInput {
   readonly quantity?: Money;
   readonly unitPrice?: Money;
   readonly expenseAccountGuid?: string;
+  readonly discount?: Money;
+  readonly discountType?: BusinessEntryDiscountType;
+  readonly discountHow?: BusinessEntryDiscountHow;
+  readonly taxable?: boolean;
+  readonly taxIncluded?: boolean;
+  readonly taxTableGuid?: string | null;
 }
 
 /** Billing terms (`gnc:GncBillTerm`): due/discount days or a Proximo cutoff/due day. */
@@ -983,6 +1039,17 @@ function readCommodityRef(parent: XmlNode, tag: string): CommodityRef | null {
   };
 }
 
+function setCommodityNode(parent: XmlNode, tag: string, ref: CommodityRef): void {
+  const existing = first(parent, local(tag));
+  const next = commodityNode(tag, ref);
+  if (existing) {
+    existing.children.splice(0, existing.children.length, ...next.children);
+    existing.text = "";
+    return;
+  }
+  parent.children.push(next);
+}
+
 function setOrCreateChild(
   parent: XmlNode,
   localName: string,
@@ -1060,6 +1127,31 @@ function setOptionalGuidChild(parent: XmlNode, tag: string, guid: string | null)
     return;
   }
   setGuidChild(parent, tag, guid);
+}
+
+function booleanFlag(value: string): boolean {
+  return value === "1" || value === "true" || value === "y";
+}
+
+function optionalGuidValue(parent: XmlNode, tag: string): string | null {
+  const node_ = first(parent, tag);
+  if (!node_) return null;
+  return decoded(node_) || node_.attributes.guid || null;
+}
+
+function entryDiscountFields(entryNode: XmlNode): {
+  discount: Money;
+  discountType: BusinessEntryDiscountType;
+  discountHow: BusinessEntryDiscountHow;
+} {
+  const discountNode = first(entryNode, "i-discount");
+  const type = decoded(first(entryNode, "i-disc-type"));
+  const how = decoded(first(entryNode, "i-disc-how"));
+  return {
+    discount: discountNode ? rational(text(discountNode)) : money(0n, 100n),
+    discountType: type === "AMOUNT" ? "AMOUNT" : "PERCENT",
+    discountHow: how === "POSTTAX" ? "POSTTAX" : "PRETAX",
+  };
 }
 
 function findOrCreateSlots(
@@ -1287,6 +1379,23 @@ function updateTemplateSplitNode(
     "split:value",
     rationalText({ num: 0n, denom: currencyFraction }),
   );
+  for (const [tag, value] of [
+    ["split:memo", split.memo],
+    ["split:action", split.action],
+  ] as const) {
+    const existing = first(splitNode, local(tag));
+    if (value === undefined) {
+      if (existing) removeChild(splitNode, existing);
+    } else if (existing) {
+      setLeafText(splitNode, tag, value);
+    } else {
+      const accountNode = first(splitNode, "account");
+      const insertAt = accountNode
+        ? splitNode.children.indexOf(accountNode) + 1
+        : splitNode.children.length;
+      splitNode.children.splice(insertAt, 0, leaf(tag, value));
+    }
+  }
   const slots = findOrCreateSlots(splitNode, "split");
   const isDebit = split.value.num >= 0n;
   let magnitude: Money = isDebit ? split.value : negateMoney(split.value);
@@ -1325,6 +1434,18 @@ function updateTemplateSplitNode(
   for (const entry of entries) {
     setFrameEntry(frameValue, entry.key, entry.type, entry.text);
   }
+}
+
+/**
+ * The signed amount a scheduled template split will actually post: a
+ * formula's evaluated magnitude, carrying the sign of the stored split
+ * value (GnuCash's debit/credit formulas are always positive magnitudes).
+ */
+function effectiveScheduledSplitValue(split: XmlScheduledSplit): Money {
+  if (split.formula === undefined) return split.value;
+  const evaluated = evaluateScheduledFormula(split.formula);
+  const magnitude = evaluated.num < 0n ? negateMoney(evaluated) : evaluated;
+  return split.value.num >= 0n ? magnitude : negateMoney(magnitude);
 }
 
 function buildTemplateSplitNode(
@@ -3574,8 +3695,8 @@ export class GncXmlDocument {
    * the real account and amount. Both sides of every split's KVP
    * (`credit-*`/`debit-*`) are always written, matching real GnuCash --
    * the unused side is an empty formula and a zero numeric, never
-   * omitted. Amount formulas are always a plain decimal number in this
-   * engine (Milestone 1: no algebraic formula evaluation).
+   * omitted. Amount formulas are evaluated by the engine's arithmetic
+   * formula evaluator when an instance posts.
    */
   createScheduledTransaction(
     input: CreateScheduledTransactionInput,
@@ -3596,7 +3717,8 @@ export class GncXmlDocument {
       throw new GncXmlError("one split id is required per template split");
     }
     let total: Money = { num: 0n, denom: 1n };
-    for (const split of input.templateSplits) total = addMoney(total, split.value);
+    for (const split of input.templateSplits)
+      total = addMoney(total, effectiveScheduledSplitValue(split));
     if (!equalsMoney(total, { num: 0n, denom: 1n })) {
       throw new GncXmlError("template split values must sum to zero");
     }
@@ -3742,10 +3864,14 @@ export class GncXmlDocument {
           const plainDecimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(activeFormula);
           if (!plainDecimal) formula = activeFormula;
         }
+        const memo = decoded(first(splitNode, "memo"));
+        const action = decoded(first(splitNode, "action"));
         templateSplits.push({
           accountGuid: realAccountGuid,
           value,
           ...(formula !== undefined ? { formula } : {}),
+          ...(memo ? { memo } : {}),
+          ...(action ? { action } : {}),
         });
       }
     }
@@ -3861,7 +3987,8 @@ export class GncXmlDocument {
         );
       }
       let total: Money = { num: 0n, denom: 1n };
-      for (const split of splits) total = addMoney(total, split.value);
+      for (const split of splits)
+        total = addMoney(total, effectiveScheduledSplitValue(split));
       if (!equalsMoney(total, { num: 0n, denom: 1n })) {
         throw new GncXmlError("template split values must sum to zero");
       }
@@ -4122,7 +4249,9 @@ export class GncXmlDocument {
         description: sx.description,
         splits: sx.templateSplits.map((split) => ({
           accountGuid: split.accountGuid,
-          value: split.value,
+          value: effectiveScheduledSplitValue(split),
+          ...(split.memo ? { memo: split.memo } : {}),
+          ...(split.action ? { action: split.action } : {}),
         })),
       },
       ids,
@@ -4628,17 +4757,21 @@ export class GncXmlDocument {
       const value = decoded(first(parent, tag));
       return value === "" ? null : Number(value);
     };
+    const discountNode = days
+      ? first(days, "discount")
+      : proximo
+        ? first(proximo, "discount")
+        : undefined;
     return {
       guid: decoded(first(node_, "guid")),
       name: decoded(first(node_, "name")),
       description: decoded(first(node_, "desc")),
       invisible: decoded(first(node_, "invisible")) === "1",
       dueDays: numberOrNull(days, "due-days"),
-      discountDays: numberOrNull(days, "disc-days"),
-      discount:
-        days && first(days, "discount")
-          ? rational(decoded(first(days, "discount")))
-          : null,
+      discountDays: days
+        ? numberOrNull(days, "disc-days")
+        : numberOrNull(proximo, "disc-day"),
+      discount: discountNode ? rational(decoded(discountNode)) : null,
       cutoffDay: numberOrNull(proximo, "cutoff-day"),
       dueDay: numberOrNull(proximo, "due-day"),
     };
@@ -4661,12 +4794,20 @@ export class GncXmlDocument {
       if (input.cutoffDay === undefined || input.dueDay === undefined) {
         throw new GncXmlError("Proximo terms require both cutoffDay and dueDay.");
       }
-      children_.push(
-        node("billterm:proximo", {}, [
-          leaf("bt-prox:cutoff-day", String(input.cutoffDay)),
-          leaf("bt-prox:due-day", String(input.dueDay)),
-        ]),
-      );
+      if (input.dueDays !== undefined) {
+        throw new GncXmlError("Proximo terms cannot also specify day-based due days.");
+      }
+      const proximoChildren: XmlNode[] = [
+        leaf("bt-prox:cutoff-day", String(input.cutoffDay)),
+        leaf("bt-prox:due-day", String(input.dueDay)),
+      ];
+      if (input.discountDays !== undefined) {
+        proximoChildren.push(leaf("bt-prox:disc-day", String(input.discountDays)));
+      }
+      if (input.discount !== undefined) {
+        proximoChildren.push(leaf("bt-prox:discount", rationalText(input.discount)));
+      }
+      children_.push(node("billterm:proximo", {}, proximoChildren));
     } else {
       const daysChildren: XmlNode[] = [];
       if (input.dueDays !== undefined) {
@@ -4699,28 +4840,44 @@ export class GncXmlDocument {
     if (patch.description !== undefined) {
       setLeafText(node_, "billterm:desc", patch.description);
     }
-    const hasDaysPatch =
-      patch.dueDays !== undefined ||
-      patch.discountDays !== undefined ||
-      patch.discount !== undefined;
+    const hasDaysDuePatch = patch.dueDays !== undefined;
     const hasProximoPatch = patch.cutoffDay !== undefined || patch.dueDay !== undefined;
-    if (hasDaysPatch || hasProximoPatch) {
+    const hasDiscountPatch =
+      patch.discountDays !== undefined || patch.discount !== undefined;
+    if (hasDaysDuePatch && hasProximoPatch) {
+      throw new GncXmlError(
+        "Choose either day-based terms or Proximo terms, not both.",
+      );
+    }
+    if (hasDaysDuePatch || hasProximoPatch || hasDiscountPatch) {
+      const current = this.readBillTerm(node_);
+      const useProximo =
+        hasProximoPatch || (!hasDaysDuePatch && current.dueDay !== null);
+      if (useProximo && hasDaysDuePatch) {
+        throw new GncXmlError("Proximo terms cannot also specify day-based due days.");
+      }
       for (const old of [...children(node_, "days"), ...children(node_, "proximo")]) {
         removeChild(node_, old);
       }
-      const current = this.readBillTerm(node_);
-      if (hasProximoPatch) {
+      if (useProximo) {
         const cutoff = patch.cutoffDay ?? current.cutoffDay;
         const due = patch.dueDay ?? current.dueDay;
         if (cutoff === null || due === null) {
           throw new GncXmlError("Proximo terms require both cutoffDay and dueDay.");
         }
-        node_.children.push(
-          node("billterm:proximo", {}, [
-            leaf("bt-prox:cutoff-day", String(cutoff)),
-            leaf("bt-prox:due-day", String(due)),
-          ]),
-        );
+        const discDays = patch.discountDays ?? current.discountDays;
+        const discount = patch.discount ?? current.discount;
+        const proximoChildren: XmlNode[] = [
+          leaf("bt-prox:cutoff-day", String(cutoff)),
+          leaf("bt-prox:due-day", String(due)),
+        ];
+        if (discDays !== null) {
+          proximoChildren.push(leaf("bt-prox:disc-day", String(discDays)));
+        }
+        if (discount !== null) {
+          proximoChildren.push(leaf("bt-prox:discount", rationalText(discount)));
+        }
+        node_.children.push(node("billterm:proximo", {}, proximoChildren));
       } else {
         const due = patch.dueDays ?? current.dueDays;
         const discDays = patch.discountDays ?? current.discountDays;
@@ -4840,6 +4997,17 @@ export class GncXmlDocument {
       }
     }
     return this.readTaxTable(node_);
+  }
+
+  taxTableInUse(guid: string): boolean {
+    return (
+      this.invoices().some((invoice) =>
+        this.invoiceEntries(invoice.guid).some((entry) => entry.taxTableGuid === guid),
+      ) ||
+      this.bills().some((bill) =>
+        this.billEntries(bill.guid).some((entry) => entry.taxTableGuid === guid),
+      )
+    );
   }
 
   deleteTaxTable(guid: string): void {
@@ -5341,8 +5509,7 @@ export class GncXmlDocument {
   /**
    * The price for `commodity`/`currency` closest in time to `asOf`
    * (desktop GnuCash's `gnc_pricedb_lookup_nearest_in_time`), or `null` if
-   * none exists for that exact pair. Milestone 1: directional only -- no
-   * reciprocal-pair fallback.
+   * none exists for that exact pair.
    */
   nearestPrice(
     commodity: CommodityRef,
@@ -5381,8 +5548,13 @@ export class GncXmlDocument {
   ): Money | null {
     if (from.space === to.space && from.id === to.id) return value;
     const price = this.nearestPrice(from, to, asOf);
-    if (!price) return null;
-    return multiplyMoney(value, price.value);
+    if (price) return multiplyMoney(value, price.value);
+    // Desktop GnuCash's nearest-in-time lookup searches the reciprocal pair
+    // too (`gnc_pricedb_lookup_nearest_in_time_any_direction`): a stored
+    // USD->EUR price answers an EUR->USD conversion with its inverse.
+    const inverse = this.nearestPrice(to, from, asOf);
+    if (!inverse || inverse.value.num === 0n) return null;
+    return divideMoney(value, inverse.value);
   }
 
   // MARK: statements (Saldima-specific; see XmlStatement)
@@ -5648,6 +5820,7 @@ export class GncXmlDocument {
       email: addressField("email"),
       notes: decoded(first(customerNode, "notes")),
       active: decoded(first(customerNode, "active")) !== "0",
+      currency: readCommodityRef(customerNode, "currency"),
     };
   }
 
@@ -5707,6 +5880,9 @@ export class GncXmlDocument {
         if (value !== undefined) setLeafText(address, tag, String(value));
       }
     }
+    if (patch.currency !== undefined) {
+      setCommodityNode(customerNode, "currency", patch.currency);
+    }
     return this.readCustomer(customerNode);
   }
 
@@ -5723,6 +5899,16 @@ export class GncXmlDocument {
   }
 
   // MARK: invoices and entries
+
+  /**
+   * Exact line pricing (quantity x price, discount, tax table with
+   * tax-included/excluded handling) for any invoice/bill entry, using this
+   * document's own tax tables.
+   */
+  calculateEntryTotals(entry: BusinessEntryPricingFields): BusinessEntryTotals {
+    const table = entry.taxTableGuid ? this.taxTable(entry.taxTableGuid) : undefined;
+    return calculateBusinessEntry(entry, table);
+  }
 
   private ownerType(invoiceOrBillNode: XmlNode): string {
     const owner = first(invoiceOrBillNode, "owner");
@@ -5748,6 +5934,7 @@ export class GncXmlDocument {
       guid: decoded(first(invoiceNode, "guid")),
       invoiceNumber: decoded(first(invoiceNode, "id")),
       customerGuid: owner ? decoded(first(owner, "id")) : "",
+      currency: readCommodityRef(invoiceNode, "currency"),
       dateOpened: decoded(nested(invoiceNode, "opened", "date")),
       datePosted: first(invoiceNode, "posted")
         ? decoded(nested(invoiceNode, "posted", "date"))
@@ -5793,6 +5980,10 @@ export class GncXmlDocument {
       quantity: rational(text(first(entryNode, "qty"))),
       unitPrice: rational(text(first(entryNode, "i-price"))),
       incomeAccountGuid,
+      ...entryDiscountFields(entryNode),
+      taxable: booleanFlag(decoded(first(entryNode, "i-taxable"))),
+      taxIncluded: booleanFlag(decoded(first(entryNode, "i-taxincluded"))),
+      taxTableGuid: optionalGuidValue(entryNode, "i-taxtable"),
     };
   }
 
@@ -5884,12 +6075,13 @@ export class GncXmlDocument {
       leaf("entry:qty", rationalText(input.quantity)),
       guidNode("entry:i-acct", input.incomeAccountGuid),
       leaf("entry:i-price", rationalText(input.unitPrice)),
-      leaf("entry:i-discount", "0/100"),
+      leaf("entry:i-discount", rationalText(input.discount ?? money(0n, 100n))),
       guidNode("entry:invoice", input.invoiceGuid),
-      leaf("entry:i-disc-type", "PERCENT"),
-      leaf("entry:i-disc-how", "PRETAX"),
-      leaf("entry:i-taxable", "0"),
-      leaf("entry:i-taxincluded", "0"),
+      leaf("entry:i-disc-type", input.discountType ?? "PERCENT"),
+      leaf("entry:i-disc-how", input.discountHow ?? "PRETAX"),
+      leaf("entry:i-taxable", input.taxable ? "1" : "0"),
+      leaf("entry:i-taxincluded", input.taxIncluded ? "1" : "0"),
+      ...(input.taxTableGuid ? [guidNode("entry:i-taxtable", input.taxTableGuid)] : []),
     ]);
     this.book.children.push(entryNode);
     const entry = this.readEntry(entryNode);
@@ -5936,6 +6128,24 @@ export class GncXmlDocument {
     }
     if (patch.incomeAccountGuid !== undefined) {
       setGuidChild(entryNode, "i-acct", patch.incomeAccountGuid);
+    }
+    if (patch.discount !== undefined) {
+      setLeafText(entryNode, "i-discount", rationalText(patch.discount));
+    }
+    if (patch.discountType !== undefined) {
+      setLeafText(entryNode, "i-disc-type", patch.discountType);
+    }
+    if (patch.discountHow !== undefined) {
+      setLeafText(entryNode, "i-disc-how", patch.discountHow);
+    }
+    if (patch.taxable !== undefined) {
+      setLeafText(entryNode, "i-taxable", patch.taxable ? "1" : "0");
+    }
+    if (patch.taxIncluded !== undefined) {
+      setLeafText(entryNode, "i-taxincluded", patch.taxIncluded ? "1" : "0");
+    }
+    if (patch.taxTableGuid !== undefined) {
+      setOptionalGuidChild(entryNode, "i-taxtable", patch.taxTableGuid);
     }
     const entry = this.readEntry(entryNode);
     if (!entry) throw new GncXmlError(`failed to update invoice line ${guid}`);
@@ -6015,11 +6225,14 @@ export class GncXmlDocument {
       guid: decoded(first(vendorNode, "guid")),
       name: decoded(first(vendorNode, "name")),
       vendorNumber: decoded(first(vendorNode, "id")),
+      addressName: addressField("name"),
       addressLine1: addressField("addr1"),
+      addressLine2: addressField("addr2"),
       phone: addressField("phone"),
       email: addressField("email"),
       notes: decoded(first(vendorNode, "notes")),
       active: decoded(first(vendorNode, "active")) !== "0",
+      currency: readCommodityRef(vendorNode, "currency"),
     };
   }
 
@@ -6029,9 +6242,9 @@ export class GncXmlDocument {
       throw new GncXmlError(`duplicate vendor ${guid}`);
     }
     const addressChildren = [
-      leaf("addr:name", ""),
+      leaf("addr:name", input.addressName ?? ""),
       leaf("addr:addr1", input.addressLine1 ?? ""),
-      leaf("addr:addr2", ""),
+      leaf("addr:addr2", input.addressLine2 ?? ""),
       leaf("addr:phone", input.phone ?? ""),
       leaf("addr:email", input.email ?? ""),
     ];
@@ -6063,7 +6276,9 @@ export class GncXmlDocument {
       setLeafText(vendorNode, "vendor:active", patch.active ? "1" : "0");
     }
     const addressFields: Array<[keyof UpdateVendorInput, string]> = [
+      ["addressName", "addr:name"],
       ["addressLine1", "addr:addr1"],
+      ["addressLine2", "addr:addr2"],
       ["phone", "addr:phone"],
       ["email", "addr:email"],
     ];
@@ -6077,6 +6292,9 @@ export class GncXmlDocument {
         const value = patch[key];
         if (value !== undefined) setLeafText(address, tag, String(value));
       }
+    }
+    if (patch.currency !== undefined) {
+      setCommodityNode(vendorNode, "currency", patch.currency);
     }
     return this.readVendor(vendorNode);
   }
@@ -6114,6 +6332,7 @@ export class GncXmlDocument {
       guid: decoded(first(billNode, "guid")),
       billNumber: decoded(first(billNode, "id")),
       vendorGuid: owner ? decoded(first(owner, "id")) : "",
+      currency: readCommodityRef(billNode, "currency"),
       dateOpened: decoded(nested(billNode, "opened", "date")),
       datePosted: first(billNode, "posted")
         ? decoded(nested(billNode, "posted", "date"))
@@ -6159,6 +6378,10 @@ export class GncXmlDocument {
       quantity: rational(text(first(entryNode, "qty"))),
       unitPrice: rational(text(first(entryNode, "b-price"))),
       expenseAccountGuid,
+      ...entryDiscountFields(entryNode),
+      taxable: booleanFlag(decoded(first(entryNode, "b-taxable"))),
+      taxIncluded: booleanFlag(decoded(first(entryNode, "b-taxincluded"))),
+      taxTableGuid: optionalGuidValue(entryNode, "b-taxtable"),
     };
   }
 
@@ -6249,10 +6472,14 @@ export class GncXmlDocument {
       leaf("entry:qty", rationalText(input.quantity)),
       guidNode("entry:b-acct", input.expenseAccountGuid),
       leaf("entry:b-price", rationalText(input.unitPrice)),
+      leaf("entry:i-discount", rationalText(input.discount ?? money(0n, 100n))),
       guidNode("entry:bill", input.billGuid),
+      leaf("entry:i-disc-type", input.discountType ?? "PERCENT"),
+      leaf("entry:i-disc-how", input.discountHow ?? "PRETAX"),
       leaf("entry:billable", "0"),
-      leaf("entry:b-taxable", "0"),
-      leaf("entry:b-taxincluded", "0"),
+      leaf("entry:b-taxable", input.taxable ? "1" : "0"),
+      leaf("entry:b-taxincluded", input.taxIncluded ? "1" : "0"),
+      ...(input.taxTableGuid ? [guidNode("entry:b-taxtable", input.taxTableGuid)] : []),
     ]);
     this.book.children.push(entryNode);
     const entry = this.readBillEntry(entryNode);
@@ -6299,6 +6526,24 @@ export class GncXmlDocument {
     }
     if (patch.expenseAccountGuid !== undefined) {
       setGuidChild(entryNode, "b-acct", patch.expenseAccountGuid);
+    }
+    if (patch.discount !== undefined) {
+      setLeafText(entryNode, "i-discount", rationalText(patch.discount));
+    }
+    if (patch.discountType !== undefined) {
+      setLeafText(entryNode, "i-disc-type", patch.discountType);
+    }
+    if (patch.discountHow !== undefined) {
+      setLeafText(entryNode, "i-disc-how", patch.discountHow);
+    }
+    if (patch.taxable !== undefined) {
+      setLeafText(entryNode, "b-taxable", patch.taxable ? "1" : "0");
+    }
+    if (patch.taxIncluded !== undefined) {
+      setLeafText(entryNode, "b-taxincluded", patch.taxIncluded ? "1" : "0");
+    }
+    if (patch.taxTableGuid !== undefined) {
+      setOptionalGuidChild(entryNode, "b-taxtable", patch.taxTableGuid);
     }
     const entry = this.readBillEntry(entryNode);
     if (!entry) throw new GncXmlError(`failed to update bill line ${guid}`);

@@ -25,8 +25,11 @@ early-stage foundation. As of this writing, the app has:
   transactions, Close Book closing entries and a multi-currency price database
   with currency conversion.
 - **Invoicing, bills, customers and vendors** as real GnuCash business
-  objects — including editable draft invoice/bill headers and line items —
-  plus receipts and printable invoice/bill pages.
+  objects — including editable draft invoice/bill headers and line items,
+  tax tables with taxable/tax-included pricing and percent/amount discounts
+  (before or after tax), tax-aware posting splits, invoice/bill currencies,
+  Proximo terms with discount fields — plus receipts and printable
+  invoice/bill pages.
 - **Financial reports** — trial balance, balance sheet, income statement,
   cash flow statement, equity statement, account summary, transaction report,
   reconciliation report, customer/vendor owner report, future scheduled
@@ -43,9 +46,11 @@ early-stage foundation. As of this writing, the app has:
   scheduled transactions (including arithmetic formulas and Postpone), budget
   editing, budget notes, default budget and budget reports, Close Book,
   prices/currency conversion, securities, statements,
-  customers/vendors/employees/jobs, billing terms, tax tables, draft/post
-  invoices and bills with draft header/line editing plus invoice/bill
-  payments applied through GnuCash lots, book management
+  customers/vendors/employees/jobs, billing terms (including Proximo
+  discounts), tax tables, draft/post invoices and bills with draft
+  header/line editing, line tax/discount/tax-included pricing and
+  invoice/bill currencies, plus invoice/bill payments applied through
+  GnuCash lots, book management
   (`list_books`/`create_book`/`switch_book`), the core reports, Equity
   Statement, Reconciliation Report, Customer/Vendor Owner Report, Future
   Scheduled Transactions Summary, A/R and A/P Aging, Portfolio Report,
@@ -135,31 +140,49 @@ early-stage foundation. As of this writing, the app has:
   Transactions Summary, Portfolio Report, A/R and A/P Aging with aging
   buckets, monthly Multicolumn reports, Saved report configurations,
   per-budget Budget Reports and Schedule C/E tax schedules
-  (CSV/Excel/TXF) are built. Core reports accept an optional Report currency
-  to convert each account's commodity using nearest stored prices. Custom
-  Scheme/Guile reports are not supported (see `docs/research/
-  scheme-custom-reports.md` for the feasibility/impact investigation).
+  (CSV/Excel/TXF) are built. The five core reports (Balance Sheet, Income
+  Statement, Trial Balance, Account Summary and Transaction Report) accept an
+  optional Report currency to convert each account's commodity using nearest
+  stored prices; Multicolumn reports accept a report currency over MCP.
+  Desktop GnuCash's Customer/Vendor/Employee/Job Summary reports, General
+  Ledger report, Average Balance, GST/VAT/sales-tax summary, charts and budget
+  Income Statement/Balance Sheet are not built. Custom Scheme/Guile reports
+  are not supported (see `docs/research/scheme-custom-reports.md` for the
+  feasibility/impact investigation).
   Closing entries from Tools → Close Book are excluded from the Income
   Statement and Transaction Report by default (with include options on the
   Transaction Report) and included in Trial Balance/Balance Sheet raw
   balances like GnuCash.
 - **Business features:** customers, vendors, employees, jobs, billing terms
-  and tax tables have CRUD pages and MCP tools; invoices and bills support
-  draft creation, draft header and line editing, line items, posting to the
-  ledger with real GnuCash lots, full or partial payments applied to a
-  specific invoice/bill, and printable browser Print / Save as PDF pages.
-  Posted invoices and bills are immutable ledger history. Credit notes are
-  entered as negative invoice/bill lines, matching GnuCash's model. Custom
-  PDF invoice layout templates are not offered beyond the built-in printable
-  pages.
+  and tax tables have CRUD pages and MCP tools. Customers and vendors store
+  currency, active flag and address lines; billing terms cover day-based and
+  Proximo due dates with optional early-payment discount fields; tax tables
+  validate accounting entries and cannot be deleted while used by a line.
+  Invoices and bills support draft creation, draft header and line editing,
+  line items with optional tax table, taxable/tax-included flags and
+  percent/amount pre/post-tax discounts, document currency, posting to the
+  ledger with exact tax-account splits and real GnuCash lots, full or partial
+  payments applied to a specific invoice/bill, and printable browser
+  Print / Save as PDF pages. Posted invoices and bills are immutable ledger
+  history. Native credit-note documents, unposting, overpayments/prepayments
+  and credit-application workflows are not built; entering credit lines as
+  negative invoice/bill lines is a workaround, not full credit-note parity.
+  Customer/vendor terms, tax-included overrides, credit limits, discount
+  fields and shipping addresses are preserved on XML round-trip but not
+  editable; Employee/Job-owned documents and voucher workflows are not built.
+  Custom PDF invoice layout templates are not offered beyond the built-in
+  printable pages.
 - **Investments and tools:** the Security Editor manages commodities,
   accounts can post split quantities (shares/FX), and the Portfolio Report
   values Stock/Mutual Fund accounts from stored prices; the Financial
   Calculator and Loan Repayment Calculator are built. Exact capital-gains
   lot reports, stock-split helper workflows and automated trading-account
   workflows beyond the creatable Trading account type are not built.
-  Scheduled transactions support recurrence, full in-place editing, arithmetic
-  formulas, postpone, enable/disable/delete and due approve/skip. Budgets
+  Scheduled transactions support recurrence, full in-place editing, split
+  arithmetic formulas (decimal literals, + - * / ^ and parentheses), split
+  memo/action, postpone, enable/disable/delete and due approve/skip.
+  Prices keep exact rational precision and convert using nearest stored prices
+  in either direction without online quote fetching. Budgets
   support create/edit/delete, per-period amounts, recurrence editing, notes,
   a default budget and a Budget Report. Online banking is SimpleFIN only.
 - **MCP approvals:** write tools with a `dry_run` field can preview changes, and

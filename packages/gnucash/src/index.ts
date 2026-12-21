@@ -2,6 +2,7 @@
 
 export * from "./account-types.ts";
 export * from "./book-file.ts";
+export * from "./business-entry.ts";
 export * from "./finance.ts";
 export * from "./formula.ts";
 export * from "./general-ledger-export.ts";

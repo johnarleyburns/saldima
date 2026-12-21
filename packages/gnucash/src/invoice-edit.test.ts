@@ -76,6 +76,12 @@ describe("draft invoice and bill editing", () => {
       description: "New line",
       quantity: money(2n),
       unitPrice: money(50n),
+      discount: money(10n),
+      discountType: "PERCENT",
+      discountHow: "POSTTAX",
+      taxable: true,
+      taxIncluded: false,
+      taxTableGuid: "tt-1",
     });
     expect(updatedLine).toMatchObject({
       guid: line.guid,
@@ -83,6 +89,19 @@ describe("draft invoice and bill editing", () => {
       description: "New line",
       quantity: { num: 2n, denom: 1n },
       unitPrice: { num: 50n, denom: 1n },
+      discount: { num: 10n, denom: 1n },
+      discountType: "PERCENT",
+      discountHow: "POSTTAX",
+      taxable: true,
+      taxIncluded: false,
+      taxTableGuid: "tt-1",
+    });
+    doc.updateInvoiceEntry(line.guid, { taxTableGuid: null, discount: money(0n) });
+    expect(doc.invoiceEntries(invoiceId)[0]?.taxTableGuid).toBeNull();
+    doc.updateInvoiceEntry(line.guid, {
+      taxTableGuid: "tt-1",
+      discount: money(10n),
+      taxable: true,
     });
 
     const termsGuid = doc.billTerms()[0]?.guid;
@@ -103,6 +122,11 @@ describe("draft invoice and bill editing", () => {
       date: "2026-01-06",
       quantity: { num: 2n, denom: 1n },
       unitPrice: { num: 50n, denom: 1n },
+      discount: { num: 10n, denom: 1n },
+      discountType: "PERCENT",
+      discountHow: "POSTTAX",
+      taxable: true,
+      taxTableGuid: "tt-1",
     });
   });
 
@@ -159,12 +183,24 @@ describe("draft invoice and bill editing", () => {
         description: "New expense",
         quantity: money(3n),
         unitPrice: money(10n),
+        discount: money(5n),
+        discountType: "AMOUNT",
+        discountHow: "PRETAX",
+        taxable: true,
+        taxIncluded: true,
+        taxTableGuid: "tt-2",
       }),
     ).toMatchObject({
       date: "2026-02-03",
       description: "New expense",
       quantity: { num: 3n, denom: 1n },
       unitPrice: { num: 10n, denom: 1n },
+      discount: { num: 5n, denom: 1n },
+      discountType: "AMOUNT",
+      discountHow: "PRETAX",
+      taxable: true,
+      taxIncluded: true,
+      taxTableGuid: "tt-2",
     });
 
     const receivable = doc

@@ -9,13 +9,12 @@
  */
 
 import {
-  addDays,
   addMoney,
+  businessDueDate,
   type GncXmlDocument,
   GncXmlError,
   type Money,
   money,
-  multiplyMoney,
   negateMoney,
   type XmlBill,
   type XmlInvoice,
@@ -66,7 +65,7 @@ function invoiceTotal(document: GncXmlDocument, invoice: XmlInvoice): Money {
   return document
     .invoiceEntries(invoice.guid)
     .reduce(
-      (total, entry) => addMoney(total, multiplyMoney(entry.quantity, entry.unitPrice)),
+      (total, entry) => addMoney(total, document.calculateEntryTotals(entry).total),
       ZERO,
     );
 }
@@ -75,7 +74,7 @@ function billTotal(document: GncXmlDocument, bill: XmlBill): Money {
   return document
     .billEntries(bill.guid)
     .reduce(
-      (total, entry) => addMoney(total, multiplyMoney(entry.quantity, entry.unitPrice)),
+      (total, entry) => addMoney(total, document.calculateEntryTotals(entry).total),
       ZERO,
     );
 }
@@ -195,10 +194,7 @@ export function ownerReport(
     }
 
     const terms = entry.termsGuid ? document.billTerm(entry.termsGuid) : undefined;
-    const dueDate =
-      terms?.dueDays !== null && terms?.dueDays !== undefined
-        ? addDays(day, terms.dueDays)
-        : day;
+    const dueDate = businessDueDate(terms, day);
     const outstanding = outstandingByDocument.get(entry.guid) ?? ZERO;
     agingItems.push({
       guid: entry.guid,

@@ -871,7 +871,11 @@ class SqliteBookBuilder {
             ? intOf(childText(proximo, "disc-day"))
             : null
           : null;
-      const discountSource = days ? first(days, "discount") : undefined;
+      const discountSource = days
+        ? first(days, "discount")
+        : proximo
+          ? first(proximo, "discount")
+          : undefined;
       const [discNum, discDenom] = discountSource
         ? rationalParts(decode(text(discountSource)))
         : [0n, 1n];
