@@ -1244,9 +1244,8 @@ export function toolDeleteAccount(
     throw new GncXmlError("Move or delete this account's children before deleting it.");
   }
   if (
-    document
-      .transactions()
-      .some((tx) => tx.splits.some((split) => split.accountGuid === args.account_id))
+    document.transactionsMatching({ accountGuid: args.account_id, limit: 1 })
+      .totalMatched > 0
   ) {
     throw new GncXmlError("This account has transactions and cannot be deleted.");
   }

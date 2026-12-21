@@ -61,10 +61,12 @@
  * parse-only retained memory dropped from 115.38 MB to 104.91 MB.
  */
 
+import { GuidIndex } from "./guid-index.ts";
 import { GuidPool } from "./guid-pool.ts";
-import type { Money } from "./money.ts";
+import { equalsMoney, type Money } from "./money.ts";
 import { MoneyVector } from "./money-vector.ts";
 import { StringPool } from "./string-pool.ts";
+import { NullableUint32Column, Uint32Column } from "./typed-columns.ts";
 import { UniqueGuidColumn } from "./unique-guid-column.ts";
 
 export interface SplitRecord {
@@ -86,17 +88,17 @@ export class SplitTable {
   private readonly guids = new UniqueGuidColumn();
   private readonly accountGuids = new GuidPool();
   private readonly strings = new StringPool();
-  private readonly values = new MoneyVector();
-  private readonly quantities = new MoneyVector();
-  private readonly guidId: number[] = [];
-  private readonly accountGuidId: number[] = [];
-  private readonly memoId: number[] = [];
-  private readonly actionId: number[] = [];
-  private readonly reconcileStateId: number[] = [];
-  private readonly reconcileDateId: (number | null)[] = [];
-  private readonly valueIndex: number[] = [];
-  private readonly quantityIndex: number[] = [];
-  private readonly indexByGuid = new Map<string, number>();
+  /** One shared money pool: value and quantity share an id when equal (the normal case). */
+  private readonly moneys = new MoneyVector();
+  private readonly guidId = new Uint32Column();
+  private readonly accountGuidId = new Uint32Column();
+  private readonly memoId = new Uint32Column();
+  private readonly actionId = new Uint32Column();
+  private readonly reconcileStateId = new Uint32Column();
+  private readonly reconcileDateId = new NullableUint32Column();
+  private readonly valueIndex = new Uint32Column();
+  private readonly quantityIndex = new Uint32Column();
+  private readonly indexByGuid = new GuidIndex();
 
   /** How many splits are stored. */
   get size(): number {
@@ -122,8 +124,12 @@ export class SplitTable {
     this.reconcileDateId.push(
       record.reconcileDate === null ? null : this.strings.intern(record.reconcileDate),
     );
-    this.valueIndex.push(this.values.push(record.value));
-    this.quantityIndex.push(this.quantities.push(record.quantity));
+    const valueId = this.moneys.push(record.value);
+    const quantityId = equalsMoney(record.value, record.quantity)
+      ? valueId
+      : this.moneys.push(record.quantity);
+    this.valueIndex.push(valueId);
+    this.quantityIndex.push(quantityId);
     this.indexByGuid.set(record.guid, index);
     return index;
   }
@@ -131,39 +137,63 @@ export class SplitTable {
   /** The split record at `index`. Throws a `RangeError` for a never-issued index. */
   get(index: number): SplitRecord {
     this.assertValidIndex(index);
-    const reconcileDateId = this.reconcileDateId[index] as number | null;
+    const reconcileDateId = this.reconcileDateId.get(index);
     return {
-      guid: this.guids.toHex(this.guidId[index] as number),
-      accountGuid: this.accountGuids.toHex(this.accountGuidId[index] as number),
-      memo: this.strings.get(this.memoId[index] as number),
-      action: this.strings.get(this.actionId[index] as number),
-      reconcileState: this.strings.get(this.reconcileStateId[index] as number),
+      guid: this.guids.toHex(this.guidId.get(index)),
+      accountGuid: this.accountGuids.toHex(this.accountGuidId.get(index)),
+      memo: this.strings.get(this.memoId.get(index)),
+      action: this.strings.get(this.actionId.get(index)),
+      reconcileState: this.strings.get(this.reconcileStateId.get(index)),
       reconcileDate:
         reconcileDateId === null ? null : this.strings.get(reconcileDateId),
-      value: this.values.get(this.valueIndex[index] as number),
-      quantity: this.quantities.get(this.quantityIndex[index] as number),
+      value: this.moneys.get(this.valueIndex.get(index)),
+      quantity: this.moneys.get(this.quantityIndex.get(index)),
     };
   }
 
   setValue(index: number, value: Money): void {
     this.assertValidIndex(index);
-    this.values.set(this.valueIndex[index] as number, value);
+    const valueId = this.valueIndex.get(index);
+    const quantityId = this.quantityIndex.get(index);
+    if (valueId === quantityId) {
+      const previous = this.moneys.get(valueId);
+      if (!equalsMoney(previous, value)) {
+        const quantityCopy = this.moneys.push(previous);
+        this.quantityIndex.set(index, quantityCopy);
+        const nextValue = this.moneys.push(value);
+        this.valueIndex.set(index, nextValue);
+      }
+      return;
+    }
+    this.moneys.set(valueId, value);
   }
 
   setQuantity(index: number, quantity: Money): void {
     this.assertValidIndex(index);
-    this.quantities.set(this.quantityIndex[index] as number, quantity);
+    const valueId = this.valueIndex.get(index);
+    const quantityId = this.quantityIndex.get(index);
+    if (valueId === quantityId) {
+      const previous = this.moneys.get(quantityId);
+      if (!equalsMoney(previous, quantity)) {
+        const valueCopy = this.moneys.push(previous);
+        this.valueIndex.set(index, valueCopy);
+        const nextQuantity = this.moneys.push(quantity);
+        this.quantityIndex.set(index, nextQuantity);
+      }
+      return;
+    }
+    this.moneys.set(quantityId, quantity);
   }
 
   setReconcileState(index: number, state: string): void {
     this.assertValidIndex(index);
-    this.reconcileStateId[index] = this.strings.intern(state);
+    this.reconcileStateId.set(index, this.strings.intern(state));
   }
 
   /** `null` clears the reconcile date (e.g. when a split is un-reconciled). */
   setReconcileDate(index: number, date: string | null): void {
     this.assertValidIndex(index);
-    this.reconcileDateId[index] = date === null ? null : this.strings.intern(date);
+    this.reconcileDateId.set(index, date === null ? null : this.strings.intern(date));
   }
 
   private assertValidIndex(index: number): void {

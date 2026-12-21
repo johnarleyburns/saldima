@@ -40,6 +40,8 @@ import {
   MAX_BOOK_IMPORT_BYTES,
   MAX_BOOK_XML_BYTES,
   MAX_IMPORTED_TRANSACTIONS,
+  MAX_SQLITE_IMPORT_BYTES,
+  MAX_SQLITE_XML_BYTES,
   MAX_STATEMENT_IMPORT_BYTES,
   type Money,
   money,
@@ -55,6 +57,7 @@ import {
   parseMoneyHalfUp,
   type Recurrence,
   readBookDocument,
+  readBookXmlChunks,
   readSqliteBookDocument,
   type ScheduleExportRow,
   serializeGeneralLedgerCsv,
@@ -139,7 +142,7 @@ import {
   totpUri,
   verifyPassword,
 } from "./auth.ts";
-import { bookTotals, rolledUpTotals, sumSplitBalances } from "./balances.ts";
+import { bookTotals, rolledUpTotals } from "./balances.ts";
 import {
   applyBillingUpdate,
   billingExemptPath,
@@ -153,7 +156,7 @@ import {
   type WriteOnlyR2BucketLike,
   writeOnlyBucket,
 } from "./book-backups.ts";
-import { BookXmlStore } from "./book-xml-store.ts";
+import { BookXmlStore, gzipTextChunks } from "./book-xml-store.ts";
 import {
   BOOK_COOKIE,
   BOOK_CURRENCIES,
@@ -255,6 +258,8 @@ import {
 } from "./data-access/totp-resets.ts";
 import {
   insertTransactionProvenance,
+  insertTransactionProvenanceBatch,
+  type TransactionProvenanceEntry,
   type TransactionProvenanceRow,
 } from "./data-access/transaction-provenance.ts";
 import { designCss } from "./design.ts";
@@ -400,6 +405,15 @@ import {
   trialBalanceFromTotals,
 } from "./reports.ts";
 import type { SignupPlan } from "./signup.ts";
+import {
+  type BookSqlLike,
+  bookXmlByteLength,
+  ensureSqliteBookSchema,
+  SQLITE_BOOK_THRESHOLD_BYTES,
+  SqliteBookDocument,
+  SqliteBookStore,
+  UnsupportedLargeBookError,
+} from "./sqlite-book-store.ts";
 import { StatementStore } from "./statement-store.ts";
 import {
   epochMs,
@@ -752,8 +766,10 @@ interface SqlStorageLike {
 
 interface DurableObjectStateLike {
   readonly id: { toString(): string };
+  readonly blockConcurrencyWhile?: <T>(closure: () => Promise<T>) => Promise<T>;
   readonly storage: {
     readonly sql: SqlStorageLike;
+    readonly transactionSync?: <T>(closure: () => T) => T;
     setAlarm(scheduledTime: number | Date): Promise<void>;
   };
 }
@@ -1155,8 +1171,9 @@ function tooManyTransactions(count: number, source: string): string {
  * Why there is a size limit at all, said plainly: the limit is Saldima's
  * for now (see `memory-budget.ts`), not something wrong with the book.
  */
-const BOOK_TOO_LARGE_DETAIL = `Saldima can import books of up to about 3,000 transactions (${megabytes(MAX_BOOK_XML_BYTES)} of GnuCash XML) for now; larger books are not supported yet, and nothing in your current book was changed.`;
+const BOOK_TOO_LARGE_DETAIL = `Saldima can import books of up to ${megabytes(MAX_BOOK_XML_BYTES)} of GnuCash XML (gzip-compressed uploads up to ${megabytes(MAX_BOOK_IMPORT_BYTES)}); larger books are refused without changing your current book.`;
 const BOOK_XML_TOO_LARGE = `That book is too large to import: its GnuCash XML is over ${megabytes(MAX_BOOK_XML_BYTES)} once decompressed (a compressed file can be much smaller than the book inside it). ${BOOK_TOO_LARGE_DETAIL}`;
+const SQLITE_XML_TOO_LARGE = `That SQLite book is too large to import: its GnuCash XML would be over ${megabytes(MAX_SQLITE_XML_BYTES)} once converted (SQLite book uploads are limited to ${megabytes(MAX_SQLITE_IMPORT_BYTES)} for now). Larger books can be exported from GnuCash as gzip XML instead. ${BOOK_TOO_LARGE_DETAIL}`;
 /**
  * Desktop GnuCash's own "Save As..." dialog has a "Data Format" list with
  * `xml` and `sqlite3` entries (see the GnuCash guide's "Saving Files"
@@ -1833,6 +1850,7 @@ const BOOK_TS_CSP =
 export class Book {
   private readonly app: BookApp;
   private readonly store: BookXmlStore;
+  private readonly sqliteBooks: SqliteBookStore;
   private readonly receipts: ReceiptStore;
   private readonly statements: StatementStore;
   private readonly vault: VaultStore;
@@ -1845,11 +1863,13 @@ export class Book {
     const regularBackup = this.env.BOOK_BACKUPS
       ? new BookBackupWriter(writeOnlyBucket(this.env.BOOK_BACKUPS))
       : undefined;
+    this.sqliteBooks = new SqliteBookStore(this.sqliteBookSql());
     this.store = new BookXmlStore(
       this.env.R2,
       this.state.id.toString(),
       this.env.MASTER_KEY ?? "",
       regularBackup,
+      this.sqliteBooks,
     );
     this.receipts = new ReceiptStore(
       this.env.R2,
@@ -1869,11 +1889,28 @@ export class Book {
     return this.state.storage.sql;
   }
 
+  private sqliteBookSql(): BookSqlLike {
+    const storage = this.state.storage;
+    const state = this.state;
+    return {
+      exec: (query, ...bindings) => storage.sql.exec(query, ...bindings),
+      transactionSync<U>(closure: () => U): U {
+        return storage.transactionSync ? storage.transactionSync(closure) : closure();
+      },
+      blockConcurrencyWhile<U>(closure: () => Promise<U>): Promise<U> {
+        return state.blockConcurrencyWhile
+          ? state.blockConcurrencyWhile(closure)
+          : closure();
+      },
+    };
+  }
+
   private rows<T>(query: string, ...bindings: Array<string | number | null>): T[] {
     return this.sql.exec(query, ...bindings).toArray() as T[];
   }
 
   private migrate(): void {
+    ensureSqliteBookSchema(this.sqliteBookSql());
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_users (
         id TEXT PRIMARY KEY,
@@ -6211,7 +6248,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const asOf = stringArg(args, "as_of") ?? nowIso().slice(0, 10);
         const targetDocument = dryRun
-          ? GncXmlDocument.parse(document.serialize())
+          ? GncXmlDocument.parseChunks(document.serializeChunks())
           : document;
         const result = await this.processDueScheduledTransactions(
           targetDocument,
@@ -7999,7 +8036,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     },
   ): Promise<T & { dry_run: boolean }> {
     if (dryRun) {
-      const clone = GncXmlDocument.parse(liveDocument.serialize());
+      const clone = GncXmlDocument.parseChunks(liveDocument.serializeChunks());
       return { ...fn(clone), dry_run: true };
     }
     const result = fn(liveDocument);
@@ -8161,28 +8198,6 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }));
   }
 
-  private async splitRows(bookId: string): Promise<ReportSplit[]> {
-    const document = await this.store.get(bookId);
-    if (!document) return [];
-    return document.transactions().flatMap((transaction) => {
-      const closing = document.transactionIsClosing(transaction.guid);
-      return transaction.splits.map((split) => ({
-        accountGuid: split.accountGuid,
-        value: split.value,
-        date: transaction.datePosted,
-        transactionGuid: transaction.guid,
-        description: transaction.description,
-        transactionNum: transaction.num,
-        closing,
-        voided: transaction.voided,
-        reconcileState: split.reconcileState,
-        reconcileDate: split.reconcileDate,
-        currency: transaction.currency,
-        ...(split.memo ? { memo: split.memo } : {}),
-      }));
-    });
-  }
-
   /**
    * Every split belonging to a transaction in `[from, to]` (optionally
    * restricted to one account), shaped identically to `splitRows`, but via
@@ -8234,7 +8249,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
   }
 
   private async balanceMap(bookId: string): Promise<Map<string, Money>> {
-    return sumSplitBalances(await this.splitRows(bookId));
+    const document = await this.store.get(bookId);
+    const balances = new Map<string, Money>();
+    if (!document) return balances;
+    for (const account of document.accounts()) {
+      balances.set(account.guid, document.accountBalanceAsOf(account.guid));
+    }
+    return balances;
   }
 
   /**
@@ -9261,7 +9282,7 @@ ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
         `<h1>Import a GnuCash book</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">Accepts a .gnucash book saved by desktop GnuCash 4.14 or 5.x, in either of its formats: XML (plain or gzip-compressed, GnuCash's default) or SQLite. Importing replaces everything in <strong>${escapeHtml(this.activeBook(c).name)}</strong> only -- accounts, transactions, scheduled transactions, budgets and prices -- with the uploaded book, exactly as GnuCash saved it.</p>
-<p class="muted">For now, Saldima can import books of up to about 3,000 transactions (${megabytes(MAX_BOOK_XML_BYTES)} of GnuCash XML).</p>
+<p class="muted">Saldima accepts GnuCash XML books up to ${megabytes(MAX_BOOK_XML_BYTES)} of decompressed XML (gzip uploads up to ${megabytes(MAX_BOOK_IMPORT_BYTES)}) and SQLite books up to ${megabytes(MAX_SQLITE_IMPORT_BYTES)}.</p>
 <form method="post" action="/app/import" enctype="multipart/form-data" class="form-card">
 <label for="file">Book file</label>
 <input id="file" name="file" type="file" required accept=".gnucash,.sqlite,.sqlite3,.db,application/gzip,application/xml,application/vnd.sqlite3,application/x-sqlite3">
@@ -9302,6 +9323,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     } catch {
       return this.importPage(c, "That file is not a GnuCash book.");
     }
+    if (format === "sqlite" && bytes.byteLength > MAX_SQLITE_IMPORT_BYTES) {
+      return this.importPage(c, SQLITE_XML_TOO_LARGE);
+    }
     // The uploaded document itself becomes the book -- never a rebuild from
     // the fields this app models -- so everything desktop GnuCash wrote
     // (memos, quantities, reconcile state, numbers, scheduled transactions,
@@ -9314,14 +9338,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     // than held alongside it: they are all saved in R2 already, and the next
     // request that needs one reloads it.
     this.store.clearAll();
-    const limits = { maxXmlBytes: MAX_BOOK_XML_BYTES };
+    const limits = {
+      maxXmlBytes: format === "sqlite" ? MAX_SQLITE_XML_BYTES : MAX_BOOK_XML_BYTES,
+    };
+    const bookIdForImport = c.get("bookId");
     let document: GncXmlDocument;
     if (format === "sqlite") {
       try {
         document = await readSqliteBookDocument(bytes, sqliteWasm, limits);
       } catch (error) {
         if (error instanceof BookTooLargeError) {
-          return this.importPage(c, BOOK_XML_TOO_LARGE);
+          return this.importPage(c, SQLITE_XML_TOO_LARGE);
         }
         const reason =
           error instanceof BookFormatError ? error.message : "it could not be read";
@@ -9329,6 +9356,31 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           c,
           `That file is a GnuCash SQLite book Saldima could not import: ${reason}. ${SQLITE_IMPORT_FALLBACK}`,
         );
+      }
+    } else if (bookXmlByteLength(bytes) >= SQLITE_BOOK_THRESHOLD_BYTES) {
+      try {
+        document = await this.sqliteBooks.importXml(
+          bookIdForImport,
+          readBookXmlChunks(bytes, limits),
+        );
+      } catch (error) {
+        if (!(error instanceof UnsupportedLargeBookError)) {
+          if (error instanceof BookTooLargeError) {
+            return this.importPage(c, BOOK_XML_TOO_LARGE);
+          }
+          return this.importPage(c, "That file is not a GnuCash XML book.");
+        }
+        // Rich book (slots/business/scheduled/budgets/prices): use the
+        // in-memory compact parser instead. Staging rows were cleaned up by
+        // importPlainXmlToSqlite, so the live book is untouched.
+        try {
+          document = await readBookDocument(bytes, limits);
+        } catch (fallbackError) {
+          if (fallbackError instanceof BookTooLargeError) {
+            return this.importPage(c, BOOK_XML_TOO_LARGE);
+          }
+          return this.importPage(c, "That file is not a GnuCash XML book.");
+        }
       }
     } else {
       try {
@@ -9344,8 +9396,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (accountCount === 0) {
       return this.importPage(c, "The book has no accounts.");
     }
-    const bookId = c.get("bookId");
-    await this.store.save(bookId, document, nowIso());
+    const bookId = bookIdForImport;
+    if (
+      format === "xml" &&
+      bytes.byteLength >= 2 &&
+      bytes[0] === 0x1f &&
+      bytes[1] === 0x8b
+    ) {
+      await this.store.saveImportedGzippedXml(bookId, bytes, document, nowIso());
+    } else {
+      await this.store.save(bookId, document, nowIso());
+    }
     this.sql.exec("UPDATE gcw_books SET template_id = 'imported' WHERE id = ?", bookId);
     const currencyCode = document
       .commodities()
@@ -9359,13 +9420,29 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
     const actor = this.actorForSession(session);
     const enteredAt = nowIso();
-    for (const transaction of document.transactions()) {
-      this.recordTransactionProvenance(bookId, transaction.guid, actor, {
-        kind: "book_import",
-        label: `Imported from GnuCash file "${file.name}"`,
+    const provenanceBatch: TransactionProvenanceEntry[] = [];
+    const flushProvenance = (): void => {
+      if (provenanceBatch.length === 0) return;
+      insertTransactionProvenanceBatch(this.sql, provenanceBatch);
+      provenanceBatch.length = 0;
+    };
+    for (const guid of document.transactionGuids()) {
+      provenanceBatch.push({
+        bookId,
+        transactionGuid: guid,
+        sourceKind: "book_import",
+        sourceLabel: `Imported from GnuCash file "${file.name}"`,
+        sourceRef: null,
+        statementImportId: null,
         enteredAt,
+        enteredByKind: actor.kind,
+        enteredByLabel: actor.label,
+        enteredByUserId: actor.userId,
+        enteredByClientId: actor.kind === "mcp" ? actor.clientId : null,
       });
+      if (provenanceBatch.length >= 50) flushProvenance();
     }
+    flushProvenance();
     this.logAudit(
       bookId,
       actor,
@@ -10080,7 +10157,7 @@ ${
     // leave a half-applied import behind on any failure below -- making
     // "Nothing was imported" untrue and letting the next unrelated save
     // persist it.
-    const document = GncXmlDocument.parse(live.serialize());
+    const document = GncXmlDocument.parseChunks(live.serializeChunks());
     const currency = this.bookById(bookId)?.currency ?? "USD";
     const pathToGuid = existingIifAccountPaths(document);
     const postedTransactions: Array<{
@@ -10215,12 +10292,7 @@ ${
     const book = this.activeBook(c);
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
-    const gzipped = await new Response(
-      new Blob([new TextEncoder().encode(document.serialize())])
-        .stream()
-        .pipeThrough(new CompressionStream("gzip")),
-    ).arrayBuffer();
-    return new Response(gzipped, {
+    return new Response(gzipTextChunks(document.serializeChunks()), {
       headers: {
         "content-type": "application/gzip",
         "content-disposition": `attachment; filename="${bookExportFilename(book.name)}"`,
@@ -11048,7 +11120,6 @@ ${body}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
-    const splits = await this.splitRows(bookId);
     const book = this.bookById(bookId);
     const today = nowIso().slice(0, 10);
     const { from: fromRaw, to: toRaw } = resolveDateRange(
@@ -11057,6 +11128,10 @@ ${body}
       today,
     );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
+    const splits = await this.splitRowsInRange(bookId, {
+      ...(period.from && { from: period.from }),
+      ...(period.to && { to: period.to }),
+    });
 
     // The Qualified Joint Venture election is a Schedule C mechanism for a
     // co-owning married couple electing out of partnership treatment; this
@@ -11899,7 +11974,7 @@ ${notes ? `<h2>Notes</h2><p>${escapeHtml(notes)}</p>` : ""}`;
       ],
       [
         "Reports",
-        "Saldima's Reports page includes Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Account Summary, Transaction Report, Reconciliation Report, Future Scheduled Transactions Summary, Portfolio Report, A/R and A/P Aging, Monthly Multicolumn reports, Saved report configurations, Budget Reports (from each Budget) and Schedule C/E tax schedules with CSV/Excel/TXF exports. Each report page has its own date range or as-of date, optional Report currency conversion, and a Print / Save as PDF link. Closing entries from Close Book are excluded from Income Statement and Transaction Report by default.",
+        "Saldima's Reports page includes Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Account Summary, Transaction Report, Reconciliation Report and Future Scheduled Transactions Summary, plus Portfolio Report, A/R and A/P Aging, Monthly Multicolumn reports, Saved report configurations, Budget Reports (from each Budget) and Schedule C/E tax schedules with CSV/Excel/TXF exports. Each report page has its own date range or as-of date, optional Report currency conversion, and a Print / Save as PDF link. Closing entries from Close Book are excluded from Income Statement and Transaction Report by default.",
       ],
       [
         "Tools, securities and investments",
@@ -18374,6 +18449,12 @@ ${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
     const book = this.activeBook(c);
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
+    if (document instanceof SqliteBookDocument) {
+      return c.text(
+        "SQLite export is not available for large books stored in SQLite mode. Use Download .gnucash file (XML) instead; desktop GnuCash opens it directly.",
+        409,
+      );
+    }
     const bytes = await serializeSqliteBook(document, sqliteWasm);
     const body = new ArrayBuffer(bytes.byteLength);
     new Uint8Array(body).set(bytes);
@@ -18789,7 +18870,7 @@ ${output}`,
     const accounts = document
       .accounts()
       .filter((account) => account.type === "STOCK" || account.type === "MUTUAL");
-    const transactions = document.transactions();
+    const transactions = accounts.length > 0 ? document.transactions() : [];
     const holdings = accounts.map((account) => {
       let units = money(0n);
       let bookValue = money(0n);

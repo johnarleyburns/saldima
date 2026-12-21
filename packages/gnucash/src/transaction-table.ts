@@ -45,7 +45,9 @@
  * invalidating any index a caller still holds.
  */
 
+import { GuidIndex } from "./guid-index.ts";
 import { StringPool } from "./string-pool.ts";
+import { NullableUint32Column, Uint32Column } from "./typed-columns.ts";
 import { UniqueGuidColumn } from "./unique-guid-column.ts";
 
 export interface CommodityRef {
@@ -66,19 +68,24 @@ export interface TransactionRecord {
 export class TransactionTable {
   private readonly guids = new UniqueGuidColumn();
   private readonly strings = new StringPool();
-  private readonly guidId: number[] = [];
-  private readonly currencySpaceId: (number | null)[] = [];
-  private readonly currencyIdId: (number | null)[] = [];
-  private readonly numId: number[] = [];
-  private readonly datePostedId: number[] = [];
-  private readonly dateEnteredId: number[] = [];
-  private readonly descriptionId: number[] = [];
-  private readonly indexByGuid = new Map<string, number>();
+  private readonly guidId = new Uint32Column();
+  private readonly currencySpaceId = new NullableUint32Column();
+  private readonly currencyIdId = new NullableUint32Column();
+  private readonly numId = new Uint32Column();
+  private readonly datePostedId = new Uint32Column();
+  private readonly dateEnteredId = new Uint32Column();
+  private readonly descriptionId = new Uint32Column();
+  private readonly indexByGuid = new GuidIndex();
   private readonly deleted = new Set<number>();
 
   /** How many live (not deleted) transactions are stored. */
   get size(): number {
     return this.indexByGuid.size;
+  }
+
+  /** The total number of rows ever allocated (including deleted tombstones). */
+  get rowCount(): number {
+    return this.guidId.length;
   }
 
   /** The index already assigned to `guid`, or `undefined` if it is unknown or was deleted. */
@@ -110,10 +117,10 @@ export class TransactionTable {
   /** The transaction record at `index`. Throws a `RangeError` for a deleted or never-issued index. */
   get(index: number): TransactionRecord {
     this.assertLiveIndex(index);
-    const currencySpaceId = this.currencySpaceId[index] as number | null;
-    const currencyIdId = this.currencyIdId[index] as number | null;
+    const currencySpaceId = this.currencySpaceId.get(index);
+    const currencyIdId = this.currencyIdId.get(index);
     return {
-      guid: this.guids.toHex(this.guidId[index] as number),
+      guid: this.guids.toHex(this.guidId.get(index)),
       currency:
         currencySpaceId === null || currencyIdId === null
           ? null
@@ -121,10 +128,10 @@ export class TransactionTable {
               space: this.strings.get(currencySpaceId),
               id: this.strings.get(currencyIdId),
             },
-      num: this.strings.get(this.numId[index] as number),
-      datePosted: this.strings.get(this.datePostedId[index] as number),
-      dateEntered: this.strings.get(this.dateEnteredId[index] as number),
-      description: this.strings.get(this.descriptionId[index] as number),
+      num: this.strings.get(this.numId.get(index)),
+      datePosted: this.strings.get(this.datePostedId.get(index)),
+      dateEntered: this.strings.get(this.dateEnteredId.get(index)),
+      description: this.strings.get(this.descriptionId.get(index)),
     };
   }
 
@@ -134,9 +141,14 @@ export class TransactionTable {
     if (index < 0 || index >= this.guidId.length || !Number.isInteger(index)) {
       throw new RangeError(`unknown transaction index: ${index}`);
     }
-    const guid = this.guids.toHex(this.guidId[index] as number);
+    const guid = this.guids.toHex(this.guidId.get(index));
     this.indexByGuid.delete(guid);
     this.deleted.add(index);
+  }
+
+  /** Whether `index` has been deleted. */
+  isDeleted(index: number): boolean {
+    return this.deleted.has(index);
   }
 
   /** Every live transaction, in push order, paired with its index. */

@@ -52,7 +52,13 @@ export class StringPool {
     this.offsetByid.push(this.bytesUsed);
     this.lengthByid.push(encoded.length);
     this.bytesUsed += encoded.length;
-    this.idByValue.set(value, id);
+    // Decode once to a flat copy for the lookup map. V8's `String.slice`
+    // from a parsed XML document creates a SlicedString whose parent is
+    // the entire 100+ MB XML string; retaining those keys in this Map
+    // would keep the whole source document alive for the book's lifetime.
+    // Map keys are only unique values (dates, descriptions, currencies),
+    // so this copy is tiny compared with the retained XML string.
+    this.idByValue.set(this.decoder.decode(encoded), id);
     return id;
   }
 

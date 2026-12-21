@@ -5,81 +5,50 @@
  * takes once it is a live `GncXmlDocument` -- not from what seems a
  * reasonable file size. A Cloudflare Durable Object has a hard 128 MB
  * memory limit; the `Book` DO holds the book being served, the request,
- * and (once any SQLite book has been imported in that isolate) sql.js's
- * WebAssembly heap, all in that same 128 MB. Over the limit the DO is
- * killed mid-request, so these caps refuse an upload up front instead.
+ * and (if any SQLite book has been opened in that isolate) sql.js's
+ * WebAssembly heap, all in that same 128 MB.
  *
- * These ratios were first measured (#252/#253) against a `GncXmlDocument`
- * that retained a full generic-DOM parse tree for the book's entire
- * lifetime -- the caps below were marked temporary at the time (#253)
- * because the real fix, a more compact in-memory representation, had not
- * been built yet.
+ * Two generations of compact-model work are reflected here:
  *
- * That representation has since shipped (#256-#268: `GuidPool`/
- * `StringPool`/`MoneyVector` interning, columnarized accounts/commodities/
- * transactions/splits, `UniqueGuidColumn`, and secondary indices --
- * `TransactionDateIndex` for date/account-scoped queries,
- * `AccountBalanceIndex` for O(log n) balance lookups). `GncXmlDocument` is
- * now dense per-row columnar tables plus those indices, not a DOM tree,
- * and every report/page/export/MCP-tool call site that used to
- * materialize every transaction in the book just to answer one page's
- * worth of it (`document.transactions()` + a JS filter) was converted to
- * a scoped index query or a non-materializing predicate scan instead
- * (#263-#268) -- so a page view on an already-resident book no longer
- * re-pays a second whole-book cost on top of what's already parsed.
+ * 1. #256-#268 replaced the generic XML DOM with columnar tables and
+ *    scoped query indexes.
+ * 2. The streaming XML importer + streaming serializer + typed-array
+ *    indexes now ingest a GnuCash XML file chunk by chunk without ever
+ *    materializing the ~125 MB XML text or the ~2.66M-node DOM, and write
+ *    XML back through `CompressionStream` in bounded chunks.
  *
- * Re-measuring the same ratios below against that shipped representation
- * (same method as `memory-budget.test.ts`'s header, same fixtures the
- * numbers below were first measured against) shows a real, substantial
- * drop in RETAINED memory (what a parsed book holds once resident):
+ * Fresh measurements against `gronewald-gl-full.gnucash` (102,429
+ * transactions, 256,232 splits, 124.8 MB XML / 119.0 MiB, 10.1 MB gzip):
+ * - retained document (heapUsed + external delta after full GC):
+ *   ~56.7 MiB total (~0.48 bytes per byte of XML, ~580 bytes/transaction);
+ * - peak live-memory delta during streaming import: ~84 MiB (~0.70 bytes
+ *   per byte of XML);
+ * - `serializeChunks()`: ~2.7s and ~64 KiB bounded output chunks, with no
+ *   full XML string or temporary per-transaction node tree;
+ * - 2024-12 fixture (2.96 MB XML): tiny retained footprint, streaming
+ *   read in tens of milliseconds.
  *
- * - `gronewald-gl-2024-12`: 2.7 MB of XML -> 5.9 MB heap + 3.3 MB external
- *   (was 19 MB heap, ~7x).
- * - `gronewald-gl-2023-07`: 6.2 MB of XML -> 11.6 MB heap + 7.2 MB external
- *   (was 46 MB heap, ~7x).
- * - `gronewald-gl-full` (102,429 transactions, the "10 MB gzip file holds
- *   ~790 MB" case): 113 MB of XML -> 182 MB heap + 124 MB external, 306 MB
- *   total (was 673 MB heap + 111 MB external, 784 MB total) -- heap alone
- *   dropped from ~5.7x to ~1.6x its XML text; including external memory
- *   too, total retained dropped from ~6.6x to ~2.7x.
- * - Per transaction, a parsed book now holds roughly 1.9-2.5 KB in heap
- *   alone (was 7.6-9 KB), ~3.1-3.8 KB counting external memory too.
+ * Ratios below are rounded conservatively upward from those measurements.
+ * The 120 MiB XML cap is intentionally sized to admit the full Gronewald
+ * fixture (119.04 MiB XML) while leaving headroom under the 128 MiB DO
+ * limit even with V8/GC and the app isolate in the same object.
  *
- * `RETAINED_BYTES_PER_XML_BYTE` and `DOCUMENT_BYTES_PER_TRANSACTION` below
- * are deliberately NOT lowered to match: they were derived from, and
- * `memory-budget.test.ts` still checks against, the OLD (pre-#256) ratios,
- * so the caps below remain the same conservative values they always
- * were -- just with more real headroom underneath them than their own
- * numbers assume. Loosening them needs a dedicated re-derivation pass
- * (new fixture measurements, a new `memory-budget.test.ts` baseline), not
- * a doc-only update; this comment records the real numbers so that pass
- * has a starting point; it does not ship it.
+ * Gzip ratios run 10-15x for GnuCash XML, so the compressed upload size
+ * says nothing reliable about memory: the XML text size is what is bounded.
+ * sql.js's WebAssembly heap is ~21 MB after opening any SQLite book and
+ * stays resident for the isolate's lifetime, so the older SQLite reader
+ * keeps its much smaller 4 MiB XML cap.
  *
- * NOT re-measured here, and still an open question: the IMPORT PEAK ratio
- * (`IMPORT_PEAK_BYTES_PER_XML_BYTE`, ~10-13x) and the workerd RSS
- * cross-check below. Both depend on the save path (`serialize` + encode +
- * gzip) as well as the parsed representation, and importing a whole file
- * in one shot is unchanged by this work -- the import path still reads an
- * entire upload into memory before any of it is usable, which is exactly
- * what a genuine streaming importer would still fix. That is the only
- * sense in which "pending streaming" still applies: not to the resident
- * document model (fixed, measured above), but to the one-shot nature of
- * the import path itself. These caps stay in place unchanged until that
- * ratio is re-measured too.
- *
- * Numbers not revisited above, measured the same way they always were:
- *
- * - Gzip ratios run 10-15x for GnuCash XML, so the compressed upload size
- *   says nothing reliable about memory: the XML text size is what is
- *   bounded.
- * - Peak while importing (parse, then `serialize` + encode + gzip for the
- *   save) is ~10x the XML text for an XML upload and ~13x for a SQLite
- *   one, which also holds the upload bytes in sql.js's in-memory file and
- *   the XML text it converts them to. The same ratios held in workerd
- *   (RSS growth per document loaded, 7.3-8.7x the XML text).
- * - sql.js's WebAssembly memory is 21.1 MB after opening any SQLite book,
- *   whatever its size, and sql.js caches that instance for the isolate's
- *   lifetime, so it stays resident afterwards.
+ * Solution B (apps/web/src/sqlite-book-store.ts) handles plain ledgers at
+ * or above 16 MiB decompressed XML by streaming them directly into the
+ * Book Durable Object's built-in SQLite (`gcw_lb_*` tables), so neither cap
+ * below is what keeps those books inside the 128 MB isolate limit. Rich
+ * books that need unmodelled slots/business/scheduled/budget/price objects
+ * still use this compact in-memory path under the same caps. Local
+ * disposable `workerd` verification imported the full Gronewald fixture
+ * through DO SQLite in ~19s and streamed its ~119 MB XML export in ~11s;
+ * the 120 MiB XML cap leaves that path's rich-book fallback under the DO
+ * ceiling too, while GnuCash SQLite-file uploads keep their 4 MiB cap.
  */
 
 const MiB = 1024 * 1024;
@@ -88,28 +57,39 @@ const MiB = 1024 * 1024;
 export const DURABLE_OBJECT_MEMORY_LIMIT_BYTES = 128 * MiB;
 
 /**
- * The most any import may bring the DO to: 75% of the limit. The rest
- * covers what the ratios here cannot see -- GC needing room to work (V8
- * collects lazily; a heap run right at its limit thrashes, then dies) and
- * books whose shape differs from the measured fixtures.
+ * The most any import may bring the DO to: ~90% of the hard limit, leaving
+ * ~12 MiB for GC headroom and books whose shape differs from the measured
+ * fixtures. The XML streaming path was measured at ~105 MiB live memory
+ * including Node/tsx baseline for the full Gronewald fixture; in workerd
+ * the code isolate is ~20 MB and sql.js is not instantiated by XML import.
  */
-export const IMPORT_MEMORY_CEILING_BYTES = 96 * MiB;
+export const IMPORT_MEMORY_CEILING_BYTES = 116 * MiB;
 
 /**
- * Memory the DO already has committed before an import starts: the Worker
- * isolate with this app's code loaded (20 MB allowed) plus sql.js's
- * resident WebAssembly heap (21.1 MB measured, 22 MB allowed).
+ * Memory the DO has already committed before an XML book import starts:
+ * the Worker isolate with this app's code loaded (20 MB allowed). sql.js
+ * is only instantiated by the SQLite reader/exporter, not by XML import.
+ */
+export const XML_RESIDENT_ALLOWANCE_BYTES = 20 * MiB;
+
+/**
+ * Memory committed when sql.js may be resident too (SQLite reader/exporter
+ * or a DO that previously opened/exported a SQLite book): 20 MB app
+ * isolate + 22 MB sql.js.
  */
 export const RESIDENT_ALLOWANCE_BYTES = (20 + 22) * MiB;
 
-/** Worst measured import peak per byte of XML text (SQLite upload; XML is ~10x). */
-export const IMPORT_PEAK_BYTES_PER_XML_BYTE = 13;
+/** Conservative streamed XML import peak ratio (measured ~0.70 on full Gronewald). */
+export const IMPORT_PEAK_BYTES_PER_XML_BYTE = 0.75;
 
-/** Worst measured retained heap per byte of XML text, once a book is parsed. */
-export const RETAINED_BYTES_PER_XML_BYTE = 8.1;
+/** Conservative retained XML document ratio (measured ~0.48 on full Gronewald). */
+export const RETAINED_BYTES_PER_XML_BYTE = 0.5;
 
-/** Retained memory allowed per transaction in a parsed book (7.6-9 KB measured). */
-export const DOCUMENT_BYTES_PER_TRANSACTION = 10 * 1024;
+/** Conservative retained bytes per transaction (measured ~580 bytes). */
+export const DOCUMENT_BYTES_PER_TRANSACTION = 1024;
+
+/** Older SQLite-import DOM-style peak ratio (unchanged SQLite reader path). */
+export const SQLITE_IMPORT_PEAK_BYTES_PER_XML_BYTE = 13;
 
 /**
  * Peak memory of parsing a bank statement or QuickBooks IIF upload, per
@@ -119,28 +99,39 @@ export const DOCUMENT_BYTES_PER_TRANSACTION = 10 * 1024;
 export const STATEMENT_PARSE_PEAK_BYTES_PER_FILE_BYTE = 13;
 
 /**
- * The most XML text a whole-book import may expand to (decompressed for a
- * gzip XML file, converted for a SQLite one). Peak at the cap:
- * 4 MiB x 13 + 42 MiB resident = 94 MiB, under the 96 MiB ceiling. Real
- * books at this size: `gronewald-gl-2023-01` (3,305 transactions, 3.9 MB
- * of XML, 0.3 MB gzip) fits; `-2023-07` (5,620, 6.5 MB) does not.
+ * The most XML text a whole-book XML import may expand to. 120 MiB admits
+ * the full 102,429-transaction Gronewald fixture (119.04 MiB XML) while
+ * staying within the measured streaming peak ratio + resident allowance;
+ * plain ledgers at or above 16 MiB decompressed XML are instead streamed
+ * into DO SQLite by `apps/web/src/sqlite-book-store.ts`.
  */
-export const MAX_BOOK_XML_BYTES = 4 * MiB;
+export const MAX_BOOK_XML_BYTES = 120 * MiB;
+
+/**
+ * The most XML text a SQLite whole-book import may expand to. The SQLite
+ * reader still renders GnuCash XML into a string/DOM before parsing, so it
+ * keeps the old conservative 4 MiB cap until that path is streamed too.
+ */
+export const MAX_SQLITE_XML_BYTES = 4 * MiB;
 
 /**
  * The most bytes a whole-book upload may be, checked before reading it.
- * Never more than {@linkcode MAX_BOOK_XML_BYTES}: a plain XML file is
- * already its own XML text, and a SQLite file this size converts to more
- * XML than that (SQLite stores ~0.8x the XML's bytes), so anything bigger
- * could only be refused later, after costing memory to find out.
+ * Covers the ~10 MB gzip full Gronewald fixture with headroom; plain XML
+ * larger than this is expected to be uploaded gzipped (GnuCash's default).
+ * The large-book SQLite threshold is the same 16 MiB value applied to the
+ * decompressed XML estimate (`SQLITE_BOOK_THRESHOLD_BYTES`).
  */
-export const MAX_BOOK_IMPORT_BYTES = 4 * MiB;
+export const MAX_BOOK_IMPORT_BYTES = 16 * MiB;
+
+/** SQLite uploads convert to more XML and use the older in-memory reader. */
+export const MAX_SQLITE_IMPORT_BYTES = 4 * MiB;
 
 /**
  * The most bytes a bank-statement (QIF/CSV/OFX) or QuickBooks IIF upload
  * may be. Its parse peak is 13x its size and the book it lands in is
- * resident alongside it: 42 MiB resident + a book at the import cap
- * (4 MiB x 8.1 = 32.4 MiB) + 1 MiB x 13 = 87.4 MiB.
+ * resident alongside it: 42 MiB resident + a book at the XML cap
+ * (120 MiB x 0.5 = 60 MiB) + 1 MiB x 13 = 115 MiB, under the 116 MiB
+ * ceiling.
  */
 export const MAX_STATEMENT_IMPORT_BYTES = 1 * MiB;
 
@@ -148,7 +139,6 @@ export const MAX_STATEMENT_IMPORT_BYTES = 1 * MiB;
  * The most transactions one bank-statement or IIF upload may add. A file
  * under the byte cap can still hold tens of thousands of short rows (a
  * 1 MiB CSV is ~16,000), and committing them grows the live book by
- * ~10 KB each: 42 MiB resident + 32.4 MiB book + 2,000 x 10 KiB
- * (19.5 MiB) = 93.9 MiB.
+ * ~1 KiB each: 42 MiB resident + 60 MiB book + 2,000 x 1 KiB = ~104 MiB.
  */
 export const MAX_IMPORTED_TRANSACTIONS = 2000;

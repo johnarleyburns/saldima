@@ -61,3 +61,47 @@ export function insertTransactionProvenance(
     entry.enteredByClientId,
   );
 }
+
+/**
+ * Inserts a batch of provenance rows in one SQL statement, used by
+ * whole-book imports (which can have >100k transactions) so the DO does
+ * not pay one round-trip per transaction.
+ */
+export function insertTransactionProvenanceBatch(
+  sql: ExecLike,
+  entries: readonly TransactionProvenanceEntry[],
+): void {
+  // Durable Object SQLite caps bound variables (too many SQL variables at
+  // 50 rows x 11 columns); chunk at 8 rows = 88 bindings, comfortably under
+  // the limit while still reducing round trips by ~8x.
+  const CHUNK = 8;
+  for (let start = 0; start < entries.length; start += CHUNK) {
+    const chunk = entries.slice(start, start + CHUNK);
+    const rows: string[] = [];
+    const bindings: Array<string | number | null> = [];
+    for (const entry of chunk) {
+      rows.push("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      bindings.push(
+        entry.bookId,
+        entry.transactionGuid,
+        entry.sourceKind,
+        entry.sourceLabel,
+        entry.sourceRef,
+        entry.statementImportId,
+        entry.enteredAt,
+        entry.enteredByKind,
+        entry.enteredByLabel,
+        entry.enteredByUserId,
+        entry.enteredByClientId,
+      );
+    }
+    sql.exec(
+      `INSERT OR IGNORE INTO gcw_transaction_provenance
+       (book_id, transaction_guid, source_kind, source_label, source_ref,
+        statement_import_id, entered_at, entered_by_kind, entered_by_label,
+        entered_by_user_id, entered_by_client_id)
+       VALUES ${rows.join(", ")}`,
+      ...bindings,
+    );
+  }
+}

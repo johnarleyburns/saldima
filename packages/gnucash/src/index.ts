@@ -24,4 +24,5 @@ export * from "./tax-report-export.ts";
 export * from "./templates.ts";
 export * from "./versions.ts";
 export * from "./xml-document.ts";
+export * from "./xml-stream.ts";
 export * from "./xml-writer.ts";

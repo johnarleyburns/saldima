@@ -11,18 +11,16 @@
  * survives a parse/edit/serialize round trip untouched.
  */
 
-import { AccountBalanceIndex, type BuildEntry } from "./account-balance-index.ts";
+import { AccountBalanceIndex } from "./account-balance-index.ts";
 import { type AccountRecord, AccountTable } from "./account-table.ts";
 import {
   BookFormatError,
   children,
-  findNode,
   first,
   local,
-  parseXml,
   type ReadBookOptions,
   rational,
-  readBookXmlText,
+  readBookXmlChunks,
   text,
   type XmlNode,
 } from "./book-file.ts";
@@ -48,11 +46,14 @@ import {
   type WeekendAdjust,
 } from "./recurrence.ts";
 import { type SplitRecord, SplitTable } from "./split-table.ts";
-import {
-  TransactionDateIndex,
-  type TransactionIndexEntry,
-} from "./transaction-date-index.ts";
+import { TransactionDateIndex } from "./transaction-date-index.ts";
 import { type TransactionRecord, TransactionTable } from "./transaction-table.ts";
+import { Uint32Column } from "./typed-columns.ts";
+import {
+  isStandardTransactionVersion,
+  parseXmlAttributes,
+  StreamingXmlParser,
+} from "./xml-stream.ts";
 
 export class GncXmlError extends Error {
   constructor(message: string) {
@@ -1366,51 +1367,6 @@ const ACCOUNT_SCALAR_LOCAL_NAMES = new Set([
 const COMMODITY_SCALAR_LOCAL_NAMES = new Set(["space", "id", "name", "fraction"]);
 
 /**
- * The direct children of a `<gnc:transaction>` node that
- * {@linkcode TransactionTable} stores as columns. Unlike accounts/commodities,
- * this set and its order are a closed, fixed, verified fact, not something
- * that needs a per-element {@linkcode ChildSlot} order: confirmed by reading
- * the real GnuCash engine's own XML writer
- * (`libgnucash/backend/xml/gnc-transaction-xml-v2.cpp`'s
- * `gnc_transaction_dom_tree_create`, read for behavior only, not copied) --
- * `id, currency, [num], date-posted, date-entered, description, [slots],
- * splits`, always in that relative order, with no other possible top-level
- * field. `<trn:slots>` is kept as a retained extra (same reason as
- * `AccountTable`'s module doc); `<trn:splits>` is handled separately (always
- * rebuilt from {@linkcode SplitTable}, since a split's own mutable fields --
- * value/quantity/reconcile state -- change after creation).
- */
-const TRANSACTION_SCALAR_LOCAL_NAMES = new Set([
-  "id",
-  "currency",
-  "num",
-  "date-posted",
-  "date-entered",
-  "description",
-]);
-
-/**
- * The direct children of a `<trn:split>` node that {@linkcode SplitTable}
- * stores as columns -- same closed/fixed-order guarantee as
- * {@linkcode TRANSACTION_SCALAR_LOCAL_NAMES}, confirmed against the same real
- * writer's `split_to_dom_tree`: `id, [memo], [action], reconciled-state,
- * [reconcile-date], value, quantity, account, [lot], [slots]`. `<split:lot>`
- * (GnuCash's own lot tracking) and `<split:slots>` (void-former-value/
- * -amount while voided, and anything else) are kept as retained extras, in
- * that relative order, for the same "keep what we do not model" reason.
- */
-const SPLIT_SCALAR_LOCAL_NAMES = new Set([
-  "id",
-  "memo",
-  "action",
-  "reconciled-state",
-  "reconcile-date",
-  "value",
-  "quantity",
-  "account",
-]);
-
-/**
  * One position in an account's or commodity's original child order: either
  * one of its columnarized scalar fields (by local name, e.g. `"code"`), or a
  * retained "extra" `XmlNode` this engine never modelled (`<act:slots>`,
@@ -1432,7 +1388,7 @@ type ChildSlot = { readonly scalar: string } | { readonly extra: XmlNode };
  * first occurrence; a repeat is kept as a literal extra, same as `first()`
  * already only ever reading the first one -- or a retained extra node) and
  * the flat list of extra nodes alone (what the node's `.children` gets
- * truncated to). Called once per account/commodity, during `reindex()`.
+ * truncated to). Called once per account/commodity during streamed parsing finalization.
  */
 function buildChildOrder(
   parent: XmlNode,
@@ -1455,70 +1411,6 @@ function buildChildOrder(
 }
 
 /**
- * Splits a `<gnc:transaction>` node's children into its retained extras
- * (`<trn:slots>`, plus -- defensively, never observed in a real file this
- * session -- anything else unmodeled or a repeated scalar beyond the first),
- * for the fixed-order scheme {@linkcode TRANSACTION_SCALAR_LOCAL_NAMES}
- * documents. `splitsWrapped` says whether the original had a `<trn:splits>`
- * wrapper (the modern format) or bare `<trn:split>` children directly under
- * the transaction (an older format `readTransaction` already tolerated on
- * read; preserved here so `serialize()` reproduces the same shape).
- */
-function collectTransactionExtras(
-  transactionNode: XmlNode,
-  splitsWrapped: boolean,
-): XmlNode[] {
-  const seen = new Set<string>();
-  const extras: XmlNode[] = [];
-  for (const child of transactionNode.children) {
-    const tag = local(child.name);
-    if (tag === "splits" || (tag === "split" && !splitsWrapped)) continue;
-    if (TRANSACTION_SCALAR_LOCAL_NAMES.has(tag) && !seen.has(tag)) {
-      seen.add(tag);
-      continue;
-    }
-    extras.push(child);
-  }
-  return extras;
-}
-
-/**
- * Splits a `<trn:split>` node's children into its retained extras: the
- * first `<split:lot>` and first `<split:slots>` (kept apart since
- * {@linkcode GncXmlDocument} tracks each by its own sparse map, not one
- * combined fragment), plus -- defensively -- anything else unmodeled or a
- * repeated occurrence beyond the first, in encounter order.
- */
-function collectSplitExtras(splitNode: XmlNode): {
-  lot: XmlNode | undefined;
-  slots: XmlNode | undefined;
-  other: XmlNode[];
-} {
-  const seen = new Set<string>();
-  let lot: XmlNode | undefined;
-  let slots: XmlNode | undefined;
-  const other: XmlNode[] = [];
-  for (const child of splitNode.children) {
-    const tag = local(child.name);
-    if (SPLIT_SCALAR_LOCAL_NAMES.has(tag)) {
-      if (seen.has(tag)) other.push(child);
-      seen.add(tag);
-      continue;
-    }
-    if (tag === "lot" && lot === undefined) {
-      lot = child;
-      continue;
-    }
-    if (tag === "slots" && slots === undefined) {
-      slots = child;
-      continue;
-    }
-    other.push(child);
-  }
-  return { lot, slots, other };
-}
-
-/**
  * A live, mutable GnuCash XML book. Known objects (accounts, transactions,
  * splits) are read from and written back to their own element in the parsed
  * tree; everything else in the document is left untouched.
@@ -1531,8 +1423,8 @@ function collectSplitExtras(splitNode: XmlNode): {
  * fixes). Each account/commodity's OTHER content -- `<act:slots>`,
  * `<act:lots>`, unmodelled `<cmdty:*>` fields -- is kept exactly as parsed,
  * reusing the very same `XmlNode` object, just with its `.children` array
- * truncated (once, during `reindex()`) to hold only those extras; the
- * existing slot-reading/writing helpers (`findOrCreateSlots`,
+ * truncated (once, during streamed parsing finalization) to hold only those
+ * extras; the existing slot-reading/writing helpers (`findOrCreateSlots`,
  * `readBooleanSlot`, etc.) keep working against it unchanged, since they
  * already just search for a child by local name regardless of what else is
  * present. A separate {@linkcode ChildSlot} order per account/commodity
@@ -1561,8 +1453,17 @@ export class GncXmlDocument {
   private readonly transactionNode: XmlNode[] = [];
   /** Parallel to `transactionTable`: whether the original had a `<trn:splits>` wrapper. */
   private readonly transactionSplitsWrapped: boolean[] = [];
-  /** Parallel to `transactionTable`: that transaction's own split rows, in original order. */
-  private readonly transactionSplitIndices: number[][] = [];
+  /**
+   * Parallel to `transactionTable`: each transaction's own split rows are
+   * always a contiguous range in `SplitTable` (splits are only appended as a
+   * whole transaction, never added to or removed from an existing one), so
+   * storing `start` + `count` per transaction replaces 102k JS arrays and
+   * 256k boxed number slots with two dense 32-bit columns.
+   */
+  private readonly transactionSplitStart = new Uint32Column();
+  private readonly transactionSplitCount = new Uint32Column();
+  /** Transaction index ranges represented by `#transactions` anchors in `book.children`. */
+  private transactionRuns = new Map<XmlNode, { start: number; end: number }>();
   /**
    * Sparse, keyed by `splitTable` row index -- most splits have neither, so
    * these three maps stay empty for a book like `gronewald-gl-full.gnucash`
@@ -1572,8 +1473,9 @@ export class GncXmlDocument {
   private readonly splitSlotsNode = new Map<number, XmlNode>();
   private readonly splitOtherExtras = new Map<number, XmlNode[]>();
   /**
-   * Rebuilt wholesale by `reindex()` (via `AccountBalanceIndex.build`'s
-   * fast O(n log n) path, never by calling `recordSplit` once per split --
+   * Built wholesale by the streaming XML parser's finalization pass (via
+   * `AccountBalanceIndex.builder`'s
+   * incremental compact builder, never by calling `recordSplit` once per split --
    * see that method's own doc for why), then kept in sync incrementally
    * by `postTransaction`/`deleteTransaction`/`voidTransaction`/
    * `unvoidTransaction`. Serves only `accountBalanceAsOf` -- the "just
@@ -1582,9 +1484,10 @@ export class GncXmlDocument {
    */
   private accountBalanceIndex = new AccountBalanceIndex();
   /**
-   * Rebuilt wholesale by `reindex()` (via `TransactionDateIndex.build`'s
-   * fast O(n log n) path, for the same reason `accountBalanceIndex` above
-   * uses its own `build`), then kept in sync incrementally by
+   * Built wholesale by the streaming XML parser's finalization pass (via
+   * `TransactionDateIndex.builder`,
+   * the same reason `accountBalanceIndex` above
+   * uses its own builder), then kept in sync incrementally by
    * `postTransaction`/`deleteTransaction`. Serves `transactionsMatching` --
    * the list-shaped call sites (Journal/register, Transaction Report/GL
    * export, Cash Flow Statement, QIF/CSV register export, reconcile,
@@ -1606,31 +1509,647 @@ export class GncXmlDocument {
   private readonly budgetNodes = new Map<string, XmlNode>();
   private readonly priceNodes = new Map<string, XmlNode>();
 
-  private constructor(root: XmlNode, book: XmlNode) {
-    this.root = root;
-    this.book = book;
-    this.reindex();
+  protected constructor() {
+    const shellRoot = node("#document");
+    const v2 = node("gnc-v2");
+    const shellBook = node("gnc:book");
+    shellRoot.children.push(v2);
+    this.root = shellRoot;
+    this.book = shellBook;
+  }
+
+  /**
+   * Hook for storage backends that only implement a subset of the book
+   * model (the Book DO's SQLite large-book mode, which stores a plain
+   * ledger rather than rich business/scheduled/budget objects). The
+   * default in-memory document supports everything; a constrained
+   * subclass overrides this to refuse mutations it cannot persist.
+   */
+  protected assertRichFeature(_feature: string): void {}
+
+  private static emptyDocument(): GncXmlDocument {
+    return new GncXmlDocument();
   }
 
   static parse(xml: string): GncXmlDocument {
-    const root = parseXml(xml);
-    const book = findNode(root.children, "book");
-    if (!book) throw new BookFormatError("missing gnc:book");
-    return new GncXmlDocument(root, book);
+    return GncXmlDocument.parseChunks([xml]);
   }
 
-  private reindex(): void {
-    this.accountNodes.clear();
-    this.customerNodes.clear();
-    this.billTermNodes.clear();
-    this.taxTableNodes.clear();
-    this.employeeNodes.clear();
-    this.jobNodes.clear();
-    this.invoiceNodes.clear();
-    this.vendorNodes.clear();
-    this.scheduledTransactionNodes.clear();
-    this.budgetNodes.clear();
-    this.priceNodes.clear();
+  /**
+   * Streams GnuCash XML chunks directly into the compact columnar tables,
+   * without building a full DOM or requiring the whole XML text to be held
+   * in memory. Unmodelled elements/slots/lots are captured as small
+   * `XmlNode` subtrees on demand; transactions with no retained extras keep
+   * no XML node at all (only a single `#transactions` anchor in
+   * `book.children` per contiguous run).
+   */
+  static parseChunks(chunks: Iterable<string>): GncXmlDocument {
+    const document = GncXmlDocument.emptyDocument();
+    const { parser, finish } = document.createXmlStreamProcessor();
+    for (const chunk of chunks) parser.feed(chunk);
+    parser.end();
+    finish();
+    return document;
+  }
+
+  static async parseAsyncChunks(
+    chunks: AsyncIterable<string>,
+  ): Promise<GncXmlDocument> {
+    const document = GncXmlDocument.emptyDocument();
+    const { parser, finish } = document.createXmlStreamProcessor();
+    for await (const chunk of chunks) parser.feed(chunk);
+    parser.end();
+    finish();
+    return document;
+  }
+
+  private createXmlStreamProcessor(): {
+    parser: StreamingXmlParser;
+    finish: () => void;
+  } {
+    const root = this.root;
+    const v2 = root.children[0] as XmlNode;
+    const book = this.book;
+    let foundBook = false;
+    let inV2 = false;
+    let inBook = false;
+
+    const captureStack: XmlNode[] = [];
+    let captureTarget: "root" | "v2" | "book" | "tx-extra" | "split-extra" | null =
+      null;
+
+    let inTx = false;
+    let txAttributes: Record<string, string> | null = null;
+    let txGuid = "";
+    let txNum = "";
+    let txDescription = "";
+    let txDatePosted = "";
+    let txDateEntered = "";
+    let txCurrencySpace = "";
+    let txCurrencyId = "";
+    let txHasCurrency = false;
+    let txCurrencySpaceSeen = false;
+    let txCurrencyIdSeen = false;
+    let txDatePostedSeen = false;
+    let txDateEnteredSeen = false;
+    let txSeenMask = 0;
+    let txExtras: XmlNode[] | null = null;
+    let txSplitsWrapped = false;
+    let inSplitsWrapper = false;
+    let txContainer: "currency" | "date-posted" | "date-entered" | null = null;
+    let txSplitCount = 0;
+    const txAccountGuids: string[] = [];
+    let currentTxRun: { anchor: XmlNode; start: number; end: number } | null = null;
+    const transactionRuns = new Map<XmlNode, { start: number; end: number }>();
+
+    let inSplit = false;
+    let splitGuid = "";
+    let splitMemo = "";
+    let splitAction = "";
+    let splitState = "";
+    let splitReconcileDate: string | null = null;
+    let splitReconcileSeen = false;
+    let splitValueText = "";
+    let splitQuantityText = "";
+    let splitAccountGuid = "";
+    let splitContainer: "reconcile-date" | null = null;
+    let splitSeenMask = 0;
+    let splitLot: XmlNode | undefined;
+    let splitSlots: XmlNode | undefined;
+    let splitOther: XmlNode[] | null = null;
+
+    let pendingKind: "tx" | "split" | null = null;
+    let pendingField = "";
+    let pendingText = "";
+
+    const balanceBuilder = AccountBalanceIndex.builder();
+    const dateBuilder = TransactionDateIndex.builder();
+
+    const startCapture = (
+      name: string,
+      attributes: Record<string, string>,
+      target: "root" | "v2" | "book" | "tx-extra" | "split-extra",
+    ): void => {
+      captureTarget = target;
+      const captured = node(name, attributes);
+      captureStack.push(captured);
+    };
+
+    const finishCapture = (captured: XmlNode): void => {
+      const target = captureTarget;
+      captureTarget = null;
+      if (target === "tx-extra") {
+        if (!txExtras) txExtras = [];
+        txExtras.push(captured);
+      } else if (target === "split-extra") {
+        const tag = local(captured.name);
+        if (tag === "lot" && splitLot === undefined) splitLot = captured;
+        else if (tag === "slots" && splitSlots === undefined) splitSlots = captured;
+        else {
+          if (!splitOther) splitOther = [];
+          splitOther.push(captured);
+        }
+      } else if (target === "v2") {
+        v2.children.push(captured);
+      } else if (target === "book") {
+        book.children.push(captured);
+        currentTxRun = null;
+      } else if (target === "root") {
+        root.children.push(captured);
+      }
+    };
+
+    const ensureTxRun = (): { anchor: XmlNode; start: number; end: number } => {
+      if (currentTxRun) return currentTxRun;
+      const anchor = node("#transactions");
+      const run = { anchor, start: -1, end: -1 };
+      book.children.push(anchor);
+      transactionRuns.set(anchor, run);
+      currentTxRun = run;
+      return run;
+    };
+
+    const beginSplit = (): void => {
+      inSplit = true;
+      splitGuid = "";
+      splitMemo = "";
+      splitAction = "";
+      splitState = "";
+      splitReconcileDate = null;
+      splitReconcileSeen = false;
+      splitValueText = "";
+      splitQuantityText = "";
+      splitAccountGuid = "";
+      splitContainer = null;
+      splitSeenMask = 0;
+      splitLot = undefined;
+      splitSlots = undefined;
+      splitOther = null;
+    };
+
+    const finishSplit = (): void => {
+      const value = rational(splitValueText);
+      const quantity = splitQuantityText ? rational(splitQuantityText) : value;
+      const splitIndex = this.splitTable.push({
+        guid: splitGuid,
+        accountGuid: splitAccountGuid,
+        memo: splitMemo,
+        action: splitAction,
+        reconcileState: splitState || "n",
+        reconcileDate: splitReconcileDate,
+        value,
+        quantity,
+      });
+      if (splitLot) this.splitLotNode.set(splitIndex, splitLot);
+      if (splitSlots) this.splitSlotsNode.set(splitIndex, splitSlots);
+      if (splitOther) this.splitOtherExtras.set(splitIndex, splitOther);
+      txAccountGuids.push(splitAccountGuid);
+      balanceBuilder.add(
+        splitAccountGuid,
+        splitIndex,
+        txDatePosted.slice(0, 10),
+        value,
+      );
+      txSplitCount += 1;
+      inSplit = false;
+    };
+
+    const finishTx = (): void => {
+      const guid = txGuid;
+      const accountGuids = txAccountGuids.slice();
+      const extras = txExtras ?? [];
+      const attributes = txAttributes;
+      const wrapped = txSplitsWrapped;
+      const splitCount = txSplitCount;
+      inTx = false;
+      txContainer = null;
+      inSplitsWrapper = false;
+      if (!guid) return;
+      const run = ensureTxRun();
+      const record: TransactionRecord = {
+        guid,
+        currency: txHasCurrency ? { space: txCurrencySpace, id: txCurrencyId } : null,
+        num: txNum,
+        datePosted: txDatePosted,
+        dateEntered: txDateEntered,
+        description: txDescription,
+      };
+      const txIndex = this.transactionTable.push(record);
+      if (run.start === -1) run.start = txIndex;
+      run.end = txIndex;
+      const splitStart = this.splitTable.size - splitCount;
+      this.transactionSplitStart.push(splitStart);
+      this.transactionSplitCount.push(splitCount);
+      this.transactionSplitsWrapped[txIndex] = wrapped;
+      if (extras.length > 0 || attributes !== null) {
+        this.transactionNode[txIndex] = node(
+          "gnc:transaction",
+          attributes ?? { version: "2.0.0" },
+          extras,
+        );
+      }
+      dateBuilder.add(txIndex, guid, txDatePosted, accountGuids);
+    };
+
+    const handler = {
+      open: (
+        name: string,
+        xml: string,
+        attributeStart: number,
+        attributeEnd: number,
+        selfClosing: boolean,
+      ): void => {
+        if (captureStack.length > 0) {
+          const child = node(
+            name,
+            parseXmlAttributes(xml, attributeStart, attributeEnd),
+          );
+          const parent = captureStack[captureStack.length - 1] as XmlNode;
+          parent.children.push(child);
+          void selfClosing;
+          captureStack.push(child);
+          return;
+        }
+        if (pendingKind !== null) {
+          // Scalar fields are leaves; anything nested is retained as part of
+          // the enclosing unknown fragment only when actually encountered.
+          return;
+        }
+        if (inSplit) {
+          if (name === "split:reconcile-date") {
+            splitContainer = "reconcile-date";
+            return;
+          }
+          if (
+            name === "split:id" ||
+            name === "split:memo" ||
+            name === "split:action" ||
+            name === "split:reconciled-state" ||
+            name === "split:value" ||
+            name === "split:quantity" ||
+            name === "split:account"
+          ) {
+            const field = name.slice("split:".length);
+            let bit = 0;
+            switch (field) {
+              case "id":
+                bit = 1;
+                break;
+              case "memo":
+                bit = 2;
+                break;
+              case "action":
+                bit = 4;
+                break;
+              case "reconciled-state":
+                bit = 8;
+                break;
+              case "value":
+                bit = 16;
+                break;
+              case "quantity":
+                bit = 32;
+                break;
+              case "account":
+                bit = 64;
+                break;
+            }
+            if ((splitSeenMask & bit) !== 0) {
+              startCapture(
+                name,
+                parseXmlAttributes(xml, attributeStart, attributeEnd),
+                "split-extra",
+              );
+            } else {
+              splitSeenMask |= bit;
+              pendingKind = "split";
+              pendingField = field;
+              pendingText = "";
+            }
+            return;
+          }
+          if (name === "ts:date" && splitContainer === "reconcile-date") {
+            if (splitReconcileSeen) {
+              // First ts:date wins, matching parseXml's nested()/first().
+              return;
+            }
+            splitReconcileSeen = true;
+            pendingKind = "split";
+            pendingField = "reconcileDate";
+            pendingText = "";
+            return;
+          }
+          startCapture(
+            name,
+            parseXmlAttributes(xml, attributeStart, attributeEnd),
+            "split-extra",
+          );
+          return;
+        }
+        if (inTx) {
+          if (name === "trn:currency") {
+            txHasCurrency = true;
+            txContainer = "currency";
+            return;
+          }
+          if (name === "trn:date-posted") {
+            txContainer = "date-posted";
+            return;
+          }
+          if (name === "trn:date-entered") {
+            txContainer = "date-entered";
+            return;
+          }
+          if (name === "trn:splits") {
+            txSplitsWrapped = true;
+            inSplitsWrapper = true;
+            return;
+          }
+          if (name === "trn:split") {
+            if (txSplitsWrapped && !inSplitsWrapper) {
+              startCapture(
+                name,
+                parseXmlAttributes(xml, attributeStart, attributeEnd),
+                "tx-extra",
+              );
+            } else {
+              beginSplit();
+            }
+            return;
+          }
+          if (name === "trn:id" || name === "trn:num" || name === "trn:description") {
+            const field = name.slice("trn:".length);
+            let bit = 0;
+            switch (field) {
+              case "id":
+                bit = 1;
+                break;
+              case "num":
+                bit = 2;
+                break;
+              case "description":
+                bit = 4;
+                break;
+            }
+            if ((txSeenMask & bit) !== 0) {
+              startCapture(
+                name,
+                parseXmlAttributes(xml, attributeStart, attributeEnd),
+                "tx-extra",
+              );
+            } else {
+              txSeenMask |= bit;
+              pendingKind = "tx";
+              pendingField = field;
+              pendingText = "";
+            }
+            return;
+          }
+          if (
+            txContainer === "currency" &&
+            (name === "cmdty:space" || name === "cmdty:id")
+          ) {
+            if (name === "cmdty:space") {
+              if (!txCurrencySpaceSeen) {
+                txCurrencySpaceSeen = true;
+                pendingKind = "tx";
+                pendingField = "currencySpace";
+                pendingText = "";
+              }
+            } else if (!txCurrencyIdSeen) {
+              txCurrencyIdSeen = true;
+              pendingKind = "tx";
+              pendingField = "currencyId";
+              pendingText = "";
+            }
+            return;
+          }
+          if (
+            name === "ts:date" &&
+            (txContainer === "date-posted" || txContainer === "date-entered")
+          ) {
+            if (txContainer === "date-posted") {
+              if (!txDatePostedSeen) {
+                txDatePostedSeen = true;
+                pendingKind = "tx";
+                pendingField = "datePosted";
+                pendingText = "";
+              }
+            } else if (!txDateEnteredSeen) {
+              txDateEnteredSeen = true;
+              pendingKind = "tx";
+              pendingField = "dateEntered";
+              pendingText = "";
+            }
+            return;
+          }
+          startCapture(
+            name,
+            parseXmlAttributes(xml, attributeStart, attributeEnd),
+            "tx-extra",
+          );
+          return;
+        }
+        if (inBook) {
+          if (name === "gnc:transaction") {
+            inTx = true;
+            txAttributes = isStandardTransactionVersion(
+              xml,
+              attributeStart,
+              attributeEnd,
+            )
+              ? null
+              : parseXmlAttributes(xml, attributeStart, attributeEnd);
+            txGuid = "";
+            txNum = "";
+            txDescription = "";
+            txDatePosted = "";
+            txDateEntered = "";
+            txCurrencySpace = "";
+            txCurrencyId = "";
+            txHasCurrency = false;
+            txCurrencySpaceSeen = false;
+            txCurrencyIdSeen = false;
+            txDatePostedSeen = false;
+            txDateEnteredSeen = false;
+            txSeenMask = 0;
+            txExtras = null;
+            txSplitsWrapped = false;
+            inSplitsWrapper = false;
+            txContainer = null;
+            txSplitCount = 0;
+            txAccountGuids.length = 0;
+            return;
+          }
+          startCapture(
+            name,
+            parseXmlAttributes(xml, attributeStart, attributeEnd),
+            "book",
+          );
+          return;
+        }
+        if (inV2) {
+          if (name === "gnc:book") {
+            (book as unknown as { attributes: Record<string, string> }).attributes =
+              parseXmlAttributes(xml, attributeStart, attributeEnd);
+            v2.children.push(book);
+            inBook = true;
+            foundBook = true;
+            return;
+          }
+          startCapture(
+            name,
+            parseXmlAttributes(xml, attributeStart, attributeEnd),
+            "v2",
+          );
+          return;
+        }
+        if (name === "gnc-v2") {
+          (v2 as unknown as { attributes: Record<string, string> }).attributes =
+            parseXmlAttributes(xml, attributeStart, attributeEnd);
+          inV2 = true;
+          return;
+        }
+        startCapture(
+          name,
+          parseXmlAttributes(xml, attributeStart, attributeEnd),
+          "root",
+        );
+      },
+      close: (name: string): void => {
+        if (captureStack.length > 0) {
+          const captured = captureStack.pop() as XmlNode;
+          if (captureStack.length === 0) finishCapture(captured);
+          return;
+        }
+        if (pendingKind !== null) {
+          const value = decodeXmlEntities(pendingText.trim());
+          if (pendingKind === "tx") {
+            switch (pendingField) {
+              case "id":
+                txGuid = value;
+                break;
+              case "num":
+                txNum = value;
+                break;
+              case "description":
+                txDescription = value;
+                break;
+              case "currencySpace":
+                txCurrencySpace = value;
+                break;
+              case "currencyId":
+                txCurrencyId = value;
+                break;
+              case "datePosted":
+                txDatePosted = value;
+                break;
+              case "dateEntered":
+                txDateEntered = value;
+                break;
+            }
+            if (name === "trn:date-posted" || name === "trn:date-entered") {
+              txContainer = null;
+            } else if (name === "trn:currency") {
+              txContainer = null;
+            }
+          } else {
+            switch (pendingField) {
+              case "id":
+                splitGuid = value;
+                break;
+              case "memo":
+                splitMemo = value;
+                break;
+              case "action":
+                splitAction = value;
+                break;
+              case "reconciled-state":
+                splitState = value;
+                break;
+              case "value":
+                splitValueText = value;
+                break;
+              case "quantity":
+                splitQuantityText = value;
+                break;
+              case "account":
+                splitAccountGuid = value;
+                break;
+              case "reconcileDate":
+                splitReconcileDate = value;
+                break;
+            }
+            if (name === "split:reconcile-date") splitContainer = null;
+          }
+          pendingKind = null;
+          pendingField = "";
+          pendingText = "";
+          return;
+        }
+        if (inSplit) {
+          if (name === "split:reconcile-date") {
+            splitContainer = null;
+            return;
+          }
+          if (name === "trn:split") {
+            finishSplit();
+            return;
+          }
+          return;
+        }
+        if (inTx) {
+          if (name === "trn:splits") {
+            inSplitsWrapper = false;
+            return;
+          }
+          if (
+            name === "trn:currency" ||
+            name === "trn:date-posted" ||
+            name === "trn:date-entered"
+          ) {
+            txContainer = null;
+            return;
+          }
+          if (name === "gnc:transaction") {
+            finishTx();
+            return;
+          }
+          return;
+        }
+        if (name === "gnc:book") {
+          inBook = false;
+          return;
+        }
+        if (name === "gnc-v2") {
+          inV2 = false;
+          return;
+        }
+      },
+      text: (xml: string, start: number, end: number): void => {
+        if (captureStack.length > 0) {
+          const current = captureStack[captureStack.length - 1] as XmlNode;
+          current.text += xml.slice(start, end);
+        } else if (pendingKind !== null) {
+          pendingText += xml.slice(start, end);
+        }
+      },
+    };
+
+    const parser = new StreamingXmlParser(handler);
+    return {
+      parser,
+      finish: () => {
+        if (!foundBook) throw new BookFormatError("missing gnc:book");
+        this.transactionRuns = transactionRuns;
+        this.accountBalanceIndex = balanceBuilder.finish();
+        this.transactionIndex = dateBuilder.finish();
+        this.finalizeStreamedBook();
+      },
+    };
+  }
+
+  private finalizeStreamedBook(): void {
     for (const commodityNode_ of children(this.book, "commodity")) {
       this.commodityNodes.push(commodityNode_);
       this.commodityTable.push(this.readCommodityScalars(commodityNode_));
@@ -1653,52 +2172,6 @@ export class GncXmlDocument {
       this.accountOrder.set(guid, order);
       replaceChildren(accountNode, extras);
     }
-    const balanceEntries: BuildEntry[] = [];
-    const transactionIndexEntries: TransactionIndexEntry[] = [];
-    for (const transactionNode of children(this.book, "transaction")) {
-      const guid = decoded(first(transactionNode, "id"));
-      if (!guid) continue;
-      const splitsContainer = first(transactionNode, "splits");
-      const splitsWrapped = splitsContainer !== undefined;
-      const splitSourceNodes = children(splitsContainer ?? transactionNode, "split");
-
-      const transactionRecord = this.readTransactionScalars(transactionNode, guid);
-      const txIndex = this.transactionTable.push(transactionRecord);
-      this.transactionNode[txIndex] = transactionNode;
-      this.transactionSplitsWrapped[txIndex] = splitsWrapped;
-      const day = transactionRecord.datePosted.slice(0, 10);
-
-      const splitIndices: number[] = [];
-      const accountGuids: string[] = [];
-      for (const splitNode of splitSourceNodes) {
-        const splitRecord = this.readSplitScalars(splitNode);
-        const splitIndex = this.splitTable.push(splitRecord);
-        const { lot, slots, other } = collectSplitExtras(splitNode);
-        if (lot) this.splitLotNode.set(splitIndex, lot);
-        if (slots) this.splitSlotsNode.set(splitIndex, slots);
-        if (other.length > 0) this.splitOtherExtras.set(splitIndex, other);
-        splitIndices.push(splitIndex);
-        accountGuids.push(splitRecord.accountGuid);
-        balanceEntries.push({
-          accountGuid: splitRecord.accountGuid,
-          splitIndex,
-          day,
-          value: splitRecord.value,
-        });
-      }
-      this.transactionSplitIndices[txIndex] = splitIndices;
-      transactionIndexEntries.push({
-        txIndex,
-        guid: transactionRecord.guid,
-        datePosted: transactionRecord.datePosted,
-        accountGuids,
-      });
-
-      const extras = collectTransactionExtras(transactionNode, splitsWrapped);
-      replaceChildren(transactionNode, extras);
-    }
-    this.accountBalanceIndex = AccountBalanceIndex.build(balanceEntries);
-    this.transactionIndex = TransactionDateIndex.build(transactionIndexEntries);
     for (const customerNode of children(this.book, "GncCustomer")) {
       const guid = decoded(first(customerNode, "guid"));
       if (guid) this.customerNodes.set(guid, customerNode);
@@ -1719,9 +2192,6 @@ export class GncXmlDocument {
       const guid = decoded(first(jobNode, "guid"));
       if (guid) this.jobNodes.set(guid, jobNode);
     }
-    // Customer invoices and vendor bills are both `gnc:GncInvoice`,
-    // distinguished only by `invoice:owner`'s `owner:type` -- this index
-    // holds both; `invoices()`/`bills()` filter by owner type on read.
     for (const invoiceNode of children(this.book, "GncInvoice")) {
       const guid = decoded(first(invoiceNode, "guid"));
       if (guid) this.invoiceNodes.set(guid, invoiceNode);
@@ -1749,6 +2219,17 @@ export class GncXmlDocument {
 
   bookGuid(): string {
     return decoded(first(this.book, "id"));
+  }
+
+  /** Yields every live transaction's GUID without materializing transaction/split objects. */
+  *transactionGuids(): Generator<string> {
+    for (const [index] of this.transactionTable.entries()) {
+      yield this.transactionRecordGuid(index);
+    }
+  }
+
+  private transactionRecordGuid(index: number): string {
+    return this.transactionTable.get(index).guid;
   }
 
   /** Reads a commodity node's columnar scalars, before its `.children` is truncated to extras. */
@@ -1919,37 +2400,6 @@ export class GncXmlDocument {
       commodityScu: scuNode ? Number(decoded(scuNode)) : null,
       code: decoded(first(accountNode, "code")),
       description: decoded(first(accountNode, "description")),
-    };
-  }
-
-  /** Reads a transaction node's columnar scalars, before its `.children` is truncated to extras. */
-  private readTransactionScalars(
-    transactionNode: XmlNode,
-    guid: string,
-  ): TransactionRecord {
-    return {
-      guid,
-      currency: readCommodityRef(transactionNode, "currency"),
-      num: decoded(first(transactionNode, "num")),
-      datePosted: decoded(nested(transactionNode, "date-posted", "date")),
-      dateEntered: decoded(nested(transactionNode, "date-entered", "date")),
-      description: decoded(first(transactionNode, "description")),
-    };
-  }
-
-  /** Reads a split node's columnar scalars, before its `.children` is truncated to extras. */
-  private readSplitScalars(splitNode: XmlNode): SplitRecord {
-    const reconcileDateNode = nested(splitNode, "reconcile-date", "date");
-    const valueText = text(first(splitNode, "value"));
-    return {
-      guid: decoded(first(splitNode, "id")),
-      accountGuid: decoded(first(splitNode, "account")),
-      memo: decoded(first(splitNode, "memo")),
-      action: decoded(first(splitNode, "action")),
-      reconcileState: decoded(first(splitNode, "reconciled-state")) || "n",
-      reconcileDate: reconcileDateNode ? decoded(reconcileDateNode) : null,
-      value: rational(valueText),
-      quantity: rational(text(first(splitNode, "quantity")) || valueText),
     };
   }
 
@@ -2296,9 +2746,10 @@ export class GncXmlDocument {
   /** Combines `transactionTable`'s columnar scalars with the retained node's split rows and slot-based fields. */
   private readTransaction(index: number): XmlTransaction {
     const record = this.transactionTable.get(index);
-    const splits = (this.transactionSplitIndices[index] ?? []).map((splitIndex) =>
-      this.readSplit(splitIndex),
-    );
+    const start = this.transactionSplitStart.get(index);
+    const count = this.transactionSplitCount.get(index);
+    const splits: XmlSplit[] = [];
+    for (let i = 0; i < count; i++) splits.push(this.readSplit(start + i));
     const transactionNode = this.transactionNode[index];
     const slots = transactionNode ? first(transactionNode, "slots") : undefined;
     const docLinkSlot = slots
@@ -2332,6 +2783,20 @@ export class GncXmlDocument {
         ? readStringSlot(transactionNode, "reversed-by")
         : null,
     };
+  }
+
+  /** Registers a newly posted transaction in the last `#transactions` run (or a new one at the end of the book). */
+  private registerTransactionRun(txIndex: number): void {
+    const lastChild = this.book.children.at(-1);
+    const lastRun = lastChild ? this.transactionRuns.get(lastChild) : undefined;
+    if (lastRun) {
+      if (lastRun.start === -1) lastRun.start = txIndex;
+      lastRun.end = Math.max(lastRun.end, txIndex);
+      return;
+    }
+    const anchor = node("#transactions");
+    this.book.children.push(anchor);
+    this.transactionRuns.set(anchor, { start: txIndex, end: txIndex });
   }
 
   /** Splits must have at least two entries and sum to exactly zero. */
@@ -2378,7 +2843,6 @@ export class GncXmlDocument {
     });
 
     const transactionNode = node("gnc:transaction", { version: "2.0.0" }, []);
-    this.book.children.push(transactionNode);
     const txIndex = this.transactionTable.push({
       guid: ids.transaction,
       currency: input.currency,
@@ -2389,8 +2853,10 @@ export class GncXmlDocument {
     });
     this.transactionNode[txIndex] = transactionNode;
     this.transactionSplitsWrapped[txIndex] = true;
+    this.registerTransactionRun(txIndex);
     const day = input.datePosted.slice(0, 10);
-    this.transactionSplitIndices[txIndex] = splitRecords.map((record, index) => {
+    const splitStart = this.splitTable.size;
+    for (const [index, record] of splitRecords.entries()) {
       const splitIndex = this.splitTable.push(record);
       const lotGuid = input.splits[index]?.lotGuid;
       if (lotGuid) this.splitLotNode.set(splitIndex, guidNode("split:lot", lotGuid));
@@ -2400,8 +2866,9 @@ export class GncXmlDocument {
         day,
         record.value,
       );
-      return splitIndex;
-    });
+    }
+    this.transactionSplitStart.push(splitStart);
+    this.transactionSplitCount.push(splitRecords.length);
     this.transactionIndex.insert({
       txIndex,
       guid: ids.transaction,
@@ -2418,7 +2885,10 @@ export class GncXmlDocument {
     const transactionNode = this.transactionNode[index];
     if (transactionNode) removeChild(this.book, transactionNode);
     const accountGuids: string[] = [];
-    for (const splitIndex of this.transactionSplitIndices[index] ?? []) {
+    const start = this.transactionSplitStart.get(index);
+    const count = this.transactionSplitCount.get(index);
+    for (let i = 0; i < count; i++) {
+      const splitIndex = start + i;
       const { accountGuid } = this.splitTable.get(splitIndex);
       this.accountBalanceIndex.removeSplit(accountGuid, splitIndex);
       accountGuids.push(accountGuid);
@@ -2459,8 +2929,13 @@ export class GncXmlDocument {
 
   /** The `splitTable` row index of `splitGuid` among `txIndex`'s own splits, or `undefined`. */
   private findSplitIndex(txIndex: number, splitGuid: string): number | undefined {
-    const splitIndices = this.transactionSplitIndices[txIndex] ?? [];
-    return splitIndices.find((index) => this.splitTable.get(index).guid === splitGuid);
+    const start = this.transactionSplitStart.get(txIndex);
+    const count = this.transactionSplitCount.get(txIndex);
+    for (let i = 0; i < count; i++) {
+      const index = start + i;
+      if (this.splitTable.get(index).guid === splitGuid) return index;
+    }
+    return undefined;
   }
 
   /**
@@ -2576,10 +3051,13 @@ export class GncXmlDocument {
   /** The retained-extras node for `transactionGuid`. Throws a `GncXmlError` for an unknown guid. */
   private resolveTransactionNode(transactionGuid: string): XmlNode {
     const index = this.transactionTable.indexOf(transactionGuid);
-    const transactionNode =
-      index === undefined ? undefined : this.transactionNode[index];
-    if (!transactionNode) {
+    if (index === undefined) {
       throw new GncXmlError(`unknown transaction ${transactionGuid}`);
+    }
+    let transactionNode = this.transactionNode[index];
+    if (!transactionNode) {
+      transactionNode = node("gnc:transaction", { version: "2.0.0" }, []);
+      this.transactionNode[index] = transactionNode;
     }
     return transactionNode;
   }
@@ -2611,7 +3089,10 @@ export class GncXmlDocument {
     setStringSlot(slots, "trans-read-only", "Transaction Voided");
 
     const txIndex = this.transactionTable.indexOf(transactionGuid) as number;
-    for (const splitIndex of this.transactionSplitIndices[txIndex] ?? []) {
+    const voidStart = this.transactionSplitStart.get(txIndex);
+    const voidCount = this.transactionSplitCount.get(txIndex);
+    for (let i = 0; i < voidCount; i++) {
+      const splitIndex = voidStart + i;
       const { accountGuid, value, quantity } = this.splitTable.get(splitIndex);
       const splitSlots = this.findOrCreateSplitSlots(splitIndex);
       setNumericSlot(splitSlots, "void-former-value", value);
@@ -2663,7 +3144,10 @@ export class GncXmlDocument {
     if (slots.children.length === 0) removeChild(transactionNode, slots);
 
     const txIndex = this.transactionTable.indexOf(transactionGuid) as number;
-    for (const splitIndex of this.transactionSplitIndices[txIndex] ?? []) {
+    const unvoidStart = this.transactionSplitStart.get(txIndex);
+    const unvoidCount = this.transactionSplitCount.get(txIndex);
+    for (let i = 0; i < unvoidCount; i++) {
+      const splitIndex = unvoidStart + i;
       const splitSlots = this.splitSlotsNode.get(splitIndex);
       const formerValue = readNumericSlotDirect(splitSlots, "void-former-value");
       const formerQuantity = readNumericSlotDirect(splitSlots, "void-former-amount");
@@ -2832,6 +3316,7 @@ export class GncXmlDocument {
     input: CreateScheduledTransactionInput,
     ids: CreateScheduledTransactionIds,
   ): XmlScheduledTransaction {
+    this.assertRichFeature("scheduled transactions");
     if (this.scheduledTransactionNodes.has(ids.scheduledTransaction)) {
       throw new GncXmlError(
         `duplicate scheduled transaction ${ids.scheduledTransaction}`,
@@ -3025,6 +3510,7 @@ export class GncXmlDocument {
     patch: UpdateScheduledTransactionInput,
     ids?: UpdateScheduledTransactionIds,
   ): XmlScheduledTransaction {
+    this.assertRichFeature("scheduled transactions");
     const sxNode = this.scheduledTransactionNodes.get(guid);
     if (!sxNode) throw new GncXmlError(`unknown scheduled transaction ${guid}`);
     const current = this.readScheduledTransaction(sxNode);
@@ -3281,6 +3767,7 @@ export class GncXmlDocument {
 
   /** Also removes its template account and template transaction. */
   deleteScheduledTransaction(guid: string): void {
+    this.assertRichFeature("scheduled transactions");
     const sxNode = this.scheduledTransactionNodes.get(guid);
     if (!sxNode) return;
     const templateAccountGuid = decoded(first(sxNode, "templ-acct"));
@@ -3355,6 +3842,7 @@ export class GncXmlDocument {
     date: string,
     ids: PostTransactionIds,
   ): XmlTransaction {
+    this.assertRichFeature("scheduled transactions");
     const sx = this.scheduledTransaction(scheduledTransactionGuid);
     if (!sx) {
       throw new GncXmlError(
@@ -3385,6 +3873,7 @@ export class GncXmlDocument {
    * (and will not auto-post) until approved, skipped or postponed again.
    */
   postponeScheduledInstance(scheduledTransactionGuid: string, date: string): void {
+    this.assertRichFeature("scheduled transactions");
     const sxNode = this.scheduledTransactionNodes.get(scheduledTransactionGuid);
     if (!sxNode) {
       throw new GncXmlError(
@@ -3409,6 +3898,7 @@ export class GncXmlDocument {
 
   /** Advances `sx:last` past this instance without posting anything -- Milestone 1's "skip". */
   skipScheduledInstance(scheduledTransactionGuid: string, date: string): void {
+    this.assertRichFeature("scheduled transactions");
     if (!this.scheduledTransactionNodes.has(scheduledTransactionGuid)) {
       throw new GncXmlError(
         `unknown scheduled transaction ${scheduledTransactionGuid}`,
@@ -3445,6 +3935,7 @@ export class GncXmlDocument {
   // MARK: budgets
 
   createBudget(input: CreateBudgetInput, guid: Guid): XmlBudget {
+    this.assertRichFeature("budgets");
     if (this.budgetNodes.has(guid)) {
       throw new GncXmlError(`duplicate budget ${guid}`);
     }
@@ -3484,6 +3975,7 @@ export class GncXmlDocument {
   }
 
   updateBudget(guid: string, patch: UpdateBudgetInput): XmlBudget {
+    this.assertRichFeature("budgets");
     const budgetNode = this.budgetNodes.get(guid);
     if (!budgetNode) throw new GncXmlError(`unknown budget ${guid}`);
     if (patch.name !== undefined) setLeafText(budgetNode, "bgt:name", patch.name);
@@ -3534,6 +4026,7 @@ export class GncXmlDocument {
   }
 
   deleteBudget(guid: string): void {
+    this.assertRichFeature("budgets");
     const budgetNode = this.budgetNodes.get(guid);
     if (!budgetNode) return;
     removeChild(this.book, budgetNode);
@@ -3634,6 +4127,7 @@ export class GncXmlDocument {
     periodIndex: number,
     amount: Money | null,
   ): void {
+    this.assertRichFeature("budgets");
     const budgetNode = this.budgetNodes.get(budgetGuid);
     if (!budgetNode) throw new GncXmlError(`unknown budget ${budgetGuid}`);
     if (periodIndex < 0) throw new GncXmlError("periodIndex must be 0 or greater");
@@ -3769,6 +4263,7 @@ export class GncXmlDocument {
       readonly invoiceGuid?: string;
     } = {},
   ): XmlLot {
+    this.assertRichFeature("lots");
     const existing = this.lot(guid);
     if (existing) return existing;
     const accountNode = this.accountNodes.get(accountGuid);
@@ -3822,6 +4317,7 @@ export class GncXmlDocument {
     splitGuid: string,
     lotGuid: string | null,
   ): void {
+    this.assertRichFeature("lots");
     const txIndex = this.transactionTable.indexOf(transactionGuid);
     if (txIndex === undefined) {
       throw new GncXmlError(`unknown transaction ${transactionGuid}`);
@@ -3884,6 +4380,7 @@ export class GncXmlDocument {
   }
 
   createBillTerm(input: CreateBillTermInput, guid: Guid): XmlBillTerm {
+    this.assertRichFeature("billing terms");
     if (this.billTermNodes.has(guid)) {
       throw new GncXmlError(`duplicate billing terms ${guid}`);
     }
@@ -3927,6 +4424,7 @@ export class GncXmlDocument {
   }
 
   updateBillTerm(guid: string, patch: UpdateBillTermInput): XmlBillTerm {
+    this.assertRichFeature("billing terms");
     const node_ = this.billTermNodes.get(guid);
     if (!node_) throw new GncXmlError(`unknown billing terms ${guid}`);
     if (patch.name !== undefined) {
@@ -3991,6 +4489,7 @@ export class GncXmlDocument {
   }
 
   deleteBillTerm(guid: string): void {
+    this.assertRichFeature("billing terms");
     const node_ = this.billTermNodes.get(guid);
     if (!node_) return;
     removeChild(this.book, node_);
@@ -4037,6 +4536,7 @@ export class GncXmlDocument {
   }
 
   createTaxTable(input: CreateTaxTableInput, guid: Guid): XmlTaxTable {
+    this.assertRichFeature("tax tables");
     if (this.taxTableNodes.has(guid)) {
       throw new GncXmlError(`duplicate tax table ${guid}`);
     }
@@ -4054,6 +4554,7 @@ export class GncXmlDocument {
   }
 
   updateTaxTable(guid: string, patch: UpdateTaxTableInput): XmlTaxTable {
+    this.assertRichFeature("tax tables");
     const node_ = this.taxTableNodes.get(guid);
     if (!node_) throw new GncXmlError(`unknown tax table ${guid}`);
     if (patch.name !== undefined) {
@@ -4077,6 +4578,7 @@ export class GncXmlDocument {
   }
 
   deleteTaxTable(guid: string): void {
+    this.assertRichFeature("tax tables");
     const node_ = this.taxTableNodes.get(guid);
     if (!node_) return;
     removeChild(this.book, node_);
@@ -4119,6 +4621,7 @@ export class GncXmlDocument {
   }
 
   createEmployee(input: CreateEmployeeInput, guid: Guid): XmlEmployee {
+    this.assertRichFeature("employees");
     if (this.employeeNodes.has(guid)) {
       throw new GncXmlError(`duplicate employee ${guid}`);
     }
@@ -4149,6 +4652,7 @@ export class GncXmlDocument {
   }
 
   updateEmployee(guid: string, patch: UpdateEmployeeInput): XmlEmployee {
+    this.assertRichFeature("employees");
     const node_ = this.employeeNodes.get(guid);
     if (!node_) throw new GncXmlError(`unknown employee ${guid}`);
     if (patch.username !== undefined) {
@@ -4210,6 +4714,7 @@ export class GncXmlDocument {
   }
 
   deleteEmployee(guid: string): void {
+    this.assertRichFeature("employees");
     const node_ = this.employeeNodes.get(guid);
     if (!node_) return;
     removeChild(this.book, node_);
@@ -4246,6 +4751,7 @@ export class GncXmlDocument {
   }
 
   createJob(input: CreateJobInput, guid: Guid): XmlJob {
+    this.assertRichFeature("jobs");
     if (this.jobNodes.has(guid)) throw new GncXmlError(`duplicate job ${guid}`);
     const name = input.name.trim();
     if (!name) throw new GncXmlError("Enter a job name.");
@@ -4271,6 +4777,7 @@ export class GncXmlDocument {
   }
 
   updateJob(guid: string, patch: UpdateJobInput): XmlJob {
+    this.assertRichFeature("jobs");
     const node_ = this.jobNodes.get(guid);
     if (!node_) throw new GncXmlError(`unknown job ${guid}`);
     if (patch.jobNumber !== undefined) setLeafText(node_, "job:id", patch.jobNumber);
@@ -4304,6 +4811,7 @@ export class GncXmlDocument {
   }
 
   deleteJob(guid: string): void {
+    this.assertRichFeature("jobs");
     const node_ = this.jobNodes.get(guid);
     if (!node_) return;
     removeChild(this.book, node_);
@@ -4391,6 +4899,7 @@ export class GncXmlDocument {
     periodIndex: number,
     note: string | null,
   ): void {
+    this.assertRichFeature("budgets");
     const budgetNode = this.budgetNodes.get(budgetGuid);
     if (!budgetNode) throw new GncXmlError(`unknown budget ${budgetGuid}`);
     if (periodIndex < 0) throw new GncXmlError("periodIndex must be 0 or greater");
@@ -4441,6 +4950,7 @@ export class GncXmlDocument {
 
   /** Sets or clears the book's default budget, using GnuCash's `default-budget` book slot. */
   setDefaultBudget(guid: string | null): void {
+    this.assertRichFeature("budgets");
     if (guid !== null && !this.budgetNodes.has(guid)) {
       throw new GncXmlError(`unknown budget ${guid}`);
     }
@@ -4877,6 +5387,7 @@ export class GncXmlDocument {
   }
 
   createCustomer(input: CreateCustomerInput, guid: Guid): XmlCustomer {
+    this.assertRichFeature("customers");
     if (this.customerNodes.has(guid)) {
       throw new GncXmlError(`duplicate customer ${guid}`);
     }
@@ -4902,6 +5413,7 @@ export class GncXmlDocument {
   }
 
   updateCustomer(guid: string, patch: UpdateCustomerInput): XmlCustomer {
+    this.assertRichFeature("customers");
     const customerNode = this.customerNodes.get(guid);
     if (!customerNode) throw new GncXmlError(`unknown customer ${guid}`);
     if (patch.name !== undefined) setLeafText(customerNode, "cust:name", patch.name);
@@ -4934,6 +5446,7 @@ export class GncXmlDocument {
   }
 
   deleteCustomer(guid: string): void {
+    this.assertRichFeature("customers");
     const customerNode = this.customerNodes.get(guid);
     if (!customerNode) return;
     removeChild(this.book, customerNode);
@@ -5019,6 +5532,7 @@ export class GncXmlDocument {
   }
 
   createInvoice(input: CreateInvoiceInput, guid: Guid): XmlInvoice {
+    this.assertRichFeature("invoices");
     if (this.invoiceNodes.has(guid)) {
       throw new GncXmlError(`duplicate invoice ${guid}`);
     }
@@ -5044,6 +5558,7 @@ export class GncXmlDocument {
 
   /** Drafts only: a posted invoice is part of permanent ledger history. */
   deleteInvoice(guid: string): void {
+    this.assertRichFeature("invoices");
     const invoiceNode = this.invoiceNodes.get(guid);
     if (!invoiceNode) return;
     for (const entryNode of children(this.book, "GncEntry")) {
@@ -5055,6 +5570,7 @@ export class GncXmlDocument {
   }
 
   addInvoiceEntry(input: CreateInvoiceEntryInput, guid: Guid): XmlInvoiceEntry {
+    this.assertRichFeature("invoices");
     const entryNode = node("gnc:GncEntry", { version: "2.0.0" }, [
       guidNode("entry:guid", guid),
       node("entry:date", {}, [leaf("ts:date", input.date)]),
@@ -5077,6 +5593,7 @@ export class GncXmlDocument {
   }
 
   deleteInvoiceEntry(guid: string): void {
+    this.assertRichFeature("invoices");
     const entryNode = children(this.book, "GncEntry").find(
       (candidate) => decoded(first(candidate, "guid")) === guid,
     );
@@ -5096,6 +5613,7 @@ export class GncXmlDocument {
     receivableAccountGuid: string,
     options: { readonly lotGuid?: string } = {},
   ): void {
+    this.assertRichFeature("invoices");
     const invoiceNode = this.invoiceNodes.get(guid);
     if (!invoiceNode) throw new GncXmlError(`unknown invoice ${guid}`);
     const invoiceId = decoded(first(invoiceNode, "id"));
@@ -5125,8 +5643,10 @@ export class GncXmlDocument {
   ): void {
     const txIndex = this.transactionTable.indexOf(transactionGuid);
     if (txIndex === undefined) return;
-    const splitIndices = this.transactionSplitIndices[txIndex] ?? [];
-    for (const splitIndex of splitIndices) {
+    const start = this.transactionSplitStart.get(txIndex);
+    const count = this.transactionSplitCount.get(txIndex);
+    for (let i = 0; i < count; i++) {
+      const splitIndex = start + i;
       if (this.splitTable.get(splitIndex).accountGuid === accountGuid) {
         this.splitLotNode.set(splitIndex, guidNode("split:lot", lotGuid));
         return;
@@ -5162,6 +5682,7 @@ export class GncXmlDocument {
   }
 
   createVendor(input: CreateVendorInput, guid: Guid): XmlVendor {
+    this.assertRichFeature("vendors");
     if (this.vendorNodes.has(guid)) {
       throw new GncXmlError(`duplicate vendor ${guid}`);
     }
@@ -5188,6 +5709,7 @@ export class GncXmlDocument {
   }
 
   updateVendor(guid: string, patch: UpdateVendorInput): XmlVendor {
+    this.assertRichFeature("vendors");
     const vendorNode = this.vendorNodes.get(guid);
     if (!vendorNode) throw new GncXmlError(`unknown vendor ${guid}`);
     if (patch.name !== undefined) setLeafText(vendorNode, "vendor:name", patch.name);
@@ -5218,6 +5740,7 @@ export class GncXmlDocument {
   }
 
   deleteVendor(guid: string): void {
+    this.assertRichFeature("vendors");
     const vendorNode = this.vendorNodes.get(guid);
     if (!vendorNode) return;
     removeChild(this.book, vendorNode);
@@ -5298,6 +5821,7 @@ export class GncXmlDocument {
   }
 
   createBill(input: CreateBillInput, guid: Guid): XmlBill {
+    this.assertRichFeature("bills");
     if (this.invoiceNodes.has(guid)) {
       throw new GncXmlError(`duplicate bill ${guid}`);
     }
@@ -5323,6 +5847,7 @@ export class GncXmlDocument {
 
   /** Drafts only: a posted bill is part of permanent ledger history. */
   deleteBill(guid: string): void {
+    this.assertRichFeature("bills");
     const billNode = this.invoiceNodes.get(guid);
     if (!billNode) return;
     for (const entryNode of children(this.book, "GncEntry")) {
@@ -5333,6 +5858,7 @@ export class GncXmlDocument {
   }
 
   addBillEntry(input: CreateBillEntryInput, guid: Guid): XmlBillEntry {
+    this.assertRichFeature("bills");
     const entryNode = node("gnc:GncEntry", { version: "2.0.0" }, [
       guidNode("entry:guid", guid),
       node("entry:date", {}, [leaf("ts:date", input.date)]),
@@ -5353,6 +5879,7 @@ export class GncXmlDocument {
   }
 
   deleteBillEntry(guid: string): void {
+    this.assertRichFeature("bills");
     const entryNode = children(this.book, "GncEntry").find(
       (candidate) => decoded(first(candidate, "guid")) === guid,
     );
@@ -5372,6 +5899,7 @@ export class GncXmlDocument {
     payableAccountGuid: string,
     options: { readonly lotGuid?: string } = {},
   ): void {
+    this.assertRichFeature("bills");
     const billNode = this.invoiceNodes.get(guid);
     if (!billNode) throw new GncXmlError(`unknown bill ${guid}`);
     const billId = decoded(first(billNode, "id"));
@@ -5401,18 +5929,161 @@ export class GncXmlDocument {
    * twice.
    */
   serialize(): string {
-    const restoreAccounts = this.materializeAccountsForSerialize();
-    const restoreCommodities = this.materializeCommoditiesForSerialize();
-    const restoreTransactions = this.materializeTransactionsForSerialize();
-    try {
-      return `<?xml version="1.0" encoding="utf-8" ?>\n${this.root.children
-        .map((child) => serializeNode(child))
-        .join("\n")}\n`;
-    } finally {
-      restoreAccounts();
-      restoreCommodities();
-      restoreTransactions();
+    let output = "";
+    for (const chunk of this.serializeChunks()) output += chunk;
+    return output;
+  }
+
+  /**
+   * Streaming form of {@linkcode serialize}: yields bounded string chunks
+   * (roughly 64 KiB each) without materializing a full XML string or a
+   * temporary node tree for every transaction/split. This is what
+   * `BookXmlStore.save` and `/app/export/xml` feed through
+   * `CompressionStream`, avoiding the ~125 MB XML string and ~24s
+   * serialization peak the full Gronewald book used to require.
+   */
+  *serializeChunks(): Generator<string> {
+    const FLUSH = 64 * 1024;
+    let buffer = '<?xml version="1.0" encoding="utf-8" ?>\n';
+    const renderAccount = (accountGuid: string, accountNode: XmlNode): string => {
+      const index = this.accountTable.indexOf(accountGuid);
+      const order = this.accountOrder.get(accountGuid);
+      if (index === undefined || !order) return serializeNode(accountNode);
+      const record = this.accountTable.get(index);
+      const children = order
+        .map((slot) =>
+          "extra" in slot
+            ? serializeNode(slot.extra)
+            : serializeNode(this.materializeAccountScalar(slot.scalar, record)),
+        )
+        .join("");
+      const attrs = serializeAttributes(accountNode.attributes);
+      if (children === "") return `<${accountNode.name}${attrs}/>`;
+      return `<${accountNode.name}${attrs}>${children}</${accountNode.name}>`;
+    };
+    const renderCommodity = (
+      commodityIndex: number,
+      commodityNode_: XmlNode,
+    ): string => {
+      const record = this.commodityTable.get(commodityIndex);
+      const order = this.commodityOrder[commodityIndex];
+      if (!order) return serializeNode(commodityNode_);
+      const children = order
+        .map((slot) =>
+          "extra" in slot
+            ? serializeNode(slot.extra)
+            : serializeNode(this.materializeCommodityScalar(slot.scalar, record)),
+        )
+        .join("");
+      const attrs = serializeAttributes(commodityNode_.attributes);
+      if (children === "") return `<${commodityNode_.name}${attrs}/>`;
+      return `<${commodityNode_.name}${attrs}>${children}</${commodityNode_.name}>`;
+    };
+    const renderSplit = (splitIndex: number): string => {
+      const record = this.splitTable.get(splitIndex);
+      let out = "<trn:split>";
+      out += `<split:id type="guid">${escapeXml(record.guid)}</split:id>`;
+      if (record.memo) out += renderLeaf("split:memo", record.memo);
+      if (record.action) out += renderLeaf("split:action", record.action);
+      out += renderLeaf("split:reconciled-state", record.reconcileState);
+      if (record.reconcileDate) {
+        out += `<split:reconcile-date><ts:date>${escapeXml(record.reconcileDate)}</ts:date></split:reconcile-date>`;
+      }
+      out += `<split:value>${rationalText(record.value)}</split:value>`;
+      out += `<split:quantity>${rationalText(record.quantity)}</split:quantity>`;
+      out += `<split:account type="guid">${escapeXml(record.accountGuid)}</split:account>`;
+      const lot = this.splitLotNode.get(splitIndex);
+      if (lot) out += serializeNode(lot);
+      const slots = this.splitSlotsNode.get(splitIndex);
+      if (slots) out += serializeNode(slots);
+      const other = this.splitOtherExtras.get(splitIndex);
+      if (other) for (const extra of other) out += serializeNode(extra);
+      return `${out}</trn:split>`;
+    };
+    const renderTransaction = (index: number, record: TransactionRecord): string => {
+      const transactionNode = this.transactionNode[index];
+      const attributes = transactionNode?.attributes ?? { version: "2.0.0" };
+      let out = `<gnc:transaction${serializeAttributes(attributes)}>`;
+      out += `<trn:id type="guid">${escapeXml(record.guid)}</trn:id>`;
+      if (record.currency) {
+        out += `<trn:currency><cmdty:space>${escapeXml(record.currency.space)}</cmdty:space><cmdty:id>${escapeXml(record.currency.id)}</cmdty:id></trn:currency>`;
+      }
+      if (record.num) out += renderLeaf("trn:num", record.num);
+      out += `<trn:date-posted><ts:date>${escapeXml(record.datePosted)}</ts:date></trn:date-posted>`;
+      out += `<trn:date-entered><ts:date>${escapeXml(record.dateEntered)}</ts:date></trn:date-entered>`;
+      out += renderLeaf("trn:description", record.description);
+      if (transactionNode) {
+        for (const extra of transactionNode.children) out += serializeNode(extra);
+      }
+      const start = this.transactionSplitStart.get(index);
+      const count = this.transactionSplitCount.get(index);
+      const splitParts: string[] = [];
+      for (let i = 0; i < count; i++) splitParts.push(renderSplit(start + i));
+      if (this.transactionSplitsWrapped[index] ?? true) {
+        out += `<trn:splits>${splitParts.join("")}</trn:splits>`;
+      } else {
+        out += splitParts.join("");
+      }
+      return `${out}</gnc:transaction>`;
+    };
+
+    for (const [rootIndex, rootChild] of this.root.children.entries()) {
+      if (rootIndex > 0) buffer += "\n";
+      const renderRoot = rootChild.children.includes(this.book);
+      if (!renderRoot) {
+        buffer += serializeNode(rootChild);
+        continue;
+      }
+      const v2 = rootChild;
+      buffer += `<${v2.name}${serializeAttributes(v2.attributes)}>`;
+      for (const v2Child of v2.children) {
+        if (v2Child !== this.book) {
+          buffer += serializeNode(v2Child);
+          continue;
+        }
+        if (this.book.children.length === 0) {
+          buffer += `<${this.book.name}${serializeAttributes(this.book.attributes)}/>`;
+          continue;
+        }
+        buffer += `<${this.book.name}${serializeAttributes(this.book.attributes)}>`;
+        for (const bookChild of this.book.children) {
+          const run = this.transactionRuns.get(bookChild);
+          if (run) {
+            for (let index = run.start; index <= run.end; index++) {
+              if (this.transactionTable.isDeleted(index)) continue;
+              buffer += renderTransaction(index, this.transactionTable.get(index));
+              if (buffer.length >= FLUSH) {
+                yield buffer;
+                buffer = "";
+              }
+            }
+            continue;
+          }
+          let rendered: string | undefined;
+          for (const [guid, accountNode] of this.accountNodes) {
+            if (accountNode === bookChild) {
+              rendered = renderAccount(guid, accountNode);
+              break;
+            }
+          }
+          if (rendered === undefined) {
+            const commodityIndex = this.commodityNodes.indexOf(bookChild);
+            if (commodityIndex !== -1) {
+              rendered = renderCommodity(commodityIndex, bookChild);
+            }
+          }
+          buffer += rendered ?? serializeNode(bookChild);
+          if (buffer.length >= FLUSH) {
+            yield buffer;
+            buffer = "";
+          }
+        }
+        buffer += `</${this.book.name}>`;
+      }
+      buffer += `</${v2.name}>`;
     }
+    buffer += "\n";
+    yield buffer;
   }
 
   /** Builds the one real leaf a `ChildSlot`'s `scalar` tag names, from the account's current columnar record. */
@@ -5426,7 +6097,7 @@ export class GncXmlDocument {
         return leaf("act:type", record.type);
       case "commodity":
         // Only ever a slot tag when `record.commodity` was non-null at the
-        // time it was recorded (reindex/createAccount); `as` documents that
+        // time it was recorded (streamed parse/createAccount); `as` documents that
         // invariant rather than re-deriving a fallback that can't occur.
         return commodityNode("act:commodity", record.commodity as CommodityRef);
       case "commodity-scu":
@@ -5440,37 +6111,6 @@ export class GncXmlDocument {
       default:
         throw new GncXmlError(`unknown account scalar tag ${tag}`);
     }
-  }
-
-  /**
-   * Temporarily rebuilds every tracked account's `.children` by walking its
-   * `accountOrder` (each scalar tag materialized fresh from the current
-   * columnar record, each extra emitted as the exact retained node) for
-   * `serialize()` to walk; returns a callback that puts each node back to
-   * its extras-only form so nothing extra is retained once `serialize()`
-   * returns.
-   */
-  private materializeAccountsForSerialize(): () => void {
-    const extrasByNode = new Map<XmlNode, XmlNode[]>();
-    for (const [guid, accountNode] of this.accountNodes) {
-      const index = this.accountTable.indexOf(guid);
-      const order = this.accountOrder.get(guid);
-      if (index === undefined || !order) continue; // invariant: always defined; skip defensively
-      const record = this.accountTable.get(index);
-      extrasByNode.set(accountNode, [...accountNode.children]);
-      replaceChildren(
-        accountNode,
-        order.map((slot) =>
-          "extra" in slot
-            ? slot.extra
-            : this.materializeAccountScalar(slot.scalar, record),
-        ),
-      );
-    }
-    return () => {
-      for (const [accountNode, extras] of extrasByNode)
-        replaceChildren(accountNode, extras);
-    };
   }
 
   /** Same idea as {@linkcode materializeAccountScalar}, for a commodity's tags. */
@@ -5488,110 +6128,6 @@ export class GncXmlDocument {
       default:
         throw new GncXmlError(`unknown commodity scalar tag ${tag}`);
     }
-  }
-
-  /** Same idea as {@linkcode materializeAccountsForSerialize}, for `commodityTable`/`commodityNodes`/`commodityOrder`. */
-  private materializeCommoditiesForSerialize(): () => void {
-    const extrasByNode = new Map<XmlNode, XmlNode[]>();
-    for (const [index, commodityNode_] of this.commodityNodes.entries()) {
-      const record = this.commodityTable.get(index);
-      const order = this.commodityOrder[index];
-      if (!order) continue; // invariant: always defined; skip defensively
-      extrasByNode.set(commodityNode_, [...commodityNode_.children]);
-      replaceChildren(
-        commodityNode_,
-        order.map((slot) =>
-          "extra" in slot
-            ? slot.extra
-            : this.materializeCommodityScalar(slot.scalar, record),
-        ),
-      );
-    }
-    return () => {
-      for (const [commodityNode_, extras] of extrasByNode) {
-        replaceChildren(commodityNode_, extras);
-      }
-    };
-  }
-
-  /**
-   * Builds one `<trn:split>` node fresh from `splitTable`'s current record
-   * plus `splitIndex`'s retained `<split:lot>`/`<split:slots>`/other-extras,
-   * in the fixed order {@linkcode SPLIT_SCALAR_LOCAL_NAMES}'s doc verifies
-   * against real GnuCash's own writer.
-   */
-  private materializeSplit(splitIndex: number): XmlNode {
-    const record = this.splitTable.get(splitIndex);
-    const splitChildren: XmlNode[] = [guidNode("split:id", record.guid)];
-    if (record.memo) splitChildren.push(leaf("split:memo", record.memo));
-    if (record.action) splitChildren.push(leaf("split:action", record.action));
-    splitChildren.push(leaf("split:reconciled-state", record.reconcileState));
-    if (record.reconcileDate) {
-      splitChildren.push(
-        node("split:reconcile-date", {}, [leaf("ts:date", record.reconcileDate)]),
-      );
-    }
-    splitChildren.push(leaf("split:value", rationalText(record.value)));
-    splitChildren.push(leaf("split:quantity", rationalText(record.quantity)));
-    splitChildren.push(guidNode("split:account", record.accountGuid));
-    const lot = this.splitLotNode.get(splitIndex);
-    if (lot) splitChildren.push(lot);
-    const slots = this.splitSlotsNode.get(splitIndex);
-    if (slots) splitChildren.push(slots);
-    const other = this.splitOtherExtras.get(splitIndex);
-    if (other) splitChildren.push(...other);
-    return node("trn:split", {}, splitChildren);
-  }
-
-  /**
-   * Temporarily rebuilds every tracked transaction's `.children` in the
-   * fixed order {@linkcode TRANSACTION_SCALAR_LOCAL_NAMES}'s doc verifies
-   * (each scalar materialized fresh from the current columnar record, the
-   * retained `<trn:slots>`/other extras passed through, and every split
-   * rebuilt via {@linkcode materializeSplit} and wrapped in `<trn:splits>`
-   * only if the original was) for `serialize()` to walk; returns a callback
-   * that puts each node back to its extras-only form afterward.
-   */
-  private materializeTransactionsForSerialize(): () => void {
-    const extrasByNode = new Map<XmlNode, XmlNode[]>();
-    for (const [index, record] of this.transactionTable.entries()) {
-      const transactionNode = this.transactionNode[index];
-      if (!transactionNode) continue; // invariant: always defined; skip defensively
-      extrasByNode.set(transactionNode, [...transactionNode.children]);
-
-      const transactionChildren: XmlNode[] = [guidNode("trn:id", record.guid)];
-      if (record.currency) {
-        transactionChildren.push(commodityNode("trn:currency", record.currency));
-      }
-      if (record.num) transactionChildren.push(leaf("trn:num", record.num));
-      transactionChildren.push(
-        node("trn:date-posted", {}, [leaf("ts:date", record.datePosted)]),
-      );
-      transactionChildren.push(
-        node("trn:date-entered", {}, [leaf("ts:date", record.dateEntered)]),
-      );
-      transactionChildren.push(leaf("trn:description", record.description));
-      // The retained extras (`<trn:slots>`, plus anything genuinely
-      // unmodeled -- see `collectTransactionExtras`) sit right after
-      // `description`, matching real GnuCash's own fixed writer order.
-      transactionChildren.push(...(extrasByNode.get(transactionNode) ?? []));
-
-      const splitNodes = (this.transactionSplitIndices[index] ?? []).map((splitIndex) =>
-        this.materializeSplit(splitIndex),
-      );
-      if (this.transactionSplitsWrapped[index] ?? true) {
-        transactionChildren.push(node("trn:splits", {}, splitNodes));
-      } else {
-        transactionChildren.push(...splitNodes);
-      }
-
-      replaceChildren(transactionNode, transactionChildren);
-    }
-    return () => {
-      for (const [transactionNode, extras] of extrasByNode) {
-        replaceChildren(transactionNode, extras);
-      }
-    };
   }
 }
 
@@ -5611,10 +6147,20 @@ export async function readBookDocument(
   bytes: Uint8Array,
   options: ReadBookOptions = {},
 ): Promise<GncXmlDocument> {
-  const document = GncXmlDocument.parse(await readBookXmlText(bytes, options));
-  document.accounts();
-  document.transactions();
-  return document;
+  return GncXmlDocument.parseAsyncChunks(readBookXmlChunks(bytes, options));
+}
+
+function renderLeaf(name: string, value: string): string {
+  const escaped = escapeXml(value);
+  return escaped === "" ? `<${name}/>` : `<${name}>${escaped}</${name}>`;
+}
+
+function serializeAttributes(attributes: Readonly<Record<string, string>>): string {
+  let out = "";
+  for (const [key, value] of Object.entries(attributes)) {
+    out += ` ${key}="${value}"`;
+  }
+  return out;
 }
 
 function attributesOf(nodeToRender: XmlNode): string {

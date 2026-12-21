@@ -3986,40 +3986,40 @@ export function toolPortfolioReport(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
     throw new GncXmlError("as_of must be YYYY-MM-DD");
   }
-  const transactions = document.transactions();
-  const holdings = document
+  const holdingsAccounts = document
     .accounts()
-    .filter((account) => account.type === "STOCK" || account.type === "MUTUAL")
-    .map((account) => {
-      let units = money(0n);
-      let bookValue = money(0n);
-      for (const transaction of transactions) {
-        if (transaction.datePosted.slice(0, 10) > asOf) continue;
-        for (const split of transaction.splits) {
-          if (split.accountGuid !== account.guid) continue;
-          units = addMoney(units, split.quantity);
-          bookValue = addMoney(bookValue, split.value);
-        }
+    .filter((account) => account.type === "STOCK" || account.type === "MUTUAL");
+  const transactions = holdingsAccounts.length > 0 ? document.transactions() : [];
+  const holdings = holdingsAccounts.map((account) => {
+    let units = money(0n);
+    let bookValue = money(0n);
+    for (const transaction of transactions) {
+      if (transaction.datePosted.slice(0, 10) > asOf) continue;
+      for (const split of transaction.splits) {
+        if (split.accountGuid !== account.guid) continue;
+        units = addMoney(units, split.quantity);
+        bookValue = addMoney(bookValue, split.value);
       }
-      const priceEntry = account.commodity
-        ? document.nearestPrice(
-            account.commodity,
-            { space: "CURRENCY", id: args.currency },
-            asOf,
-          )
-        : null;
-      return {
-        accountGuid: account.guid,
-        account: accountPathOrGuid(document, account.guid),
-        symbol: account.commodity?.id ?? account.name,
-        units,
-        bookValue,
-        price: priceEntry?.value ?? null,
-        priceDate: priceEntry?.time.slice(0, 10) ?? null,
-        priceCurrency: priceEntry?.currency.id ?? null,
-        marketValue: priceEntry ? multiplyMoney(units, priceEntry.value) : null,
-      };
-    });
+    }
+    const priceEntry = account.commodity
+      ? document.nearestPrice(
+          account.commodity,
+          { space: "CURRENCY", id: args.currency },
+          asOf,
+        )
+      : null;
+    return {
+      accountGuid: account.guid,
+      account: accountPathOrGuid(document, account.guid),
+      symbol: account.commodity?.id ?? account.name,
+      units,
+      bookValue,
+      price: priceEntry?.value ?? null,
+      priceDate: priceEntry?.time.slice(0, 10) ?? null,
+      priceCurrency: priceEntry?.currency.id ?? null,
+      marketValue: priceEntry ? multiplyMoney(units, priceEntry.value) : null,
+    };
+  });
   const report = portfolioReport(holdings, { asOf, currency: args.currency });
   const format = (value: Money): string => formatMoney(value, FRACTION);
   return {

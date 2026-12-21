@@ -93,17 +93,29 @@ early-stage foundation. As of this writing, the app has:
 
 ### Known limitations and import caps
 
-- **Whole-book GnuCash import** is capped at 4 MB of decompressed GnuCash XML
-  (about 3,000 transactions) for XML (plain or gzip) and SQLite uploads. Larger
-  books are refused without changing the current book; export a shorter date
-  range from desktop GnuCash to import in parts. Bank-statement (QIF/CSV/OFX)
-  and QuickBooks IIF imports are capped at 1 MB / 2,000 rows. Importing
-  replaces the active book's accounts and transactions, so create a fresh empty
-  book first if you want to keep existing hand-entered data separate.
+- **Whole-book GnuCash import** accepts GnuCash XML up to 120 MB decompressed
+  (gzip uploads up to 16 MB), which covers the 102,429-transaction Gronewald
+  fixture (~119 MB XML in ~10 MB gzip). Plain-ledger XML books at or above
+  16 MB decompressed are streamed into the `Book` Durable Object's built-in
+  SQLite storage (`apps/web/src/sqlite-book-store.ts`) rather than parsed into
+  an in-memory document. Rich books that use modelled/unmodelled KVP slots,
+  business objects, lots, scheduled transactions, budgets or a price database
+  fall back to the compact in-memory document and stay subject to the same
+  120 MB XML cap. GnuCash SQLite book uploads still use the older sql.js
+  conversion path and remain capped at 4 MB upload / 4 MB converted XML for
+  now. Larger books are refused without changing the current book; export a
+  shorter date range from desktop GnuCash to import in parts. Bank-statement
+  (QIF/CSV/OFX) and QuickBooks IIF imports are capped at 1 MB / 2,000 rows.
+  Importing replaces the active book's accounts and transactions, so create a
+  fresh empty book first if you want to keep existing hand-entered data
+  separate.
 - **Export format:** `.gnucash` export is offered as both gzip GnuCash XML and
   a real GnuCash SQLite book (both open in desktop GnuCash), plus per-account
   QIF/CSV, QuickBooks IIF, QuickBooks Online CSV/Excel, general-ledger
-  CSV/Excel, Schedule C/E CSV/Excel/TXF and full-book encrypted backups.
+  CSV/Excel, Schedule C/E CSV/Excel/TXF and full-book encrypted backups. The
+  SQLite download is not available for a book currently held in large-book
+  DO-SQLite mode (the route returns a clear 409 pointing at the XML export,
+  which desktop GnuCash opens directly).
 - **Reports:** Trial Balance, Balance Sheet, Income Statement, Cash Flow
   Statement, Account Summary, Transaction Report, Reconciliation Report,
   Future Scheduled Transactions Summary, Portfolio Report, A/R and A/P Aging
@@ -329,13 +341,17 @@ not yet cover. Don't conflate the two: most of the app still runs on
 server-held-key storage, not the vault.
 
 The decrypted book lives in the `Book` Durable Object's memory
-(`BookXmlStore`) only while that DO instance is active. It is cleared
-explicitly on logout, and by an idle-eviction alarm that clears it after
-150 seconds (2.5 minutes) without a request — a concrete, owned bound,
-rather than leaning only on Cloudflare's own incidental DO eviction
+(`BookXmlStore`) only while that DO instance is active, except that
+large-book SQLite mode also keeps its normalized ledger rows in the DO's
+built-in SQLite so they survive eviction. The in-memory document cache is
+cleared explicitly on logout, and by an idle-eviction alarm that clears it
+after 150 seconds (2.5 minutes) without a request — a concrete, owned
+bound, rather than leaning only on Cloudflare's own incidental DO eviction
 (observed in the 70-140s range of inactivity). Both bring the decrypted
-book's in-memory lifetime back to roughly "while someone is actively using
-it," not "until the platform happens to reclaim the instance."
+in-memory document's lifetime back to roughly "while someone is actively
+using it," not "until the platform happens to reclaim the instance"; the
+DO-SQLite large-book rows are instead server-side working data until the
+book is deleted/replaced, like the `gcw_*` tables.
 
 Be honest about what that buys you: this JavaScript/V8 runtime has no
 manual memory control and immutable, garbage-collected strings, so there
@@ -352,12 +368,35 @@ Per-book encryption keys (envelope encryption, replacing today's single
 
 ## Book size and scaling
 
-Every open book's parsed representation lives in its `Book` Durable Object's
-memory for the DO's lifetime (see `BookXmlStore` above), bounded by a
-128MB hard ceiling per DO. `packages/gnucash/src/memory-budget.ts` holds
-the current real, measured cap on how large a book can be imported and
-served — see that file and [`CLAUDE.md`](CLAUDE.md) for the current number
-and how it was measured.
+Most books are small enough to live as a compact `GncXmlDocument` in their
+`Book` Durable Object's memory for the DO's lifetime (see `BookXmlStore`
+above), bounded by Cloudflare's 128MB hard ceiling per DO. Plain GnuCash
+ledgers whose decompressed XML is 16 MB or larger use **large-book SQLite
+storage** instead: the streaming importer writes commodities, accounts,
+transactions, splits and per-account/day balance totals into `gcw_lb_*`
+tables in the DO's built-in SQLite under a staging generation id, then swaps
+one metadata row to promote the new generation atomically. Reads go through
+a `GncXmlDocument`-compatible SQLite facade; XML export streams joined rows
+through `CompressionStream`; initial gzip uploads are saved to R2 as the
+user's original encrypted-gzip version; version restore streams an older
+large version back into SQLite. Every save still writes a new app-encrypted,
+versioned XML snapshot to R2. The large-book tables live in the DO's
+platform-managed SQLite storage, not app-encrypted R2 objects, and rich
+book objects (slots, lots, business features, scheduled transactions,
+budgets, prices) fall back to the in-memory path and are guarded from
+silent loss in large-book mode.
+
+`packages/gnucash/src/memory-budget.ts` holds the current real, measured
+caps on how large an in-memory/streamed XML import may be — 120 MB
+decompressed XML, 16 MB compressed upload, with the older 4 MB cap still on
+SQLite imports — see that file and [`CLAUDE.md`](CLAUDE.md) for how they
+were measured. Local `workerd` verification of the full
+`gronewald-gl-full.gnucash` fixture imported it through DO SQLite in ~19-20s
+(119 MB XML, 102,429 transactions, 256,232 splits), served account/report
+pages in ~50–200 ms and the first journal page in ~1–3s, and streamed a
+~119 MB XML export in ~11s; all 102,429 transactions round-tripped
+field-for-field against the original. This is local disposable-book
+verification, not a production deployment measurement.
 
 `GncXmlDocument` itself is a compact, columnar, typed-array-backed
 structure — guid/string/money interning, dense per-row tables for
@@ -389,21 +428,14 @@ one realistic fiscal year — smaller wins there because that one-year
 window still covers roughly half of this particular fixture's two-year
 span, not because the scoped query itself is less effective.
 
-That still leaves the underlying parsed representation itself: a
-sufficiently large, long-lived book's compact form can still exceed the
-128MB ceiling on its own, however much smaller it now is than the DOM
-tree it replaced (`memory-budget.ts`'s header has the real before/after
-numbers — roughly 2.4-3.6x less retained memory per byte of XML,
-depending on whether V8's separately-tracked "external" memory is
-counted alongside the regular heap).
-The only path to a genuinely unlimited book size regardless of how
-compact that representation gets is a streaming _importer_ — never
-holding a whole uploaded file in memory at once during import/save, which
-is unrelated to and unchanged by the compact-representation work above.
-That is a substantial, separate piece of work (the import/save path, not
-the already-converted read paths), not yet built, and is tracked here as
-a known future enhancement rather than something planned for the near
-term.
+The compact in-memory representation is now paired with the streaming
+importer/serializer (`parseChunks`/`readBookXmlChunks`/`serializeChunks`,
+avoiding the ~125 MB XML string and ~2.66M-node DOM; full Gronewald retains
+~56.7 MiB with an ~84 MiB import peak in Node measurements) and the
+DO-SQLite large-book path above for plain ledgers beyond the in-memory
+comfort zone. Rich books above 120 MB XML are still refused rather than
+risking the DO memory limit, and a book can still grow past the cap later
+through repeated statement/IIF edits; those limits are unchanged.
 
 ## Licence
 

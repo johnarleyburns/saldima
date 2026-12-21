@@ -37,6 +37,9 @@ const INITIAL_CAPACITY_GUIDS = 64;
 const HEX_BYTE_TABLE: readonly string[] = Array.from({ length: 256 }, (_, byte) =>
   byte.toString(16).padStart(2, "0"),
 );
+const HEX_NIBBLE: readonly number[] = Array.from({ length: 256 }, (_, code) =>
+  code >= 48 && code <= 57 ? code - 48 : code >= 97 && code <= 102 ? code - 87 : -1,
+);
 
 export class UniqueGuidColumn {
   private bytes = new Uint8Array(BYTES_PER_GUID * INITIAL_CAPACITY_GUIDS);
@@ -63,7 +66,9 @@ export class UniqueGuidColumn {
     this.ensureCapacityForId(id);
     const offset = id * BYTES_PER_GUID;
     for (let i = 0; i < BYTES_PER_GUID; i++) {
-      this.bytes[offset + i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+      const high = HEX_NIBBLE[hex.charCodeAt(i * 2)] as number;
+      const low = HEX_NIBBLE[hex.charCodeAt(i * 2 + 1)] as number;
+      this.bytes[offset + i] = (high << 4) | low;
     }
     this.count = id + 1;
     return id;
