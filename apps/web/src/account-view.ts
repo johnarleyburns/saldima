@@ -15,6 +15,8 @@ export interface AccountView {
   readonly type: string;
   readonly code: string;
   readonly description: string;
+  readonly notes: string;
+  readonly color: string | null;
   readonly placeholder: boolean;
   readonly hidden: boolean;
   readonly currency: string | null;
@@ -167,6 +169,8 @@ export function toAccountView(
     type: account.type,
     code: account.code,
     description: account.description,
+    notes: account.notes,
+    color: account.color,
     placeholder: account.placeholder,
     hidden: account.hidden,
     currency: account.commodity?.id ?? null,

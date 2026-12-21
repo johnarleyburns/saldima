@@ -4,7 +4,7 @@ import type { GncXmlDocument, XmlTransaction } from "@saldima/gnucash";
 import { SqliteBookDocument } from "./sqlite-book-store.ts";
 
 export interface SearchTransactionsOptions {
-  /** Substring to match against description, split memo or account name (case-insensitive). */
+  /** Substring to match against description, transaction notes, split memo or account name (case-insensitive). */
   readonly query?: string;
   /** Only transactions with a split touching this account guid. */
   readonly accountGuid?: string;
@@ -40,7 +40,7 @@ export interface SearchTransactionsResult {
  * which finds the matching rows from its own sorted index and materializes
  * at most `limit` of them -- never the whole book, unlike the `query` path
  * below. A non-empty `query` has no sorted index to narrow against (it's a
- * free-text substring match against description/memo/account name) and
+ * free-text substring match against description/check number/notes/memo/account name) and
  * must still scan every transaction via `transactions()`, exactly as
  * before; `cursor` has no meaning there and is ignored (there is no partial
  * "page 2" of a full scan worth paying to re-derive -- `limit` alone still
@@ -86,6 +86,8 @@ export function searchTransactions(
 
   const matchesQuery = (tx: XmlTransaction): boolean => {
     if (tx.description.toLowerCase().includes(needle)) return true;
+    if (tx.num.toLowerCase().includes(needle)) return true;
+    if (tx.notes.toLowerCase().includes(needle)) return true;
     if (tx.splits.some((split) => split.memo.toLowerCase().includes(needle))) {
       return true;
     }

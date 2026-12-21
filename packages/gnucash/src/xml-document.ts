@@ -112,6 +112,10 @@ export interface XmlAccount {
   readonly commodityScu: number | null;
   readonly code: string;
   readonly description: string;
+  /** GnuCash account notes (`notes` KVP slot); empty string when unset. */
+  readonly notes: string;
+  /** GnuCash account color (`color` KVP slot, e.g. "#rrggbb" or GnuCash's 48-bit hex form); `null` when default. */
+  readonly color: string | null;
   readonly hidden: boolean;
   readonly placeholder: boolean;
   /**
@@ -138,7 +142,7 @@ export interface XmlSplit {
   readonly action: string;
   /** `"n"` not reconciled, `"c"` cleared, `"y"` reconciled, `"v"` voided -- GnuCash's own codes. */
   readonly reconcileState: string;
-  /** Set only once `reconcileState` is `"y"`; `YYYY-MM-DD HH:MM:SS +ZZZZ`. */
+  /** Set once `reconcileState` is `"y"` or `"f"`; `YYYY-MM-DD HH:MM:SS +ZZZZ`. */
   readonly reconcileDate: string | null;
   readonly value: Money;
   readonly quantity: Money;
@@ -160,6 +164,8 @@ export interface XmlTransaction {
   readonly dateEntered: string;
   readonly num: string;
   readonly description: string;
+  /** GnuCash transaction notes (`notes` KVP slot); empty string when unset. */
+  readonly notes: string;
   readonly splits: readonly XmlSplit[];
   /**
    * GnuCash's "Associate File/Location": an `assoc_uri` slot. Saldima
@@ -440,6 +446,9 @@ export interface UpdateStatementInput {
   readonly reconciledAt?: string | null;
 }
 
+/** GnuCash's per-customer/vendor tax-included override (`YES`, `NO` or the book default). */
+export type TaxIncludedMode = "YES" | "NO" | "USEGLOBAL";
+
 /** A GnuCash `GncCustomer` business object: a billing contact for invoices. */
 export interface XmlCustomer {
   readonly guid: string;
@@ -448,11 +457,29 @@ export interface XmlCustomer {
   readonly addressName: string;
   readonly addressLine1: string;
   readonly addressLine2: string;
+  readonly addressLine3: string;
+  readonly addressLine4: string;
   readonly phone: string;
+  readonly fax: string;
   readonly email: string;
+  readonly shippingAddressName: string;
+  readonly shippingAddressLine1: string;
+  readonly shippingAddressLine2: string;
+  readonly shippingAddressLine3: string;
+  readonly shippingAddressLine4: string;
+  readonly shippingPhone: string;
+  readonly shippingFax: string;
+  readonly shippingEmail: string;
   readonly notes: string;
   readonly active: boolean;
   readonly currency: CommodityRef | null;
+  readonly termsGuid: string | null;
+  readonly taxIncluded: TaxIncludedMode;
+  readonly taxOverride: boolean;
+  readonly taxTableGuid: string | null;
+  /** Discount percentage as a GnuCash rational (e.g. `5/1` = 5%). */
+  readonly discount: Money;
+  readonly creditLimit: Money;
 }
 
 export interface CreateCustomerInput {
@@ -461,10 +488,27 @@ export interface CreateCustomerInput {
   readonly addressName?: string;
   readonly addressLine1?: string;
   readonly addressLine2?: string;
+  readonly addressLine3?: string;
+  readonly addressLine4?: string;
   readonly phone?: string;
+  readonly fax?: string;
   readonly email?: string;
+  readonly shippingAddressName?: string;
+  readonly shippingAddressLine1?: string;
+  readonly shippingAddressLine2?: string;
+  readonly shippingAddressLine3?: string;
+  readonly shippingAddressLine4?: string;
+  readonly shippingPhone?: string;
+  readonly shippingFax?: string;
+  readonly shippingEmail?: string;
   readonly notes?: string;
   readonly currency: CommodityRef;
+  readonly termsGuid?: string | null;
+  readonly taxIncluded?: TaxIncludedMode;
+  readonly taxOverride?: boolean;
+  readonly taxTableGuid?: string | null;
+  readonly discount?: Money;
+  readonly creditLimit?: Money;
 }
 
 export interface UpdateCustomerInput {
@@ -473,11 +517,28 @@ export interface UpdateCustomerInput {
   readonly addressName?: string;
   readonly addressLine1?: string;
   readonly addressLine2?: string;
+  readonly addressLine3?: string;
+  readonly addressLine4?: string;
   readonly phone?: string;
+  readonly fax?: string;
   readonly email?: string;
+  readonly shippingAddressName?: string;
+  readonly shippingAddressLine1?: string;
+  readonly shippingAddressLine2?: string;
+  readonly shippingAddressLine3?: string;
+  readonly shippingAddressLine4?: string;
+  readonly shippingPhone?: string;
+  readonly shippingFax?: string;
+  readonly shippingEmail?: string;
   readonly notes?: string;
   readonly active?: boolean;
   readonly currency?: CommodityRef;
+  readonly termsGuid?: string | null;
+  readonly taxIncluded?: TaxIncludedMode;
+  readonly taxOverride?: boolean;
+  readonly taxTableGuid?: string | null;
+  readonly discount?: Money;
+  readonly creditLimit?: Money;
 }
 
 /** One line on an invoice: a `GncEntry` business object. */
@@ -521,12 +582,18 @@ export interface CreateInvoiceEntryInput {
 export interface XmlInvoice {
   readonly guid: string;
   readonly invoiceNumber: string;
+  /** The owner's guid (customer, job or employee); same value as `ownerGuid`. */
   readonly customerGuid: string;
+  /** GnuCash `owner:type`: `gncCustomer`, `gncJob`, `gncEmployee` (or `gncVendor` for bills). */
+  readonly ownerType: string;
+  readonly ownerGuid: string;
   readonly currency: CommodityRef | null;
   readonly dateOpened: string;
   readonly datePosted: string | null;
   readonly notes: string;
   readonly active: boolean;
+  /** GnuCash's `credit_note` KVP slot: a customer credit note reverses posting signs. */
+  readonly isCreditNote: boolean;
   readonly postedTransactionGuid: string | null;
   readonly receivableAccountGuid: string | null;
   /** Billing-terms guid referenced by `<invoice:terms>`, or `null`. */
@@ -545,6 +612,9 @@ export interface CreateInvoiceInput {
   readonly currency: CommodityRef;
   readonly termsGuid?: string | null;
   readonly billingId?: string;
+  /** Defaults to `gncCustomer`; pass `gncJob`/`gncEmployee` for job invoices and expense vouchers. */
+  readonly ownerType?: string;
+  readonly creditNote?: boolean;
 }
 
 /** Draft-only header edits for an open invoice. */
@@ -555,6 +625,8 @@ export interface UpdateInvoiceInput {
   readonly notes?: string;
   readonly termsGuid?: string | null;
   readonly billingId?: string;
+  readonly ownerType?: string;
+  readonly creditNote?: boolean;
 }
 
 /** Draft-only line edits for an open invoice. */
@@ -580,11 +652,18 @@ export interface XmlVendor {
   readonly addressName: string;
   readonly addressLine1: string;
   readonly addressLine2: string;
+  readonly addressLine3: string;
+  readonly addressLine4: string;
   readonly phone: string;
+  readonly fax: string;
   readonly email: string;
   readonly notes: string;
   readonly active: boolean;
   readonly currency: CommodityRef | null;
+  readonly termsGuid: string | null;
+  readonly taxIncluded: TaxIncludedMode;
+  readonly taxOverride: boolean;
+  readonly taxTableGuid: string | null;
 }
 
 export interface CreateVendorInput {
@@ -593,10 +672,17 @@ export interface CreateVendorInput {
   readonly addressName?: string;
   readonly addressLine1?: string;
   readonly addressLine2?: string;
+  readonly addressLine3?: string;
+  readonly addressLine4?: string;
   readonly phone?: string;
+  readonly fax?: string;
   readonly email?: string;
   readonly notes?: string;
   readonly currency: CommodityRef;
+  readonly termsGuid?: string | null;
+  readonly taxIncluded?: TaxIncludedMode;
+  readonly taxOverride?: boolean;
+  readonly taxTableGuid?: string | null;
 }
 
 export interface UpdateVendorInput {
@@ -605,11 +691,18 @@ export interface UpdateVendorInput {
   readonly addressName?: string;
   readonly addressLine1?: string;
   readonly addressLine2?: string;
+  readonly addressLine3?: string;
+  readonly addressLine4?: string;
   readonly phone?: string;
+  readonly fax?: string;
   readonly email?: string;
   readonly notes?: string;
   readonly active?: boolean;
   readonly currency?: CommodityRef;
+  readonly termsGuid?: string | null;
+  readonly taxIncluded?: TaxIncludedMode;
+  readonly taxOverride?: boolean;
+  readonly taxTableGuid?: string | null;
 }
 
 /**
@@ -659,12 +752,18 @@ export interface CreateBillEntryInput {
 export interface XmlBill {
   readonly guid: string;
   readonly billNumber: string;
+  /** The owner's guid (vendor, employee or job); same value as `ownerGuid`. */
   readonly vendorGuid: string;
+  /** GnuCash `owner:type`: `gncVendor`, `gncEmployee` or `gncJob`. */
+  readonly ownerType: string;
+  readonly ownerGuid: string;
   readonly currency: CommodityRef | null;
   readonly dateOpened: string;
   readonly datePosted: string | null;
   readonly notes: string;
   readonly active: boolean;
+  /** GnuCash's `credit_note` KVP slot: a vendor credit reverses posting signs. */
+  readonly isCreditNote: boolean;
   readonly postedTransactionGuid: string | null;
   readonly payableAccountGuid: string | null;
   readonly termsGuid: string | null;
@@ -680,6 +779,9 @@ export interface CreateBillInput {
   readonly currency: CommodityRef;
   readonly termsGuid?: string | null;
   readonly billingId?: string;
+  /** Defaults to `gncVendor`; pass `gncEmployee`/`gncJob` for employee expense vouchers/job bills. */
+  readonly ownerType?: string;
+  readonly creditNote?: boolean;
 }
 
 /** Draft-only header edits for an open bill. */
@@ -690,6 +792,8 @@ export interface UpdateBillInput {
   readonly notes?: string;
   readonly termsGuid?: string | null;
   readonly billingId?: string;
+  readonly ownerType?: string;
+  readonly creditNote?: boolean;
 }
 
 /** Draft-only line edits for an open bill. */
@@ -856,6 +960,8 @@ export interface CreateAccountInput {
   readonly commodityScu?: number;
   readonly code?: string;
   readonly description?: string;
+  readonly notes?: string;
+  readonly color?: string;
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
 }
@@ -866,6 +972,10 @@ export interface UpdateAccountInput {
   readonly parentGuid?: string | null;
   readonly code?: string;
   readonly description?: string;
+  /** Empty string or null clears the `notes` slot. */
+  readonly notes?: string | null;
+  /** Empty string or null clears the `color` slot. */
+  readonly color?: string | null;
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
   /**
@@ -887,8 +997,12 @@ export interface PostSplitInput {
   readonly memo?: string;
   readonly action?: string;
   readonly reconcileState?: string;
+  /** Required when `reconcileState` is `"y"` or `"f"`. */
+  readonly reconcileDate?: string;
   /** Optional GnuCash lot assignment (`<split:lot>`), e.g. paying a posted invoice. */
   readonly lotGuid?: string;
+  /** GnuCash split type KVP (`<slot:key>split-type</slot:key>`); `"stock-split"` marks a stock split. */
+  readonly splitType?: "stock-split";
 }
 
 export interface PostTransactionInput {
@@ -898,6 +1012,7 @@ export interface PostTransactionInput {
   readonly dateEntered: string;
   readonly description: string;
   readonly num?: string;
+  readonly notes?: string;
   readonly splits: readonly PostSplitInput[];
 }
 
@@ -931,6 +1046,7 @@ export interface UpdateTransactionInput {
   readonly dateEntered?: string;
   readonly description?: string;
   readonly num?: string;
+  readonly notes?: string;
   /** Replaces the whole split set; omit to edit only transaction-level fields. */
   readonly splits?: readonly UpdateTransactionSplitInput[];
 }
@@ -1154,9 +1270,82 @@ function entryDiscountFields(entryNode: XmlNode): {
   };
 }
 
+interface AddressFieldValues {
+  readonly name: string;
+  readonly line1: string;
+  readonly line2: string;
+  readonly line3: string;
+  readonly line4: string;
+  readonly phone: string;
+  readonly fax: string;
+  readonly email: string;
+}
+
+function readAddressFields(owner: XmlNode, wrapper: string): AddressFieldValues {
+  const address = first(owner, wrapper);
+  const field = (tag: string): string => (address ? decoded(first(address, tag)) : "");
+  return {
+    name: field("name"),
+    line1: field("addr1"),
+    line2: field("addr2"),
+    line3: field("addr3"),
+    line4: field("addr4"),
+    phone: field("phone"),
+    fax: field("fax"),
+    email: field("email"),
+  };
+}
+
+function addressNodeChildren(
+  fields: {
+    readonly [K in keyof AddressFieldValues]?: string | undefined;
+  },
+): XmlNode[] {
+  const pairs: Array<[string, string | undefined]> = [
+    ["addr:name", fields.name],
+    ["addr:addr1", fields.line1],
+    ["addr:addr2", fields.line2],
+    ["addr:addr3", fields.line3],
+    ["addr:addr4", fields.line4],
+    ["addr:phone", fields.phone],
+    ["addr:fax", fields.fax],
+    ["addr:email", fields.email],
+  ];
+  return pairs.map(([tag, value]) => leaf(tag, value ?? ""));
+}
+
+function parseTaxIncludedMode(
+  value: string,
+  fallback: TaxIncludedMode = "USEGLOBAL",
+): TaxIncludedMode {
+  return value === "YES" || value === "NO" || value === "USEGLOBAL" ? value : fallback;
+}
+
+/** Reads GnuCash's `credit_note` boolean KVP slot on an invoice/bill node. */
+function readCreditNoteSlot(invoiceNode: XmlNode): boolean {
+  const slots = first(invoiceNode, "slots");
+  if (!slots) return false;
+  const slot = findSlot(slots, "credit_note");
+  if (!slot) return false;
+  const value = decoded(first(slot, "value")).trim().toLowerCase();
+  return value === "1" || value === "true" || value === "y";
+}
+
+function normalizeDocumentOwnerType(
+  value: string | undefined,
+  fallback: "gncCustomer" | "gncVendor",
+): string {
+  return value === "gncCustomer" ||
+    value === "gncVendor" ||
+    value === "gncEmployee" ||
+    value === "gncJob"
+    ? value
+    : fallback;
+}
+
 function findOrCreateSlots(
   accountOrTransactionOrSplit: XmlNode,
-  ownerTag: "act" | "trn" | "split" | "bgt" | "book" | "sx",
+  ownerTag: "act" | "trn" | "split" | "bgt" | "book" | "sx" | "invoice",
 ): XmlNode {
   return setOrCreateChild(accountOrTransactionOrSplit, "slots", () =>
     node(`${ownerTag}:slots`),
@@ -2652,6 +2841,8 @@ export class GncXmlDocument {
       commodityScu: record.commodityScu,
       code: record.code,
       description: record.description,
+      notes: readStringSlot(accountNode, "notes") ?? "",
+      color: readStringSlot(accountNode, "color"),
       hidden: readBooleanSlot(accountNode, "hidden"),
       placeholder: readBooleanSlot(accountNode, "placeholder"),
       taxRelated: readBooleanSlot(accountNode, "tax-related"),
@@ -2684,10 +2875,12 @@ export class GncXmlDocument {
     if (input.parentGuid) order.push({ scalar: "parent" });
     order.push({ scalar: "code" }, { scalar: "description" });
     this.accountOrder.set(guid, order);
-    if (input.hidden || input.placeholder) {
+    if (input.hidden || input.placeholder || input.notes || input.color) {
       const slots = this.ensureAccountSlots(guid, accountNode);
       if (input.placeholder) setBooleanSlot(slots, "placeholder", true);
       if (input.hidden) setBooleanSlot(slots, "hidden", true);
+      if (input.notes) setStringSlot(slots, "notes", input.notes);
+      if (input.color) setStringSlot(slots, "color", input.color);
     }
     this.insertAccountNode(accountNode);
     this.accountNodes.set(guid, accountNode);
@@ -2781,13 +2974,21 @@ export class GncXmlDocument {
     if (
       patch.hidden !== undefined ||
       patch.placeholder !== undefined ||
-      patch.taxUsCode !== undefined
+      patch.taxUsCode !== undefined ||
+      patch.notes !== undefined ||
+      patch.color !== undefined
     ) {
       const slots = this.ensureAccountSlots(guid, accountNode);
       if (patch.hidden !== undefined) setBooleanSlot(slots, "hidden", patch.hidden);
       if (patch.placeholder !== undefined)
         setBooleanSlot(slots, "placeholder", patch.placeholder);
       if (patch.taxUsCode !== undefined) this.setTaxUsCode(slots, patch.taxUsCode);
+      if (patch.notes !== undefined) {
+        setStringSlot(slots, "notes", patch.notes ? patch.notes : null);
+      }
+      if (patch.color !== undefined) {
+        setStringSlot(slots, "color", patch.color ? patch.color : null);
+      }
       this.pruneAccountSlotsIfEmpty(guid, accountNode, slots);
     }
     return this.readAccount(guid);
@@ -2996,6 +3197,7 @@ export class GncXmlDocument {
       dateEntered: record.dateEntered,
       num: record.num,
       description: record.description,
+      notes: transactionNode ? (readStringSlot(transactionNode, "notes") ?? "") : "",
       splits,
       docLink: docLinkSlot ? decoded(first(docLinkSlot, "value")) : null,
       statementGuid: transactionNode
@@ -3035,12 +3237,22 @@ export class GncXmlDocument {
   postTransaction(
     input: PostTransactionInput,
     ids: PostTransactionIds,
+    options: { readonly allowSingleZeroValueSplit?: boolean } = {},
   ): XmlTransaction {
     if (this.transactionTable.indexOf(ids.transaction) !== undefined) {
       throw new GncXmlError(`duplicate transaction ${ids.transaction}`);
     }
     if (input.splits.length < 2) {
-      throw new GncXmlError("a transaction needs at least two splits");
+      if (
+        !(
+          options.allowSingleZeroValueSplit &&
+          input.splits.length === 1 &&
+          input.splits[0]?.value.num === 0n &&
+          input.splits[0]?.splitType === "stock-split"
+        )
+      ) {
+        throw new GncXmlError("a transaction needs at least two splits");
+      }
     }
     if (input.splits.length !== ids.splits.length) {
       throw new GncXmlError("one split id is required per split");
@@ -3062,13 +3274,16 @@ export class GncXmlDocument {
         throw new GncXmlError(`duplicate split ${splitId}`);
       }
       seenSplitIds.add(splitId);
+      const reconcileState = split.reconcileState ?? "n";
+      const reconcileDate = split.reconcileDate ?? null;
       return {
         guid: splitId,
         accountGuid: split.accountGuid,
         memo: split.memo ?? "",
         action: split.action ?? "",
-        reconcileState: split.reconcileState ?? "n",
-        reconcileDate: null,
+        reconcileState,
+        reconcileDate:
+          reconcileState === "y" || reconcileState === "f" ? reconcileDate : null,
         value: split.value,
         quantity: split.quantity ?? split.value,
       };
@@ -3085,13 +3300,29 @@ export class GncXmlDocument {
     });
     this.transactionNode[txIndex] = transactionNode;
     this.transactionSplitsWrapped[txIndex] = true;
+    if (input.notes) {
+      const slots = findOrCreateSlots(transactionNode, "trn");
+      setStringSlot(slots, "notes", input.notes);
+    }
     this.registerTransactionRun(txIndex);
     const day = input.datePosted.slice(0, 10);
     const splitStart = this.splitTable.size;
     for (const [index, record] of splitRecords.entries()) {
       const splitIndex = this.splitTable.push(record);
-      const lotGuid = input.splits[index]?.lotGuid;
+      const sourceSplit = input.splits[index];
+      const lotGuid = sourceSplit?.lotGuid;
       if (lotGuid) this.splitLotNode.set(splitIndex, guidNode("split:lot", lotGuid));
+      if (sourceSplit?.splitType === "stock-split") {
+        this.splitSlotsNode.set(
+          splitIndex,
+          node("split:slots", {}, [
+            node("slot", {}, [
+              leaf("slot:key", "split-type"),
+              leaf("slot:value", "stock-split", { type: "string" }),
+            ]),
+          ]),
+        );
+      }
       this.accountBalanceIndex.recordSplit(
         record.accountGuid,
         splitIndex,
@@ -3213,7 +3444,8 @@ export class GncXmlDocument {
         memo: split.memo ?? "",
         action: split.action ?? "",
         reconcileState,
-        reconcileDate: reconcileState === "y" ? reconcileDate : null,
+        reconcileDate:
+          reconcileState === "y" || reconcileState === "f" ? reconcileDate : null,
         lotGuid,
       };
     });
@@ -3233,6 +3465,7 @@ export class GncXmlDocument {
           memo: split.memo,
           action: split.action,
           reconcileState: split.reconcileState,
+          ...(split.reconcileDate ? { reconcileDate: split.reconcileDate } : {}),
           ...(split.lotGuid ? { lotGuid: split.lotGuid } : {}),
         })),
       },
@@ -3244,6 +3477,19 @@ export class GncXmlDocument {
     const newIndex = this.transactionTable.indexOf(transactionGuid) as number;
     if (oldNode) this.transactionNode[newIndex] = oldNode;
     this.transactionSplitsWrapped[newIndex] = oldWrapped;
+    if (input.notes !== undefined) {
+      const txNode = this.resolveTransactionNode(transactionGuid);
+      if (input.notes) {
+        const slots = findOrCreateSlots(txNode, "trn");
+        setStringSlot(slots, "notes", input.notes);
+      } else {
+        const slots = first(txNode, "slots");
+        if (slots) {
+          setStringSlot(slots, "notes", null);
+          if (slots.children.length === 0) removeChild(txNode, slots);
+        }
+      }
+    }
     const newStart = this.transactionSplitStart.get(newIndex);
     for (let i = 0; i < prepared.length; i++) {
       const split = prepared[i];
@@ -3286,12 +3532,13 @@ export class GncXmlDocument {
   /**
    * Sets one split's reconcile state, the same action as checking a row off
    * in GnuCash's Reconcile window. `reconcileDate` is required for `"y"`
-   * (reconciled) and cleared for any other state, matching desktop GnuCash.
+   * (reconciled) and `"f"` (frozen, protected from bulk reconcile
+   * changes) and cleared for any other state, matching desktop GnuCash.
    */
   setSplitReconcileState(
     transactionGuid: string,
     splitGuid: string,
-    state: "n" | "c" | "y",
+    state: "n" | "c" | "y" | "f",
     reconcileDate?: string,
   ): void {
     const txIndex = this.transactionTable.indexOf(transactionGuid);
@@ -3301,10 +3548,10 @@ export class GncXmlDocument {
     const splitIndex = this.findSplitIndex(txIndex, splitGuid);
     if (splitIndex === undefined) throw new GncXmlError(`unknown split ${splitGuid}`);
     this.splitTable.setReconcileState(splitIndex, state);
-    if (state === "y") {
+    if (state === "y" || state === "f") {
       if (!reconcileDate) {
         throw new GncXmlError(
-          "a reconcile date is required to mark a split reconciled",
+          "a reconcile date is required to mark a split reconciled or frozen",
         );
       }
       this.splitTable.setReconcileDate(splitIndex, reconcileDate);
@@ -5806,21 +6053,39 @@ export class GncXmlDocument {
   }
 
   private readCustomer(customerNode: XmlNode): XmlCustomer {
-    const address = first(customerNode, "addr");
-    const addressField = (name: string): string =>
-      address ? decoded(first(address, name)) : "";
+    const address = readAddressFields(customerNode, "addr");
+    const shipping = readAddressFields(customerNode, "shipaddr");
+    const discountNode = first(customerNode, "discount");
+    const creditNode = first(customerNode, "credit");
     return {
       guid: decoded(first(customerNode, "guid")),
       name: decoded(first(customerNode, "name")),
       customerNumber: decoded(first(customerNode, "id")),
-      addressName: addressField("name"),
-      addressLine1: addressField("addr1"),
-      addressLine2: addressField("addr2"),
-      phone: addressField("phone"),
-      email: addressField("email"),
+      addressName: address.name,
+      addressLine1: address.line1,
+      addressLine2: address.line2,
+      addressLine3: address.line3,
+      addressLine4: address.line4,
+      phone: address.phone,
+      fax: address.fax,
+      email: address.email,
+      shippingAddressName: shipping.name,
+      shippingAddressLine1: shipping.line1,
+      shippingAddressLine2: shipping.line2,
+      shippingAddressLine3: shipping.line3,
+      shippingAddressLine4: shipping.line4,
+      shippingPhone: shipping.phone,
+      shippingFax: shipping.fax,
+      shippingEmail: shipping.email,
       notes: decoded(first(customerNode, "notes")),
       active: decoded(first(customerNode, "active")) !== "0",
       currency: readCommodityRef(customerNode, "currency"),
+      termsGuid: optionalGuidValue(customerNode, "terms"),
+      taxIncluded: parseTaxIncludedMode(decoded(first(customerNode, "taxincluded"))),
+      taxOverride: booleanFlag(decoded(first(customerNode, "use-tt"))),
+      taxTableGuid: optionalGuidValue(customerNode, "taxtable"),
+      discount: discountNode ? rational(text(discountNode)) : money(0n),
+      creditLimit: creditNode ? rational(text(creditNode)) : money(0n),
     };
   }
 
@@ -5829,21 +6094,47 @@ export class GncXmlDocument {
     if (this.customerNodes.has(guid)) {
       throw new GncXmlError(`duplicate customer ${guid}`);
     }
-    const addressChildren = [
-      leaf("addr:name", input.addressName ?? ""),
-      leaf("addr:addr1", input.addressLine1 ?? ""),
-      leaf("addr:addr2", input.addressLine2 ?? ""),
-      leaf("addr:phone", input.phone ?? ""),
-      leaf("addr:email", input.email ?? ""),
-    ];
     const customerNode = node("gnc:GncCustomer", { version: "2.0.0" }, [
       guidNode("cust:guid", guid),
       leaf("cust:name", input.name),
       leaf("cust:id", input.customerNumber ?? ""),
-      node("cust:addr", { version: "2.0.0" }, addressChildren),
+      node(
+        "cust:addr",
+        { version: "2.0.0" },
+        addressNodeChildren({
+          name: input.addressName,
+          line1: input.addressLine1,
+          line2: input.addressLine2,
+          line3: input.addressLine3,
+          line4: input.addressLine4,
+          phone: input.phone,
+          fax: input.fax,
+          email: input.email,
+        }),
+      ),
+      node(
+        "cust:shipaddr",
+        { version: "2.0.0" },
+        addressNodeChildren({
+          name: input.shippingAddressName,
+          line1: input.shippingAddressLine1,
+          line2: input.shippingAddressLine2,
+          line3: input.shippingAddressLine3,
+          line4: input.shippingAddressLine4,
+          phone: input.shippingPhone,
+          fax: input.shippingFax,
+          email: input.shippingEmail,
+        }),
+      ),
       leaf("cust:notes", input.notes ?? ""),
+      ...(input.termsGuid ? [guidNode("cust:terms", input.termsGuid)] : []),
+      leaf("cust:taxincluded", input.taxIncluded ?? "USEGLOBAL"),
       leaf("cust:active", "1"),
+      leaf("cust:discount", rationalText(input.discount ?? money(0n))),
+      leaf("cust:credit", rationalText(input.creditLimit ?? money(0n))),
       commodityNode("cust:currency", input.currency),
+      leaf("cust:use-tt", input.taxOverride ? "1" : "0"),
+      ...(input.taxTableGuid ? [guidNode("cust:taxtable", input.taxTableGuid)] : []),
     ]);
     this.book.children.push(customerNode);
     this.customerNodes.set(guid, customerNode);
@@ -5866,22 +6157,68 @@ export class GncXmlDocument {
       ["addressName", "addr:name"],
       ["addressLine1", "addr:addr1"],
       ["addressLine2", "addr:addr2"],
+      ["addressLine3", "addr:addr3"],
+      ["addressLine4", "addr:addr4"],
       ["phone", "addr:phone"],
+      ["fax", "addr:fax"],
       ["email", "addr:email"],
     ];
     if (addressFields.some(([key]) => patch[key] !== undefined)) {
-      const address =
-        first(customerNode, "addr") ??
-        setOrCreateChild(customerNode, "addr", () =>
-          node("cust:addr", { version: "2.0.0" }),
-        );
+      const hasAddress = first(customerNode, "addr") !== undefined;
+      const created = hasAddress ? [] : addressNodeChildren({});
+      const address = hasAddress
+        ? (first(customerNode, "addr") as XmlNode)
+        : (setOrCreateChild(customerNode, "addr", () =>
+            node("cust:addr", { version: "2.0.0" }, created),
+          ) as XmlNode);
       for (const [key, tag] of addressFields) {
         const value = patch[key];
         if (value !== undefined) setLeafText(address, tag, String(value));
       }
     }
+    const shippingFields: Array<[keyof UpdateCustomerInput, string]> = [
+      ["shippingAddressName", "addr:name"],
+      ["shippingAddressLine1", "addr:addr1"],
+      ["shippingAddressLine2", "addr:addr2"],
+      ["shippingAddressLine3", "addr:addr3"],
+      ["shippingAddressLine4", "addr:addr4"],
+      ["shippingPhone", "addr:phone"],
+      ["shippingFax", "addr:fax"],
+      ["shippingEmail", "addr:email"],
+    ];
+    if (shippingFields.some(([key]) => patch[key] !== undefined)) {
+      const hasShipping = first(customerNode, "shipaddr") !== undefined;
+      const created = hasShipping ? [] : addressNodeChildren({});
+      const shipping = hasShipping
+        ? (first(customerNode, "shipaddr") as XmlNode)
+        : (setOrCreateChild(customerNode, "shipaddr", () =>
+            node("cust:shipaddr", { version: "2.0.0" }, created),
+          ) as XmlNode);
+      for (const [key, tag] of shippingFields) {
+        const value = patch[key];
+        if (value !== undefined) setLeafText(shipping, tag, String(value));
+      }
+    }
     if (patch.currency !== undefined) {
       setCommodityNode(customerNode, "currency", patch.currency);
+    }
+    if (patch.termsGuid !== undefined) {
+      setOptionalGuidChild(customerNode, "terms", patch.termsGuid);
+    }
+    if (patch.taxIncluded !== undefined) {
+      setLeafText(customerNode, "taxincluded", patch.taxIncluded);
+    }
+    if (patch.taxOverride !== undefined) {
+      setLeafText(customerNode, "use-tt", patch.taxOverride ? "1" : "0");
+    }
+    if (patch.taxTableGuid !== undefined) {
+      setOptionalGuidChild(customerNode, "taxtable", patch.taxTableGuid);
+    }
+    if (patch.discount !== undefined) {
+      setLeafText(customerNode, "discount", rationalText(patch.discount));
+    }
+    if (patch.creditLimit !== undefined) {
+      setLeafText(customerNode, "credit", rationalText(patch.creditLimit));
     }
     return this.readCustomer(customerNode);
   }
@@ -5915,25 +6252,46 @@ export class GncXmlDocument {
     return owner ? decoded(first(owner, "type")) : "";
   }
 
+  /**
+   * GnuCash's own split between invoice-like documents (customer invoices
+   * and customer job invoices) and bill-like documents (vendor bills,
+   * employee expense vouchers, and vendor job bills). Job documents follow
+   * their owning job's owner type; an unknown/missing job owner stays
+   * invoice-like.
+   */
+  private isBillDocument(invoiceOrBillNode: XmlNode): boolean {
+    const type = this.ownerType(invoiceOrBillNode);
+    if (type === "gncVendor" || type === "gncEmployee") return true;
+    if (type !== "gncJob") return false;
+    const owner = first(invoiceOrBillNode, "owner");
+    const jobGuid = owner ? decoded(first(owner, "id")) : "";
+    const jobNode = this.jobNodes.get(jobGuid);
+    const jobOwner = jobNode ? first(jobNode, "owner") : undefined;
+    return jobOwner ? decoded(first(jobOwner, "type")) === "gncVendor" : false;
+  }
+
   invoices(): XmlInvoice[] {
     return [...this.invoiceNodes.values()]
-      .filter((node) => this.ownerType(node) !== "gncVendor")
+      .filter((node) => !this.isBillDocument(node))
       .map((node) => this.readInvoice(node));
   }
 
   invoice(guid: string): XmlInvoice | undefined {
     const invoiceNode = this.invoiceNodes.get(guid);
-    return invoiceNode && this.ownerType(invoiceNode) !== "gncVendor"
+    return invoiceNode && !this.isBillDocument(invoiceNode)
       ? this.readInvoice(invoiceNode)
       : undefined;
   }
 
   private readInvoice(invoiceNode: XmlNode): XmlInvoice {
     const owner = first(invoiceNode, "owner");
+    const ownerGuid = owner ? decoded(first(owner, "id")) : "";
     return {
       guid: decoded(first(invoiceNode, "guid")),
       invoiceNumber: decoded(first(invoiceNode, "id")),
-      customerGuid: owner ? decoded(first(owner, "id")) : "",
+      customerGuid: ownerGuid,
+      ownerType: owner ? decoded(first(owner, "type")) : "",
+      ownerGuid,
       currency: readCommodityRef(invoiceNode, "currency"),
       dateOpened: decoded(nested(invoiceNode, "opened", "date")),
       datePosted: first(invoiceNode, "posted")
@@ -5941,6 +6299,7 @@ export class GncXmlDocument {
         : null,
       notes: decoded(first(invoiceNode, "notes")),
       active: decoded(first(invoiceNode, "active")) !== "0",
+      isCreditNote: readCreditNoteSlot(invoiceNode),
       postedTransactionGuid: first(invoiceNode, "posttxn")
         ? decoded(first(invoiceNode, "posttxn"))
         : null,
@@ -5992,8 +6351,9 @@ export class GncXmlDocument {
     if (this.invoiceNodes.has(guid)) {
       throw new GncXmlError(`duplicate invoice ${guid}`);
     }
+    const ownerType = normalizeDocumentOwnerType(input.ownerType, "gncCustomer");
     const owner = node("invoice:owner", { version: "2.0.0" }, [
-      leaf("owner:type", "gncCustomer"),
+      leaf("owner:type", ownerType),
       guidNode("owner:id", input.customerGuid),
     ]);
     const invoiceNode = node("gnc:GncInvoice", { version: "2.0.0" }, [
@@ -6009,14 +6369,74 @@ export class GncXmlDocument {
     ]);
     this.book.children.push(invoiceNode);
     this.invoiceNodes.set(guid, invoiceNode);
+    if (input.creditNote) this.setDocumentCreditNote(invoiceNode, true);
     return this.readInvoice(invoiceNode);
   }
 
-  /** Drafts only: a posted invoice is part of permanent ledger history. */
+  /** Sets/clears GnuCash's `credit_note` KVP slot and its book feature flag. */
+  private setDocumentCreditNote(invoiceNode: XmlNode, creditNote: boolean): void {
+    if (creditNote) {
+      const slots = findOrCreateSlots(invoiceNode, "invoice");
+      const existing = children(slots, "slot").find(
+        (slot) => decoded(first(slot, "key")) === "credit_note",
+      );
+      if (existing) {
+        setLeafText(existing, "slot:value", "1");
+      } else {
+        slots.children.push(
+          node("slot", {}, [
+            leaf("slot:key", "credit_note"),
+            leaf("slot:value", "1", { type: "integer" }),
+          ]),
+        );
+      }
+      this.setBookFeature(
+        "Credit Notes",
+        "Customer and vendor credit notes (requires at least GnuCash 2.5.0)",
+      );
+      return;
+    }
+    const slots = first(invoiceNode, "slots");
+    if (!slots) return;
+    const existing = children(slots, "slot").find(
+      (slot) => decoded(first(slot, "key")) === "credit_note",
+    );
+    if (existing) removeChild(slots, existing);
+    if (slots.children.length === 0) removeChild(invoiceNode, slots);
+  }
+
+  private setBookFeature(feature: string, description: string): void {
+    const slots = findOrCreateSlots(this.book, "book");
+    let featuresSlot = children(slots, "slot").find(
+      (slot) => decoded(first(slot, "key")) === "features",
+    );
+    if (!featuresSlot) {
+      featuresSlot = node("slot", {}, [
+        leaf("slot:key", "features"),
+        frameSlotValue([]),
+      ]);
+      slots.children.push(featuresSlot);
+    }
+    let frame = first(featuresSlot, "value");
+    if (!frame) {
+      frame = frameSlotValue([]);
+      featuresSlot.children.push(frame);
+    }
+    setFrameEntry(frame, feature, "string", description);
+  }
+
+  /**
+   * Drafts only: a posted invoice is part of ledger history until explicitly
+   * unposted (see {@linkcode unpostInvoice}).
+   */
   deleteInvoice(guid: string): void {
     this.assertRichFeature("invoices");
     const invoiceNode = this.invoiceNodes.get(guid);
     if (!invoiceNode) return;
+    if (this.isBillDocument(invoiceNode)) return;
+    if (this.readInvoice(invoiceNode).datePosted) {
+      throw new GncXmlError("A posted invoice cannot be deleted; unpost it first.");
+    }
     for (const entryNode of children(this.book, "GncEntry")) {
       if (decoded(first(entryNode, "invoice")) === guid)
         removeChild(this.book, entryNode);
@@ -6029,7 +6449,7 @@ export class GncXmlDocument {
   updateInvoice(guid: string, patch: UpdateInvoiceInput): XmlInvoice {
     this.assertRichFeature("invoices");
     const invoiceNode = this.invoiceNodes.get(guid);
-    if (!invoiceNode || this.ownerType(invoiceNode) === "gncVendor") {
+    if (!invoiceNode || this.isBillDocument(invoiceNode)) {
       throw new GncXmlError(`unknown invoice ${guid}`);
     }
     if (this.readInvoice(invoiceNode).datePosted) {
@@ -6044,11 +6464,27 @@ export class GncXmlDocument {
       else {
         invoiceNode.children.push(
           node("invoice:owner", { version: "2.0.0" }, [
-            leaf("owner:type", "gncCustomer"),
+            leaf("owner:type", this.ownerType(invoiceNode) || "gncCustomer"),
             guidNode("owner:id", patch.customerGuid),
           ]),
         );
       }
+    }
+    if (patch.ownerType !== undefined) {
+      const ownerType = normalizeDocumentOwnerType(patch.ownerType, "gncCustomer");
+      const owner = first(invoiceNode, "owner");
+      if (owner) setLeafText(owner, "type", ownerType);
+      else {
+        invoiceNode.children.push(
+          node("invoice:owner", { version: "2.0.0" }, [
+            leaf("owner:type", ownerType),
+            guidNode("owner:id", this.readInvoice(invoiceNode).ownerGuid),
+          ]),
+        );
+      }
+    }
+    if (patch.creditNote !== undefined) {
+      this.setDocumentCreditNote(invoiceNode, patch.creditNote);
     }
     if (patch.dateOpened !== undefined) {
       setTimestampChild(invoiceNode, "opened", "invoice:opened", patch.dateOpened);
@@ -6108,7 +6544,7 @@ export class GncXmlDocument {
     if (!entryNode) throw new GncXmlError(`unknown invoice line ${guid}`);
     const invoiceGuid = decoded(first(entryNode, "invoice"));
     const invoiceNode = this.invoiceNodes.get(invoiceGuid);
-    if (!invoiceNode || this.ownerType(invoiceNode) === "gncVendor") {
+    if (!invoiceNode || this.isBillDocument(invoiceNode)) {
       throw new GncXmlError(`unknown invoice line ${guid}`);
     }
     if (this.readInvoice(invoiceNode).datePosted) {
@@ -6206,6 +6642,82 @@ export class GncXmlDocument {
     }
   }
 
+  private deleteLotNode(accountGuid: string, lotGuid: string): void {
+    const accountNode = this.accountNodes.get(accountGuid);
+    if (!accountNode) return;
+    const lotsNode = first(accountNode, "lots");
+    if (!lotsNode) return;
+    const lotNode = children(lotsNode, "lot").find(
+      (candidate) => decoded(first(candidate, "id")) === lotGuid,
+    );
+    if (lotNode) removeChild(lotsNode, lotNode);
+    if (lotsNode.children.length === 0) removeChild(accountNode, lotsNode);
+  }
+
+  /**
+   * Reverses a posted invoice/bill's ledger effect and returns the document
+   * to draft state, matching desktop GnuCash's "Unpost": refuses while any
+   * payment or credit has been applied to the document's lot, then removes
+   * the posting transaction, its lot and the posted/posttxn/postlot/postacc
+   * fields. The document's own lines are untouched.
+   */
+  private clearDocumentPosting(
+    documentNode: XmlNode,
+    accountGuid: string | null,
+    lotGuid: string | null,
+    transactionGuid: string | null,
+  ): void {
+    if (transactionGuid) {
+      const txIndex = this.transactionTable.indexOf(transactionGuid);
+      if (txIndex !== undefined) {
+        if (lotGuid && accountGuid) {
+          let postedAmount: Money = money(0n);
+          const start = this.transactionSplitStart.get(txIndex);
+          const count = this.transactionSplitCount.get(txIndex);
+          for (let i = 0; i < count; i++) {
+            const splitIndex = start + i;
+            const split = this.splitTable.get(splitIndex);
+            if (split.accountGuid === accountGuid) {
+              postedAmount = addMoney(postedAmount, split.value);
+            }
+          }
+          const currentBalance = this.lotBalance(accountGuid, lotGuid);
+          if (!equalsMoney(currentBalance, postedAmount)) {
+            throw new GncXmlError(
+              "Cannot unpost: payments or credits have already been applied to this document.",
+            );
+          }
+        }
+        this.deleteTransaction(transactionGuid);
+      }
+    }
+    if (lotGuid && accountGuid) this.deleteLotNode(accountGuid, lotGuid);
+    for (const tag of ["posted", "posttxn", "postlot", "postacc"] as const) {
+      const child = first(documentNode, tag);
+      if (child) removeChild(documentNode, child);
+    }
+  }
+
+  /** Unposts a posted invoice back to an editable draft; see {@linkcode clearDocumentPosting}. */
+  unpostInvoice(guid: string): XmlInvoice {
+    this.assertRichFeature("invoices");
+    const invoiceNode = this.invoiceNodes.get(guid);
+    if (!invoiceNode || this.isBillDocument(invoiceNode)) {
+      throw new GncXmlError(`unknown invoice ${guid}`);
+    }
+    const invoice = this.readInvoice(invoiceNode);
+    if (!invoice.datePosted) {
+      throw new GncXmlError("This invoice is not posted.");
+    }
+    this.clearDocumentPosting(
+      invoiceNode,
+      invoice.receivableAccountGuid,
+      invoice.postLotGuid,
+      invoice.postedTransactionGuid,
+    );
+    return this.readInvoice(invoiceNode);
+  }
+
   // MARK: vendors
 
   vendors(): XmlVendor[] {
@@ -6218,21 +6730,29 @@ export class GncXmlDocument {
   }
 
   private readVendor(vendorNode: XmlNode): XmlVendor {
-    const address = first(vendorNode, "addr");
-    const addressField = (name: string): string =>
-      address ? decoded(first(address, name)) : "";
+    const address = readAddressFields(vendorNode, "addr");
     return {
       guid: decoded(first(vendorNode, "guid")),
       name: decoded(first(vendorNode, "name")),
       vendorNumber: decoded(first(vendorNode, "id")),
-      addressName: addressField("name"),
-      addressLine1: addressField("addr1"),
-      addressLine2: addressField("addr2"),
-      phone: addressField("phone"),
-      email: addressField("email"),
+      addressName: address.name,
+      addressLine1: address.line1,
+      addressLine2: address.line2,
+      addressLine3: address.line3,
+      addressLine4: address.line4,
+      phone: address.phone,
+      fax: address.fax,
+      email: address.email,
       notes: decoded(first(vendorNode, "notes")),
       active: decoded(first(vendorNode, "active")) !== "0",
       currency: readCommodityRef(vendorNode, "currency"),
+      termsGuid: optionalGuidValue(vendorNode, "terms"),
+      taxIncluded: parseTaxIncludedMode(
+        decoded(first(vendorNode, "taxincluded")),
+        "YES",
+      ),
+      taxOverride: booleanFlag(decoded(first(vendorNode, "use-tt"))),
+      taxTableGuid: optionalGuidValue(vendorNode, "taxtable"),
     };
   }
 
@@ -6241,22 +6761,31 @@ export class GncXmlDocument {
     if (this.vendorNodes.has(guid)) {
       throw new GncXmlError(`duplicate vendor ${guid}`);
     }
-    const addressChildren = [
-      leaf("addr:name", input.addressName ?? ""),
-      leaf("addr:addr1", input.addressLine1 ?? ""),
-      leaf("addr:addr2", input.addressLine2 ?? ""),
-      leaf("addr:phone", input.phone ?? ""),
-      leaf("addr:email", input.email ?? ""),
-    ];
     const vendorNode = node("gnc:GncVendor", { version: "2.0.0" }, [
       guidNode("vendor:guid", guid),
       leaf("vendor:name", input.name),
       leaf("vendor:id", input.vendorNumber ?? ""),
-      node("vendor:addr", { version: "2.0.0" }, addressChildren),
+      node(
+        "vendor:addr",
+        { version: "2.0.0" },
+        addressNodeChildren({
+          name: input.addressName,
+          line1: input.addressLine1,
+          line2: input.addressLine2,
+          line3: input.addressLine3,
+          line4: input.addressLine4,
+          phone: input.phone,
+          fax: input.fax,
+          email: input.email,
+        }),
+      ),
       leaf("vendor:notes", input.notes ?? ""),
-      leaf("vendor:taxincluded", "0"),
+      ...(input.termsGuid ? [guidNode("vendor:terms", input.termsGuid)] : []),
+      leaf("vendor:taxincluded", input.taxIncluded ?? "USEGLOBAL"),
       leaf("vendor:active", "1"),
       commodityNode("vendor:currency", input.currency),
+      leaf("vendor:use-tt", input.taxOverride ? "1" : "0"),
+      ...(input.taxTableGuid ? [guidNode("vendor:taxtable", input.taxTableGuid)] : []),
     ]);
     this.book.children.push(vendorNode);
     this.vendorNodes.set(guid, vendorNode);
@@ -6279,15 +6808,20 @@ export class GncXmlDocument {
       ["addressName", "addr:name"],
       ["addressLine1", "addr:addr1"],
       ["addressLine2", "addr:addr2"],
+      ["addressLine3", "addr:addr3"],
+      ["addressLine4", "addr:addr4"],
       ["phone", "addr:phone"],
+      ["fax", "addr:fax"],
       ["email", "addr:email"],
     ];
     if (addressFields.some(([key]) => patch[key] !== undefined)) {
-      const address =
-        first(vendorNode, "addr") ??
-        setOrCreateChild(vendorNode, "addr", () =>
-          node("vendor:addr", { version: "2.0.0" }),
-        );
+      const hasAddress = first(vendorNode, "addr") !== undefined;
+      const created = hasAddress ? [] : addressNodeChildren({});
+      const address = hasAddress
+        ? (first(vendorNode, "addr") as XmlNode)
+        : (setOrCreateChild(vendorNode, "addr", () =>
+            node("vendor:addr", { version: "2.0.0" }, created),
+          ) as XmlNode);
       for (const [key, tag] of addressFields) {
         const value = patch[key];
         if (value !== undefined) setLeafText(address, tag, String(value));
@@ -6295,6 +6829,18 @@ export class GncXmlDocument {
     }
     if (patch.currency !== undefined) {
       setCommodityNode(vendorNode, "currency", patch.currency);
+    }
+    if (patch.termsGuid !== undefined) {
+      setOptionalGuidChild(vendorNode, "terms", patch.termsGuid);
+    }
+    if (patch.taxIncluded !== undefined) {
+      setLeafText(vendorNode, "taxincluded", patch.taxIncluded);
+    }
+    if (patch.taxOverride !== undefined) {
+      setLeafText(vendorNode, "use-tt", patch.taxOverride ? "1" : "0");
+    }
+    if (patch.taxTableGuid !== undefined) {
+      setOptionalGuidChild(vendorNode, "taxtable", patch.taxTableGuid);
     }
     return this.readVendor(vendorNode);
   }
@@ -6315,23 +6861,26 @@ export class GncXmlDocument {
 
   bills(): XmlBill[] {
     return [...this.invoiceNodes.values()]
-      .filter((node) => this.ownerType(node) === "gncVendor")
+      .filter((node) => this.isBillDocument(node))
       .map((node) => this.readBill(node));
   }
 
   bill(guid: string): XmlBill | undefined {
     const billNode = this.invoiceNodes.get(guid);
-    return billNode && this.ownerType(billNode) === "gncVendor"
+    return billNode && this.isBillDocument(billNode)
       ? this.readBill(billNode)
       : undefined;
   }
 
   private readBill(billNode: XmlNode): XmlBill {
     const owner = first(billNode, "owner");
+    const ownerGuid = owner ? decoded(first(owner, "id")) : "";
     return {
       guid: decoded(first(billNode, "guid")),
       billNumber: decoded(first(billNode, "id")),
-      vendorGuid: owner ? decoded(first(owner, "id")) : "",
+      vendorGuid: ownerGuid,
+      ownerType: owner ? decoded(first(owner, "type")) : "",
+      ownerGuid,
       currency: readCommodityRef(billNode, "currency"),
       dateOpened: decoded(nested(billNode, "opened", "date")),
       datePosted: first(billNode, "posted")
@@ -6339,6 +6888,7 @@ export class GncXmlDocument {
         : null,
       notes: decoded(first(billNode, "notes")),
       active: decoded(first(billNode, "active")) !== "0",
+      isCreditNote: readCreditNoteSlot(billNode),
       postedTransactionGuid: first(billNode, "posttxn")
         ? decoded(first(billNode, "posttxn"))
         : null,
@@ -6390,8 +6940,9 @@ export class GncXmlDocument {
     if (this.invoiceNodes.has(guid)) {
       throw new GncXmlError(`duplicate bill ${guid}`);
     }
+    const ownerType = normalizeDocumentOwnerType(input.ownerType, "gncVendor");
     const owner = node("invoice:owner", { version: "2.0.0" }, [
-      leaf("owner:type", "gncVendor"),
+      leaf("owner:type", ownerType),
       guidNode("owner:id", input.vendorGuid),
     ]);
     const billNode = node("gnc:GncInvoice", { version: "2.0.0" }, [
@@ -6407,14 +6958,21 @@ export class GncXmlDocument {
     ]);
     this.book.children.push(billNode);
     this.invoiceNodes.set(guid, billNode);
+    if (input.creditNote) this.setDocumentCreditNote(billNode, true);
     return this.readBill(billNode);
   }
 
-  /** Drafts only: a posted bill is part of permanent ledger history. */
+  /**
+   * Drafts only: a posted bill is part of ledger history until explicitly
+   * unposted (see {@linkcode unpostBill}).
+   */
   deleteBill(guid: string): void {
     this.assertRichFeature("bills");
     const billNode = this.invoiceNodes.get(guid);
     if (!billNode) return;
+    if (this.readBill(billNode).datePosted) {
+      throw new GncXmlError("A posted bill cannot be deleted; unpost it first.");
+    }
     for (const entryNode of children(this.book, "GncEntry")) {
       if (decoded(first(entryNode, "bill")) === guid) removeChild(this.book, entryNode);
     }
@@ -6426,7 +6984,7 @@ export class GncXmlDocument {
   updateBill(guid: string, patch: UpdateBillInput): XmlBill {
     this.assertRichFeature("bills");
     const billNode = this.invoiceNodes.get(guid);
-    if (!billNode || this.ownerType(billNode) !== "gncVendor") {
+    if (!billNode || !this.isBillDocument(billNode)) {
       throw new GncXmlError(`unknown bill ${guid}`);
     }
     if (this.readBill(billNode).datePosted) {
@@ -6441,11 +6999,27 @@ export class GncXmlDocument {
       else {
         billNode.children.push(
           node("invoice:owner", { version: "2.0.0" }, [
-            leaf("owner:type", "gncVendor"),
+            leaf("owner:type", this.ownerType(billNode) || "gncVendor"),
             guidNode("owner:id", patch.vendorGuid),
           ]),
         );
       }
+    }
+    if (patch.ownerType !== undefined) {
+      const ownerType = normalizeDocumentOwnerType(patch.ownerType, "gncVendor");
+      const owner = first(billNode, "owner");
+      if (owner) setLeafText(owner, "type", ownerType);
+      else {
+        billNode.children.push(
+          node("invoice:owner", { version: "2.0.0" }, [
+            leaf("owner:type", ownerType),
+            guidNode("owner:id", this.readBill(billNode).ownerGuid),
+          ]),
+        );
+      }
+    }
+    if (patch.creditNote !== undefined) {
+      this.setDocumentCreditNote(billNode, patch.creditNote);
     }
     if (patch.dateOpened !== undefined) {
       setTimestampChild(billNode, "opened", "invoice:opened", patch.dateOpened);
@@ -6506,7 +7080,7 @@ export class GncXmlDocument {
     if (!entryNode) throw new GncXmlError(`unknown bill line ${guid}`);
     const billGuid = decoded(first(entryNode, "bill"));
     const billNode = this.invoiceNodes.get(billGuid);
-    if (!billNode || this.ownerType(billNode) !== "gncVendor") {
+    if (!billNode || !this.isBillDocument(billNode)) {
       throw new GncXmlError(`unknown bill line ${guid}`);
     }
     if (this.readBill(billNode).datePosted) {
@@ -6548,6 +7122,26 @@ export class GncXmlDocument {
     const entry = this.readBillEntry(entryNode);
     if (!entry) throw new GncXmlError(`failed to update bill line ${guid}`);
     return entry;
+  }
+
+  /** Unposts a posted bill/voucher back to an editable draft. */
+  unpostBill(guid: string): XmlBill {
+    this.assertRichFeature("bills");
+    const billNode = this.invoiceNodes.get(guid);
+    if (!billNode || !this.isBillDocument(billNode)) {
+      throw new GncXmlError(`unknown bill ${guid}`);
+    }
+    const bill = this.readBill(billNode);
+    if (!bill.datePosted) {
+      throw new GncXmlError("This bill is not posted.");
+    }
+    this.clearDocumentPosting(
+      billNode,
+      bill.payableAccountGuid,
+      bill.postLotGuid,
+      bill.postedTransactionGuid,
+    );
+    return this.readBill(billNode);
   }
 
   /**

@@ -29,6 +29,7 @@ declare module "cloudflare:test" {
     BOOK: NamespaceLike;
     MCP_GATEWAY: NamespaceLike;
     KV: KvNamespaceLike;
+    PROVISION_SECRET: string;
   }
 }
 
@@ -663,7 +664,7 @@ describe("one-click demo web login (workerd)", () => {
       {
         method: "POST",
         headers: {
-          authorization: "Bearer test-provision-secret",
+          authorization: `Bearer ${env.PROVISION_SECRET}`,
           "content-type": "application/json",
         },
         body: "{}",

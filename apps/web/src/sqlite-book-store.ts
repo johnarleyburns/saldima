@@ -141,6 +141,8 @@ export function ensureSqliteBookSchema(sql: BookSqlLike): void {
     commodity_scu INTEGER,
     code TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
+    notes TEXT,
+    color TEXT,
     hidden INTEGER NOT NULL DEFAULT 0,
     placeholder INTEGER NOT NULL DEFAULT 0,
     tax_related INTEGER NOT NULL DEFAULT 0,
@@ -232,6 +234,21 @@ export function ensureSqliteBookSchema(sql: BookSqlLike): void {
     PRIMARY KEY (book_id, guid)
   )`);
   ensureLargeBookIndexes(sql);
+  ensureAccountColumns(sql);
+}
+
+/** Additive migration for existing large-book SQLite workspaces (preserves every row). */
+function ensureAccountColumns(sql: BookSqlLike): void {
+  const columns = rowsOf<{ name: string }>(
+    sql,
+    "PRAGMA table_info(gcw_lb_accounts)",
+  ).map((row) => String(row.name));
+  if (!columns.includes("notes")) {
+    sql.exec("ALTER TABLE gcw_lb_accounts ADD COLUMN notes TEXT");
+  }
+  if (!columns.includes("color")) {
+    sql.exec("ALTER TABLE gcw_lb_accounts ADD COLUMN color TEXT");
+  }
 }
 
 const MAX_SQL_PARAMS = 90;
@@ -705,6 +722,8 @@ export async function importPlainXmlToSqlite(
         commodityScu,
         childText(node, "code"),
         childText(node, "description"),
+        null,
+        null,
         0,
         0,
         0,
@@ -1183,6 +1202,8 @@ export async function importPlainXmlToSqlite(
           "commodity_scu",
           "code",
           "description",
+          "notes",
+          "color",
           "hidden",
           "placeholder",
           "tax_related",
@@ -1281,6 +1302,8 @@ interface AccountRow {
   commodity_scu: number | null;
   code: string;
   description: string;
+  notes: string | null;
+  color: string | null;
   hidden: number;
   placeholder: number;
   tax_related: number;
@@ -1364,7 +1387,7 @@ const SPLIT_COLUMNS =
   "ord, guid, tx_guid, account_guid, memo, action, reconcile_state, reconcile_date, value_num, value_den, quantity_num, quantity_den, lot_guid, void_former_value_num, void_former_value_den, void_former_quantity_num, void_former_quantity_den";
 
 const ACCOUNT_COLUMNS =
-  "guid, name, type, parent_guid, commodity_space, commodity_id, commodity_scu, code, description, hidden, placeholder, tax_related, tax_us_code, field_order";
+  "guid, name, type, parent_guid, commodity_space, commodity_id, commodity_scu, code, description, notes, color, hidden, placeholder, tax_related, tax_us_code, field_order";
 
 const PRICE_COLUMNS =
   "guid, commodity_space, commodity_id, currency_space, currency_id, time, source, type, value_num, value_den";
@@ -1645,6 +1668,8 @@ export class SqliteBookDocument extends GncXmlDocument {
       commodityScu: asNullableNumber(row.commodity_scu),
       code: asString(row.code),
       description: asString(row.description),
+      notes: asString(row.notes),
+      color: asNullableString(row.color),
       hidden: asBool(row.hidden),
       placeholder: asBool(row.placeholder),
       taxRelated: asBool(row.tax_related),
@@ -1666,8 +1691,8 @@ export class SqliteBookDocument extends GncXmlDocument {
     ];
     this.sql.exec(
       `INSERT INTO gcw_lb_accounts
-       (book_id, ord, guid, name, type, parent_guid, commodity_space, commodity_id, commodity_scu, code, description, hidden, placeholder, tax_related, tax_us_code, field_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (book_id, ord, guid, name, type, parent_guid, commodity_space, commodity_id, commodity_scu, code, description, notes, color, hidden, placeholder, tax_related, tax_us_code, field_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       this.bookId,
       this.maxOrd("gcw_lb_accounts") + 1,
       guid,
@@ -1679,6 +1704,8 @@ export class SqliteBookDocument extends GncXmlDocument {
       input.commodityScu ?? 100,
       input.code ?? "",
       input.description ?? "",
+      input.notes ?? null,
+      input.color ?? null,
       input.hidden ? 1 : 0,
       input.placeholder ? 1 : 0,
       0,
@@ -1722,6 +1749,8 @@ export class SqliteBookDocument extends GncXmlDocument {
         patch.parentGuid !== undefined ? patch.parentGuid : current.parentGuid,
       code: patch.code ?? current.code,
       description: patch.description ?? current.description,
+      notes: patch.notes === undefined ? current.notes : (patch.notes ?? ""),
+      color: patch.color === undefined ? current.color : patch.color || null,
       hidden: patch.hidden ?? current.hidden,
       placeholder: patch.placeholder ?? current.placeholder,
       taxUsCode,
@@ -1729,13 +1758,15 @@ export class SqliteBookDocument extends GncXmlDocument {
     };
     this.sql.exec(
       `UPDATE gcw_lb_accounts
-       SET name = ?, type = ?, parent_guid = ?, code = ?, description = ?, hidden = ?, placeholder = ?, tax_related = ?, tax_us_code = ?, field_order = ?
+       SET name = ?, type = ?, parent_guid = ?, code = ?, description = ?, notes = ?, color = ?, hidden = ?, placeholder = ?, tax_related = ?, tax_us_code = ?, field_order = ?
        WHERE book_id = ? AND guid = ?`,
       next.name,
       next.type,
       next.parentGuid,
       next.code,
       next.description,
+      next.notes || null,
+      next.color,
       next.hidden ? 1 : 0,
       next.placeholder ? 1 : 0,
       next.taxRelated ? 1 : 0,
@@ -1820,6 +1851,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       dateEntered: row.date_entered,
       num: row.num,
       description: row.description,
+      notes: row.notes ?? "",
       splits: splitsByTx.get(row.guid) ?? [],
       docLink: row.doc_link,
       statementGuid: row.statement_guid,
@@ -1935,7 +1967,7 @@ export class SqliteBookDocument extends GncXmlDocument {
     }
     const needle = options.query.trim().toLowerCase();
     filterParts.push(
-      `(instr(lower(t.description), ?) > 0 OR EXISTS (
+      `(instr(lower(t.description), ?) > 0 OR instr(lower(COALESCE(t.num, '')), ?) > 0 OR instr(lower(COALESCE(t.notes, '')), ?) > 0 OR EXISTS (
         SELECT 1 FROM gcw_lb_splits s
         LEFT JOIN gcw_lb_accounts a
           ON a.book_id = s.book_id AND a.guid = s.account_guid
@@ -1943,7 +1975,7 @@ export class SqliteBookDocument extends GncXmlDocument {
           AND (instr(lower(s.memo), ?) > 0 OR instr(lower(COALESCE(a.name, '')), ?) > 0)
       ))`,
     );
-    filterBindings.push(needle, needle, needle);
+    filterBindings.push(needle, needle, needle, needle, needle);
     if (options.limit === 0) {
       const totalMatched = Number(
         this.query<{ n: number }>(
@@ -2115,7 +2147,7 @@ export class SqliteBookDocument extends GncXmlDocument {
         input.datePosted,
         input.dateEntered,
         input.description,
-        null,
+        input.notes ?? null,
         null,
         null,
         null,
@@ -2262,7 +2294,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       }
       this.sql.exec(
         `UPDATE gcw_lb_transactions
-         SET currency_space = ?, currency_id = ?, num = ?, date_posted = ?, date_entered = ?, description = ?
+         SET currency_space = ?, currency_id = ?, num = ?, date_posted = ?, date_entered = ?, description = ?, notes = ?
          WHERE book_id = ? AND guid = ?`,
         currency.space,
         currency.id,
@@ -2270,6 +2302,7 @@ export class SqliteBookDocument extends GncXmlDocument {
         datePosted,
         dateEntered,
         description,
+        (input.notes ?? existing.notes) || null,
         this.bookId,
         transactionGuid,
       );
@@ -2942,9 +2975,17 @@ export class SqliteBookDocument extends GncXmlDocument {
       asBool(row.placeholder) ||
       asBool(row.tax_related) ||
       row.tax_us_code !== null ||
+      (row.notes !== null && row.notes !== "") ||
+      (row.color !== null && row.color !== "") ||
       statementRows.length > 0
     ) {
       out += "<act:slots>";
+      if (row.notes !== null && row.notes !== "") {
+        out += `<slot><slot:key>notes</slot:key><slot:value type="string">${xmlEscape(row.notes)}</slot:value></slot>`;
+      }
+      if (row.color !== null && row.color !== "") {
+        out += `<slot><slot:key>color</slot:key><slot:value type="string">${xmlEscape(row.color)}</slot:value></slot>`;
+      }
       if (asBool(row.hidden)) {
         out +=
           '<slot><slot:key>hidden</slot:key><slot:value type="string">true</slot:value></slot>';

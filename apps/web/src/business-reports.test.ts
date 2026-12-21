@@ -15,7 +15,9 @@ import {
   toolAddInvoiceLine,
   toolCreateBill,
   toolCreateCustomer,
+  toolCreateEmployee,
   toolCreateInvoice,
+  toolCreateJob,
   toolCreateVendor,
   toolPayBill,
   toolPayInvoice,
@@ -191,6 +193,104 @@ describe("ownerReport", () => {
       outstanding: "300.00",
     });
     expect(tool.aging.totals.outstanding).toBe("300.00");
+  });
+
+  it("supports employee expense vouchers and job documents in the same owner report", () => {
+    const { document } = buildBusinessFixture();
+    const root = document.accounts().find((account) => account.type === "ROOT");
+    if (!root) throw new Error("missing root");
+    const bank = document.accounts().find((account) => account.name === "Checking");
+    const rent = document.accounts().find((account) => account.name === "Rent");
+    const sales = document.accounts().find((account) => account.name === "Sales");
+    const ar = document
+      .accounts()
+      .find((account) => account.name === "Accounts Receivable");
+    const ap = document
+      .accounts()
+      .find((account) => account.name === "Accounts Payable");
+    if (!bank || !rent || !sales || !ar || !ap) throw new Error("fixture accounts");
+    const employee = toolCreateEmployee(document, "USD", {
+      username: "Jordan Employee",
+      employee_number: "E-1",
+      email: "jordan@example.test",
+    });
+    const voucher = toolCreateBill(document, "USD", {
+      vendor_id: employee.employee_id,
+      owner_type: "gncEmployee",
+      bill_number: "VOUCH-1",
+      date_opened: "2026-02-01",
+    });
+    toolAddBillLine(document, {
+      bill_id: voucher.bill_id,
+      date: "2026-02-01",
+      description: "Travel",
+      quantity: "1",
+      unit_price: "75.00",
+      expense_account_id: rent.guid,
+    });
+    toolPostBill(
+      document,
+      {
+        bill_id: voucher.bill_id,
+        payable_account_id: ap.guid,
+        posted_date: "2026-02-02",
+      },
+      "USD",
+    );
+    const employeeReport = ownerReport(
+      document,
+      "employee",
+      employee.employee_id,
+      "2026-02-28",
+    );
+    expect(employeeReport.owner).toMatchObject({
+      name: "Jordan Employee",
+      number: "E-1",
+      email: "jordan@example.test",
+    });
+    expect(employeeReport.events.map((event) => event.type)).toEqual(["Bill"]);
+    expect(equalsMoney(employeeReport.totals.outstanding, money(75n))).toBe(true);
+    const employeeTool = toolOwnerReport(document, {
+      kind: "employee",
+      owner_id: employee.employee_id,
+      as_of: "2026-02-28",
+    });
+    expect(employeeTool.totals.outstanding).toBe("75.00");
+
+    const customer = toolCreateCustomer(document, "USD", { name: "Job Client" });
+    const job = toolCreateJob(document, {
+      job_number: "JOB-1",
+      name: "Remodel",
+      owner_id: customer.customer_id,
+      owner_type: "gncCustomer",
+    });
+    const jobInvoice = toolCreateInvoice(document, "USD", {
+      customer_id: job.job_id,
+      owner_type: "gncJob",
+      invoice_number: "JINV-1",
+      date_opened: "2026-02-03",
+    });
+    toolAddInvoiceLine(document, {
+      invoice_id: jobInvoice.invoice_id,
+      date: "2026-02-03",
+      description: "Design",
+      quantity: "1",
+      unit_price: "40.00",
+      income_account_id: sales.guid,
+    });
+    toolPostInvoice(
+      document,
+      {
+        invoice_id: jobInvoice.invoice_id,
+        receivable_account_id: ar.guid,
+        posted_date: "2026-02-04",
+      },
+      "USD",
+    );
+    const jobReport = ownerReport(document, "job", job.job_id, "2026-02-28");
+    expect(jobReport.owner).toMatchObject({ name: "Remodel", number: "JOB-1" });
+    expect(jobReport.events.map((event) => event.type)).toEqual(["Invoice"]);
+    expect(equalsMoney(jobReport.totals.outstanding, money(40n))).toBe(true);
   });
 
   it("rejects unknown owners and malformed dates", () => {

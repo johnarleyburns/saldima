@@ -53,6 +53,18 @@ import {
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
 import { ownerReport } from "./business-reports.ts";
 import {
+  averageBalanceReport,
+  type BusinessSummaryKind,
+  budgetBalanceSheet,
+  budgetIncomeStatement,
+  businessSummaryReport,
+  type ChartKind,
+  capitalGainsReport,
+  chartReport,
+  generalLedgerReport,
+  salesTaxSummaryReport,
+} from "./parity-reports.ts";
+import {
   type AgingReport,
   agingReport,
   budgetReport,
@@ -130,7 +142,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "list_accounts",
     description:
-      'List every account in the book with its full path (e.g. "Assets:Bank:Checking"), type and currency.',
+      'List every account in the book with its full path (e.g. "Assets:Bank:Checking"), type, code, description, notes, color and currency.',
     inputSchema: schema({
       type: {
         type: "string",
@@ -157,11 +169,12 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "search_transactions",
     description:
-      "Search the book's posted transactions by description/memo text, account, and/or date range. Returns each transaction's splits with account paths and signed amounts.",
+      "Search the book's posted transactions by description, check number, notes, split memo, account name, and/or date range. Returns each transaction's splits with account paths and signed amounts.",
     inputSchema: schema({
       query: {
         type: "string",
-        description: "Substring to match against description, memo or check number.",
+        description:
+          "Substring to match against description, check number, notes, split memo or account name.",
       },
       account_id: {
         type: "string",
@@ -257,6 +270,18 @@ const RAW_TOOL_DEFINITIONS = [
         type: "string",
         description:
           "Optional report currency (e.g. USD): convert each account's commodity activity using nearest stored prices.",
+      },
+    }),
+  },
+  {
+    name: "list_lots",
+    description:
+      "List GnuCash lots (Lots in Account editor): invoice/bill posting lots, credit-note lots and prepayment/overpayment lots with account, title, notes, invoice link and signed current balance. Use open_only to show lots with a remaining balance.",
+    inputSchema: schema({
+      account_id: { type: "string", description: "Only this account's lots." },
+      open_only: {
+        type: "boolean",
+        description: "Only lots with a non-zero balance. Default false.",
       },
     }),
   },
@@ -408,6 +433,8 @@ const RAW_TOOL_DEFINITIONS = [
         },
         code: { type: "string", description: "Account code / number." },
         description: { type: "string" },
+        notes: { type: "string", description: "GnuCash account notes." },
+        color: { type: "string", description: "GnuCash account color (optional)." },
         hidden: { type: "boolean", description: "Hide this account from pickers." },
         placeholder: {
           type: "boolean",
@@ -442,6 +469,7 @@ const RAW_TOOL_DEFINITIONS = [
           description: "ISO 4217 code; defaults to the book's own currency.",
         },
         num: { type: "string", description: "Check or reference number." },
+        notes: { type: "string", description: "Transaction notes." },
         splits: {
           type: "array",
           minItems: 2,
@@ -460,6 +488,11 @@ const RAW_TOOL_DEFINITIONS = [
                   'Signed decimal amount in the transaction\'s currency, e.g. "-42.50" or "42.50".',
               },
               memo: { type: "string" },
+              action: {
+                type: "string",
+                description:
+                  "Optional GnuCash split action/type, e.g. Buy, Sell, Fee or Withdrawal.",
+              },
               quantity: {
                 type: "string",
                 description:
@@ -481,7 +514,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_transaction",
     description:
-      "Edit an existing transaction's date, description, currency, check number and/or splits. Omitted fields keep their current values; splits must balance to zero and preserve the transaction's guid. Voided transactions must be unvoided first. Use dry_run to preview.",
+      "Edit an existing transaction's date, description, currency, check number, notes and/or splits. Omitted fields keep their current values; splits must balance to zero and preserve the transaction's guid. Voided transactions must be unvoided first. Use dry_run to preview.",
     inputSchema: schema(
       {
         transaction_id: {
@@ -492,6 +525,7 @@ const RAW_TOOL_DEFINITIONS = [
         description: { type: "string", description: "New payee/description." },
         currency: { type: "string", description: "ISO 4217 code, e.g. USD." },
         num: { type: "string", description: "New check or reference number." },
+        notes: { type: "string", description: "New transaction notes." },
         splits: {
           type: "array",
           minItems: 2,
@@ -506,6 +540,11 @@ const RAW_TOOL_DEFINITIONS = [
                 description: 'Signed decimal amount, e.g. "-42.50".',
               },
               memo: { type: "string" },
+              action: {
+                type: "string",
+                description:
+                  "Optional GnuCash split action/type, e.g. Buy, Sell, Fee or Withdrawal.",
+              },
               quantity: {
                 type: "string",
                 description: "Optional quantity in the account's own commodity.",
@@ -513,6 +552,36 @@ const RAW_TOOL_DEFINITIONS = [
             },
             required: ["account_id", "amount"],
           },
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate and preview without saving. Default false.",
+        },
+      },
+      ["transaction_id"],
+    ),
+  },
+  {
+    name: "duplicate_transaction",
+    description:
+      "Duplicates an existing posted transaction (desktop GnuCash's Duplicate Transaction) with fresh split guids and the same accounts, amounts, quantities, memos, actions and transaction notes. Optionally overrides date, check number or description; reconcile/lot metadata is cleared so the copy is unreconciled and does not double-apply to a lot. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        transaction_id: {
+          type: "string",
+          description: "The transaction to copy (see search_transactions).",
+        },
+        date: {
+          type: "string",
+          description: "New posting date, YYYY-MM-DD; defaults to the original date.",
+        },
+        num: {
+          type: "string",
+          description: "New check or reference number; defaults to the original num.",
+        },
+        description: {
+          type: "string",
+          description: "New description; defaults to the original description.",
         },
         dry_run: {
           type: "boolean",
@@ -543,7 +612,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "reconcile_split",
     description:
-      'Set one split\'s reconcile state ("n"/"c"/"y"), the same action as checking a row off in GnuCash\'s Reconcile window.',
+      'Set one split\'s reconcile state ("n"/"c"/"y"/"f"), the same action as checking a row off in GnuCash\'s Reconcile window. "f" freezes a reconciled split so bulk reconcile changes do not alter it.',
     inputSchema: schema(
       {
         transaction_id: {
@@ -557,12 +626,12 @@ const RAW_TOOL_DEFINITIONS = [
         },
         state: {
           type: "string",
-          enum: ["n", "c", "y"],
-          description: '"n" not reconciled, "c" cleared, "y" reconciled.',
+          enum: ["n", "c", "y", "f"],
+          description: '"n" not reconciled, "c" cleared, "y" reconciled, "f" frozen.',
         },
         reconcile_date: {
           type: "string",
-          description: 'Required when state is "y": YYYY-MM-DD.',
+          description: 'Required when state is "y" or "f": YYYY-MM-DD.',
         },
         dry_run: {
           type: "boolean",
@@ -1410,6 +1479,167 @@ const RAW_TOOL_DEFINITIONS = [
     }),
   },
   {
+    name: "general_ledger",
+    description:
+      "Desktop GnuCash's General Ledger report: every account grouped with opening balance, in-period postings (debit/credit/running balance/transfer account) and ending balance; optional account and date range, excluding closing/voided entries by default.",
+    inputSchema: schema({
+      from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
+      to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
+      account_id: { type: "string", description: "Restrict to one account guid." },
+      include_closing: { type: "boolean", description: "Include closing entries." },
+      include_voided: { type: "boolean", description: "Include voided entries." },
+    }),
+  },
+  {
+    name: "average_balance",
+    description:
+      "Desktop GnuCash's Average Balance report: time-weighted average daily balance per account over the inclusive from..to range, with opening and ending balances.",
+    inputSchema: schema(
+      {
+        from: { type: "string", description: "Inclusive start date, YYYY-MM-DD." },
+        to: { type: "string", description: "Inclusive end date, YYYY-MM-DD." },
+        account_id: { type: "string", description: "Restrict to one account guid." },
+      },
+      ["from", "to"],
+    ),
+  },
+  {
+    name: "sales_tax_summary",
+    description:
+      "GST/VAT/sales-tax summary of posted invoices, credit notes, bills and vouchers: taxable sales/purchases and collected/paid tax per tax table and tax account, with net tax payable.",
+    inputSchema: schema({
+      from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
+      to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
+    }),
+  },
+  {
+    name: "business_summary",
+    description:
+      "Desktop GnuCash's Customer / Vendor / Employee / Job Summary reports: per-owner posted documents, totals, paid and outstanding amounts (from GnuCash lots) over an optional date range.",
+    inputSchema: schema(
+      {
+        kind: {
+          type: "string",
+          enum: ["customer", "vendor", "employee", "job"],
+        },
+        from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
+        to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
+      },
+      ["kind"],
+    ),
+  },
+  {
+    name: "budget_income_statement",
+    description:
+      "Desktop GnuCash's Budget Income Statement: budgeted vs actual revenue, expenses and net income across the budget's periods, with variance rows per income/expense account.",
+    inputSchema: schema(
+      { budget_id: { type: "string", description: "From list_budgets." } },
+      ["budget_id"],
+    ),
+  },
+  {
+    name: "budget_balance_sheet",
+    description:
+      "Desktop GnuCash's Budget Balance Sheet: budgeted vs actual assets, liabilities and equity across the budget's periods with variance rows and balance checks.",
+    inputSchema: schema(
+      { budget_id: { type: "string", description: "From list_budgets." } },
+      ["budget_id"],
+    ),
+  },
+  {
+    name: "capital_gains",
+    description:
+      "Lot-based Capital Gains report over Stock/Mutual Fund accounts: per lot, acquired/sold/remaining share quantities, average-cost basis of units sold, sale proceeds and realized gain/loss over an optional date range.",
+    inputSchema: schema({
+      from: { type: "string", description: "Inclusive start date, YYYY-MM-DD." },
+      to: { type: "string", description: "Inclusive end date, YYYY-MM-DD." },
+    }),
+  },
+  {
+    name: "stock_split",
+    description:
+      "Records a GnuCash-style stock split (or reverse split when ratio < 1) on a Stock/Mutual Fund account: zero-value stock-split share-quantity splits for each open lot, leaving cost basis and value unchanged.",
+    inputSchema: schema(
+      {
+        account_id: { type: "string", description: "STOCK or MUTUAL account guid." },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        ratio: {
+          type: "string",
+          description:
+            'Share ratio as a decimal, e.g. "2" for 2-for-1 or "0.5" for 1-for-2.',
+        },
+        description: { type: "string" },
+        currency: { type: "string", description: "Defaults to book currency." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["account_id", "date", "ratio"],
+    ),
+  },
+  {
+    name: "post_trading_exchange",
+    description:
+      "Posts a multi-commodity exchange through GnuCash-style Trading accounts: four balanced, commodity-cancelling splits (From, To, and one Trading account per commodity, auto-created under Trading/<namespace>/<symbol> if needed).",
+    inputSchema: schema(
+      {
+        from_account_id: {
+          type: "string",
+          description: "Account sending value/shares.",
+        },
+        to_account_id: {
+          type: "string",
+          description: "Account receiving value/shares.",
+        },
+        from_amount: {
+          type: "string",
+          description: "Decimal quantity in the From account's commodity.",
+        },
+        to_amount: {
+          type: "string",
+          description: "Decimal quantity in the To account's commodity.",
+        },
+        value: {
+          type: "string",
+          description:
+            "Optional total exchange value in book currency; inferred when one side is the book currency or a stored price converts it.",
+        },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        description: { type: "string" },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["from_account_id", "to_account_id", "from_amount", "to_amount", "date"],
+    ),
+  },
+  {
+    name: "chart_report",
+    description:
+      "Desktop GnuCash's built-in charts: monthly income, expense, assets, liabilities, net-worth, income-expense or cash-flow series over a date range for charting.",
+    inputSchema: schema(
+      {
+        kind: {
+          type: "string",
+          enum: [
+            "income",
+            "expense",
+            "assets",
+            "liabilities",
+            "net-worth",
+            "income-expense",
+            "cash-flow",
+          ],
+        },
+        from: { type: "string", description: "Inclusive start date, YYYY-MM-DD." },
+        to: { type: "string", description: "Inclusive end date, YYYY-MM-DD." },
+      },
+      ["kind", "from", "to"],
+    ),
+  },
+  {
     name: "reconciliation_report",
     description:
       "Desktop GnuCash's Reconciliation Report: with account_id, that account's splits with running/cleared/reconciled balances; without it, a per-account cleared/reconciled/uncleared summary through as_of.",
@@ -1488,7 +1718,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_account",
     description:
-      "Updates an existing account in place: name, type, parent, code, description, hidden/placeholder flags, or tax_line code for Schedule C/E mapping. Use dry_run to preview without saving.",
+      "Updates an existing account in place: name, type, parent, code, description, notes, color, hidden/placeholder flags, or tax_line code for Schedule C/E mapping. Use dry_run to preview without saving.",
     inputSchema: schema(
       {
         account_id: { type: "string", description: "From list_accounts/find_account." },
@@ -1504,6 +1734,14 @@ const RAW_TOOL_DEFINITIONS = [
         },
         code: { type: "string", description: "Account code/number." },
         description: { type: "string", description: "Account description." },
+        notes: {
+          type: ["string", "null"],
+          description: "GnuCash account notes; null or empty clears.",
+        },
+        color: {
+          type: ["string", "null"],
+          description: "GnuCash account color; null or empty clears.",
+        },
         hidden: { type: "boolean", description: "Hide this account in pickers." },
         placeholder: {
           type: "boolean",
@@ -1696,7 +1934,8 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "create_customer",
-    description: "Creates a customer (GnuCash Customer) for invoices.",
+    description:
+      "Creates a customer (GnuCash Customer) for invoices, including address/shipping fields, billing terms, tax-included override/tax table, discount percentage and credit limit.",
     inputSchema: schema(
       {
         name: { type: "string" },
@@ -1704,12 +1943,45 @@ const RAW_TOOL_DEFINITIONS = [
         address_name: { type: "string" },
         address_line1: { type: "string" },
         address_line2: { type: "string" },
+        address_line3: { type: "string" },
+        address_line4: { type: "string" },
         phone: { type: "string" },
+        fax: { type: "string" },
         email: { type: "string" },
+        shipping_address_name: { type: "string" },
+        shipping_address_line1: { type: "string" },
+        shipping_address_line2: { type: "string" },
+        shipping_address_line3: { type: "string" },
+        shipping_address_line4: { type: "string" },
+        shipping_phone: { type: "string" },
+        shipping_fax: { type: "string" },
+        shipping_email: { type: "string" },
         notes: { type: "string" },
         currency: {
           type: "string",
           description: "ISO 4217 code; defaults to book currency.",
+        },
+        terms_id: {
+          type: ["string", "null"],
+          description: "Billing-terms guid, or null for none.",
+        },
+        tax_included: {
+          type: "string",
+          enum: ["YES", "NO", "USEGLOBAL"],
+          description: "Tax-included override. Default USEGLOBAL.",
+        },
+        tax_override: { type: "boolean" },
+        tax_table_id: {
+          type: ["string", "null"],
+          description: "Tax-table guid for this customer, or null for none.",
+        },
+        discount: {
+          type: "string",
+          description: 'Discount percentage, e.g. "5" for 5%.',
+        },
+        credit_limit: {
+          type: "string",
+          description: 'Credit limit amount, e.g. "1000.00".',
         },
         dry_run: {
           type: "boolean",
@@ -1722,7 +1994,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_customer",
     description:
-      "Updates a customer's contact details, number, currency, notes or active flag.",
+      "Updates a customer's contact/address/shipping details, number, currency, terms, tax-included override/tax table, discount, credit limit, notes or active flag.",
     inputSchema: schema(
       {
         customer_id: { type: "string", description: "From list_customers." },
@@ -1731,14 +2003,40 @@ const RAW_TOOL_DEFINITIONS = [
         address_name: { type: "string" },
         address_line1: { type: "string" },
         address_line2: { type: "string" },
+        address_line3: { type: "string" },
+        address_line4: { type: "string" },
         phone: { type: "string" },
+        fax: { type: "string" },
         email: { type: "string" },
+        shipping_address_name: { type: "string" },
+        shipping_address_line1: { type: "string" },
+        shipping_address_line2: { type: "string" },
+        shipping_address_line3: { type: "string" },
+        shipping_address_line4: { type: "string" },
+        shipping_phone: { type: "string" },
+        shipping_fax: { type: "string" },
+        shipping_email: { type: "string" },
         notes: { type: "string" },
         currency: {
           type: "string",
           description: "ISO 4217 code for this customer's invoices.",
         },
         active: { type: "boolean" },
+        terms_id: {
+          type: ["string", "null"],
+          description: "Billing-terms guid, or null to clear.",
+        },
+        tax_included: {
+          type: "string",
+          enum: ["YES", "NO", "USEGLOBAL"],
+        },
+        tax_override: { type: "boolean" },
+        tax_table_id: {
+          type: ["string", "null"],
+          description: "Tax-table guid, or null to clear.",
+        },
+        discount: { type: "string", description: "Discount percentage." },
+        credit_limit: { type: "string", description: "Credit limit amount." },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -1763,7 +2061,8 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "create_vendor",
-    description: "Creates a vendor (GnuCash Vendor) for bills.",
+    description:
+      "Creates a vendor (GnuCash Vendor) for bills, including address fields, billing terms, tax-included override and tax table.",
     inputSchema: schema(
       {
         name: { type: "string" },
@@ -1771,13 +2070,26 @@ const RAW_TOOL_DEFINITIONS = [
         address_name: { type: "string" },
         address_line1: { type: "string" },
         address_line2: { type: "string" },
+        address_line3: { type: "string" },
+        address_line4: { type: "string" },
         phone: { type: "string" },
+        fax: { type: "string" },
         email: { type: "string" },
         notes: { type: "string" },
         currency: {
           type: "string",
           description: "ISO 4217 code; defaults to book currency.",
         },
+        terms_id: {
+          type: ["string", "null"],
+          description: "Billing-terms guid, or null for none.",
+        },
+        tax_included: {
+          type: "string",
+          enum: ["YES", "NO", "USEGLOBAL"],
+        },
+        tax_override: { type: "boolean" },
+        tax_table_id: { type: ["string", "null"] },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -1789,7 +2101,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_vendor",
     description:
-      "Updates a vendor's contact details, number, currency, notes or active flag.",
+      "Updates a vendor's contact/address details, number, currency, terms, tax-included override/tax table, notes or active flag.",
     inputSchema: schema(
       {
         vendor_id: { type: "string", description: "From list_vendors." },
@@ -1798,7 +2110,10 @@ const RAW_TOOL_DEFINITIONS = [
         address_name: { type: "string" },
         address_line1: { type: "string" },
         address_line2: { type: "string" },
+        address_line3: { type: "string" },
+        address_line4: { type: "string" },
         phone: { type: "string" },
+        fax: { type: "string" },
         email: { type: "string" },
         notes: { type: "string" },
         currency: {
@@ -1806,6 +2121,13 @@ const RAW_TOOL_DEFINITIONS = [
           description: "ISO 4217 code for this vendor's bills.",
         },
         active: { type: "boolean" },
+        terms_id: { type: ["string", "null"] },
+        tax_included: {
+          type: "string",
+          enum: ["YES", "NO", "USEGLOBAL"],
+        },
+        tax_override: { type: "boolean" },
+        tax_table_id: { type: ["string", "null"] },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -1830,10 +2152,23 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "create_invoice",
-    description: "Creates a draft customer invoice (GnuCash Invoice) for a customer.",
+    description:
+      "Creates a draft customer invoice or customer credit note (GnuCash Invoice) for a customer or customer job.",
     inputSchema: schema(
       {
-        customer_id: { type: "string", description: "From list_customers." },
+        customer_id: {
+          type: "string",
+          description: "Customer guid, or job guid when owner_type is gncJob.",
+        },
+        owner_type: {
+          type: "string",
+          enum: ["gncCustomer", "gncJob"],
+          description: "Document owner type. Default gncCustomer.",
+        },
+        credit_note: {
+          type: "boolean",
+          description: "Create as a credit note (reverses posting signs).",
+        },
         invoice_number: { type: "string" },
         date_opened: { type: "string", description: "YYYY-MM-DD." },
         notes: { type: "string" },
@@ -1857,12 +2192,20 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_invoice",
     description:
-      "Updates a draft invoice's header fields (number, customer, opened date, notes, billing terms, customer reference/PO). Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
+      "Updates a draft invoice's header fields (number, owner, opened date, notes, billing terms, reference/PO, credit-note flag). Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
     inputSchema: schema(
       {
         invoice_id: { type: "string", description: "From list_invoices." },
         invoice_number: { type: "string" },
-        customer_id: { type: "string", description: "From list_customers." },
+        customer_id: {
+          type: "string",
+          description: "Customer or job guid matching owner_type.",
+        },
+        owner_type: {
+          type: "string",
+          enum: ["gncCustomer", "gncJob"],
+        },
+        credit_note: { type: "boolean" },
         date_opened: { type: "string", description: "YYYY-MM-DD." },
         notes: { type: "string" },
         terms_id: {
@@ -2022,6 +2365,21 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "unpost_invoice",
+    description:
+      "Reverses a posted invoice's posting transaction and lot and returns it to an editable draft. Refused when payments or credits have been applied to its lot. Lines and invoice identity are preserved.",
+    inputSchema: schema(
+      {
+        invoice_id: { type: "string" },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without unposting. Default false.",
+        },
+      },
+      ["invoice_id"],
+    ),
+  },
+  {
     name: "delete_invoice",
     description:
       "Deletes a draft invoice and its lines; posted invoices cannot be deleted.",
@@ -2038,10 +2396,24 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "create_bill",
-    description: "Creates a draft vendor bill (GnuCash vendor bill) for a vendor.",
+    description:
+      "Creates a draft vendor bill, employee expense voucher or vendor job bill, or a vendor credit note.",
     inputSchema: schema(
       {
-        vendor_id: { type: "string", description: "From list_vendors." },
+        vendor_id: {
+          type: "string",
+          description:
+            "Vendor guid, employee guid or vendor-owned job guid matching owner_type.",
+        },
+        owner_type: {
+          type: "string",
+          enum: ["gncVendor", "gncEmployee", "gncJob"],
+          description: "Document owner type. Default gncVendor.",
+        },
+        credit_note: {
+          type: "boolean",
+          description: "Create as a vendor credit note (reverses posting signs).",
+        },
         bill_number: { type: "string" },
         date_opened: { type: "string", description: "YYYY-MM-DD." },
         notes: { type: "string" },
@@ -2065,12 +2437,17 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_bill",
     description:
-      "Updates a draft bill's header fields (number, vendor, opened date, notes, billing terms, reference/PO). Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
+      "Updates a draft bill's header fields (number, owner, opened date, notes, billing terms, reference/PO, credit-note flag). Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
     inputSchema: schema(
       {
         bill_id: { type: "string", description: "From list_bills." },
         bill_number: { type: "string" },
-        vendor_id: { type: "string", description: "From list_vendors." },
+        vendor_id: { type: "string", description: "Vendor/employee/job guid." },
+        owner_type: {
+          type: "string",
+          enum: ["gncVendor", "gncEmployee", "gncJob"],
+        },
+        credit_note: { type: "boolean" },
         date_opened: { type: "string", description: "YYYY-MM-DD." },
         notes: { type: "string" },
         terms_id: {
@@ -2230,6 +2607,21 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "unpost_bill",
+    description:
+      "Reverses a posted bill/voucher's posting transaction and lot and returns it to an editable draft. Refused when payments or credits have been applied to its lot. Lines and identity are preserved.",
+    inputSchema: schema(
+      {
+        bill_id: { type: "string" },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without unposting. Default false.",
+        },
+      },
+      ["bill_id"],
+    ),
+  },
+  {
     name: "delete_bill",
     description: "Deletes a draft bill and its lines; posted bills cannot be deleted.",
     inputSchema: schema(
@@ -2246,7 +2638,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "pay_invoice",
     description:
-      "Records a payment (full or partial) against a posted invoice: debits the payment account and credits Accounts Receivable with the invoice's GnuCash lot assignment, so aging and the invoice's outstanding balance update. Use dry_run to preview without posting.",
+      "Records a payment (full or partial) against a posted invoice: debits the payment account and credits Accounts Receivable with the invoice's GnuCash lot assignment, so aging and the invoice's outstanding balance update. With allow_overpayment true, any excess is held as a new customer prepayment lot shown by list_lots and applicable with apply_credit. Use dry_run to preview without posting.",
     inputSchema: schema(
       {
         invoice_id: { type: "string", description: "From list_invoices." },
@@ -2263,6 +2655,11 @@ const RAW_TOOL_DEFINITIONS = [
           description: "Payment date YYYY-MM-DD; defaults today.",
         },
         description: { type: "string", description: "Optional description." },
+        allow_overpayment: {
+          type: "boolean",
+          description:
+            "Allow paying more than the outstanding balance; excess becomes a customer prepayment lot. Default false.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without posting. Default false.",
@@ -2272,9 +2669,89 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "record_prepayment",
+    description:
+      "Records a customer or vendor prepayment: posts the cash/bank side and a real control-account lot (RECEIVABLE for customer, PAYABLE for vendor) that list_lots shows and apply_credit can apply later.",
+    inputSchema: schema(
+      {
+        kind: { type: "string", enum: ["customer", "vendor"] },
+        party_id: { type: "string", description: "Customer or vendor guid." },
+        account_id: { type: "string", description: "Cash/bank account guid." },
+        control_account_id: {
+          type: "string",
+          description:
+            "RECEIVABLE (customer) or PAYABLE (vendor) control account guid.",
+        },
+        amount: { type: "string", description: 'Decimal amount, e.g. "100.00".' },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        description: { type: "string" },
+        currency: { type: "string", description: "Defaults to book currency." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["kind", "party_id", "account_id", "control_account_id", "amount", "date"],
+    ),
+  },
+  {
+    name: "apply_credit",
+    description:
+      "Applies a posted customer/vendor credit note or a prepayment/overpayment lot to an invoice or bill on the same control account using a zero-net lot transfer transaction, updating both the document outstanding and the credit remaining.",
+    inputSchema: schema(
+      {
+        target_kind: { type: "string", enum: ["invoice", "bill"] },
+        target_id: { type: "string", description: "Invoice or bill guid." },
+        credit_note_id: {
+          type: "string",
+          description: "Posted credit note guid (invoice or bill).",
+        },
+        credit_lot_id: {
+          type: "string",
+          description: "Prepayment/overpayment lot guid from list_lots.",
+        },
+        amount: {
+          type: "string",
+          description: "Decimal amount; defaults to the maximum applicable.",
+        },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        description: { type: "string" },
+        currency: { type: "string", description: "Defaults to book currency." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["target_kind", "target_id", "date"],
+    ),
+  },
+  {
+    name: "refund_prepayment",
+    description:
+      "Refunds the remaining balance of a customer prepayment/credit lot or vendor prepayment lot back through a cash/bank account, zeroing that lot's balance.",
+    inputSchema: schema(
+      {
+        lot_id: { type: "string", description: "Lot guid from list_lots." },
+        account_id: { type: "string", description: "Cash/bank account guid." },
+        amount: {
+          type: "string",
+          description: "Decimal amount; defaults to the full remaining balance.",
+        },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        description: { type: "string" },
+        currency: { type: "string", description: "Defaults to book currency." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["lot_id", "account_id", "date"],
+    ),
+  },
+  {
     name: "pay_bill",
     description:
-      "Records a payment (full or partial) against a posted vendor bill: debits Accounts Payable with the bill's GnuCash lot assignment and credits the payment account. Use dry_run to preview without posting.",
+      "Records a payment (full or partial) against a posted vendor bill: debits Accounts Payable with the bill's GnuCash lot assignment and credits the payment account. With allow_overpayment true, any excess becomes a new vendor prepayment lot. Use dry_run to preview without posting.",
     inputSchema: schema(
       {
         bill_id: { type: "string", description: "From list_bills." },
@@ -2291,6 +2768,11 @@ const RAW_TOOL_DEFINITIONS = [
           description: "Payment date YYYY-MM-DD; defaults today.",
         },
         description: { type: "string", description: "Optional description." },
+        allow_overpayment: {
+          type: "boolean",
+          description:
+            "Allow paying more than the outstanding balance; excess becomes a vendor prepayment lot. Default false.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without posting. Default false.",
@@ -2302,18 +2784,19 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "owner_report",
     description:
-      "Desktop GnuCash's Customer/Vendor Owner Report: one customer's or vendor's posted invoices/bills and linked payments in date order with a running balance, totals and the same aging summary as aging_report, as of a date.",
+      "Desktop GnuCash's Customer/Vendor/Employee/Job Report: one owner's posted invoices or bills and linked payments in date order with a running balance, totals and the same aging summary as aging_report, as of a date.",
     inputSchema: schema(
       {
         kind: {
           type: "string",
-          enum: ["customer", "vendor"],
+          enum: ["customer", "vendor", "employee", "job"],
           description:
-            "Report on one customer (invoices/payments) or one vendor (bills/payments).",
+            "Report on one customer (invoices/payments), vendor or employee (bills/payments) or job (invoices or bills depending on its owner).",
         },
         owner_id: {
           type: "string",
-          description: "Customer or vendor guid (see list_customers / list_vendors).",
+          description:
+            "Customer, vendor, employee or job guid (see the matching list_* tool).",
         },
         as_of: {
           type: "string",
@@ -2446,6 +2929,12 @@ const RAW_TOOL_DEFINITIONS = [
             "owner",
             "equity-statement",
             "multicolumn",
+            "general-ledger",
+            "average-balance",
+            "sales-tax",
+            "business-summary",
+            "charts",
+            "capital-gains",
           ],
         },
         params: {
@@ -2777,6 +3266,7 @@ const TOOL_METADATA = {
     readOnly: true,
     destructive: false,
   },
+  list_lots: { title: "List lots", readOnly: true, destructive: false },
   list_statements: { title: "List statements", readOnly: true, destructive: false },
   get_statement: { title: "Get statement", readOnly: true, destructive: false },
   list_budgets: { title: "List budgets", readOnly: true, destructive: false },
@@ -2796,6 +3286,11 @@ const TOOL_METADATA = {
   create_transaction: { title: "Post transaction", readOnly: false, destructive: true },
   update_transaction: {
     title: "Update transaction",
+    readOnly: false,
+    destructive: true,
+  },
+  duplicate_transaction: {
+    title: "Duplicate transaction",
     readOnly: false,
     destructive: true,
   },
@@ -2900,6 +3395,56 @@ const TOOL_METADATA = {
     readOnly: true,
     destructive: false,
   },
+  general_ledger: {
+    title: "General Ledger report",
+    readOnly: true,
+    destructive: false,
+  },
+  average_balance: {
+    title: "Average Balance report",
+    readOnly: true,
+    destructive: false,
+  },
+  sales_tax_summary: {
+    title: "Sales tax summary report",
+    readOnly: true,
+    destructive: false,
+  },
+  business_summary: {
+    title: "Business summary report",
+    readOnly: true,
+    destructive: false,
+  },
+  budget_income_statement: {
+    title: "Budget income statement",
+    readOnly: true,
+    destructive: false,
+  },
+  budget_balance_sheet: {
+    title: "Budget balance sheet",
+    readOnly: true,
+    destructive: false,
+  },
+  capital_gains: {
+    title: "Capital Gains report",
+    readOnly: true,
+    destructive: false,
+  },
+  stock_split: {
+    title: "Record stock split",
+    readOnly: false,
+    destructive: true,
+  },
+  post_trading_exchange: {
+    title: "Post trading-account exchange",
+    readOnly: false,
+    destructive: true,
+  },
+  chart_report: {
+    title: "Chart report",
+    readOnly: true,
+    destructive: false,
+  },
   reconciliation_report: {
     title: "Reconciliation report",
     readOnly: true,
@@ -2953,6 +3498,7 @@ const TOOL_METADATA = {
     destructive: true,
   },
   post_invoice: { title: "Post invoice", readOnly: false, destructive: true },
+  unpost_invoice: { title: "Unpost invoice", readOnly: false, destructive: true },
   delete_invoice: { title: "Delete invoice", readOnly: false, destructive: true },
   create_bill: { title: "Create bill", readOnly: false, destructive: false },
   update_bill: { title: "Update bill", readOnly: false, destructive: true },
@@ -2964,8 +3510,24 @@ const TOOL_METADATA = {
   },
   delete_bill_line: { title: "Delete bill line", readOnly: false, destructive: true },
   post_bill: { title: "Post bill", readOnly: false, destructive: true },
+  unpost_bill: { title: "Unpost bill", readOnly: false, destructive: true },
   delete_bill: { title: "Delete bill", readOnly: false, destructive: true },
   pay_invoice: { title: "Pay invoice", readOnly: false, destructive: true },
+  record_prepayment: {
+    title: "Record prepayment",
+    readOnly: false,
+    destructive: false,
+  },
+  apply_credit: {
+    title: "Apply credit",
+    readOnly: false,
+    destructive: true,
+  },
+  refund_prepayment: {
+    title: "Refund prepayment",
+    readOnly: false,
+    destructive: true,
+  },
   pay_bill: { title: "Pay bill", readOnly: false, destructive: true },
   aging_report: { title: "Aging report", readOnly: true, destructive: false },
   owner_report: {
@@ -3104,6 +3666,7 @@ export interface TransactionView {
   readonly date: string;
   readonly description: string;
   readonly num: string;
+  readonly notes: string;
   readonly currency: string | null;
   readonly voided: boolean;
   readonly reversedBy: string | null;
@@ -3132,6 +3695,7 @@ export function toolSearchTransactions(
     date: tx.datePosted.slice(0, 10),
     description: tx.description,
     num: tx.num,
+    notes: tx.notes,
     currency: tx.currency?.id ?? null,
     voided: tx.voided,
     reversedBy: tx.reversedBy,
@@ -3177,6 +3741,7 @@ export function toolGetTransaction(
       dateEntered: tx.dateEntered,
       description: tx.description,
       num: tx.num,
+      notes: tx.notes,
       currency: tx.currency?.id ?? null,
       docLink: tx.docLink,
       statementId: tx.statementGuid,
@@ -3363,6 +3928,38 @@ export function toolIncomeStatement(
     netIncome: formatMoney(pnl.netIncome, FRACTION),
     rows,
   };
+}
+
+export function toolListLots(
+  document: GncXmlDocument,
+  args: { readonly account_id?: string; readonly open_only?: boolean } = {},
+): {
+  lots: Array<{
+    lot_id: string;
+    account_id: string;
+    account_path: string;
+    title: string;
+    notes: string;
+    invoice_id: string | null;
+    balance: string;
+  }>;
+} {
+  const lots = document
+    .lots()
+    .filter(
+      (lot) => args.account_id === undefined || lot.accountGuid === args.account_id,
+    )
+    .map((lot) => ({
+      lot_id: lot.guid,
+      account_id: lot.accountGuid,
+      account_path: accountPathOrGuid(document, lot.accountGuid),
+      title: lot.title,
+      notes: lot.notes,
+      invoice_id: lot.invoiceGuid,
+      balance: formatMoney(document.lotBalance(lot.accountGuid, lot.guid), FRACTION),
+    }))
+    .filter((lot) => !args.open_only || lot.balance !== "0.00");
+  return { lots };
 }
 
 export function toolListStatements(
@@ -3572,6 +4169,494 @@ export function toolBudgetReport(
     total_budgeted: moneyText(report.totalBudgeted),
     total_actual: moneyText(report.totalActual),
     total_difference: moneyText(report.totalDifference),
+  };
+}
+
+function requiredDateArg(label: string, value: string | undefined): string {
+  if (value === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new GncXmlError(`${label} must be YYYY-MM-DD`);
+  }
+  return value;
+}
+
+export function toolGeneralLedger(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly from?: string;
+    readonly to?: string;
+    readonly account_id?: string;
+    readonly include_closing?: boolean;
+    readonly include_voided?: boolean;
+  },
+  openingBalances?: ReadonlyMap<string, Money>,
+): {
+  from: string | null;
+  to: string | null;
+  accounts: Array<{
+    account_id: string;
+    account_path: string;
+    account_type: string;
+    placeholder: boolean;
+    opening_balance: string;
+    ending_balance: string;
+    total_debits: string;
+    total_credits: string;
+    rows: Array<{
+      transaction_id: string | null;
+      date: string;
+      num: string;
+      description: string;
+      account_id: string;
+      account_path: string;
+      transfer_account: string;
+      debit: string;
+      credit: string;
+      running_balance: string;
+    }>;
+  }>;
+  total_debits: string;
+  total_credits: string;
+} {
+  if (args.from !== undefined) requiredDateArg("from", args.from);
+  if (args.to !== undefined) requiredDateArg("to", args.to);
+  const report = generalLedgerReport(accounts, splits, {
+    period: {
+      ...(args.from !== undefined ? { from: args.from } : {}),
+      ...(args.to !== undefined ? { to: args.to } : {}),
+    },
+    ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+    ...(args.include_closing ? { includeClosing: true } : {}),
+    ...(args.include_voided ? { includeVoided: true } : {}),
+    ...(openingBalances ? { openingBalances } : {}),
+  });
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    from: report.from ?? null,
+    to: report.to ?? null,
+    accounts: report.accounts.map((section) => ({
+      account_id: section.guid,
+      account_path: accountPathOrGuid(document, section.guid),
+      account_type: section.accountType,
+      placeholder: section.placeholder,
+      opening_balance: format(section.openingBalance),
+      ending_balance: format(section.endingBalance),
+      total_debits: format(section.totalDebits),
+      total_credits: format(section.totalCredits),
+      rows: section.rows.map((row) => ({
+        transaction_id: row.transactionGuid ?? null,
+        date: row.date,
+        num: row.num,
+        description: row.description,
+        account_id: row.accountGuid,
+        account_path: accountPathOrGuid(document, row.accountGuid),
+        transfer_account: row.transferAccount,
+        debit: format(row.debit),
+        credit: format(row.credit),
+        running_balance: format(row.runningBalance),
+      })),
+    })),
+    total_debits: format(report.totalDebits),
+    total_credits: format(report.totalCredits),
+  };
+}
+
+export function toolAverageBalance(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly from: string;
+    readonly to: string;
+    readonly account_id?: string;
+  },
+  openingBalances?: ReadonlyMap<string, Money>,
+): {
+  from: string;
+  to: string;
+  days: number;
+  rows: Array<{
+    account_id: string;
+    account_path: string;
+    account_type: string;
+    placeholder: boolean;
+    opening_balance: string;
+    average_balance: string;
+    ending_balance: string;
+  }>;
+} {
+  const report = averageBalanceReport(accounts, splits, {
+    from: requiredDateArg("from", args.from),
+    to: requiredDateArg("to", args.to),
+    ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+    ...(openingBalances ? { openingBalances } : {}),
+  });
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    from: report.from,
+    to: report.to,
+    days: report.days,
+    rows: report.rows.map((row) => ({
+      account_id: row.guid,
+      account_path: accountPathOrGuid(document, row.guid),
+      account_type: row.accountType,
+      placeholder: row.placeholder,
+      opening_balance: format(row.openingBalance),
+      average_balance: format(row.averageBalance),
+      ending_balance: format(row.endingBalance),
+    })),
+  };
+}
+
+export function toolSalesTaxSummary(
+  document: GncXmlDocument,
+  args: { readonly from?: string; readonly to?: string },
+): {
+  from: string | null;
+  to: string | null;
+  rows: Array<{
+    tax_table_id: string;
+    tax_table_name: string;
+    account_id: string;
+    account_path: string;
+    taxable_sales: string;
+    sales_tax: string;
+    taxable_purchases: string;
+    purchase_tax: string;
+    net_tax_payable: string;
+  }>;
+  totals: {
+    taxable_sales: string;
+    sales_tax: string;
+    taxable_purchases: string;
+    purchase_tax: string;
+    net_tax_payable: string;
+  };
+  documents_without_tax_table: number;
+} {
+  if (args.from !== undefined) requiredDateArg("from", args.from);
+  if (args.to !== undefined) requiredDateArg("to", args.to);
+  const report = salesTaxSummaryReport(document, {
+    period: {
+      ...(args.from !== undefined ? { from: args.from } : {}),
+      ...(args.to !== undefined ? { to: args.to } : {}),
+    },
+  });
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    from: report.from ?? null,
+    to: report.to ?? null,
+    rows: report.rows.map((row) => ({
+      tax_table_id: row.taxTableGuid,
+      tax_table_name: row.taxTableName,
+      account_id: row.accountGuid,
+      account_path: accountPathOrGuid(document, row.accountGuid),
+      taxable_sales: format(row.taxableSales),
+      sales_tax: format(row.salesTax),
+      taxable_purchases: format(row.taxablePurchases),
+      purchase_tax: format(row.purchaseTax),
+      net_tax_payable: format(row.netTaxPayable),
+    })),
+    totals: {
+      taxable_sales: format(report.totals.taxableSales),
+      sales_tax: format(report.totals.salesTax),
+      taxable_purchases: format(report.totals.taxablePurchases),
+      purchase_tax: format(report.totals.purchaseTax),
+      net_tax_payable: format(report.totals.netTaxPayable),
+    },
+    documents_without_tax_table: report.documentsWithoutTaxTable,
+  };
+}
+
+export function toolBusinessSummary(
+  document: GncXmlDocument,
+  args: {
+    readonly kind: BusinessSummaryKind;
+    readonly from?: string;
+    readonly to?: string;
+  },
+): {
+  kind: BusinessSummaryKind;
+  from: string | null;
+  to: string | null;
+  rows: Array<{
+    owner_id: string;
+    name: string;
+    number: string;
+    email: string;
+    active: boolean;
+    document_count: number;
+    total: string;
+    paid: string;
+    outstanding: string;
+    documents: Array<{
+      document_id: string;
+      number: string;
+      date: string;
+      type: string;
+      total: string;
+      outstanding: string;
+    }>;
+  }>;
+  totals: {
+    document_count: number;
+    total: string;
+    paid: string;
+    outstanding: string;
+  };
+} {
+  if (
+    args.kind !== "customer" &&
+    args.kind !== "vendor" &&
+    args.kind !== "employee" &&
+    args.kind !== "job"
+  ) {
+    throw new GncXmlError('kind must be "customer", "vendor", "employee" or "job"');
+  }
+  if (args.from !== undefined) requiredDateArg("from", args.from);
+  if (args.to !== undefined) requiredDateArg("to", args.to);
+  const report = businessSummaryReport(document, args.kind, {
+    period: {
+      ...(args.from !== undefined ? { from: args.from } : {}),
+      ...(args.to !== undefined ? { to: args.to } : {}),
+    },
+  });
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    kind: report.kind,
+    from: report.from ?? null,
+    to: report.to ?? null,
+    rows: report.rows.map((row) => ({
+      owner_id: row.ownerGuid,
+      name: row.name,
+      number: row.number,
+      email: row.email,
+      active: row.active,
+      document_count: row.documentCount,
+      total: format(row.total),
+      paid: format(row.paid),
+      outstanding: format(row.outstanding),
+      documents: row.documents.map((doc) => ({
+        document_id: doc.guid,
+        number: doc.number,
+        date: doc.date,
+        type: doc.type,
+        total: format(doc.total),
+        outstanding: format(doc.outstanding),
+      })),
+    })),
+    totals: {
+      document_count: report.totals.documentCount,
+      total: format(report.totals.total),
+      paid: format(report.totals.paid),
+      outstanding: format(report.totals.outstanding),
+    },
+  };
+}
+
+function budgetCellsForMCP(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  budgetId: string,
+) {
+  const budget = document.budget(budgetId);
+  if (!budget) throw new GncXmlError(`unknown budget_id "${budgetId}"`);
+  const periods = Array.from({ length: budget.periodCount }, (_, index) => ({
+    index,
+    ...document.periodRange(budget, index),
+  }));
+  const cellsByAccount = new Map(
+    accounts.map((account) => [
+      account.guid,
+      periods.map((period) => ({
+        budgeted: document.budgetAmount(budget.guid, account.guid, period.index),
+        actual: document.budgetActual(budget.guid, account.guid, period.index),
+      })),
+    ]),
+  );
+  return {
+    budget,
+    periods,
+    cellsByAccount,
+    report: budgetReport(accounts, periods, cellsByAccount),
+  };
+}
+
+export function toolBudgetIncomeStatement(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  args: { readonly budget_id: string },
+) {
+  const { report } = budgetCellsForMCP(document, accounts, args.budget_id);
+  const statement = budgetIncomeStatement(report, accounts);
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    budget_id: args.budget_id,
+    rows: statement.rows.map((row) => ({
+      account_id: row.guid,
+      account_path: accountPathOrGuid(document, row.guid),
+      account_type: row.accountType,
+      actual: format(row.actual),
+      budgeted: format(row.budgeted),
+      variance: format(row.variance),
+    })),
+    actual: {
+      revenue: format(statement.actual.revenue),
+      expenses: format(statement.actual.expenses),
+      net_income: format(statement.actual.netIncome),
+    },
+    budgeted: {
+      revenue: format(statement.budgeted.revenue),
+      expenses: format(statement.budgeted.expenses),
+      net_income: format(statement.budgeted.netIncome),
+    },
+    variance: {
+      revenue: format(statement.variance.revenue),
+      expenses: format(statement.variance.expenses),
+      net_income: format(statement.variance.netIncome),
+    },
+  };
+}
+
+export function toolBudgetBalanceSheet(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  args: { readonly budget_id: string },
+) {
+  const { report } = budgetCellsForMCP(document, accounts, args.budget_id);
+  const statement = budgetBalanceSheet(report, accounts);
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    budget_id: args.budget_id,
+    rows: statement.rows.map((row) => ({
+      account_id: row.guid,
+      account_path: accountPathOrGuid(document, row.guid),
+      account_type: row.accountType,
+      actual: format(row.actual),
+      budgeted: format(row.budgeted),
+      variance: format(row.variance),
+    })),
+    actual: {
+      assets: format(statement.actual.assets),
+      liabilities: format(statement.actual.liabilities),
+      equity: format(statement.actual.equity),
+      balanced: statement.actualBalanced,
+    },
+    budgeted: {
+      assets: format(statement.budgeted.assets),
+      liabilities: format(statement.budgeted.liabilities),
+      equity: format(statement.budgeted.equity),
+      balanced: statement.budgetedBalanced,
+    },
+    variance: {
+      assets: format(statement.variance.assets),
+      liabilities: format(statement.variance.liabilities),
+      equity: format(statement.variance.equity),
+    },
+  };
+}
+
+export function toolCapitalGains(
+  document: GncXmlDocument,
+  args: { readonly from?: string; readonly to?: string },
+): {
+  from: string | null;
+  to: string | null;
+  rows: Array<{
+    account_id: string;
+    account_path: string;
+    symbol: string;
+    lot_id: string;
+    title: string;
+    acquired_quantity: string;
+    sold_quantity: string;
+    remaining_quantity: string;
+    cost_basis: string;
+    proceeds: string;
+    realized_gain: string;
+  }>;
+  totals: {
+    cost_basis: string;
+    proceeds: string;
+    realized_gain: string;
+  };
+} {
+  if (args.from !== undefined) requiredDateArg("from", args.from);
+  if (args.to !== undefined) requiredDateArg("to", args.to);
+  const report = capitalGainsReport(document, {
+    period: {
+      ...(args.from !== undefined ? { from: args.from } : {}),
+      ...(args.to !== undefined ? { to: args.to } : {}),
+    },
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  const quantityText = (value: Money): string =>
+    formatDecimal(value, 6).replace(/0+$/, "").replace(/\.$/, "");
+  return {
+    from: report.from ?? null,
+    to: report.to ?? null,
+    rows: report.rows.map((row) => ({
+      account_id: row.accountGuid,
+      account_path: accountPathOrGuid(document, row.accountGuid),
+      symbol: row.symbol,
+      lot_id: row.lotGuid,
+      title: row.title,
+      acquired_quantity: quantityText(row.acquiredQuantity),
+      sold_quantity: quantityText(row.soldQuantity),
+      remaining_quantity: quantityText(row.remainingQuantity),
+      cost_basis: moneyText(row.costBasis),
+      proceeds: moneyText(row.proceeds),
+      realized_gain: moneyText(row.realizedGain),
+    })),
+    totals: {
+      cost_basis: moneyText(report.totals.costBasis),
+      proceeds: moneyText(report.totals.proceeds),
+      realized_gain: moneyText(report.totals.realizedGain),
+    },
+  };
+}
+
+export function toolChartReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly kind: ChartKind;
+    readonly from: string;
+    readonly to: string;
+  },
+) {
+  const kinds: readonly ChartKind[] = [
+    "income",
+    "expense",
+    "assets",
+    "liabilities",
+    "net-worth",
+    "income-expense",
+    "cash-flow",
+  ];
+  if (!kinds.includes(args.kind)) {
+    throw new GncXmlError(
+      'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense" or "cash-flow"',
+    );
+  }
+  const report = chartReport(accounts, splits, {
+    kind: args.kind,
+    from: requiredDateArg("from", args.from),
+    to: requiredDateArg("to", args.to),
+  });
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    kind: report.kind,
+    from: report.from,
+    to: report.to,
+    points: report.points.map((point) => ({
+      period: point.period,
+      start: point.start,
+      end: point.end,
+      value: format(point.value),
+    })),
+    total: format(report.total),
   };
 }
 
@@ -3894,11 +4979,28 @@ export interface CustomerView {
   readonly address_name: string;
   readonly address_line1: string;
   readonly address_line2: string;
+  readonly address_line3: string;
+  readonly address_line4: string;
   readonly phone: string;
+  readonly fax: string;
   readonly email: string;
+  readonly shipping_address_name: string;
+  readonly shipping_address_line1: string;
+  readonly shipping_address_line2: string;
+  readonly shipping_address_line3: string;
+  readonly shipping_address_line4: string;
+  readonly shipping_phone: string;
+  readonly shipping_fax: string;
+  readonly shipping_email: string;
   readonly notes: string;
   readonly active: boolean;
   readonly currency: string | null;
+  readonly terms_id: string | null;
+  readonly tax_included: string;
+  readonly tax_override: boolean;
+  readonly tax_table_id: string | null;
+  readonly discount: string;
+  readonly credit_limit: string;
 }
 
 export function toCustomerView(customer: XmlCustomer): CustomerView {
@@ -3909,11 +5011,28 @@ export function toCustomerView(customer: XmlCustomer): CustomerView {
     address_name: customer.addressName,
     address_line1: customer.addressLine1,
     address_line2: customer.addressLine2,
+    address_line3: customer.addressLine3,
+    address_line4: customer.addressLine4,
     phone: customer.phone,
+    fax: customer.fax,
     email: customer.email,
+    shipping_address_name: customer.shippingAddressName,
+    shipping_address_line1: customer.shippingAddressLine1,
+    shipping_address_line2: customer.shippingAddressLine2,
+    shipping_address_line3: customer.shippingAddressLine3,
+    shipping_address_line4: customer.shippingAddressLine4,
+    shipping_phone: customer.shippingPhone,
+    shipping_fax: customer.shippingFax,
+    shipping_email: customer.shippingEmail,
     notes: customer.notes,
     active: customer.active,
     currency: customer.currency?.id ?? null,
+    terms_id: customer.termsGuid,
+    tax_included: customer.taxIncluded,
+    tax_override: customer.taxOverride,
+    tax_table_id: customer.taxTableGuid,
+    discount: formatMoney(customer.discount, FRACTION),
+    credit_limit: formatMoney(customer.creditLimit, FRACTION),
   };
 }
 
@@ -3924,11 +5043,18 @@ export interface VendorView {
   readonly address_name: string;
   readonly address_line1: string;
   readonly address_line2: string;
+  readonly address_line3: string;
+  readonly address_line4: string;
   readonly phone: string;
+  readonly fax: string;
   readonly email: string;
   readonly notes: string;
   readonly active: boolean;
   readonly currency: string | null;
+  readonly terms_id: string | null;
+  readonly tax_included: string;
+  readonly tax_override: boolean;
+  readonly tax_table_id: string | null;
 }
 
 export function toVendorView(vendor: XmlVendor): VendorView {
@@ -3939,11 +5065,18 @@ export function toVendorView(vendor: XmlVendor): VendorView {
     address_name: vendor.addressName,
     address_line1: vendor.addressLine1,
     address_line2: vendor.addressLine2,
+    address_line3: vendor.addressLine3,
+    address_line4: vendor.addressLine4,
     phone: vendor.phone,
+    fax: vendor.fax,
     email: vendor.email,
     notes: vendor.notes,
     active: vendor.active,
     currency: vendor.currency?.id ?? null,
+    terms_id: vendor.termsGuid,
+    tax_included: vendor.taxIncluded,
+    tax_override: vendor.taxOverride,
+    tax_table_id: vendor.taxTableGuid,
   };
 }
 
@@ -3973,6 +5106,9 @@ export interface InvoiceSummaryView {
   readonly invoice_number: string;
   readonly customer_id: string;
   readonly customer_name: string | null;
+  readonly owner_type: string;
+  readonly owner_id: string;
+  readonly is_credit_note: boolean;
   readonly currency: string | null;
   readonly date_opened: string;
   readonly date_posted: string | null;
@@ -4008,7 +5144,8 @@ export function invoiceOutstandingBalance(
   if (invoice.postLotGuid && invoice.receivableAccountGuid) {
     return document.lotBalance(invoice.receivableAccountGuid, invoice.postLotGuid);
   }
-  return invoiceTotal(document, invoice);
+  const total = invoiceTotal(document, invoice);
+  return invoice.isCreditNote ? negateMoney(total) : total;
 }
 
 export function billOutstandingBalance(document: GncXmlDocument, bill: XmlBill): Money {
@@ -4017,7 +5154,8 @@ export function billOutstandingBalance(document: GncXmlDocument, bill: XmlBill):
     const balance = document.lotBalance(bill.payableAccountGuid, bill.postLotGuid);
     return { num: -balance.num, denom: balance.denom };
   }
-  return billTotal(document, bill);
+  const total = billTotal(document, bill);
+  return bill.isCreditNote ? negateMoney(total) : total;
 }
 
 function invoiceSummaryView(
@@ -4029,6 +5167,9 @@ function invoiceSummaryView(
     invoice_number: invoice.invoiceNumber,
     customer_id: invoice.customerGuid,
     customer_name: document.customer(invoice.customerGuid)?.name ?? null,
+    owner_type: invoice.ownerType,
+    owner_id: invoice.ownerGuid,
+    is_credit_note: invoice.isCreditNote,
     currency: invoice.currency?.id ?? null,
     date_opened: invoice.dateOpened,
     date_posted: invoice.datePosted,
@@ -4109,6 +5250,9 @@ export interface BillSummaryView {
   readonly bill_number: string;
   readonly vendor_id: string;
   readonly vendor_name: string | null;
+  readonly owner_type: string;
+  readonly owner_id: string;
+  readonly is_credit_note: boolean;
   readonly currency: string | null;
   readonly date_opened: string;
   readonly date_posted: string | null;
@@ -4142,6 +5286,9 @@ function billSummaryView(document: GncXmlDocument, bill: XmlBill): BillSummaryVi
     bill_number: bill.billNumber,
     vendor_id: bill.vendorGuid,
     vendor_name: document.vendor(bill.vendorGuid)?.name ?? null,
+    owner_type: bill.ownerType,
+    owner_id: bill.ownerGuid,
+    is_credit_note: bill.isCreditNote,
     currency: bill.currency?.id ?? null,
     date_opened: bill.dateOpened,
     date_posted: bill.datePosted,
@@ -4644,12 +5791,12 @@ export function toolAgingReport(
 export function toolOwnerReport(
   document: GncXmlDocument,
   args: {
-    readonly kind: "customer" | "vendor";
+    readonly kind: "customer" | "vendor" | "employee" | "job";
     readonly owner_id: string;
     readonly as_of: string;
   },
 ): {
-  kind: "customer" | "vendor";
+  kind: "customer" | "vendor" | "employee" | "job";
   as_of: string;
   owner: {
     owner_id: string;
@@ -4676,8 +5823,13 @@ export function toolOwnerReport(
   };
   aging: ReturnType<typeof agingReportJson>;
 } {
-  if (args.kind !== "customer" && args.kind !== "vendor") {
-    throw new GncXmlError('kind must be "customer" or "vendor"');
+  if (
+    args.kind !== "customer" &&
+    args.kind !== "vendor" &&
+    args.kind !== "employee" &&
+    args.kind !== "job"
+  ) {
+    throw new GncXmlError('kind must be "customer", "vendor", "employee" or "job"');
   }
   const report = ownerReport(document, args.kind, args.owner_id, args.as_of);
   const format = (value: Money): string => formatMoney(value, FRACTION);

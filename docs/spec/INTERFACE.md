@@ -7,8 +7,9 @@
 > responsive pages rather than the menu bar/tabs described here. Most desktop features named below are built, including Business/aging
 > reports, Security Editor, Loan Repayment Calculator, Home/import map saving,
 > Close Book, Price Database/currency conversion, budgets and reconciliation
-> print/report views; custom Scheme reports and capital-gains/stock-split
-> automation remain unbuilt. See `README.md` and `docs/plans/gnucash-parity.md` for current
+> print/report views; capital-gains reporting, stock splits and trading-account
+> exchanges are shipped, while custom Scheme reports and online quotes remain
+> unbuilt. See `README.md` and `docs/plans/gnucash-parity.md` for current
 > features and known limitations.
 
 Goal: a GnuCash desktop user can move to Saldima with **no retraining**. Same

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Customer/vendor Owner Report shaping: desktop GnuCash's Customer/Vendor
- * Report lists each posted invoice/bill and its linked payments from the
+ * Customer/vendor/employee/job Owner Report shaping: desktop GnuCash's
+ * Customer/Vendor/Employee/Job Reports list each posted invoice/bill and its linked payments from the
  * real GnuCash lot assignments, carrying a running balance, with the same
  * aging summary embedded. Pure and DO-free so both the web page and the MCP
  * tool render the exact same numbers.
@@ -17,7 +17,9 @@ import {
   money,
   negateMoney,
   type XmlBill,
+  type XmlEmployee,
   type XmlInvoice,
+  type XmlJob,
   type XmlTransaction,
 } from "@saldima/gnucash";
 import { type AgingItemInput, type AgingReport, agingReport } from "./report-extras.ts";
@@ -33,8 +35,10 @@ export interface OwnerReportEvent {
   readonly runningBalance: Money;
 }
 
+export type OwnerReportKind = "customer" | "vendor" | "employee" | "job";
+
 export interface OwnerReport {
-  readonly kind: "customer" | "vendor";
+  readonly kind: OwnerReportKind;
   readonly asOf: string;
   readonly owner: {
     readonly guid: string;
@@ -87,35 +91,56 @@ function sortedTransactions(
 }
 
 /**
- * One customer or vendor's posted invoice/bill and payment history through
- * `asOf` (inclusive), signed so charges are positive, credit notes are
- * negative, and payments are negative reductions of the running balance.
+ * One customer/vendor/employee/job's posted invoice/bill and payment history
+ * through `asOf` (inclusive), signed so charges are positive, credit notes
+ * are negative, and payments are negative reductions of the running balance.
  */
 export function ownerReport(
   document: GncXmlDocument,
-  kind: "customer" | "vendor",
+  kind: OwnerReportKind,
   ownerGuid: string,
   asOf: string,
 ): OwnerReport {
   requireIsoDate(asOf, "as_of");
   const customer = kind === "customer" ? document.customer(ownerGuid) : undefined;
   const vendor = kind === "vendor" ? document.vendor(ownerGuid) : undefined;
-  const ownerRecord = customer ?? vendor;
+  const employee = kind === "employee" ? document.employee(ownerGuid) : undefined;
+  const job = kind === "job" ? document.job(ownerGuid) : undefined;
+  const ownerRecord = customer ?? vendor ?? employee ?? job;
   if (!ownerRecord) {
-    throw new GncXmlError(
-      `unknown ${kind === "customer" ? "customer_id" : "vendor_id"} "${ownerGuid}"`,
-    );
+    throw new GncXmlError(`unknown ${kind}_id "${ownerGuid}"`);
   }
-  const isCustomer = kind === "customer";
-  const documents = isCustomer
-    ? (document.invoices() as Array<XmlInvoice | XmlBill>).filter(
-        (entry): entry is XmlInvoice =>
-          "customerGuid" in entry && entry.customerGuid === ownerGuid,
-      )
-    : (document.bills() as Array<XmlInvoice | XmlBill>).filter(
-        (entry): entry is XmlBill =>
-          "vendorGuid" in entry && entry.vendorGuid === ownerGuid,
-      );
+  const jobIsCustomerJob =
+    job !== undefined && (job as XmlJob).ownerType !== "gncVendor";
+  const isCustomer = kind === "customer" || (kind === "job" && jobIsCustomerJob);
+  const ownerName =
+    customer?.name ??
+    vendor?.name ??
+    (employee as XmlEmployee | undefined)?.username ??
+    (job as XmlJob | undefined)?.name ??
+    "";
+  const ownerType =
+    kind === "customer"
+      ? "gncCustomer"
+      : kind === "vendor"
+        ? "gncVendor"
+        : kind === "employee"
+          ? "gncEmployee"
+          : "gncJob";
+  const sourceDocuments: ReadonlyArray<XmlInvoice | XmlBill> = isCustomer
+    ? (document.invoices() as Array<XmlInvoice | XmlBill>)
+    : (document.bills() as Array<XmlInvoice | XmlBill>);
+  const documents = sourceDocuments.filter((entry) => {
+    if (entry.ownerType !== ownerType) return false;
+    if (entry.ownerGuid === ownerGuid) return true;
+    if (kind === "customer" && "customerGuid" in entry) {
+      return (entry as XmlInvoice).customerGuid === ownerGuid;
+    }
+    if (kind === "vendor" && "vendorGuid" in entry) {
+      return (entry as XmlBill).vendorGuid === ownerGuid;
+    }
+    return false;
+  });
 
   const events: OwnerReportEvent[] = [];
   const outstandingByDocument = new Map<string, Money>();
@@ -129,19 +154,21 @@ export function ownerReport(
     const invoice = entry as XmlInvoice;
     const bill = entry as XmlBill;
     const number = isCustomer ? invoice.invoiceNumber : bill.billNumber;
-    const total = isCustomer
+    const rawTotal = isCustomer
       ? invoiceTotal(document, invoice)
       : billTotal(document, bill);
+    const isCredit = entry.isCreditNote || rawTotal.num < 0n;
+    const total = isCredit ? negateMoney(rawTotal) : rawTotal;
     const ledgerAccountGuid = isCustomer
       ? (invoice.receivableAccountGuid ?? null)
       : (bill.payableAccountGuid ?? null);
     const lotGuid = entry.postLotGuid ?? null;
     const postedTransactionGuid = entry.postedTransactionGuid ?? null;
     const type: OwnerReportEvent["type"] = isCustomer
-      ? total.num < 0n
+      ? isCredit
         ? "Credit Note"
         : "Invoice"
-      : total.num < 0n
+      : isCredit
         ? "Vendor Credit"
         : "Bill";
     events.push({
@@ -196,16 +223,18 @@ export function ownerReport(
     const terms = entry.termsGuid ? document.billTerm(entry.termsGuid) : undefined;
     const dueDate = businessDueDate(terms, day);
     const outstanding = outstandingByDocument.get(entry.guid) ?? ZERO;
-    agingItems.push({
-      guid: entry.guid,
-      kind: isCustomer ? "invoice" : "bill",
-      number,
-      party: ownerRecord.name,
-      date: day,
-      dueDate,
-      total,
-      outstanding,
-    });
+    if (!isCredit) {
+      agingItems.push({
+        guid: entry.guid,
+        kind: isCustomer ? "invoice" : "bill",
+        number,
+        party: ownerName,
+        date: day,
+        dueDate,
+        total: rawTotal,
+        outstanding,
+      });
+    }
   }
 
   events.sort((left, right) => {
@@ -227,11 +256,31 @@ export function ownerReport(
     return { ...event, runningBalance: running };
   });
 
-  const address = (
-    isCustomer && customer
-      ? [customer.addressName, customer.addressLine1, customer.addressLine2]
-      : [vendor?.addressLine1 ?? ""]
-  )
+  const addressParts =
+    customer !== undefined
+      ? [
+          customer.addressName,
+          customer.addressLine1,
+          customer.addressLine2,
+          customer.addressLine3,
+          customer.addressLine4,
+        ]
+      : vendor !== undefined
+        ? [
+            vendor.addressName,
+            vendor.addressLine1,
+            vendor.addressLine2,
+            vendor.addressLine3,
+            vendor.addressLine4,
+          ]
+        : employee !== undefined
+          ? [
+              (employee as XmlEmployee).addressName,
+              (employee as XmlEmployee).addressLine1,
+              (employee as XmlEmployee).addressLine2,
+            ]
+          : [];
+  const address = addressParts
     .map((part) => part.trim())
     .filter(Boolean)
     .join(", ");
@@ -240,12 +289,23 @@ export function ownerReport(
     asOf,
     owner: {
       guid: ownerRecord.guid,
-      name: ownerRecord.name,
-      number: isCustomer
-        ? (customer?.customerNumber ?? "")
-        : (vendor?.vendorNumber ?? ""),
-      email: ownerRecord.email,
-      phone: ownerRecord.phone,
+      name: ownerName,
+      number:
+        customer?.customerNumber ??
+        vendor?.vendorNumber ??
+        (employee as XmlEmployee | undefined)?.employeeId ??
+        (job as XmlJob | undefined)?.jobNumber ??
+        "",
+      email:
+        customer?.email ??
+        vendor?.email ??
+        (employee as XmlEmployee | undefined)?.email ??
+        "",
+      phone:
+        customer?.phone ??
+        vendor?.phone ??
+        (employee as XmlEmployee | undefined)?.phone ??
+        "",
       address,
     },
     events: withRunning,

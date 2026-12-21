@@ -22,15 +22,19 @@ High-level and low-level design behind the spec. TypeScript on Cloudflare Worker
 > **Current production deltas (2026-12-21):** one existing `saldima-dev`
 > Worker serves apex `saldima.com/*` + wildcard `*.saldima.com/*`; new signups
 > use `<name>.saldima.com` (no `-dev` suffix) while old hosts remain intact.
-> Universal MCP at `https://mcp.saldima.com/mcp` has 120 annotated tools
-> (including transaction detail/edit/delete, customers/vendors/employees/jobs,
-> billing terms, tax tables, draft/post invoices and bills with draft header/
-> line editing, lot payments, account/budget/price/statement/security CRUD,
-> budget notes/default budget, scheduled formulas/postpone,
-> aging/portfolio/owner/equity/multicolumn/saved reports, financial and loan
-> calculators, Reconciliation Report, Future Scheduled Transactions Summary,
-> Close Book, core reports with optional report-currency conversion and
-> Schedule C/E tax schedules with TXF) and
+> Universal MCP at `https://mcp.saldima.com/mcp` has 137 annotated tools
+> (including transaction detail/edit/delete, full customer/vendor fields and
+> full employee/job fields, billing terms, tax tables, draft/post/unpost invoices, bills, job
+> invoices, vendor job bills, employee vouchers and credit notes with draft
+> header/line editing, lot payments, overpayments/prepayments, credit
+> application/refunds and lot listing, stock splits and trading-account
+> exchanges, account/budget/price/statement/security CRUD, budget notes/default
+> budget, scheduled formulas/postpone, General Ledger, Average Balance, Sales Tax
+> Summary, Business Summary, Budget Income Statement/Balance Sheet, Capital
+> Gains, charts, aging/portfolio/owner/equity/multicolumn/saved reports,
+> financial and loan calculators, Reconciliation Report, Future Scheduled
+> Transactions Summary, Close Book, core reports with optional report-currency
+> conversion and Schedule C/E tax schedules with TXF) and
 > uses a separate additive `McpGateway` DO that never stores book data/passwords
 > and routes only tenant-prefixed tokens to isolated `Book` DOs. Encrypted book
 > versions are backed up to rotating daily (30-day) and write-only monthly

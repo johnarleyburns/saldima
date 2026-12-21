@@ -37,6 +37,8 @@ function buildDocument(): GncXmlDocument {
       datePosted: "2026-01-05 00:00:00 +0000",
       dateEntered: "2026-01-05 00:00:00 +0000",
       description: "Invoice payment",
+      num: "INV-1042",
+      notes: "Paid early with discount",
       splits: [
         { accountGuid: bank.guid, value: money(10_000n, 100n), memo: "wire in" },
         { accountGuid: sales.guid, value: money(-10_000n, 100n) },
@@ -73,10 +75,16 @@ describe("searchTransactions", () => {
     expect(result.nextCursor).toBeUndefined();
   });
 
-  it("matches a query against description, split memo or account name", () => {
+  it("matches a query against description, check number, notes, split memo or account name", () => {
     const document = buildDocument();
     expect(
       searchTransactions(document, { query: "invoice" }).transactions,
+    ).toHaveLength(1);
+    expect(
+      searchTransactions(document, { query: "inv-1042" }).transactions,
+    ).toHaveLength(1);
+    expect(
+      searchTransactions(document, { query: "paid early" }).transactions,
     ).toHaveLength(1);
     expect(
       searchTransactions(document, { query: "wire in" }).transactions,

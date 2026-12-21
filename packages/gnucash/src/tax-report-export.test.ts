@@ -196,7 +196,7 @@ describe("serializeTaxTxf", () => {
       { preparedDate: "12/20/2026" },
     );
     expect(text).toBe(
-      [
+      `${[
         "V042",
         "ASaldima",
         "12/20/2026",
@@ -213,7 +213,7 @@ describe("serializeTaxTxf", () => {
         "L1",
         "$-25.00",
         "^",
-      ].join("\n") + "\n",
+      ].join("\n")}\n`,
     );
     expect(() => serializeTaxTxf([], { preparedDate: "2026-12-20" })).toThrow(
       /preparedDate/,

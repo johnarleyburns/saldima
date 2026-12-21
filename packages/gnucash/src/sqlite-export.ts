@@ -806,12 +806,12 @@ class SqliteBookBuilder {
           const accountGuid = childText(slot, "key");
           if (!/^[0-9a-fA-F]{32}$/.test(accountGuid)) continue;
           const frameValue = first(slot, "value");
-          if (!frameValue || frameValue.attributes.type !== "frame") continue;
+          if (frameValue?.attributes.type !== "frame") continue;
           for (const periodSlot of children(frameValue, "slot")) {
             const periodKey = childText(periodSlot, "key");
             if (!/^\d+$/.test(periodKey)) continue;
             const periodValue = first(periodSlot, "value");
-            if (!periodValue || periodValue.attributes.type !== "numeric") continue;
+            if (periodValue?.attributes.type !== "numeric") continue;
             const [num, denom] = rationalParts(decode(text(periodValue)));
             this.insert(
               "budget_amounts",
