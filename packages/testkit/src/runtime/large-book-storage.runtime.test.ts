@@ -239,6 +239,16 @@ describe("large-book SQLite storage in the Book Durable Object", () => {
     expect(search).toContain("1 match for");
     expect(search).toContain("Added after large-book import");
 
+    // Date-range filtering exercises the indexed date_posted bounds rather
+    // than a substr(...) full scan.
+    const dateRange = await (
+      await request(stub, "/app/journal?from=2024-06-01&to=2024-06-01", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(dateRange).toContain("Added after large-book import");
+    expect(dateRange).not.toContain("Large-book entry 0 ");
+
     const accountsAfter = await (
       await request(stub, "/app/accounts", { headers: { cookie } })
     ).text();

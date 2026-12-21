@@ -39,6 +39,10 @@ function rowsOf(
 
 const BOOK_INDEXES = [
   "gcw_lb_tx_guid_idx",
+  "gcw_lb_tx_order_idx",
+  // Superseded by gcw_lb_tx_order_idx (which matches the real
+  // newest-first/guid-ascending query order); still listed so an import
+  // drops any legacy copy before recreating indexes.
   "gcw_lb_tx_date_idx",
   "gcw_lb_splits_guid_idx",
   "gcw_lb_splits_tx_idx",
@@ -57,8 +61,12 @@ export function ensureLargeBookIndexes(sql: BookSqlExec): void {
     "CREATE UNIQUE INDEX IF NOT EXISTS gcw_lb_tx_guid_idx ON gcw_lb_transactions(book_id, guid)",
   );
   sql.exec(
-    "CREATE INDEX IF NOT EXISTS gcw_lb_tx_date_idx ON gcw_lb_transactions(book_id, date_posted, guid)",
+    "CREATE INDEX IF NOT EXISTS gcw_lb_tx_order_idx ON gcw_lb_transactions(book_id, date_posted DESC, guid ASC)",
   );
+  // Replace the earlier mixed-order index on existing DOs; the three-column
+  // order index above serves both date-range filters and ORDER BY
+  // date_posted DESC, guid ASC without a temp sort.
+  sql.exec("DROP INDEX IF EXISTS gcw_lb_tx_date_idx");
   sql.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS gcw_lb_splits_guid_idx ON gcw_lb_splits(book_id, guid)",
   );

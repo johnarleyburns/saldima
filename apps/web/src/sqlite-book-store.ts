@@ -18,6 +18,7 @@
  */
 
 import {
+  addDays,
   addMoney,
   type CommodityRef,
   type CreateAccountInput,
@@ -1370,6 +1371,14 @@ const STATEMENT_COLUMNS =
   "guid, account_guid, period_start, period_end, beginning_num, beginning_den, ending_num, ending_den, source, created_at, reconciled_at";
 
 export class SqliteBookDocument extends GncXmlDocument {
+  /** Small book-level tables are cached for the DO/facade lifetime and invalidated on mutation. */
+  private accountsCache: {
+    list: XmlAccount[];
+    byGuid: Map<string, XmlAccount>;
+  } | null = null;
+  private closingGuidCache: Set<string> | null = null;
+  private bookGuidCache: string | null = null;
+
   constructor(
     private readonly sql: BookSqlLike,
     /** Data-generation id stored in the `book_id` column of every `gcw_lb_*` data table. */
@@ -1409,12 +1418,15 @@ export class SqliteBookDocument extends GncXmlDocument {
   }
 
   override bookGuid(): string {
-    return asString(
-      this.query<{ book_guid: string }>(
-        "SELECT book_guid FROM gcw_lb_meta WHERE book_id = ?",
-        this.metaBookId,
-      )[0]?.book_guid,
-    );
+    if (this.bookGuidCache === null) {
+      this.bookGuidCache = asString(
+        this.query<{ book_guid: string }>(
+          "SELECT book_guid FROM gcw_lb_meta WHERE book_id = ?",
+          this.metaBookId,
+        )[0]?.book_guid,
+      );
+    }
+    return this.bookGuidCache;
   }
 
   override commodities(): XmlCommodity[] {
@@ -1595,19 +1607,27 @@ export class SqliteBookDocument extends GncXmlDocument {
   }
 
   override accounts(): XmlAccount[] {
-    return this.query<AccountRow>(
-      `SELECT ${ACCOUNT_COLUMNS} FROM gcw_lb_accounts WHERE book_id = ? ORDER BY ord`,
-      this.bookId,
-    ).map((row) => this.accountFromRow(row));
+    if (this.accountsCache === null) {
+      const list = this.query<AccountRow>(
+        `SELECT ${ACCOUNT_COLUMNS} FROM gcw_lb_accounts WHERE book_id = ? ORDER BY ord`,
+        this.bookId,
+      ).map((row) => this.accountFromRow(row));
+      this.accountsCache = {
+        list,
+        byGuid: new Map(list.map((account) => [account.guid, account])),
+      };
+    }
+    return this.accountsCache.list;
   }
 
   override account(guid: string): XmlAccount | undefined {
-    const row = this.query<AccountRow>(
-      `SELECT ${ACCOUNT_COLUMNS} FROM gcw_lb_accounts WHERE book_id = ? AND guid = ? LIMIT 1`,
-      this.bookId,
-      guid,
-    )[0];
-    return row ? this.accountFromRow(row) : undefined;
+    // Accounts are a small book-level table; loading it once avoids the
+    // N+1 per-ancestor/per-row queries `accountPath`/MCP account views
+    // otherwise issue against SQLite.
+    return (
+      this.accountsCache?.byGuid.get(guid) ??
+      this.accounts().find((account) => account.guid === guid)
+    );
   }
 
   private accountFromRow(row: AccountRow): XmlAccount {
@@ -1663,6 +1683,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       null,
       orderText(order),
     );
+    this.accountsCache = null;
     return this.account(guid) as XmlAccount;
   }
 
@@ -1721,12 +1742,14 @@ export class SqliteBookDocument extends GncXmlDocument {
       this.bookId,
       guid,
     );
+    this.accountsCache = null;
     return this.account(guid) as XmlAccount;
   }
 
   override deleteAccount(guid: string): void {
     if (!this.account(guid)) return;
     deleteLargeBookAccount(this.sql, this.bookId, guid);
+    this.accountsCache = null;
   }
 
   override transaction(guid: string): XmlTransaction | undefined {
@@ -1821,30 +1844,31 @@ export class SqliteBookDocument extends GncXmlDocument {
     const accountBindings = filterBindings.slice();
     const fromDay = options.from?.slice(0, 10);
     const toDay = options.to?.slice(0, 10);
+    const toBound = toDay === undefined ? undefined : addDays(toDay, 1);
     if (fromDay !== undefined) {
-      filterParts.push("substr(t.date_posted, 1, 10) >= ?");
+      filterParts.push("t.date_posted >= ?");
       filterBindings.push(fromDay);
     }
-    if (toDay !== undefined) {
-      filterParts.push("substr(t.date_posted, 1, 10) <= ?");
-      filterBindings.push(toDay);
+    if (toBound !== undefined) {
+      filterParts.push("t.date_posted < ?");
+      filterBindings.push(toBound);
     }
     const lower =
       fromDay === undefined
         ? 0
         : Number(
             this.query<{ n: number }>(
-              `SELECT count(*) AS n FROM gcw_lb_transactions t WHERE ${accountOnly.join(" AND ")} AND substr(t.date_posted, 1, 10) < ?`,
+              `SELECT count(*) AS n FROM gcw_lb_transactions t WHERE ${accountOnly.join(" AND ")} AND t.date_posted < ?`,
               ...accountBindings,
               fromDay,
             )[0]?.n ?? 0,
           );
     const upperExclusive = Number(
       this.query<{ n: number }>(
-        toDay === undefined
+        toBound === undefined
           ? `SELECT count(*) AS n FROM gcw_lb_transactions t WHERE ${accountOnly.join(" AND ")}`
-          : `SELECT count(*) AS n FROM gcw_lb_transactions t WHERE ${accountOnly.join(" AND ")} AND substr(t.date_posted, 1, 10) <= ?`,
-        ...(toDay === undefined ? accountBindings : [...accountBindings, toDay]),
+          : `SELECT count(*) AS n FROM gcw_lb_transactions t WHERE ${accountOnly.join(" AND ")} AND t.date_posted < ?`,
+        ...(toBound === undefined ? accountBindings : [...accountBindings, toBound]),
       )[0]?.n ?? 0,
     );
     const totalMatched = Math.max(0, upperExclusive - lower);
@@ -1898,13 +1922,14 @@ export class SqliteBookDocument extends GncXmlDocument {
     }
     const fromDay = options.from?.slice(0, 10);
     const toDay = options.to?.slice(0, 10);
+    const toBound = toDay === undefined ? undefined : addDays(toDay, 1);
     if (fromDay !== undefined) {
-      filterParts.push("substr(t.date_posted, 1, 10) >= ?");
+      filterParts.push("t.date_posted >= ?");
       filterBindings.push(fromDay);
     }
-    if (toDay !== undefined) {
-      filterParts.push("substr(t.date_posted, 1, 10) <= ?");
-      filterBindings.push(toDay);
+    if (toBound !== undefined) {
+      filterParts.push("t.date_posted < ?");
+      filterBindings.push(toBound);
     }
     const needle = options.query.trim().toLowerCase();
     filterParts.push(
@@ -1917,17 +1942,22 @@ export class SqliteBookDocument extends GncXmlDocument {
       ))`,
     );
     filterBindings.push(needle, needle, needle);
-    const totalMatched = Number(
-      this.query<{ n: number }>(
-        `SELECT count(*) AS n FROM gcw_lb_transactions t WHERE ${filterParts.join(" AND ")}`,
-        ...filterBindings,
-      )[0]?.n ?? 0,
-    );
+    if (options.limit === 0) {
+      const totalMatched = Number(
+        this.query<{ n: number }>(
+          `SELECT count(*) AS n FROM gcw_lb_transactions t WHERE ${filterParts.join(" AND ")}`,
+          ...filterBindings,
+        )[0]?.n ?? 0,
+      );
+      return { transactions: [], totalMatched };
+    }
     const limitClause = options.limit === undefined ? "" : " LIMIT ?";
-    const rows = this.query<TransactionRow>(
+    // Window count returns totalMatched from the same scan instead of
+    // running an identical count(*) query and then the row query twice.
+    const rows = this.query<TransactionRow & { total_matched: number }>(
       `SELECT ${TRANSACTION_COLUMNS.split(", ")
         .map((column) => `t.${column}`)
-        .join(", ")}
+        .join(", ")}, COUNT(*) OVER () AS total_matched
        FROM gcw_lb_transactions t
        WHERE ${filterParts.join(" AND ")}
        ORDER BY t.date_posted DESC, t.guid ASC${limitClause}`,
@@ -1935,16 +1965,28 @@ export class SqliteBookDocument extends GncXmlDocument {
         ? filterBindings
         : [...filterBindings, options.limit]),
     );
-    return { transactions: this.transactionsFromRows(rows), totalMatched };
+    return {
+      transactions: this.transactionsFromRows(rows),
+      totalMatched: Number(rows[0]?.total_matched ?? 0),
+    };
+  }
+
+  private closingGuids(): Set<string> {
+    if (this.closingGuidCache === null) {
+      const guids = new Set<string>();
+      for (const row of this.query<{ guid: string }>(
+        "SELECT guid FROM gcw_lb_transactions WHERE book_id = ? AND closing = 1",
+        this.bookId,
+      )) {
+        guids.add(asString(row.guid));
+      }
+      this.closingGuidCache = guids;
+    }
+    return this.closingGuidCache;
   }
 
   override transactionIsClosing(guid: string): boolean {
-    const row = this.query<{ closing: number }>(
-      "SELECT closing FROM gcw_lb_transactions WHERE book_id = ? AND guid = ? LIMIT 1",
-      this.bookId,
-      guid,
-    )[0];
-    return asBool(row?.closing);
+    return this.closingGuids().has(guid);
   }
 
   override accountBalanceAsOf(accountGuid: string, asOf?: string): Money {
@@ -2156,6 +2198,10 @@ export class SqliteBookDocument extends GncXmlDocument {
       this.bookId,
       transactionGuid,
     );
+    if (this.closingGuidCache !== null) {
+      if (closing) this.closingGuidCache.add(transactionGuid);
+      else this.closingGuidCache.delete(transactionGuid);
+    }
   }
 
   override setTransactionDocLink(transactionGuid: string, uri: string | null): void {
@@ -2407,6 +2453,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       }
       deleteLargeBookTransaction(this.sql, this.bookId, guid);
     });
+    this.closingGuidCache?.delete(guid);
   }
 
   override lotBalance(accountGuid: string, lotGuid: string): Money {

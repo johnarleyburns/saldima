@@ -3131,18 +3131,27 @@ export class Book {
     return new Map(rows.map((row) => [row.id, row]));
   }
 
-  private transactionProvenanceMap(
+  private transactionProvenanceMapFor(
     bookId: string,
+    transactionGuids: readonly string[],
   ): Map<string, TransactionProvenanceRow> {
-    const rows = this.rows<TransactionProvenanceRow>(
-      `SELECT book_id, transaction_guid, source_kind, source_label, source_ref,
-              statement_import_id, entered_at, entered_by_kind, entered_by_label,
-              entered_by_user_id, entered_by_client_id
-       FROM gcw_transaction_provenance
-       WHERE book_id = ?`,
-      bookId,
-    );
-    return new Map(rows.map((row) => [row.transaction_guid, row]));
+    const rows = new Map<string, TransactionProvenanceRow>();
+    const guids = [...new Set(transactionGuids)];
+    for (let start = 0; start < guids.length; start += 80) {
+      const chunk = guids.slice(start, start + 80);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const found = this.rows<TransactionProvenanceRow>(
+        `SELECT book_id, transaction_guid, source_kind, source_label, source_ref,
+                statement_import_id, entered_at, entered_by_kind, entered_by_label,
+                entered_by_user_id, entered_by_client_id
+         FROM gcw_transaction_provenance
+         WHERE book_id = ? AND transaction_guid IN (${placeholders})`,
+        bookId,
+        ...chunk,
+      );
+      for (const row of found) rows.set(row.transaction_guid, row);
+    }
+    return rows;
   }
 
   private recordTransactionProvenance(
@@ -12276,7 +12285,10 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
         })
       : { transactions: [], totalMatched: 0 };
     const txs = searchResult.transactions;
-    const provenanceByTx = this.transactionProvenanceMap(bookId);
+    const provenanceByTx = this.transactionProvenanceMapFor(
+      bookId,
+      txs.map((tx) => tx.guid),
+    );
     const statementImports = this.statementImportMap(bookId);
     const items = txs
       .map((tx) => {
