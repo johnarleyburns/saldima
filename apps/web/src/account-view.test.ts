@@ -121,6 +121,11 @@ describe("toAccountView", () => {
       placeholder: false,
       hidden: false,
       currency: "USD",
+      equityType: null,
+      taxRelated: false,
+      taxUsCode: null,
+      taxUsPayerNameSource: null,
+      taxUsCopyNumber: null,
     });
   });
 });

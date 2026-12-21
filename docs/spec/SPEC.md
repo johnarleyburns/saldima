@@ -14,7 +14,7 @@ Nov 20, 2026 · @j
 >
 > **Current product/GTM deltas (2026-12-21):** live production is the existing
 > `saldima-dev` Worker at `https://saldima.com` with auto-deploy after owner
-> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 137
+> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 147
 > annotated tools, public demo at `https://demo.saldima.com`, reviewer demo at
 > `https://reviewer-demo.saldima.com`, and automatic encrypted backups
 > (30 recent versions + 30-day rotating daily copies + write-only monthly
@@ -209,12 +209,12 @@ A small `gcw` CLI using a per-user API token: `gcw pull` checks out and opens th
 
 ## Feature parity matrix
 
-Everything except Scheme reports and online banking is in scope, phased so the personal-books core ships first and business features come last. Phases are defined in the Roadmap. "Out" means a deliberate non-goal; the book still keeps that data intact on round-trip.
+Everything except custom Scheme/Guile reports and online banking beyond SimpleFIN is in scope, phased so the personal-books core ships first and business features come last. Phases are defined in the Roadmap. "Out" means a deliberate non-goal; the book still keeps that data intact on round-trip.
 
 | Area | Desktop feature | gnucash-web today | Target | Phase |
 | --- | --- | --- | --- | --- |
-| Accounts | Create, edit, move, hide, delete; all account types; placeholder, hidden, tax-related, notes, color, code/description | Browse only | Full | P1 — **shipped** (accounts, notes/color, tax-related mapping, all 18 creatable types) |
-| Accounts | New book from template (personal, small business, insurance agency), opening balances | None | Full | P1 |
+| Accounts | Create, edit, move, hide, delete; all account types; placeholder, hidden, tax-related, notes, color, code/description | Browse only | Full | P1 — **shipped** (accounts, notes/color, full GnuCash Income Tax Info, equity-type, all 18 creatable types) |
+| Accounts | New book from template (personal, small business, insurance agency), opening balances | None | Full | P1 — **shipped** (templates plus GnuCash-style Opening Balance helper and equity-type account slots) |
 | Register | Multi-split transactions; basic ledger, auto-split and journal views | Two-split add/edit | Full | P2 — **shipped** (multi-split journal/register, running balances, split quantities) |
 | Register | Autocomplete from past transactions, num/action, notes, memo | Partial | Full | P2 — **num, split memo/action, split quantity and transaction notes shipped on web + MCP; description autocomplete not built** |
 | Register | Void, reverse, duplicate, delete, jump to other account | Edit only | Full | P2 — **all shipped on web + MCP (with explicit delete confirmation)** |
@@ -227,14 +227,14 @@ Everything except Scheme reports and online banking is in scope, phased so the p
 | Scheduled | Scheduled transactions and Since Last Run | None | Full | P5 — **shipped** (web #98, iOS #79, Android #51), ahead of schedule |
 | Import | CSV, OFX/QFX and QIF import with the matcher | None | Full | P5 — **shipped** (CSV/QIF/OFX-QFX statement import, GnuCash XML/SQLite, QuickBooks IIF; QIF/CSV/IIF/QBO/SQLite/XML export) |
 | Budgets | Budgets by period, budget report | None | Full | P5 — **shipped** (web #102/#103, iOS #81/#82, Android #53), ahead of schedule |
-| Reports | Cash flow, trial balance, transaction report, account summary, general journal, charts | None | Rebuilt in TypeScript | P5 — **shipped including General Ledger, Average Balance, charts and budget statements** |
+| Reports | Cash flow, trial balance, transaction report, account summary, general journal, charts | None | Rebuilt in TypeScript | P5 — **shipped including General Ledger, Average Balance, Transaction Breakdown, charts and budget statements** |
 | Currencies | Multiple currencies, exchange rates, trading accounts | None | Full | P6 — **price database, manual-rate conversion, multi-currency report conversion, Trading account type and trading-account exchange workflow shipped** |
-| Investments | Securities, price database, online quotes, lots, capital gains, stock splits, portfolio reports | CLI price update | Full | P6 — **security editor, price database, lot support, split quantities, capital-gains report, stock-split helper and portfolio report shipped**; online quote fetching not built |
+| Investments | Securities, price database, online quotes, lots, capital gains, stock splits, portfolio reports | CLI price update | Full | P6 — **security editor, price database, online quote fetching, lot support, split quantities, capital-gains report, stock-split helper, portfolio report, Advanced Portfolio, Investment Lots, IFRS cost basis, Price Scatter, Balance Forecast and Transaction Breakdown shipped** |
 | Tools | Loan and mortgage assistant, financial calculator, close book | None | Full | P6 — **all three shipped** (web + MCP) |
-| Business | Customers, vendors, employees, jobs; invoices, bills, vouchers, credit notes, payments, PDF invoices | None | Full | P7 — **customers, vendors, employees, jobs, job invoices, vendor job bills, employee vouchers, credit notes, unposting, payments/prepayments/overpayments, credit application/refunds, full customer/vendor fields and printable browser Print/Save-as-PDF pages shipped**; custom PDF layout templates not built |
+| Business | Customers, vendors, employees, jobs; invoices, bills, vouchers, credit notes, payments, PDF invoices | None | Full | P7 — **customers, vendors, employees, jobs, job invoices, vendor job bills, employee vouchers, credit notes, unposting, payments/prepayments/overpayments, credit application/refunds, full customer/vendor fields, Book Options company details and Classic/Compact/Formal/Tax Invoice print layouts shipped** |
 | Business | Billing terms, tax tables, A/R and A/P aging, sales tax report | None | Full | P7 — **billing terms (including Proximo discounts), tax tables, A/R/A/P aging and Sales Tax Summary (GST/VAT) shipped** |
 | Out | Custom Scheme reports, Guile scripting | — | Out; offer a read-only SQL/CSV export instead | — |
-| Out | HBCI/AqBanking online banking | — | Out; bank feeds may come later via an aggregator | — |
+| Out | HBCI/AqBanking and other non-SimpleFIN online banking | — | Out; SimpleFIN linked accounts shipped | — |
 | Check printing | One built-in preset (Quicken/voucher-style check layout), print-styled HTML, no new book data | — | **Shipped on web only** (#108/#109) — reversing this spec's earlier "Out" call. Owner decision, recorded here: web-only, since check printing needs a printer attached to the device, not a realistic phone workflow; mobile apps intentionally do not get this feature. | — |
 
 ### Web-only extras
@@ -609,6 +609,6 @@ Open questions:
 - Should edits be blocked while a book is checked out, or allowed with an automatic Conflict on upload? This spec blocks them.
 - Which transactional email provider?
 - Sales tax and VAT: collect it through Stripe Tax, or sell through a merchant of record?
-- Bank feeds: is there an aggregator cheap enough at $5/month, or does that stay CSV/OFX import only?
+- Bank feeds: resolved in favor of SimpleFIN Bridge linked accounts (plus CSV/OFX/QIF import) at launch; revisit other aggregators later only if needed.
 - Which GnuCash versions to accept on upload: 4.14 and 5.x only, or older 3.x books too?
 - Yearly discount: $50/year is 2 months free (17% off); the big budgeting apps discount about 40%. Worth testing $40/year?

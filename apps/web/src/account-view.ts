@@ -20,6 +20,11 @@ export interface AccountView {
   readonly placeholder: boolean;
   readonly hidden: boolean;
   readonly currency: string | null;
+  readonly equityType: string | null;
+  readonly taxRelated: boolean;
+  readonly taxUsCode: string | null;
+  readonly taxUsPayerNameSource: string | null;
+  readonly taxUsCopyNumber: string | null;
 }
 
 /**
@@ -174,5 +179,10 @@ export function toAccountView(
     placeholder: account.placeholder,
     hidden: account.hidden,
     currency: account.commodity?.id ?? null,
+    equityType: account.equityType,
+    taxRelated: account.taxRelated,
+    taxUsCode: account.taxUsCode,
+    taxUsPayerNameSource: account.taxUsPayerNameSource,
+    taxUsCopyNumber: account.taxUsCopyNumber,
   };
 }

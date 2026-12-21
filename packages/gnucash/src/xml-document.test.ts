@@ -147,9 +147,9 @@ describe("GncXmlDocument", () => {
   it("clearing a tax-line code keeps the rest of desktop GnuCash's tax-US frame (payer-name-source, copy-number)", async () => {
     const doc = GncXmlDocument.parse(await loadFixtureXml());
     doc.updateAccount(SALARY, { taxUsCode: "N293" });
-    // Desktop GnuCash's Income Tax Info dialog also stores a payer-name
-    // source and a copy number in the same `tax-US` frame; this app never
-    // models them, so it must never delete them either.
+    // Desktop GnuCash's Income Tax Info dialog stores payer-name-source and
+    // copy-number in the same `tax-US` frame; clearing only the code keeps
+    // those entries and the tax-related flag while they remain.
     const withExtras = doc
       .serialize()
       .replace(
@@ -160,7 +160,7 @@ describe("GncXmlDocument", () => {
     expect(reparsed.account(SALARY)?.taxUsCode).toBe("N293");
 
     const cleared = reparsed.updateAccount(SALARY, { taxUsCode: null });
-    expect(cleared).toMatchObject({ taxRelated: false, taxUsCode: null });
+    expect(cleared).toMatchObject({ taxRelated: true, taxUsCode: null });
     const clearedXml = reparsed.serialize();
     expect(clearedXml).toContain("<slot:key>tax-US</slot:key>");
     expect(clearedXml).toContain("<slot:key>payer-name-source</slot:key>");
