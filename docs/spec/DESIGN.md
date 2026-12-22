@@ -26,13 +26,13 @@ High-level and low-level design behind the spec. TypeScript on Cloudflare Worker
 > **Current production deltas (2026-12-22):** one existing `saldima-dev`
 > Worker serves apex `saldima.com/*` + wildcard `*.saldima.com/*`; new signups
 > use `<name>.saldima.com` (no `-dev` suffix) while old hosts remain intact.
-> Universal MCP at `https://mcp.saldima.com/mcp` has 170 annotated tools
+> Universal MCP at `https://mcp.saldima.com/mcp` has 174 annotated tools
 > (including transaction detail/edit/delete, full customer/vendor fields and
 > full employee/job fields, billing terms, tax tables, draft/post/unpost invoices, bills, job
 > invoices, vendor job bills, employee vouchers and credit notes with draft
 > header/line editing, lot payments, overpayments/prepayments, credit
 > application/refunds and lot listing, stock splits and trading-account
-> exchanges, account Income Tax Info fields/GnuCash 5 balance limits/equity-type/Opening Balance helper,
+> exchanges, Auto-Clear, budget Copy/Estimate/All Periods, Find Account/Open Subaccounts, Export Accounts, account Income Tax Info fields/GnuCash 5 balance limits/equity-type/Opening Balance helper,
 > Book Options company details, online quote fetching,
 > account/budget/price/statement/security CRUD, budget notes/default
 > budget, scheduled formulas/postpone, General Ledger, Average Balance, Sales Tax

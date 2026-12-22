@@ -9433,6 +9433,60 @@ export class GncXmlDocument {
   }
 
   /**
+   * Desktop GnuCash's File -> Export -> Export Accounts: a new, openable
+   * `.gnucash` XML book containing only the chart of accounts and the
+   * commodities they reference -- no transactions, scheduled transactions,
+   * budgets, prices, lots, business objects or other ledger data. Account
+   * slots (notes, color, tax info, balance limits, equity type) and
+   * commodity metadata (quote source/timezone, CUSIP, display symbol)
+   * are preserved; `<gnc:count-data>` counts are recomputed for the
+   * accounts-only book.
+   */
+  exportAccountsXml(): string {
+    const clone = GncXmlDocument.parse(this.serialize());
+    const keepAccounts = new Set(clone.accountNodes.values());
+    const keepCommodities = new Set(clone.commodityNodes);
+    const accountCount = clone.accountNodes.size;
+    const commodityCount = clone.commodityNodes.length;
+    for (const [guid, order] of clone.accountOrder) {
+      clone.accountOrder.set(
+        guid,
+        order.filter((slot) => !("extra" in slot) || local(slot.extra.name) !== "lots"),
+      );
+    }
+    const kept = clone.book.children.filter((child) => {
+      if (keepAccounts.has(child) || keepCommodities.has(child)) return true;
+      if (local(child.name) === "id") return true;
+      if (local(child.name) !== "count-data") return false;
+      const typeKey = Object.keys(child.attributes).find(
+        (key) => key === "type" || key.endsWith(":type"),
+      );
+      const type = typeKey ? (child.attributes[typeKey] ?? "") : "";
+      if (type === "book") {
+        child.text = "1";
+        return true;
+      }
+      if (type === "account") {
+        child.text = String(accountCount);
+        return true;
+      }
+      if (type === "commodity") {
+        child.text = String(commodityCount);
+        return true;
+      }
+      if (type === "transaction") {
+        child.text = "0";
+        return true;
+      }
+      return false;
+    });
+    clone.book.children.length = 0;
+    clone.book.children.push(...kept);
+    clone.transactionRuns.clear();
+    return clone.serialize();
+  }
+
+  /**
    * Streaming form of {@linkcode serialize}: yields bounded string chunks
    * (roughly 64 KiB each) without materializing a full XML string or a
    * temporary node tree for every transaction/split. This is what

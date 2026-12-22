@@ -49,7 +49,7 @@ What already exists in this repo:
   logging of MCP writes. Each tenant has one `Book` Durable Object holding isolated data for that
   tenant's books (`book_id`-scoped) and remains the credential/token
   authority; the gateway only routes tenant-scoped tokens.
-- 170 tools (`apps/web/src/mcp-tools.ts`):
+- 174 tools (`apps/web/src/mcp-tools.ts`):
   - read/query (69): `list_accounts`, `find_account`,
     `search_transactions`, `get_transaction`, `get_account_balance`,
     `trial_balance`, `balance_sheet`, `income_statement`,
@@ -72,7 +72,7 @@ What already exists in this repo:
     `due_reminders`, `budget_flow`, `budget_chart`, `general_journal`,
     `income_gst_statement`, `dashboard_report`, `custom_multicolumn_report`,
     `list_billable_entries`;
-  - write/action (101): `create_book`, `switch_book`, `create_account`,
+  - write/action (105): `create_book`, `switch_book`, `create_account`,
     `update_account`, `delete_account`, `close_book`, `create_transaction`,
     `update_transaction`, `duplicate_transaction`, `delete_transaction`,
     `void_transaction`,
@@ -80,7 +80,8 @@ What already exists in this repo:
     `create_statement`, `update_statement`, `delete_statement`,
     `import_transaction`, `complete_statement_reconciliation`,
     `create_budget`, `update_budget`, `delete_budget`, `set_budget_amount`,
-    `set_budget_note`, `set_default_budget`, `create_price`, `update_price`,
+    `copy_budget`, `estimate_budget`, `set_budget_amounts`,
+    `auto_clear_account`, `set_budget_note`, `set_default_budget`, `create_price`, `update_price`,
     `delete_price`, `create_scheduled_transaction`,
     `update_scheduled_transaction`, `delete_scheduled_transaction`,
     `enable_scheduled_transaction`, `disable_scheduled_transaction`,
@@ -132,7 +133,7 @@ MCP universal gateway branch):
    production `email:` indexes, including `test3-dev.saldima.com`).
 2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
    `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
-   `openWorldHint`) for all 170 tools; `fetch_quotes` is the one external-network
+   `openWorldHint`) for all 174 tools; `fetch_quotes` is the one external-network
    tool (`openWorldHint: true`), the rest are `openWorldHint: false`; tests
    assert every tool has them.
 3. **[Closed] No reviewer-friendly login path.** Book DO internal gateway
@@ -362,7 +363,7 @@ login without moving or losing their data.
 
 - Extend `McpToolDefinition` with optional `title` and
   `annotations: { readOnlyHint, destructiveHint, openWorldHint }`, and populate
-  every one of the 170 tools:
+  every one of the 174 tools:
   - Read-only tools (`list_*`, `find_account`, `search_transactions`,
     `get_*`, reports, `convert_money`): `readOnlyHint: true`,
     `destructiveHint: false`, `openWorldHint: false`; add human-readable
@@ -522,7 +523,7 @@ for the vertical plan.
       callback `https://claude.ai/api/mcp/auth_callback`; loopback ports for
       Claude Code.
 - [x] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
-      and test them (done for all 170 tools).
+      and test them (done for all 174 tools).
 - [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
       promotion), use cases, company/contact, seven compliance attestations.
 - [x] Isolated public demo (`https://demo.saldima.com`) and reviewer demo
@@ -611,7 +612,7 @@ for the vertical plan.
 - Existing production KV email indexes backfilled for 7 tenants / 3 distinct
   customer emails; gateway fallback scans `tenant:<id>` records; test3-dev
   existing book covered by workerd test and manual KV migration.
-- Tool annotations/titles added for all MCP tools at the time (37, now 170);
+- Tool annotations/titles added for all MCP tools at the time (37, now 174);
   descriptions adjusted to remove model-instruction wording.
 - Tests added: `apps/web/src/mcp-gateway.test.ts`,
   `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
@@ -713,7 +714,7 @@ for the vertical plan.
   Find-style filters on the business lists. README, parity matrix, spec,
   status, guide/help and marketplace metadata updated.
 - Ninth release parity audit/pass (2026-12-22): added `create_lot`,
-  `delete_lot`, `assign_split_lot` (170 total), GnuCash 5 higher/lower balance
+  `delete_lot`, `assign_split_lot` (174 total), GnuCash 5 higher/lower balance
   limit warnings with include-subaccounts and Auto interest transfer on web/MCP,
   fixed `chart_report` and `owner_report` dispatch for all advertised kinds,
   completed `save_report` for all 28 report types with the 2000-character
@@ -727,7 +728,7 @@ for the vertical plan.
   savings accounts, multi-split QIF/CSV export, budget notes on list_budgets,
   inclusive budget period labels, parent-account budget charts, web business
   active/owner filters, and full documentation/marketplace alignment.
-- Tenth release parity audit/pass (2026-12-22): kept the 170-tool MCP surface
+- Tenth release parity audit/pass (2026-12-22): kept the 174-tool MCP surface
   unchanged and closed remaining web import/accounting gaps: added MT940
   statement parsing and upload support alongside QIF/CSV/OFX/QFX, added the
   Import Map Editor (`/app/import/maps`) to list, rename/edit, reload and
@@ -755,6 +756,18 @@ for the vertical plan.
   Editor fields, missing report-menu variants and investment statement
   import), and corrects the spec's Balance Sheet/Income Statement CSV/Excel
   overclaim.
+- Eleventh release parity audit/pass (2026-12-22): kept the 174-tool MCP surface
+  (`auto_clear_account`, `copy_budget`, `estimate_budget`, `set_budget_amounts`
+  added) and closed the last desktop GnuCash menu workflows found by a fresh
+  walk of the installed GnuCash 5.14 menus/manual: Actions -> Auto clear (unique
+  exact subset-sum of uncleared splits to an ending balance, with ambiguity,
+  unreachable-balance and bounded-search refusals); Budget window Copy Budget,
+  Estimate Budget Values (per-period or averaged history, closing entries
+  excluded, half-up rounding) and All Periods (set/add/multiply/unset);
+  Edit -> Find Account search on web; Open Subaccount / include-subaccounts in
+  Journal and `search_transactions`; and File -> Export -> Export Accounts to a
+  new accounts-only `.gnucash` XML file. Matrix, README, status, spec tabs,
+  guide/help copy and marketplace plugin metadata updated.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.
@@ -785,7 +798,7 @@ for the vertical plan.
   does not depend on approval timing.
 - **MCP spec evolution:** keep Streamable HTTP and current OAuth discovery
   metadata; avoid legacy SSE-only paths; monitor directory tool-scan changes.
-- **Tool count/quality:** 170 tools covers the shipped web book operations;
+- **Tool count/quality:** 174 tools covers the shipped web book operations;
   every tool must keep narrow descriptions and accurate side-effect
   annotations. Consider grouping or hiding rarely used write tools only if
   review feedback shows confusion, and keep the README limitations list

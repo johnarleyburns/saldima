@@ -28,8 +28,10 @@ early-stage foundation. As of this writing, the app has:
   transaction currency, linked file/URL — GnuCash's Associate File/Location —
   notes, split memo/action, recent-description autocomplete, Journal
   text/account/date/amount/reconcile-state filters with split-account register
-  jumps, full transaction editing, duplication and deletion from web and MCP,
-  and GnuCash account-tree CSV export), Check & Repair into Imbalance-<CUR>,
+  jumps, Find Account search with Open Subaccounts, Auto-Clear to an ending
+  balance, full transaction editing, duplication and deletion from web and MCP,
+  and GnuCash account-tree CSV plus accounts-only `.gnucash` Export Accounts),
+  Check & Repair into Imbalance-<CUR>,
   Renumber Subaccounts, Cascade Account Values, CSV imports for accounts,
   prices and customers/vendors, due reminders, the manual Lots editor (create/delete empty lots, link/unlink splits,
   title/notes edits), active/owner business-list filters, plus manual reconciliation (GnuCash's
@@ -63,7 +65,7 @@ early-stage foundation. As of this writing, the app has:
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 170
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 174
   annotated tools covering accounts, transactions/splits (including full
   transaction detail, editing and deletion, check/reference numbers,
   transaction currency, linked file/URL `doc_link`, optional split quantities
@@ -152,7 +154,9 @@ early-stage foundation. As of this writing, the app has:
   preference/accounting-period defaults, Stock Transaction Assistant,
   billable/chargeback entries, Bills & Invoices CSV import, printable General
   Journal, pie/line charts, Dashboard, Custom Multicolumn and Income/GST
-  Statement). Custom Scheme/Guile reports and online banking beyond SimpleFIN
+  Statement, Auto-Clear, Copy/Estimate/All Periods budgets, Find Account with
+  Open Subaccounts, and Export Accounts to a new `.gnucash` file). Custom
+  Scheme/Guile reports and online banking beyond SimpleFIN
   are out of scope and were not recreated. Arbitrary GnuCash-shaped tax codes
   are accepted and preserved, not validated against a full desktop US tax
   catalogue. Bank-statement import handles cash/credit card statement
@@ -182,7 +186,8 @@ early-stage foundation. As of this writing, the app has:
   separate.
 - **Export format:** `.gnucash` export is offered as both gzip GnuCash XML and
   a real GnuCash SQLite book (both open in desktop GnuCash), plus GnuCash's
-  Export Account Tree to CSV (`/app/export/accounts.csv`), per-account QIF/CSV,
+  Export Account Tree to CSV (`/app/export/accounts.csv`), Export Accounts to a
+  new accounts-only `.gnucash` XML file (`/app/export/accounts.gnucash`), per-account QIF/CSV,
   QuickBooks IIF, QuickBooks Online CSV/Excel, general-ledger CSV/Excel,
   Schedule C/E CSV/Excel/TXF and full-book encrypted backups. The SQLite
   download is not available for a book currently held in large-book DO-SQLite
@@ -194,8 +199,12 @@ early-stage foundation. As of this writing, the app has:
   posted transactions; MCP `create_transaction`/`update_transaction`/
   `import_transaction` accept `doc_link`, and `get_transaction`/
   `search_transactions` return it. The General Journal filters by text,
-  account, date range, split amount range and reconcile state (`n`/`c`/`y`/
-  `f`), and split account names jump to that account's register. Every posted
+  account (with Include subaccounts / Open subaccounts and MCP
+  `include_subaccounts`), date range, split amount range and reconcile state
+  (`n`/`c`/`y`/`f`), and split account names jump to that account's register.
+  Actions → Auto clear (web and MCP `auto_clear_account`) finds the unique
+  subset of uncleared splits reaching an ending balance and marks them cleared;
+  ambiguous or unreachable balances are refused without changing anything. Every posted
   transaction opens to a full detail page showing its splits, quantities,
   reconcile state/lot metadata, source and attachments, reverse form and audit
   history. It can be edited in place (date, description, check number,
@@ -267,9 +276,11 @@ early-stage foundation. As of this writing, the app has:
   in either direction; Price Database → Get Quotes (MCP `fetch_quotes`) fetches
   current security prices from a fixed symbol-validated Yahoo Finance endpoint
   with source `yahoo`, while manual prices remain `user:price-editor`. Budgets
-  support create/edit/delete, per-period amounts, recurrence editing, notes, a
-  default budget, a Budget Report, Budget Income Statement and Budget Balance
-  Sheet. Online banking is SimpleFIN only.
+  support create/edit/delete/copy, per-period amounts, recurrence editing,
+  Estimate Budget Values from past transactions (per-period or average),
+  All Periods set/add/multiply/unset, notes, a default budget, a Budget
+  Report, Budget Income Statement and Budget Balance Sheet. Online banking is
+  SimpleFIN only.
 - **MCP approvals:** write tools with a `dry_run` field can preview changes, and
   every applied mutation is audited, but Saldima does not force a second
   confirmation prompt for every tool call; whether an assistant asks before
@@ -389,7 +400,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 170 MCP tools include `title` and explicit `annotations`
+- All 174 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 

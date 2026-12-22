@@ -112,3 +112,9 @@ Advanced Portfolio/Investment Lots/IFRS Cost Basis/Price Scatter/Balance
 Forecast/Transaction Breakdown reports, and the core report suite), and the
 only deliberate product non-goals remain custom Scheme reports and online
 banking beyond SimpleFIN.
+
+_Re-confirmed during the 2026-12-22 release parity audit: the recommendation
+above is unchanged. An in-Worker Scheme interpreter cannot run real GnuCash
+Guile reports (`gnc:define-report`, engine SWIG bindings, SXML/HTML report
+framework) without a new isolated container service and security/trust review,
+so custom Scheme reports remain out of scope for this release._

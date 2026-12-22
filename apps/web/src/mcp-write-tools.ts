@@ -35,6 +35,8 @@
 
 import {
   addMoney,
+  applyBudgetAllPeriods,
+  autoClearAccount,
   type BookCounterKind,
   type BusinessEntryDiscountHow,
   type BusinessEntryDiscountType,
@@ -42,8 +44,10 @@ import {
   type CascadeProperty,
   cascadeAccountProperties,
   checkAndRepairDocument,
+  copyBudget,
   createOpeningBalance,
   equalsMoney,
+  estimateBudget,
   evaluateScheduledFormula,
   type FancyDateFormat,
   formatDecimal,
@@ -1280,6 +1284,150 @@ export function toolSetBudgetAmount(
     account_id: args.account_id,
     period_index: args.period_index,
     amount: args.amount,
+  };
+}
+
+export interface CopyBudgetArgs {
+  readonly budget_id: string;
+}
+
+export function toolCopyBudget(
+  document: GncXmlDocument,
+  args: CopyBudgetArgs,
+): { budget_id: string; name: string; copied_from: string } {
+  const original = document.budget(args.budget_id);
+  if (!original) throw new GncXmlError(`unknown budget_id "${args.budget_id}"`);
+  const copied = copyBudget(document, original.guid, newGuid());
+  return {
+    budget_id: copied.guid,
+    name: copied.name,
+    copied_from: original.guid,
+  };
+}
+
+export interface EstimateBudgetToolArgs {
+  readonly budget_id: string;
+  readonly account_ids: readonly string[];
+  readonly start_date?: string;
+  readonly use_average?: boolean;
+  readonly round_digits?: number;
+}
+
+export function toolEstimateBudget(
+  document: GncXmlDocument,
+  args: EstimateBudgetToolArgs,
+): {
+  budget_id: string;
+  start_date: string;
+  use_average: boolean;
+  round_digits: number;
+  updated: Array<{ account_id: string; amounts: string[] }>;
+} {
+  for (const accountId of args.account_ids) {
+    if (!document.account(accountId)) {
+      throw new GncXmlError(
+        `unknown account_id "${accountId}" (path: ${accountPathOrGuid(document, accountId)})`,
+      );
+    }
+  }
+  const result = estimateBudget(document, {
+    budget_id: args.budget_id,
+    account_ids: args.account_ids,
+    ...(args.start_date !== undefined ? { start_date: args.start_date } : {}),
+    ...(args.use_average !== undefined ? { use_average: args.use_average } : {}),
+    ...(args.round_digits !== undefined ? { round_digits: args.round_digits } : {}),
+  });
+  return {
+    budget_id: result.budget_id,
+    start_date: result.start_date,
+    use_average: result.use_average,
+    round_digits: result.round_digits,
+    updated: result.updated.map((entry) => ({
+      account_id: entry.accountId,
+      amounts: [...entry.amounts],
+    })),
+  };
+}
+
+export interface SetBudgetAmountsToolArgs {
+  readonly budget_id: string;
+  readonly account_ids: readonly string[];
+  readonly mode: "set" | "add" | "multiply" | "unset";
+  readonly value?: string;
+}
+
+export function toolSetBudgetAmounts(
+  document: GncXmlDocument,
+  args: SetBudgetAmountsToolArgs,
+): {
+  budget_id: string;
+  mode: "set" | "add" | "multiply" | "unset";
+  value: string | null;
+  account_ids: string[];
+  periods: number;
+} {
+  for (const accountId of args.account_ids) {
+    if (!document.account(accountId)) {
+      throw new GncXmlError(
+        `unknown account_id "${accountId}" (path: ${accountPathOrGuid(document, accountId)})`,
+      );
+    }
+  }
+  const result = applyBudgetAllPeriods(document, {
+    budget_id: args.budget_id,
+    account_ids: args.account_ids,
+    mode: args.mode,
+    ...(args.value !== undefined ? { value: args.value } : {}),
+  });
+  return {
+    budget_id: result.budget_id,
+    mode: result.mode,
+    value: result.value,
+    account_ids: [...result.account_ids],
+    periods: result.periods,
+  };
+}
+
+export interface AutoClearAccountToolArgs {
+  readonly account_id: string;
+  readonly ending_balance: string;
+}
+
+export function toolAutoClearAccount(
+  document: GncXmlDocument,
+  args: AutoClearAccountToolArgs,
+): {
+  account_id: string;
+  ending_balance: string;
+  already_cleared: string;
+  cleared: Array<{
+    split_id: string;
+    transaction_id: string;
+    date: string;
+    description: string;
+    amount: string;
+  }>;
+  count: number;
+} {
+  if (!document.account(args.account_id)) {
+    throw new GncXmlError(
+      `unknown account_id "${args.account_id}" (path: ${accountPathOrGuid(document, args.account_id)})`,
+    );
+  }
+  const endingBalance = parseAmount("ending_balance", args.ending_balance);
+  const result = autoClearAccount(document, args.account_id, endingBalance);
+  return {
+    account_id: result.accountId,
+    ending_balance: formatMoney(endingBalance, FRACTION),
+    already_cleared: result.alreadyCleared,
+    cleared: result.cleared.map((entry) => ({
+      split_id: entry.splitGuid,
+      transaction_id: entry.transactionGuid,
+      date: entry.date,
+      description: entry.description,
+      amount: formatMoney(entry.amount, FRACTION),
+    })),
+    count: result.count,
   };
 }
 

@@ -198,7 +198,12 @@ const RAW_TOOL_DEFINITIONS = [
       account_id: {
         type: "string",
         description:
-          "Only transactions touching this account guid; amount and reconcile filters then apply to this account's split.",
+          "Only transactions touching this account guid; amount and reconcile filters then apply to this account's split (or descendant splits when include_subaccounts is true).",
+      },
+      include_subaccounts: {
+        type: "boolean",
+        description:
+          "With account_id, include transactions touching descendant accounts too (desktop GnuCash Open Subaccount). Default false.",
       },
       from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
       to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
@@ -1324,6 +1329,111 @@ const RAW_TOOL_DEFINITIONS = [
         },
       },
       ["budget_id", "account_id", "period_index", "amount"],
+    ),
+  },
+  {
+    name: "copy_budget",
+    description:
+      'Desktop GnuCash Actions -> Budget -> Copy Budget: clones a budget\'s recurrence, description, period count and every account-period amount (not notes) under "Copy of <name>". Use dry_run to preview.',
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["budget_id"],
+    ),
+  },
+  {
+    name: "estimate_budget",
+    description:
+      "Desktop GnuCash Budget window Edit -> Estimate Budget Values: estimates budgeted amounts for selected accounts from past posted transactions (excluding closing entries) for each budget period starting at start_date, or the average across all periods when use_average is true. Defaults to 2 decimal places.",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        account_ids: {
+          type: "array",
+          minItems: 1,
+          items: { type: "string" },
+          description: "Accounts to estimate (from list_accounts).",
+        },
+        start_date: {
+          type: "string",
+          description:
+            "Historical first period's start date, YYYY-MM-DD. Defaults to the budget recurrence start.",
+        },
+        use_average: {
+          type: "boolean",
+          description:
+            "Average the whole run over all periods instead of per-period history. Default false.",
+        },
+        round_digits: {
+          type: "integer",
+          minimum: 0,
+          maximum: 8,
+          description:
+            "Decimal places to round to (GnuCash Digits to round). Default 2.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["budget_id", "account_ids"],
+    ),
+  },
+  {
+    name: "set_budget_amounts",
+    description:
+      "Desktop GnuCash Budget window Edit -> All Periods...: applies set, add, multiply or unset to selected accounts across every period of the budget. For multiply, value is a plain factor (e.g. 2).",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        account_ids: {
+          type: "array",
+          minItems: 1,
+          items: { type: "string" },
+          description: "Accounts to edit (from list_accounts).",
+        },
+        mode: {
+          type: "string",
+          enum: ["set", "add", "multiply", "unset"],
+        },
+        value: {
+          type: "string",
+          description:
+            "Amount or factor; required for set/add/multiply, omitted for unset.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, validate without saving. Default false.",
+        },
+      },
+      ["budget_id", "account_ids", "mode"],
+    ),
+  },
+  {
+    name: "auto_clear_account",
+    description:
+      "Desktop GnuCash Actions -> Auto clear: finds the unique subset of an account's uncleared splits whose sum, plus already cleared/reconciled/frozen splits, reaches ending_balance, and marks exactly those splits cleared (c). Refuses ambiguous or unreachable balances without changing anything. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        account_id: {
+          type: "string",
+          description: "The account guid (see list_accounts or find_account).",
+        },
+        ending_balance: {
+          type: "string",
+          description: 'Target ending balance in the account currency, e.g. "1250.00".',
+        },
+        dry_run: {
+          type: "boolean",
+          description: "If true, preview without saving. Default false.",
+        },
+      },
+      ["account_id", "ending_balance"],
     ),
   },
   {
@@ -4286,6 +4396,22 @@ const TOOL_METADATA = {
   },
   create_budget: { title: "Create budget", readOnly: false, destructive: false },
   set_budget_amount: { title: "Set budget amount", readOnly: false, destructive: true },
+  copy_budget: { title: "Copy budget", readOnly: false, destructive: false },
+  estimate_budget: {
+    title: "Estimate budget values",
+    readOnly: false,
+    destructive: true,
+  },
+  set_budget_amounts: {
+    title: "Set budget values for all periods",
+    readOnly: false,
+    destructive: true,
+  },
+  auto_clear_account: {
+    title: "Auto-clear account",
+    readOnly: false,
+    destructive: true,
+  },
   set_budget_note: { title: "Set budget note", readOnly: false, destructive: true },
   set_default_budget: {
     title: "Set default budget",
@@ -4697,7 +4823,9 @@ export function toolFindAccount(
       (account) =>
         account.name.toLowerCase().includes(needle) ||
         account.path.toLowerCase().includes(needle) ||
-        account.code.toLowerCase().includes(needle),
+        account.code.toLowerCase().includes(needle) ||
+        account.description.toLowerCase().includes(needle) ||
+        account.notes.toLowerCase().includes(needle),
     ),
   };
 }
@@ -4746,6 +4874,7 @@ export function toolSearchTransactions(
   args: {
     readonly query?: string;
     readonly account_id?: string;
+    readonly include_subaccounts?: boolean;
     readonly from?: string;
     readonly to?: string;
     readonly min_amount?: string;
@@ -4769,6 +4898,9 @@ export function toolSearchTransactions(
   const { transactions: matched } = searchTransactions(document, {
     ...(args.query !== undefined ? { query: args.query } : {}),
     ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+    ...(args.include_subaccounts !== undefined
+      ? { includeSubaccounts: args.include_subaccounts }
+      : {}),
     ...(args.from !== undefined ? { from: args.from } : {}),
     ...(args.to !== undefined ? { to: args.to } : {}),
     ...(minAmount !== undefined ? { minAmount } : {}),

@@ -80,8 +80,8 @@ function reportInputs(document: GncXmlDocument) {
 }
 
 describe("release parity round 5 MCP tools", () => {
-  it("registers 170 annotated tools including the new round 5 surface", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(170);
+  it("registers 174 annotated tools including the new round 5 surface", () => {
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(174);
     const byName = new Map(MCP_TOOL_DEFINITIONS.map((tool) => [tool.name, tool]));
     for (const name of [
       "scrub_account",

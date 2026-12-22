@@ -78,7 +78,7 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
   `MCP_PUBLIC_URL=https://mcp.saldima.com/mcp`,
   `REVIEWER_DEMO_HOST=reviewer-demo.saldima.com` and
   `DEMO_HOST=demo.saldima.com`; optional `OPENAI_APPS_CHALLENGE_TOKEN`.
-  All 170 MCP tools carry `title` and explicit annotations.
+  All 174 MCP tools carry `title` and explicit annotations.
 - Legal/email: Terms and Privacy are served at `/terms` and `/privacy` for
   John Arley Burns, a sole proprietor, 5606 Hazen St, Houston, TX 77081, USA,
   with Zoho Mail confirmed as the production SMTP provider; generated legal
