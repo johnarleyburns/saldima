@@ -14,6 +14,8 @@ export interface SearchTransactionsOptions {
   readonly query?: string;
   /** Only transactions with a split touching this account guid. */
   readonly accountGuid?: string;
+  /** With `accountGuid`, include transactions touching any descendant account too (GnuCash Open Subaccount). */
+  readonly includeSubaccounts?: boolean;
   /** Inclusive lower bound, `YYYY-MM-DD`. */
   readonly from?: string;
   /** Inclusive upper bound, `YYYY-MM-DD`. */
@@ -107,12 +109,39 @@ export function searchTransactions(
 ): SearchTransactionsResult {
   const needle = (options.query ?? "").trim().toLowerCase();
   const splitFilters = hasSplitFilters(options);
+  let accountSet: Set<string> | null = null;
+  if (options.accountGuid !== undefined) {
+    accountSet = new Set([options.accountGuid]);
+    if (options.includeSubaccounts) {
+      const children = new Map<string, string[]>();
+      for (const account of document.accounts()) {
+        if (!account.parentGuid) continue;
+        const list = children.get(account.parentGuid) ?? [];
+        list.push(account.guid);
+        children.set(account.parentGuid, list);
+      }
+      const queue = [options.accountGuid];
+      while (queue.length > 0) {
+        const current = queue.shift();
+        if (current === undefined) break;
+        for (const child of children.get(current) ?? []) {
+          if (accountSet.has(child)) continue;
+          accountSet.add(child);
+          queue.push(child);
+        }
+      }
+    }
+  }
+  const fastAccountGuid =
+    accountSet !== null && accountSet.size === 1 ? options.accountGuid : undefined;
 
-  if (needle === "" && !splitFilters) {
+  if (
+    needle === "" &&
+    !splitFilters &&
+    (accountSet === null || fastAccountGuid !== undefined)
+  ) {
     const page = document.transactionsMatching({
-      ...(options.accountGuid !== undefined
-        ? { accountGuid: options.accountGuid }
-        : {}),
+      ...(fastAccountGuid !== undefined ? { accountGuid: fastAccountGuid } : {}),
       ...(options.from !== undefined ? { from: options.from } : {}),
       ...(options.to !== undefined ? { to: options.to } : {}),
       ...(options.limit !== undefined ? { limit: options.limit } : {}),
@@ -125,12 +154,14 @@ export function searchTransactions(
     };
   }
 
-  if (document instanceof SqliteBookDocument && !splitFilters) {
+  if (
+    document instanceof SqliteBookDocument &&
+    !splitFilters &&
+    (accountSet === null || fastAccountGuid !== undefined)
+  ) {
     const result = document.searchTransactions({
       query: needle,
-      ...(options.accountGuid !== undefined
-        ? { accountGuid: options.accountGuid }
-        : {}),
+      ...(fastAccountGuid !== undefined ? { accountGuid: fastAccountGuid } : {}),
       ...(options.from !== undefined ? { from: options.from } : {}),
       ...(options.to !== undefined ? { to: options.to } : {}),
       ...(options.limit !== undefined ? { limit: options.limit } : {}),
@@ -155,18 +186,15 @@ export function searchTransactions(
 
   const matches = (tx: XmlTransaction): boolean => {
     if (!matchesQuery(tx)) return false;
-    if (
-      options.accountGuid &&
-      !tx.splits.some((split) => split.accountGuid === options.accountGuid)
-    ) {
+    if (accountSet && !tx.splits.some((split) => accountSet.has(split.accountGuid))) {
       return false;
     }
     const day = tx.datePosted.slice(0, 10);
     if (options.from && day < options.from) return false;
     if (options.to && day > options.to) return false;
     if (splitFilters) {
-      const scoped = options.accountGuid
-        ? tx.splits.filter((split) => split.accountGuid === options.accountGuid)
+      const scoped = accountSet
+        ? tx.splits.filter((split) => accountSet.has(split.accountGuid))
         : tx.splits;
       if (!scoped.some((split) => splitMatchesFilters(split, options))) {
         return false;

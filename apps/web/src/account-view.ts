@@ -167,6 +167,49 @@ export function hasDuplicateAccountPath(
   );
 }
 
+/**
+ * Desktop GnuCash's Edit -> Find Account search over the account tree:
+ * matches name, full path, code, description or notes (case-insensitive),
+ * then keeps matching accounts plus their ancestor rows so the result can
+ * still render as a tree with context. Empty query returns all rows.
+ */
+export interface FindableAccountRow extends AccountPathRow {
+  readonly code?: string;
+  readonly description?: string;
+  readonly notes?: string;
+}
+
+export function filterAccountRowsForFind<T extends FindableAccountRow>(
+  rows: readonly T[],
+  query: string,
+): T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...rows];
+  const paths = accountRowPaths(rows);
+  const byGuid = new Map<string, T>(rows.map((row) => [row.guid, row]));
+  const keep = new Set<string>();
+  for (const row of rows) {
+    const haystack = [
+      row.name,
+      paths.get(row.guid) ?? "",
+      row.code ?? "",
+      row.description ?? "",
+      row.notes ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    if (!haystack.includes(needle)) continue;
+    let current: T | undefined = row;
+    const seen = new Set<string>();
+    while (current && !seen.has(current.guid)) {
+      seen.add(current.guid);
+      keep.add(current.guid);
+      current = current.parent_guid ? byGuid.get(current.parent_guid) : undefined;
+    }
+  }
+  return rows.filter((row) => keep.has(row.guid));
+}
+
 export function toAccountView(
   document: GncXmlDocument,
   account: XmlAccount,

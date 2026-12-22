@@ -591,7 +591,7 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(170);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(174);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);

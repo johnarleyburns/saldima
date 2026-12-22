@@ -124,6 +124,7 @@ import sqliteWasm from "sql.js/dist/sql-wasm.wasm";
 import {
   accountPath,
   accountRowPaths,
+  filterAccountRowsForFind,
   hasDuplicateAccountPath,
 } from "./account-view.ts";
 import {
@@ -378,11 +379,13 @@ import {
   toolApplyCredit,
   toolApproveScheduledInstance,
   toolAssignSplitLot,
+  toolAutoClearAccount,
   toolCascadeAccountProperties,
   toolCheckAndRepair,
   toolCloseBook,
   toolCompleteStatementReconciliation,
   toolConvertMoney,
+  toolCopyBudget,
   toolCreateAccount,
   toolCreateBill,
   toolCreateBillTerm,
@@ -421,6 +424,7 @@ import {
   toolDisableScheduledTransaction,
   toolDuplicateTransaction,
   toolEnableScheduledTransaction,
+  toolEstimateBudget,
   toolImportAccounts,
   toolImportBillsInvoices,
   toolImportCustomersVendors,
@@ -440,6 +444,7 @@ import {
   toolReverseTransaction,
   toolScrubAccount,
   toolSetBudgetAmount,
+  toolSetBudgetAmounts,
   toolSetBudgetNote,
   toolSetDefaultBudget,
   toolSkipScheduledInstance,
@@ -2837,6 +2842,10 @@ export class Book {
       this.reconcilePage(c, c.req.param("guid") ?? ""),
     );
     app.post("/app/accounts/:guid/reconcile", (c) => this.reconcileUpdate(c));
+    app.get("/app/accounts/:guid/auto-clear", (c) =>
+      this.autoClearPage(c, c.req.param("guid") ?? ""),
+    );
+    app.post("/app/accounts/:guid/auto-clear", (c) => this.autoClearRoute(c));
     app.post("/app/accounts/:guid/reconcile/interest", (c) =>
       this.recordInterestPaymentRoute(c),
     );
@@ -2969,6 +2978,7 @@ export class Book {
     app.get("/app/export/xml", (c) => this.exportXml(c));
     app.get("/app/export/sqlite.gnucash", (c) => this.exportSqlite(c));
     app.get("/app/export/accounts.csv", (c) => this.exportAccountTreeCsv(c));
+    app.get("/app/export/accounts.gnucash", (c) => this.exportAccountsGnuCash(c));
     app.get("/app/export/quickbooks.iif", (c) => this.exportQuickbooksIif(c));
     app.get("/app/export/quickbooks-coa.csv", (c) => this.exportQuickbooksCoaCsv(c));
     app.get("/app/export/quickbooks-coa.xlsx", (c) => this.exportQuickbooksCoaXlsx(c));
@@ -3215,6 +3225,11 @@ export class Book {
     app.get("/app/budgets/:guid/edit", (c) => this.editBudgetPage(c));
     app.post("/app/budgets/:guid/edit", (c) => this.updateBudgetRoute(c));
     app.post("/app/budgets/:guid/delete", (c) => this.deleteBudgetRoute(c));
+    app.post("/app/budgets/:guid/copy", (c) => this.copyBudgetRoute(c));
+    app.post("/app/budgets/:guid/estimate", (c) => this.estimateBudgetRoute(c));
+    app.post("/app/budgets/:guid/all-periods", (c) =>
+      this.applyBudgetAllPeriodsRoute(c),
+    );
     app.post("/app/budgets/:guid/default", (c) => this.setDefaultBudgetRoute(c));
     app.get("/app/budgets/:guid/notes", (c) => this.budgetNotesPage(c));
     app.post("/app/budgets/:guid/notes", (c) => this.updateBudgetNotesRoute(c));
@@ -5927,6 +5942,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const options: {
           query?: string;
           account_id?: string;
+          include_subaccounts?: boolean;
           from?: string;
           to?: string;
           min_amount?: string;
@@ -5938,6 +5954,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         if (query !== undefined) options.query = query;
         const accountId = stringArg(args, "account_id");
         if (accountId !== undefined) options.account_id = accountId;
+        const includeSubaccounts = booleanArg(args, "include_subaccounts");
+        if (includeSubaccounts !== undefined) {
+          options.include_subaccounts = includeSubaccounts;
+        }
         const from = stringArg(args, "from");
         if (from !== undefined) options.from = from;
         const to = stringArg(args, "to");
@@ -7077,6 +7097,129 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             describe: (result) => ({
               description: `Set budget note for period ${periodIndex} to ${result.note ?? "(cleared)"}`,
               refGuid: result.budget_id,
+            }),
+          },
+        );
+      }
+      case "copy_budget": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const budgetId = requiredStringArg(args, "budget_id");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolCopyBudget(doc, { budget_id: budgetId }),
+          {
+            actor,
+            action: "copy_budget",
+            describe: (result) => ({
+              description: `Copied budget to "${result.name}"`,
+              refGuid: result.budget_id,
+            }),
+          },
+        );
+      }
+      case "estimate_budget": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const budgetId = requiredStringArg(args, "budget_id");
+        const rawAccountIds = args.account_ids;
+        if (
+          !Array.isArray(rawAccountIds) ||
+          rawAccountIds.length === 0 ||
+          !rawAccountIds.every((entry) => typeof entry === "string")
+        ) {
+          throw new GncXmlError(
+            "account_ids must be a non-empty array of account ids.",
+          );
+        }
+        const startDate = stringArg(args, "start_date");
+        const useAverage = booleanArg(args, "use_average");
+        const roundDigits = numberArg(args, "round_digits");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolEstimateBudget(doc, {
+              budget_id: budgetId,
+              account_ids: rawAccountIds as string[],
+              ...(startDate !== undefined ? { start_date: startDate } : {}),
+              ...(useAverage !== undefined ? { use_average: useAverage } : {}),
+              ...(roundDigits !== undefined ? { round_digits: roundDigits } : {}),
+            }),
+          {
+            actor,
+            action: "estimate_budget",
+            describe: (result) => ({
+              description: `Estimated budget amounts for ${result.updated.length} account(s)`,
+              refGuid: result.budget_id,
+            }),
+          },
+        );
+      }
+      case "set_budget_amounts": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const budgetId = requiredStringArg(args, "budget_id");
+        const rawAccountIds = args.account_ids;
+        if (
+          !Array.isArray(rawAccountIds) ||
+          rawAccountIds.length === 0 ||
+          !rawAccountIds.every((entry) => typeof entry === "string")
+        ) {
+          throw new GncXmlError(
+            "account_ids must be a non-empty array of account ids.",
+          );
+        }
+        const mode = requiredStringArg(args, "mode");
+        if (
+          mode !== "set" &&
+          mode !== "add" &&
+          mode !== "multiply" &&
+          mode !== "unset"
+        ) {
+          throw new GncXmlError("mode must be set, add, multiply or unset.");
+        }
+        const value = stringArg(args, "value");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolSetBudgetAmounts(doc, {
+              budget_id: budgetId,
+              account_ids: rawAccountIds as string[],
+              mode,
+              ...(value !== undefined ? { value } : {}),
+            }),
+          {
+            actor,
+            action: "update_budget_amount",
+            describe: (result) => ({
+              description: `Updated budget amounts for ${result.account_ids.length} account(s) across all ${result.periods} period(s) (${result.mode})`,
+              refGuid: result.budget_id,
+            }),
+          },
+        );
+      }
+      case "auto_clear_account": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const accountId = requiredStringArg(args, "account_id");
+        const endingBalance = requiredStringArg(args, "ending_balance");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolAutoClearAccount(doc, {
+              account_id: accountId,
+              ending_balance: endingBalance,
+            }),
+          {
+            actor,
+            action: "auto_clear_account",
+            describe: (result) => ({
+              description: `Auto-cleared ${result.count} split(s) to ending balance ${result.ending_balance}`,
+              refGuid: result.account_id,
             }),
           },
         );
@@ -11045,8 +11188,11 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     await this.store.save(bookId, document, nowIso());
   }
 
-  private async accountsTree(bookId: string): Promise<AccountNode[]> {
-    const rows = await this.visibleAccountRows(bookId);
+  private async accountsTree(
+    bookId: string,
+    sourceRows?: AccountRow[],
+  ): Promise<AccountNode[]> {
+    const rows = sourceRows ?? (await this.visibleAccountRows(bookId));
     const nodes = new Map<string, AccountNode>();
     for (const row of rows) nodes.set(row.guid, { ...row, children: [] });
     const roots: AccountNode[] = [];
@@ -11529,7 +11675,7 @@ ${taxLineSection}
 <form method="post" action="/app/accounts/${escapeHtml(guid)}/delete" class="form-card">
 <button type="submit" class="danger">Delete account</button>
 </form>
-<div class="actions"><a class="button secondary" href="/app/accounts/${escapeHtml(guid)}/reconcile">Reconcile</a></div>
+<div class="actions"><a class="button secondary" href="/app/accounts/${escapeHtml(guid)}/reconcile">Reconcile</a><a class="button secondary" href="/app/accounts/${escapeHtml(guid)}/auto-clear">Auto-clear</a></div>
 <p>
 <a href="/app/accounts/${escapeHtml(guid)}/export/qif">Export QIF</a>
 &middot;
@@ -12062,6 +12208,95 @@ ${interestSection}
     );
   }
 
+  // MARK: Auto-clear (desktop GnuCash Actions -> Auto clear)
+
+  private async autoClearPage(
+    c: BookContext,
+    guid: string,
+    error = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const account = document?.account(guid);
+    if (!document || !account) return c.text("Account not found", 404);
+    const currentBalance = document.accountBalanceAsOf(guid);
+    return c.html(
+      this.appPage(
+        c,
+        `Auto-clear ${account.name}`,
+        `<h1>Auto-clear: ${escapeHtml(account.name)}</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p class="muted">Desktop GnuCash's Actions &rarr; Auto clear: enter the ending balance you expect (for example today's online-bank balance). Saldima finds the unique subset of this account's uncleared splits whose sum, together with already cleared/reconciled/frozen splits, reaches that ending balance, and marks exactly those splits cleared (<code>c</code>). If more than one subset matches or none does, nothing is changed.</p>
+<form method="post" action="/app/accounts/${escapeHtml(guid)}/auto-clear" class="form-card">
+<label for="ending_balance">Ending balance (${escapeHtml(account.commodity?.id ?? "")})</label>
+<input id="ending_balance" name="ending_balance" inputmode="decimal" required value="${escapeHtml(formatMoney(currentBalance, 100n))}">
+<button type="submit">Auto-clear to this balance</button>
+</form>
+<p class="muted">Current all-time account balance: ${escapeHtml(formatMoney(currentBalance, 100n))}.</p>
+<p><a href="/app/journal?account=${escapeHtml(guid)}">Open register</a> &middot; <a href="/app/accounts/${escapeHtml(guid)}/reconcile">Reconcile</a> &middot; <a href="/app/accounts/${escapeHtml(guid)}/edit">Edit account</a> &middot; <a href="/app/accounts">Accounts</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async autoClearRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const guid = c.req.param("guid") ?? "";
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const account = document?.account(guid);
+    if (!document || !account) return c.text("Account not found", 404);
+    const body = await c.req.parseBody();
+    const endingRaw = formValue(body, "ending_balance").trim();
+    if (!endingRaw) {
+      return this.autoClearPage(c, guid, "Enter an ending balance.");
+    }
+    let result: ReturnType<typeof toolAutoClearAccount>;
+    try {
+      result = toolAutoClearAccount(document, {
+        account_id: guid,
+        ending_balance: endingRaw,
+      });
+    } catch (error) {
+      return this.autoClearPage(
+        c,
+        guid,
+        error instanceof Error ? error.message : "Could not auto-clear this account.",
+      );
+    }
+    await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "auto_clear_account",
+      `Auto-cleared ${result.count} split(s) on "${account.name}" to ${result.ending_balance}`,
+      guid,
+    );
+    const rows = result.cleared
+      .map(
+        (entry) =>
+          `<tr><td>${escapeHtml(entry.date)}</td><td><a href="/app/journal/${escapeHtml(entry.transaction_id)}">${escapeHtml(entry.description)}</a></td><td class="amount">${escapeHtml(entry.amount)}</td></tr>`,
+      )
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        `Auto-clear result`,
+        `<h1>Auto-clear complete</h1>
+<p>Marked <strong>${result.count}</strong> split(s) cleared on <strong>${escapeHtml(account.name)}</strong> to reach ${escapeHtml(result.ending_balance)}. Already cleared/reconciled total was ${escapeHtml(result.already_cleared)}.</p>
+<table><thead><tr><th>Date</th><th>Transaction</th><th class="amount">Amount</th></tr></thead><tbody>${rows}</tbody></table>
+<p><a href="/app/journal?account=${escapeHtml(guid)}">Open register</a> &middot; <a href="/app/accounts/${escapeHtml(guid)}/auto-clear">Auto-clear again</a> &middot; <a href="/app/accounts">Accounts</a></p>`,
+      ),
+      200,
+    );
+  }
+
   // MARK: recorded statements (Saldima-specific, web + MCP parity)
 
   private statementAccountOptions(
@@ -12459,12 +12694,14 @@ ${this.statementFormFields(accounts, statement, undefined, true)}
     const bookId = c.get("bookId");
     const book = this.activeBook(c);
     const balances = await this.balanceMap(bookId);
-    const rows = await this.visibleAccountRows(bookId);
-    const tree = await this.accountsTree(bookId);
-    const totals = bookTotals(rows, balances);
-    const rolled = rolledUpTotals(rows, balances);
+    const allRows = await this.visibleAccountRows(bookId);
+    const findQuery = (c.req.query("q") ?? "").trim();
+    const rows = findQuery ? filterAccountRowsForFind(allRows, findQuery) : allRows;
+    const tree = await this.accountsTree(bookId, rows);
+    const totals = bookTotals(allRows, balances);
+    const rolled = rolledUpTotals(allRows, balances);
     const limitWarnings = new Map<string, "above" | "below">();
-    for (const row of rows) {
+    for (const row of allRows) {
       if (row.higherBalanceLimit === null && row.lowerBalanceLimit === null) continue;
       const balance = row.balanceLimitIncludesSubaccounts
         ? (rolled.get(row.guid) ?? money(0n))
@@ -12488,8 +12725,13 @@ ${this.statementFormFields(accounts, statement, undefined, true)}
         "Accounts",
         `<h1>Accounts</h1>
 <p class="muted">Company: <strong>${escapeHtml(book.name)}</strong> · Chart of accounts</p>
+<form method="get" action="/app/accounts" class="card filter-bar" style="margin-bottom:1rem"><div class="filter-fields">
+<div class="filter-field wide"><label for="find-account">Find account</label>
+<input id="find-account" name="q" type="text" placeholder="Name, code, description or notes" value="${escapeHtml(findQuery)}"></div>
+<div class="actions"><button type="submit" class="secondary">Find</button>${findQuery ? `<a class="button secondary" href="/app/accounts">Clear</a>` : ""}</div>
+</div></form>
 <div class="summary">
-<div class="stat accent"><div class="label">Accounts</div><div class="value">${rows.length}</div></div>
+<div class="stat accent"><div class="label">Accounts</div><div class="value">${allRows.length}</div></div>
 <div class="stat green"><div class="label">Net assets</div><div class="value">${formatMoney(totals.netAssets, 100n)}</div></div>
 <div class="stat blue"><div class="label">Profits</div><div class="value">${formatMoney(totals.profit, 100n)}</div></div>
 </div>
@@ -12498,6 +12740,7 @@ ${this.statementFormFields(accounts, statement, undefined, true)}
 <a class="button secondary" href="/app/accounts/new">Add account</a>
 <a class="button secondary" href="/app/import">Import</a>
 <a class="button secondary" href="/app/export/xml">Export</a>
+<a class="button secondary" href="/app/export/accounts.gnucash">Export accounts (GnuCash file)</a>
 <a class="button secondary" href="/app/export/accounts.csv">Export accounts (CSV)</a>
 <a class="button secondary" href="/app/statements">Statements</a>
 <a class="button secondary" href="/app/lots">Lots &amp; prepayments</a>
@@ -12510,7 +12753,8 @@ ${
     : ""
 }
 </div>
-${this.renderAccountTree(tree, 0, rolled, limitWarnings)}`,
+${findQuery ? `<p class="muted">Showing ${rows.length} matching account row(s). <a href="/app/accounts">Clear find</a></p>` : ""}
+${rows.length === 0 && findQuery ? `<p class="muted">No accounts match "${escapeHtml(findQuery)}".</p>` : this.renderAccountTree(tree, 0, rolled, limitWarnings)}`,
       ),
       200,
     );
@@ -14971,6 +15215,28 @@ ${
   }
 
   /**
+   * Desktop GnuCash File -> Export -> Export Accounts: a new `.gnucash`
+   * XML book with only the chart of accounts and commodities (no ledger
+   * data), useful for starting a fresh year/company from the same chart.
+   */
+  private async exportAccountsGnuCash(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const data = await this.store.get(bookId);
+    if (!data) return c.text("Book not found", 404);
+    const book = this.activeBook(c);
+    const xml = data.exportAccountsXml();
+    return new Response(gzipTextChunks([xml]), {
+      headers: {
+        "content-type": "application/gzip",
+        "content-disposition": `attachment; filename="${bookExportFilename(book.name).replace(/\.gnucash$/, "-accounts.gnucash")}"`,
+      },
+    });
+  }
+
+  /**
    * The Reports landing page is deliberately just a list of report names --
    * no dates, no preview figures. Each report type has its own real date
    * semantics (a single as-of date for Balance Sheet/Trial Balance, a
@@ -14997,7 +15263,7 @@ ${
 <div class="card"><h3 style="margin-top:0">Business</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/owner">Owner Report (customer/vendor/employee/job)</a></li><li><a href="/app/reports/business-summary?kind=customer">Customer Summary</a> &middot; <a href="/app/reports/business-summary?kind=vendor">Vendor</a> &middot; <a href="/app/reports/business-summary?kind=employee">Employee</a> &middot; <a href="/app/reports/business-summary?kind=job">Job</a></li><li><a href="/app/reports/ar-aging">Accounts Receivable Aging</a></li><li><a href="/app/reports/ap-aging">Accounts Payable Aging</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">More reports</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/dashboard">Dashboard</a></li><li><a href="/app/reports/general-journal">General Journal</a></li><li><a href="/app/reports/general-ledger">General Ledger</a></li><li><a href="/app/reports/account-summary">Account Summary</a></li><li><a href="/app/reports/transaction">Transaction Report</a></li><li><a href="/app/reports/transaction-breakdown">Transaction Breakdown</a></li><li><a href="/app/reports/reconciliation">Reconciliation Report</a></li><li><a href="/app/reports/future-scheduled">Future Scheduled Transactions Summary</a></li><li><a href="/app/reports/charts">Income / Expense / Assets / Liabilities / Net Worth / Cash Flow Charts</a></li><li><a href="/app/budgets">Budget Report</a> <span class="muted">(choose a budget; includes Budget Income Statement and Budget Balance Sheet)</span></li><li><a href="/app/reports/saved">Saved report configurations</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">Tax schedules</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/schedule-c">Schedule C</a></li><li><a href="/app/reports/schedule-e">Schedule E</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Reshapes your own numbers into these schedules' line items -- not tax advice. See each report for the full disclaimer; CSV, Excel and TXF export links are on each schedule page.</p></div>
-<div class="card card-wide"><h3 style="margin-top:0">Export</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/export/xml">Download .gnucash (gzip XML)</a> &middot; <a href="/app/export/sqlite.gnucash">Download .gnucash (SQLite)</a></li><li><a href="/app/export/quickbooks.iif">Export to QuickBooks (.IIF)</a></li><li><a href="/app/export/quickbooks-coa.csv">QuickBooks Online: Chart of Accounts (CSV)</a> &middot; <a href="/app/export/quickbooks-coa.xlsx">Excel</a></li><li><a href="/app/export/quickbooks-journal.csv">QuickBooks Online: Journal Entries (CSV)</a> &middot; <a href="/app/export/quickbooks-journal.xlsx">Excel</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Your full chart of accounts and every transaction, in the file format QuickBooks Desktop imports. QuickBooks Online's own Import Data screen can bring in the chart of accounts (you match up its columns as you upload); both QuickBooks Online downloads above are laid out for the common third-party importer apps (e.g. SaasAnt Transactions, Rightworks Transaction Pro) your accountant or bookkeeper may already use to bring in a whole journal &mdash; not a one-click "import into QuickBooks Online" button.</p></div>
+<div class="card card-wide"><h3 style="margin-top:0">Export</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/export/xml">Download .gnucash (gzip XML)</a> &middot; <a href="/app/export/sqlite.gnucash">Download .gnucash (SQLite)</a> &middot; <a href="/app/export/accounts.gnucash">Export Accounts (new .gnucash, no transactions)</a></li><li><a href="/app/export/quickbooks.iif">Export to QuickBooks (.IIF)</a></li><li><a href="/app/export/quickbooks-coa.csv">QuickBooks Online: Chart of Accounts (CSV)</a> &middot; <a href="/app/export/quickbooks-coa.xlsx">Excel</a></li><li><a href="/app/export/quickbooks-journal.csv">QuickBooks Online: Journal Entries (CSV)</a> &middot; <a href="/app/export/quickbooks-journal.xlsx">Excel</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Your full chart of accounts and every transaction, in the file format QuickBooks Desktop imports. QuickBooks Online's own Import Data screen can bring in the chart of accounts (you match up its columns as you upload); both QuickBooks Online downloads above are laid out for the common third-party importer apps (e.g. SaasAnt Transactions, Rightworks Transaction Pro) your accountant or bookkeeper may already use to bring in a whole journal &mdash; not a one-click "import into QuickBooks Online" button.</p></div>
 </div>
 <p class="muted">Closing entries from Tools &rarr; Close Book are excluded from the Income Statement and Transaction Report by default and included in Trial Balance/Balance Sheet raw balances like GnuCash. Reports include the printable General Journal, Income and GST Statement, Dashboard, Custom Multicolumn Report, and pie/line charts. GnuCash's custom Scheme/Guile and sample/eguile report variants and non-SimpleFIN online banking remain out of scope (see <a href="/app/help">Help</a> and the repo's docs/plans/gnucash-parity.md). Invoice/bill print pages use the built-in Classic, Compact, Formal or Tax Invoice layout chosen in Settings &rarr; Company &amp; invoice details, and check printing supports built-in and custom .chk formats (browser Print / Save as PDF).</p>`,
       ),
@@ -17697,11 +17963,11 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Accounts",
-        "The chart of accounts is a tree. Fold branches with the triangles; placeholder accounts group children and cannot receive postings, and accounts can carry notes, a color, GnuCash Income Tax Info fields (tax-related flag, Schedule C/E tax-code mapping, payer name source, copy number) and an Opening Balance form that creates or reuses the per-currency Equity: Opening Balances account with GnuCash's opening-balance equity-type slot. Accounts with children also offer GnuCash's Renumber Subaccounts and Cascade Account Values tools, and Tools &rarr; Check &amp; Repair scans for unbalanced transactions or missing-account splits and repairs them into Imbalance-&lt;CUR&gt; without deleting anything.",
+        "The chart of accounts is a tree. Fold branches with the triangles; placeholder accounts group children and cannot receive postings, and accounts can carry notes, a color, GnuCash Income Tax Info fields (tax-related flag, Schedule C/E tax-code mapping, payer name source, copy number) and an Opening Balance form that creates or reuses the per-currency Equity: Opening Balances account with GnuCash's opening-balance equity-type slot. Accounts with children also offer GnuCash's Renumber Subaccounts and Cascade Account Values tools; the Accounts page Find account search matches name, path, code, description or notes; and Tools &rarr; Check &amp; Repair scans for unbalanced transactions or missing-account splits and repairs them into Imbalance-&lt;CUR&gt; without deleting anything.",
       ],
       [
         "Journal and register",
-        "Post a balanced entry from the Journal, with optional check/reference number, transaction currency, linked file or URL (GnuCash Associate File/Location), notes and multi-split entries (the form starts with 12 rows and accepts more posted split rows; description autocompletes from recent transactions). Filter the Journal by text, account, date range, split amount range and reconcile state; click a split's account name to jump to that account's register. Every split keeps an exact fraction, and the accounts update immediately. Open a transaction to view its full splits and metadata, edit its date, description, check number, currency, linked location, notes or splits (with memo and action) in place, duplicate it with fresh split ids, or delete it with an explicit confirmation; Void, Unvoid and Reverse remain available for audit-friendly removal, and every change is audited.",
+        "Post a balanced entry from the Journal, with optional check/reference number, transaction currency, linked file or URL (GnuCash Associate File/Location), notes and multi-split entries (the form starts with 12 rows and accepts more posted split rows; description autocompletes from recent transactions). Filter the Journal by text, account (optionally Include subaccounts / Open subaccounts), date range, split amount range and reconcile state; click a split's account name to jump to that account's register. Actions &rarr; Auto clear (also on an account's edit page) marks the unique subset of uncleared splits that reaches an ending balance, refusing ambiguous or unreachable balances without changing anything. Every split keeps an exact fraction, and the accounts update immediately. Open a transaction to view its full splits and metadata, edit its date, description, check number, currency, linked location, notes or splits (with memo and action) in place, duplicate it with fresh split ids, or delete it with an explicit confirmation; Void, Unvoid and Reverse remain available for audit-friendly removal, and every change is audited.",
       ],
       [
         "Importing a bank statement",
@@ -17729,7 +17995,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Budgets, prices and conversion",
-        "Budgets support create/edit/delete, recurrence editing (start, period type, multiplier, weekend adjustment), per-period budgeted amounts with live actuals, per-account/per-period Budget Notes, a default budget, and a Budget Report you can print. Prices is the Price Database: manual prices preserve exact decimal precision, Get Quotes fetches current security prices online from a fixed symbol-validated Yahoo Finance endpoint (recorded with source <code>yahoo</code>), and Prices → Convert money converts an amount between commodities using the nearest stored price as of a date (including the reciprocal pair when only one direction is stored) and never guesses a 1:1 rate. The five core reports can convert per-commodity balances into a chosen Report currency using those stored prices.",
+        "Budgets support create/edit/delete/copy, recurrence editing (start, period type, multiplier, weekend adjustment), per-period budgeted amounts with live actuals, Estimate from past transactions (per period or average, closing entries excluded), All Periods set/add/multiply/unset, per-account/per-period Budget Notes, a default budget, and a Budget Report you can print. Prices is the Price Database: manual prices preserve exact decimal precision, Get Quotes fetches current security prices online from a fixed symbol-validated Yahoo Finance endpoint (recorded with source <code>yahoo</code>), and Prices → Convert money converts an amount between commodities using the nearest stored price as of a date (including the reciprocal pair when only one direction is stored) and never guesses a 1:1 rate. The five core reports can convert per-commodity balances into a chosen Report currency using those stored prices.",
       ],
       [
         "General ledger and tax schedule exports",
@@ -17741,7 +18007,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Exporting your book",
-        'Your book is always yours. <a href="/app/export/xml">Download it as a .gnucash file</a> any time; desktop GnuCash opens it directly. Accounts also offers QIF and CSV per-account exports plus <a href="/app/export/accounts.csv">Export accounts (CSV)</a>, the same account-tree CSV layout desktop GnuCash writes.',
+        'Your book is always yours. <a href="/app/export/xml">Download it as a .gnucash file</a> any time; desktop GnuCash opens it directly. Accounts also offers QIF and CSV per-account exports plus <a href="/app/export/accounts.csv">Export accounts (CSV)</a>, the same account-tree CSV layout desktop GnuCash writes, and <a href="/app/export/accounts.gnucash">Export accounts (GnuCash file)</a>, a new accounts-only `.gnucash` file with no transactions (desktop GnuCash File &rarr; Export &rarr; Export Accounts).',
       ],
       [
         "Exporting and importing QuickBooks",
@@ -17997,6 +18263,8 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
     // visit, or the pre-existing `q`-only search) behaves exactly as
     // before -- this never changes the no-params default.
     const accountFilter = (c.req.query("account") ?? "").trim();
+    const includeSubaccounts =
+      Boolean(accountFilter) && c.req.query("subaccounts") === "1";
     const fromFilter = (c.req.query("from") ?? "").trim();
     const toFilter = (c.req.query("to") ?? "").trim();
     const reconcileRaw = (c.req.query("reconcile") ?? "").trim();
@@ -18035,6 +18303,7 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
       .sort((left, right) => left.path.localeCompare(right.path));
     const hasFilter =
       Boolean(accountFilter) ||
+      includeSubaccounts ||
       Boolean(fromFilter) ||
       Boolean(toFilter) ||
       Boolean(reconcileFilter) ||
@@ -18050,6 +18319,7 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
       ? searchTransactions(document, {
           query,
           ...(accountFilter && { accountGuid: accountFilter }),
+          ...(includeSubaccounts ? { includeSubaccounts: true } : {}),
           ...(fromFilter && { from: fromFilter }),
           ...(toFilter && { to: toFilter }),
           ...(minAmount !== undefined && { minAmount }),
@@ -18184,12 +18454,23 @@ ${
     // layered on top without an account, which has nothing to edit).
     const editAccountButton =
       accountFilter && accounts.has(accountFilter)
-        ? `<div class="actions"><a class="button secondary" href="/app/accounts/${escapeHtml(accountFilter)}/edit">Edit account</a></div>`
+        ? `<div class="actions"><a class="button secondary" href="/app/accounts/${escapeHtml(accountFilter)}/edit">Edit account</a><a class="button secondary" href="/app/accounts/${escapeHtml(accountFilter)}/auto-clear">Auto-clear</a></div>`
+        : "";
+    const hasChildAccounts = Boolean(
+      document?.accounts().some((account) => account.parentGuid === accountFilter),
+    );
+    const subaccountLink =
+      accountFilter && accounts.has(accountFilter)
+        ? includeSubaccounts
+          ? `<p class="muted"><a href="/app/journal?account=${escapeHtml(accountFilter)}">Show only ${escapeHtml(accountFilterName)}</a></p>`
+          : hasChildAccounts
+            ? `<p class="muted"><a href="/app/journal?account=${escapeHtml(accountFilter)}&subaccounts=1">Open subaccounts</a> (this account and everything under it)</p>`
+            : ""
         : "";
     const bannerBits: string[] = [];
     bannerBits.push(
       accountFilter
-        ? `only <strong>${escapeHtml(accountFilterName)}</strong>`
+        ? `only <strong>${escapeHtml(accountFilterName)}</strong>${includeSubaccounts ? " and its subaccounts" : ""}`
         : "all accounts",
     );
     if (fromFilter || toFilter) {
@@ -18215,7 +18496,8 @@ ${
     }
     const filterBanner = hasFilter
       ? `<p class="muted">Showing ${bannerBits.join(", ")}. <a href="/app/journal${query ? `?q=${encodeURIComponent(query)}` : ""}">Clear filter</a></p>
-${editAccountButton}`
+${editAccountButton}
+${subaccountLink}`
       : "";
     const accountFilterOptions = [
       `<option value="">All accounts</option>`,
@@ -18252,6 +18534,7 @@ ${filterError ? `<p class="error">${escapeHtml(filterError)}</p>` : ""}
 <input id="journal-search" name="q" type="text" placeholder="Description, number, notes, memo or account" value="${escapeHtml(query)}"></div>
 <div class="filter-field"><label for="filter-account">Account</label>
 <select id="filter-account" name="account">${accountFilterOptions}</select></div>
+<div class="filter-field"><label><input type="checkbox" name="subaccounts" value="1"${includeSubaccounts ? " checked" : ""}> Include subaccounts</label></div>
 <div class="filter-field"><label for="filter-from">From</label>
 <input id="filter-from" name="from" type="date" value="${escapeHtml(fromFilter)}"></div>
 <div class="filter-field"><label for="filter-to">To</label>
@@ -19948,6 +20231,7 @@ ${splitRows}
 <h2 style="margin:0">${escapeHtml(budget.name)}${budget.guid === defaultBudgetId ? ' <span class="chip">Default</span>' : ""}</h2>
 <p class="muted">${escapeHtml(this.describeRecurrence(budget))} &middot; ${budget.periodCount} period(s)</p>
 <p><a href="/app/budgets/${escapeHtml(budget.guid)}">Open</a> &middot; <a href="/app/budgets/${escapeHtml(budget.guid)}/report">Report</a> &middot; <a href="/app/budgets/${escapeHtml(budget.guid)}/notes">Notes</a> &middot; <a href="/app/budgets/${escapeHtml(budget.guid)}/edit">Edit</a></p>
+<form method="post" action="/app/budgets/${escapeHtml(budget.guid)}/copy" style="display:inline"><button type="submit" class="secondary">Copy budget</button></form>
 <form method="post" action="/app/budgets/${escapeHtml(budget.guid)}/default" style="display:inline"><button type="submit" class="secondary">${budget.guid === defaultBudgetId ? "Clear default" : "Set default"}</button></form>
 </div>`,
       )
@@ -20217,6 +20501,139 @@ ${periodOptions}
     return c.redirect("/app/budgets");
   }
 
+  private async copyBudgetRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const guid = c.req.param("guid") ?? "";
+    const budget = document?.budget(guid);
+    if (!document || !budget) return c.text("Budget not found", 404);
+    let copied: ReturnType<typeof toolCopyBudget>;
+    try {
+      copied = toolCopyBudget(document, { budget_id: guid });
+    } catch (error) {
+      return this.editBudgetPage(
+        c,
+        error instanceof Error ? error.message : "Could not copy that budget.",
+      );
+    }
+    await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "copy_budget",
+      `Copied budget "${budget.name}" to "${copied.name}"`,
+      copied.budget_id,
+    );
+    return c.redirect(`/app/budgets/${copied.budget_id}`);
+  }
+
+  private async estimateBudgetRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const guid = c.req.param("guid") ?? "";
+    const budget = document?.budget(guid);
+    if (!document || !budget) return c.text("Budget not found", 404);
+    const body = await c.req.parseBody();
+    const accountId = formValue(body, "account_id");
+    if (!document.account(accountId)) {
+      return this.budgetGridPage(c, "Choose a valid account to estimate.");
+    }
+    const startDateRaw = formValue(body, "start_date").trim();
+    const useAverage = formValue(body, "use_average") !== "";
+    const roundDigitsRaw = formValue(body, "round_digits").trim() || "2";
+    const roundDigits = Number(roundDigitsRaw);
+    if (!Number.isInteger(roundDigits) || roundDigits < 0 || roundDigits > 8) {
+      return this.budgetGridPage(
+        c,
+        "Digits to round must be a whole number from 0 to 8.",
+      );
+    }
+    let result: ReturnType<typeof toolEstimateBudget>;
+    try {
+      result = toolEstimateBudget(document, {
+        budget_id: guid,
+        account_ids: [accountId],
+        ...(startDateRaw ? { start_date: startDateRaw } : {}),
+        use_average: useAverage,
+        round_digits: roundDigits,
+      });
+    } catch (error) {
+      return this.budgetGridPage(
+        c,
+        error instanceof Error ? error.message : "Could not estimate that budget.",
+      );
+    }
+    await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "estimate_budget",
+      `Estimated budget "${budget.name}" from transactions for ${result.updated.length} account(s)`,
+      guid,
+    );
+    return c.redirect(
+      `/app/budgets/${guid}?notice=${encodeURIComponent("Estimated budget values from past transactions.")}`,
+    );
+  }
+
+  private async applyBudgetAllPeriodsRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const guid = c.req.param("guid") ?? "";
+    const budget = document?.budget(guid);
+    if (!document || !budget) return c.text("Budget not found", 404);
+    const body = await c.req.parseBody();
+    const accountId = formValue(body, "account_id");
+    if (!document.account(accountId)) {
+      return this.budgetGridPage(c, "Choose a valid account to edit.");
+    }
+    const mode = formValue(body, "mode");
+    if (mode !== "set" && mode !== "add" && mode !== "multiply" && mode !== "unset") {
+      return this.budgetGridPage(
+        c,
+        "Choose Set, Add, Multiply or Clear for all periods.",
+      );
+    }
+    const value = formValue(body, "value").trim();
+    let result: ReturnType<typeof toolSetBudgetAmounts>;
+    try {
+      result = toolSetBudgetAmounts(document, {
+        budget_id: guid,
+        account_ids: [accountId],
+        mode,
+        ...(value ? { value } : {}),
+      });
+    } catch (error) {
+      return this.budgetGridPage(
+        c,
+        error instanceof Error ? error.message : "Could not update that budget.",
+      );
+    }
+    await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "update_budget_amount",
+      `Applied ${result.mode} to all ${result.periods} period(s) of budget "${budget.name}"`,
+      guid,
+    );
+    return c.redirect(
+      `/app/budgets/${guid}?notice=${encodeURIComponent(`Applied ${mode} to all ${result.periods} periods.`)}`,
+    );
+  }
+
   /** Accounts a budget grid shows: visible, non-placeholder, matching the scheduled-transaction split picker. */
   private async budgetableAccountRows(bookId: string): Promise<AccountRow[]> {
     const visible = await this.visibleAccountRows(bookId);
@@ -20232,6 +20649,7 @@ ${periodOptions}
     const guid = c.req.param("guid") ?? "";
     const budget = document?.budget(guid);
     if (!document || !budget) return c.text("Budget not found", 404);
+    const notice = (c.req.query("notice") ?? "").trim();
     const accounts = (await this.budgetableAccountRows(bookId)).sort((left, right) =>
       left.name.localeCompare(right.name),
     );
@@ -20240,6 +20658,12 @@ ${periodOptions}
     // account a row's budgeted/actual amounts belong to.
     const budgetAccountPaths = accountRowPaths(await this.visibleAccountRows(bookId));
     const periods = Array.from({ length: budget.periodCount }, (_, index) => index);
+    const accountOptions = accounts
+      .map(
+        (account) =>
+          `<option value="${escapeHtml(account.guid)}">${escapeHtml(budgetAccountPaths.get(account.guid) ?? account.name)}</option>`,
+      )
+      .join("");
 
     const headerCells = periods
       .map(
@@ -20272,6 +20696,7 @@ ${periodOptions}
         `Budget: ${budget.name}`,
         `<h1>${escapeHtml(budget.name)}</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
 <p class="muted">${escapeHtml(this.describeRecurrence(budget))}. Enter a budgeted amount per account and period; leave blank to clear it. The "actual" row is computed live from posted transactions.</p>
 <form method="post" action="/app/budgets/${escapeHtml(budget.guid)}">
 <div style="overflow-x:auto">
@@ -20282,6 +20707,32 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </div>
 <button type="submit">Save amounts</button>
 </form>
+<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Estimate from past transactions</h2>
+<p class="muted">Desktop GnuCash's Budget window Edit &rarr; Estimate Budget Values: sums past posted activity (closing entries excluded) for each period from the chosen start date. Use average spreads the whole run evenly across every period.</p>
+<form method="post" action="/app/budgets/${escapeHtml(budget.guid)}/estimate" class="form-card">
+<label for="estimate_account">Account</label><select id="estimate_account" name="account_id" required>${accountOptions}</select>
+<label for="estimate_start">Start date of the first historical period</label>
+<input id="estimate_start" name="start_date" type="date" value="${escapeHtml(budget.recurrence.start)}">
+<label><input type="checkbox" name="use_average" value="1"> Use average across all periods</label>
+<label for="estimate_digits">Digits to round</label>
+<input id="estimate_digits" name="round_digits" type="number" min="0" max="8" value="2">
+<button type="submit">Estimate budget values</button>
+</form>
+<h2>All periods</h2>
+<p class="muted">Desktop GnuCash's Budget window Edit &rarr; All Periods: set, add, multiply or clear one account's amount in every period.</p>
+<form method="post" action="/app/budgets/${escapeHtml(budget.guid)}/all-periods" class="form-card">
+<label for="all_account">Account</label><select id="all_account" name="account_id" required>${accountOptions}</select>
+<label for="all_mode">Action</label>
+<select id="all_mode" name="mode">
+<option value="set">Set every period to</option>
+<option value="add">Add to every period</option>
+<option value="multiply">Multiply every period by</option>
+<option value="unset">Clear every period</option>
+</select>
+<label for="all_value">Value</label>
+<input id="all_value" name="value" inputmode="decimal" placeholder="50.00">
+<button type="submit">Apply to all periods</button>
+</form></div>
 <p><a href="/app/budgets/${escapeHtml(budget.guid)}/report">Budget report</a> &middot; <a href="/app/budgets/${escapeHtml(budget.guid)}/notes">Budget notes</a> &middot; <a href="/app/budgets/${escapeHtml(budget.guid)}/edit">Edit budget</a> &middot; <a href="/app/budgets">Back</a></p>`,
       ),
       200,

@@ -35,6 +35,7 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
       "as_of",
       "include_closing",
       "include_voided",
+      "include_subaccounts",
       "book_closing",
       "assoc_uri",
       "doc_link",

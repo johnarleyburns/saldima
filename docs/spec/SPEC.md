@@ -10,7 +10,10 @@ Nov 20, 2026 · @j
 > as encrypted versioned R2 snapshots by a tenant `Book` Durable Object under a
 > server-held key (the optional zero-knowledge vault is backup/verify only).
 > Development is web + MCP only; the iPhone track was deprecated 2026-12-05.
-> Import caps and known feature limitations are listed in `README.md`.
+> Import caps and known feature limitations are listed in `README.md`. The
+> feature matrix also includes GnuCash Actions → Auto clear, budget Copy/Estimate/
+> All Periods tools, Find Account/Open Subaccounts and Export Accounts to a new
+> `.gnucash` file.
 >
 > **Also superseded (billing/lifecycle):** refunds are not offered (all
 > payments final), passkeys are not built (password + TOTP only), and inactive
@@ -18,7 +21,7 @@ Nov 20, 2026 · @j
 >
 > **Current product/GTM deltas (2026-12-22):** live production is the existing
 > `saldima-dev` Worker at `https://saldima.com` with auto-deploy after owner
-> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 170
+> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 174
 > annotated tools, public demo at `https://demo.saldima.com`, reviewer demo at
 > `https://reviewer-demo.saldima.com`, and automatic encrypted backups
 > (30 recent versions + 30-day rotating daily copies + write-only monthly
@@ -217,7 +220,7 @@ Scope was everything except custom Scheme/Guile reports and online banking beyon
 
 | Area | Desktop feature | gnucash-web today | Target | Phase |
 | --- | --- | --- | --- | --- |
-| Accounts | Create, edit, move, hide, delete; all account types; placeholder, hidden, tax-related, notes, color, code/description | Browse only | Full | P1 — **shipped** (accounts, notes/color, GnuCash Income Tax Info fields with Schedule C/E codes, GnuCash 5 balance limits/Auto interest transfer, equity-type, all 14 standard types plus the four legacy aliases; account-tree CSV export shipped) |
+| Accounts | Create, edit, move, hide, delete; all account types; placeholder, hidden, tax-related, notes, color, code/description | Browse only | Full | P1 — **shipped** (accounts, notes/color, GnuCash Income Tax Info fields with Schedule C/E codes, GnuCash 5 balance limits/Auto interest transfer, equity-type, all 14 standard types plus the four legacy aliases; account-tree CSV export, Find Account search, Open Subaccounts, Auto-Clear and accounts-only `.gnucash` Export Accounts shipped) |
 | Accounts | New book from template (personal, small business, insurance agency), opening balances | None | Full | P1 — **shipped** (templates plus GnuCash-style Opening Balance helper and equity-type account slots) |
 | Register | Multi-split transactions; basic ledger, auto-split and journal views | Two-split add/edit | Full | P2 — **shipped** (multi-split journal/register, running balances, split quantities, check number and transaction currency on new/edit) |
 | Register | Autocomplete from past transactions, num/action, notes, memo | Partial | Full | P2 — **shipped** (num, split memo/action, split quantity, transaction notes and search filters on web + MCP; recent-description datalist autocomplete on the web new/edit forms) |

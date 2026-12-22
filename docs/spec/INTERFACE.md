@@ -13,7 +13,7 @@
 > Balance Forecast, Transaction Breakdown, stock splits, trading-account
 > exchanges, online quote fetching, account Income Tax Info fields, GnuCash 5
 > balance limits/Auto interest transfer and the Opening Balance helper, Book
-> Options company details, the 170-tool universal MCP connector and built-in
+> Options company details, the 174-tool universal MCP connector and built-in
 > invoice/bill print layouts are shipped. Statement import covers QIF, CSV,
 > OFX/QFX and MT940 bank transactions.
 > Custom Scheme/Guile reports and online banking beyond SimpleFIN are out of
@@ -24,7 +24,9 @@ suggestions, all Book Options/counters, Reconcile Include Sub-accounts,
 session/accounting-period preferences, full Security Editor fields, Stock
 Transaction Assistant, billable/chargeback entries, Bills & Invoices CSV
 import, printable General Journal, pie/line charts, Dashboard, Custom
-Multicolumn and Income and GST Statement (see `docs/plans/gnucash-parity.md`).
+Multicolumn and Income and GST Statement, Find Account search, Open Subaccounts,
+Auto-Clear, Copy/Estimate/All Periods budget actions and Export Accounts to a
+new `.gnucash` file (see `docs/plans/gnucash-parity.md`).
 Investment QIF and investment OFX/QFX records are rejected with a clear error
 by bank-statement import.
 
