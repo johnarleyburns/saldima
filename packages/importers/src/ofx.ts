@@ -41,6 +41,15 @@ export function isOfx(text: string): boolean {
 
 /** Reads both OFX 1.x SGML (unclosed tags) and OFX 2.x XML statements. */
 export function parseOfx(text: string): ImportResult {
+  if (
+    /<(?:INVSTMTRS|INVTRANLIST|BUYSTMT|SELLSTMT|INVBUY|INVSELL|REINVEST|INCOME)\b/i.test(
+      text,
+    )
+  ) {
+    throw new ImportFormatError(
+      "Investment OFX/QFX statements are not supported by bank-statement import; import a .gnucash file to bring in securities and investment transactions.",
+    );
+  }
   const blocks = statementBlocks(text);
   if (blocks.length === 0) throw new ImportFormatError("No OFX transactions found.");
   const rows: ImportRow[] = [];

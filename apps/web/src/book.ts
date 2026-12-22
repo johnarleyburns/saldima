@@ -19,6 +19,7 @@ import {
   decodeParsedIif,
   defaultTaxLineForAccount,
   detectBookFormat,
+  divideMoney,
   encodeParsedIif,
   equalsMoney,
   existingIifAccountPaths,
@@ -230,6 +231,7 @@ import {
   insertIifImportBatch,
   type StagedIifImport,
 } from "./data-access/iif-imports.ts";
+import { deleteImportMap, updateImportMap } from "./data-access/import-maps.ts";
 import {
   deleteImportBatch,
   deleteStaleImportBatches,
@@ -350,6 +352,7 @@ import {
   toolTxfExport,
 } from "./mcp-tools.ts";
 import {
+  accountDeleteBlocker,
   toolAddBillLine,
   toolAddInvoiceLine,
   toolApplyCredit,
@@ -2918,6 +2921,15 @@ export class Book {
     app.post("/app/import/transactions/:id/cancel", (c) =>
       this.cancelTransactionImport(c),
     );
+    app.get("/app/import/maps", (c) => this.importMapsPage(c));
+    app.get("/app/import/maps/:id/edit", (c) =>
+      this.editImportMapPage(c, c.req.param("id") ?? ""),
+    );
+    app.post("/app/import/maps/:id", (c) => this.updateImportMapRoute(c));
+    app.get("/app/import/maps/:id/delete/confirm", (c) =>
+      this.deleteImportMapConfirmPage(c, c.req.param("id") ?? ""),
+    );
+    app.post("/app/import/maps/:id/delete", (c) => this.deleteImportMapRoute(c));
     app.get("/app/import/quickbooks", (c) => this.importQuickbooksIifPage(c));
     app.post("/app/import/quickbooks", (c) => this.uploadQuickbooksIif(c));
     app.get("/app/import/quickbooks/:id", (c) =>
@@ -10350,13 +10362,20 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       const key = `${source.space}:${source.id}`;
       let factor = cache.get(key);
       if (!factor) {
-        const price = document.nearestPrice(source, target, asOf);
-        if (!price) {
-          throw new GncXmlError(
-            `No price for ${source.space}:${source.id} in ${target.space}:${target.id} as of ${asOf}`,
-          );
+        const direct = document.nearestPrice(source, target, asOf);
+        if (direct) {
+          factor = direct.value;
+        } else {
+          // Match GnuCash's nearest-price lookup in either direction: a
+          // stored EUR->USD rate answers USD->EUR conversions with its inverse.
+          const inverse = document.nearestPrice(target, source, asOf);
+          if (!inverse || inverse.value.num === 0n) {
+            throw new GncXmlError(
+              `No price for ${source.space}:${source.id} in ${target.space}:${target.id} as of ${asOf}`,
+            );
+          }
+          factor = divideMoney(money(1n), inverse.value);
         }
-        factor = price.value;
         cache.set(key, factor);
       }
       return { ...split, value: multiplyMoney(split.value, factor) };
@@ -10434,13 +10453,18 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         totals.set(account.guid, raw);
         continue;
       }
-      const price = document.nearestPrice(sourceRef, targetRef, conversionDate);
-      if (!price) {
+      const converted = document.convertMoney(
+        raw,
+        sourceRef,
+        targetRef,
+        conversionDate,
+      );
+      if (!converted) {
         throw new GncXmlError(
           `No price for ${sourceRef.space}:${sourceRef.id} in ${targetRef.space}:${targetRef.id} as of ${conversionDate}`,
         );
       }
-      totals.set(account.guid, multiplyMoney(raw, price.value));
+      totals.set(account.guid, converted);
     }
     return totals;
   }
@@ -11269,24 +11293,10 @@ ${taxLineSection}
     const bookId = c.get("bookId");
     const account = guid ? await this.editableAccount(guid, bookId) : null;
     if (!account) return c.text("Account not found", 404);
-    if ((await this.childCount(guid, bookId)) > 0) {
-      return this.editAccountPage(
-        c,
-        guid,
-        "Move or delete this account's children before deleting it.",
-      );
-    }
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
-    if (
-      document.transactionsMatching({ accountGuid: guid, limit: 1 }).totalMatched > 0
-    ) {
-      return this.editAccountPage(
-        c,
-        guid,
-        "This account has transactions and cannot be deleted.",
-      );
-    }
+    const blocker = accountDeleteBlocker(document, guid);
+    if (blocker) return this.editAccountPage(c, guid, blocker);
     document.deleteAccount(guid);
     await this.store.save(bookId, document, nowIso());
     this.logAudit(
@@ -11416,10 +11426,12 @@ ${taxLineSection}
           `<option value="${escapeHtml(other.guid)}">${escapeHtml(reconcilePaths.get(other.guid) ?? other.name)} (${escapeHtml(accountTypeLabel(other.type))})</option>`,
       )
       .join("");
-    const interestSection = ["BANK", "CHECKING", "SAVINGS"].includes(
-      account.account_type,
-    )
-      ? `<div class="card form-card"><h2 style="margin-top:0">Enter interest payment</h2>
+    const interestSection =
+      account.autoInterestTransfer ||
+      ["BANK", "CHECKING", "SAVINGS", "MONEYMRKT", "CREDIT", "CREDITLINE"].includes(
+        account.account_type,
+      )
+        ? `<div class="card form-card"><h2 style="margin-top:0">Enter interest payment</h2>
 <p class="muted">Desktop GnuCash's Reconcile &rarr; Interest Payment. Positive amounts increase this bank account (interest earned, counter-split to income); negative amounts decrease it (interest charged, counter-split to expense).</p>
 <form method="post" action="/app/accounts/${escapeHtml(guid)}/reconcile/interest">
 <label for="interest_other">Income or expense account</label><select id="interest_other" name="other_account_id" required>${interestAccountOptions}</select>
@@ -11430,7 +11442,7 @@ ${taxLineSection}
 <label for="interest_memo">Memo (optional)</label><input id="interest_memo" name="memo" type="text" maxlength="200">
 <button type="submit">Record interest payment</button>
 </form></div>`
-      : "";
+        : "";
     const itemRows = rows
       .map(
         (row) =>
@@ -11563,11 +11575,25 @@ ${interestSection}
       beginningBalance: Money;
       endingBalance: Money;
       source: string;
+      reconciledAt?: string | null;
     },
     today = nowIso().slice(0, 10),
+    lockAccount = false,
   ): string {
-    return `<label for="account">Account</label>
-<select id="account" name="account" required>${this.statementAccountOptions(accounts, statement?.accountGuid ?? "")}</select>
+    const accountName = accounts.find(
+      (account) => account.guid === statement?.accountGuid,
+    )?.name;
+    const accountField =
+      lockAccount && statement
+        ? `<p><strong>Account:</strong> ${escapeHtml(accountName ?? statement.accountGuid)}</p>
+<input type="hidden" name="account" value="${escapeHtml(statement.accountGuid)}">`
+        : `<label for="account">Account</label>
+<select id="account" name="account" required>${this.statementAccountOptions(accounts, statement?.accountGuid ?? "")}</select>`;
+    const reconciledField = statement
+      ? `<label for="reconciled_at">Reconciled at (ISO timestamp; leave blank for not reconciled)</label>
+<input id="reconciled_at" name="reconciled_at" type="text" maxlength="64" value="${escapeHtml(statement.reconciledAt ?? "")}">`
+      : "";
+    return `${accountField}
 <label for="period_start">Period start</label>
 <input id="period_start" name="period_start" type="date" required value="${escapeHtml(statement?.periodStart ?? today)}">
 <label for="period_end">Period end</label>
@@ -11577,7 +11603,7 @@ ${interestSection}
 <label for="ending_balance">Ending balance</label>
 <input id="ending_balance" name="ending_balance" inputmode="decimal" required value="${escapeHtml(statement ? formatMoney(statement.endingBalance, 100n) : "0.00")}">
 <label for="source">Source (optional)</label>
-<input id="source" name="source" type="text" maxlength="120" value="${escapeHtml(statement?.source ?? "web")}">`;
+<input id="source" name="source" type="text" maxlength="120" value="${escapeHtml(statement?.source ?? "web")}">${reconciledField}`;
   }
 
   private parseStatementForm(
@@ -11749,7 +11775,7 @@ ${this.statementFormFields(accounts)}
         `<h1>Edit statement</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/app/statements/${escapeHtml(guid)}" class="form-card">
-${this.statementFormFields(accounts, statement)}
+${this.statementFormFields(accounts, statement, undefined, true)}
 <button type="submit">Save statement</button>
 </form>
 <div class="actions">
@@ -11770,9 +11796,33 @@ ${this.statementFormFields(accounts, statement)}
     const guid = c.req.param("guid") ?? "";
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
-    if (!document?.statement(guid)) return c.text("Statement not found", 404);
-    const parsed = this.parseStatementForm(document, await c.req.parseBody());
+    const existing = document?.statement(guid);
+    if (!document || !existing) return c.text("Statement not found", 404);
+    const body = await c.req.parseBody();
+    const parsed = this.parseStatementForm(document, body);
     if ("error" in parsed) return this.editStatementPage(c, guid, parsed.error);
+    if (parsed.accountGuid !== existing.accountGuid) {
+      return this.editStatementPage(
+        c,
+        guid,
+        "A recorded statement's account cannot be changed; delete and re-create the statement instead.",
+      );
+    }
+    let reconciledAt: string | null | undefined;
+    if ("reconciled_at" in body) {
+      const raw = formValue(body, "reconciled_at").trim();
+      if (raw.length > 64 || containsControlCharacter(raw)) {
+        return this.editStatementPage(c, guid, "Enter a valid reconciled timestamp.");
+      }
+      if (raw && !/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+        return this.editStatementPage(
+          c,
+          guid,
+          "Reconciled at must be an ISO timestamp like 2026-05-31T00:00:00.000Z, or blank.",
+        );
+      }
+      reconciledAt = raw === "" ? null : raw;
+    }
     try {
       document.updateStatement(guid, {
         periodStart: parsed.periodStart,
@@ -11780,6 +11830,7 @@ ${this.statementFormFields(accounts, statement)}
         beginningBalance: parsed.beginningBalance,
         endingBalance: parsed.endingBalance,
         source: parsed.source,
+        ...(reconciledAt !== undefined ? { reconciledAt } : {}),
       });
     } catch (error) {
       return this.editStatementPage(
@@ -12738,7 +12789,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <button type="submit">Import</button>
 </form>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Bank transactions</h2>
-<p class="muted">QIF, CSV and OFX/QFX statements are matched to your accounts with duplicate detection before anything is posted.</p>
+<p class="muted">QIF, CSV, OFX/QFX and MT940 statements are matched to your accounts with duplicate detection before anything is posted. Saved category/default maps can be managed in the <a href="/app/import/maps">Import Map Editor</a>.</p>
 <p><a class="cta" href="/app/import/transactions">Import transactions</a></p></div>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">CSV imports</h2>
 <p class="muted">Desktop GnuCash's other CSV helpers: <a href="/app/import/accounts">Import accounts from CSV</a>, <a href="/app/import/prices">Import prices from CSV</a>, and <a href="/app/import/customers-vendors">Import customers and vendors from CSV</a>.</p></div>
@@ -12916,7 +12967,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         c,
         "Import transactions",
         `<h1>Import bank transactions</h1>
-<p class="muted">QIF, CSV or OFX/QFX. Nothing is posted until you map the categories on the next screen.</p>
+<p class="muted">QIF, CSV, OFX/QFX or MT940. Nothing is posted until you map the categories on the next screen.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${
   targets.length === 0
@@ -12928,7 +12979,7 @@ ${
 ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escapeHtml(paths.get(account.guid) ?? account.name)} (${escapeHtml(accountTypeLabel(account.account_type))})</option>`).join("")}
 </select>
 <label for="statement">Statement file</label>
-<input id="statement" name="file" type="file" required accept=".qif,.csv,.ofx,.qfx,text/csv,application/x-ofx,application/vnd.intu.qfx">
+<input id="statement" name="file" type="file" required accept=".qif,.csv,.ofx,.qfx,.sta,.mt940,.txt,text/csv,application/x-ofx,application/vnd.intu.qfx">
 <button type="submit">Continue to mapping</button>
 </form>`
 }
@@ -12957,7 +13008,10 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
     }
     const file = body.file;
     if (!(file instanceof File)) {
-      return this.importTransactionsPage(c, "Choose a QIF, CSV or OFX file.");
+      return this.importTransactionsPage(
+        c,
+        "Choose a QIF, CSV, OFX/QFX or MT940 file.",
+      );
     }
     if (file.size > MAX_STATEMENT_IMPORT_BYTES) {
       return this.importTransactionsPage(
@@ -13042,6 +13096,279 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
       id,
     );
     return c.redirect(`/app/import/transactions/${id}`);
+  }
+
+  private importMapRow(
+    bookId: string,
+    id: string,
+  ): { id: string; name: string; kind: string; mapping_json: string } | null {
+    return (
+      this.rows<{ id: string; name: string; kind: string; mapping_json: string }>(
+        "SELECT id, name, kind, mapping_json FROM gcw_import_maps WHERE id = ? AND book_id = ? LIMIT 1",
+        id,
+        bookId,
+      )[0] ?? null
+    );
+  }
+
+  private parseImportMapJson(mappingJson: string): {
+    categories: Record<string, string>;
+    defaultAccount: string;
+  } {
+    try {
+      const parsed = JSON.parse(mappingJson) as {
+        categories?: Record<string, string>;
+        default_account?: string;
+      };
+      return {
+        categories:
+          parsed.categories && typeof parsed.categories === "object"
+            ? parsed.categories
+            : {},
+        defaultAccount:
+          typeof parsed.default_account === "string" ? parsed.default_account : "",
+      };
+    } catch {
+      return { categories: {}, defaultAccount: "" };
+    }
+  }
+
+  private async importMapsPage(c: BookContext, error = ""): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const maps = this.rows<{
+      id: string;
+      name: string;
+      kind: string;
+      mapping_json: string;
+    }>(
+      "SELECT id, name, kind, mapping_json FROM gcw_import_maps WHERE book_id = ? ORDER BY name COLLATE NOCASE",
+      bookId,
+    );
+    const accounts = await this.importAccounts(bookId);
+    const paths = accountRowPaths(await this.visibleAccountRows(bookId));
+    const rows = maps
+      .map((map) => {
+        const mapping = this.parseImportMapJson(map.mapping_json);
+        const defaultName = mapping.defaultAccount
+          ? (paths.get(mapping.defaultAccount) ??
+            accounts.find((account) => account.guid === mapping.defaultAccount)?.name ??
+            "missing account")
+          : "not set";
+        const categorySummary =
+          Object.entries(mapping.categories)
+            .map(
+              ([category, guid]) =>
+                `${category} → ${paths.get(guid) ?? accounts.find((account) => account.guid === guid)?.name ?? "missing account"}`,
+            )
+            .join("; ") || "none";
+        return `<tr><td><a href="/app/import/maps/${escapeHtml(map.id)}/edit">${escapeHtml(map.name)}</a></td><td>${escapeHtml(map.kind.toUpperCase())}</td><td>${escapeHtml(defaultName)}</td><td>${escapeHtml(categorySummary)}</td><td><a href="/app/import/maps/${escapeHtml(map.id)}/edit">Edit</a><form method="post" action="/app/import/maps/${escapeHtml(map.id)}/delete" style="display:inline"><button type="submit" class="secondary">Delete</button></form></td></tr>`;
+      })
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        "Import Map Editor",
+        `<h1>Import Map Editor</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p class="muted">Saved statement category and default-account maps for bank imports. Maps are scoped to this book; edit or delete one here, and load it from the mapping screen of a future statement import.</p>
+<table><thead><tr><th>Name</th><th>Kind</th><th>Default account</th><th>Categories</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="5">No saved import maps yet. Save a map while importing a statement to create one.</td></tr>`}</tbody></table>
+<p><a href="/app/import/transactions">Import bank transactions</a> · <a href="/app/import">Back to Import</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async editImportMapPage(
+    c: BookContext,
+    id: string,
+    error = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const map = this.importMapRow(bookId, id);
+    if (!map) return c.text("Import map not found", 404);
+    const mapping = this.parseImportMapJson(map.mapping_json);
+    const accounts = await this.importAccounts(bookId);
+    const allRows = await this.visibleAccountRows(bookId);
+    const validGuids = new Set(accounts.map((account) => account.guid));
+    const defaultSelected = validGuids.has(mapping.defaultAccount)
+      ? mapping.defaultAccount
+      : "";
+    const categories = Object.keys(mapping.categories).sort((left, right) =>
+      left.localeCompare(right),
+    );
+    const categoryRows = categories
+      .map((category, index) => {
+        const saved = mapping.categories[category];
+        const chosen = saved && validGuids.has(saved) ? saved : defaultSelected;
+        return `<tr><td>${escapeHtml(category)}</td><td><select name="category_${index}">${this.accountOptionsFor(allRows, accounts, chosen, "")}</select></td><td><label><input type="checkbox" name="remove_category_${index}"> Remove</label></td></tr>`;
+      })
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        "Edit import map",
+        `<h1>Edit import map</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p class="muted">Saved from a ${escapeHtml(map.kind.toUpperCase())} statement import.</p>
+<form method="post" action="/app/import/maps/${escapeHtml(map.id)}" class="form-card">
+<label for="map-name">Name</label>
+<input id="map-name" name="name" type="text" required maxlength="120" value="${escapeHtml(map.name)}">
+<label for="map-default">Default account</label>
+<select id="map-default" name="default_account" required>${this.accountOptionsFor(allRows, accounts, defaultSelected, "")}</select>
+${
+  categories.length > 0
+    ? `<h2>Categories</h2><table class="mapping-table"><thead><tr><th>Statement category</th><th>Account</th><th></th></tr></thead><tbody>${categoryRows}</tbody></table>`
+    : `<p class="muted">This map has no category overrides; every row uses the default account.</p>`
+}
+<h2>Add a category mapping</h2>
+<label for="new_category">Statement category</label>
+<input id="new_category" name="new_category" type="text" maxlength="120">
+<label for="new_category_account">Account</label>
+<select id="new_category_account" name="new_category_account">${this.accountOptionsFor(allRows, accounts, defaultSelected, "")}</select>
+<button type="submit">Save map</button>
+</form>
+<div class="actions"><a class="button secondary" href="/app/import/maps/${escapeHtml(map.id)}/delete/confirm">Delete saved map</a></div>
+<p><a href="/app/import/maps">Back to import maps</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async updateImportMapRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const id = c.req.param("id") ?? "";
+    const bookId = c.get("bookId");
+    const map = this.importMapRow(bookId, id);
+    if (!map) return c.text("Import map not found", 404);
+    const body = await c.req.parseBody();
+    const name = formValue(body, "name");
+    if (!name || name.length > 120) {
+      return this.editImportMapPage(
+        c,
+        id,
+        "Enter a map name of 120 characters or fewer.",
+      );
+    }
+    const duplicateName = this.rows<{ id: string }>(
+      "SELECT id FROM gcw_import_maps WHERE book_id = ? AND name = ? AND id <> ? LIMIT 1",
+      bookId,
+      name,
+      id,
+    )[0];
+    if (duplicateName) {
+      return this.editImportMapPage(
+        c,
+        id,
+        "A saved import map with that name already exists.",
+      );
+    }
+    const accounts = await this.importAccounts(bookId);
+    const validGuids = new Set(accounts.map((account) => account.guid));
+    const defaultValue = formValue(body, "default_account");
+    if (!validGuids.has(defaultValue)) {
+      return this.editImportMapPage(c, id, "Choose a valid default account.");
+    }
+    const existing = this.parseImportMapJson(map.mapping_json);
+    const categories = Object.keys(existing.categories).sort((left, right) =>
+      left.localeCompare(right),
+    );
+    const categoryAccounts: Record<string, string> = {};
+    for (const [index, category] of categories.entries()) {
+      if (body[`remove_category_${index}`] === "on") continue;
+      const guid = formValue(body, `category_${index}`) || defaultValue;
+      if (!validGuids.has(guid)) {
+        return this.editImportMapPage(c, id, `Choose a valid account for ${category}.`);
+      }
+      categoryAccounts[category] = guid;
+    }
+    const newCategory = formValue(body, "new_category").trim();
+    if (newCategory) {
+      if (newCategory.length > 120 || containsControlCharacter(newCategory)) {
+        return this.editImportMapPage(c, id, "Enter a valid category name.");
+      }
+      const guid = formValue(body, "new_category_account") || defaultValue;
+      if (!validGuids.has(guid)) {
+        return this.editImportMapPage(
+          c,
+          id,
+          `Choose a valid account for ${newCategory}.`,
+        );
+      }
+      categoryAccounts[newCategory] = guid;
+    }
+    updateImportMap(
+      this.sql,
+      id,
+      bookId,
+      name,
+      JSON.stringify({
+        categories: categoryAccounts,
+        default_account: defaultValue,
+      }),
+    );
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "update_import_map",
+      `Updated import map "${name}"`,
+      id,
+    );
+    return c.redirect("/app/import/maps");
+  }
+
+  private async deleteImportMapConfirmPage(
+    c: BookContext,
+    id: string,
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const map = this.importMapRow(bookId, id);
+    if (!map) return c.text("Import map not found", 404);
+    return c.html(
+      this.appPage(
+        c,
+        "Delete import map",
+        `<h1>Delete saved import map?</h1>
+<p class="error">This permanently deletes the saved mapping "${escapeHtml(map.name)}" for future statement imports. Already-posted transactions and existing statement files are not changed.</p>
+<form method="post" action="/app/import/maps/${escapeHtml(map.id)}/delete">
+<button type="submit" class="danger">Delete saved map</button>
+</form>
+<p><a href="/app/import/maps">Cancel</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async deleteImportMapRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const id = c.req.param("id") ?? "";
+    const bookId = c.get("bookId");
+    const map = this.importMapRow(bookId, id);
+    if (map) {
+      deleteImportMap(this.sql, id, bookId);
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "delete_import_map",
+        `Deleted import map "${map.name}"`,
+        id,
+      );
+    }
+    return c.redirect("/app/import/maps");
   }
 
   private async importMappingPage(
@@ -13161,7 +13488,7 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
 <p class="muted">${escapeHtml(batch.source.toUpperCase())} statement for <strong>${escapeHtml(target.name)}</strong> · ${rows.length} transaction${rows.length === 1 ? "" : "s"}${duplicateCount > 0 ? ` · <strong>${duplicateCount} possible duplicate${duplicateCount === 1 ? "" : "s"}</strong>` : ""}</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${warning ? `<p class="notice">${escapeHtml(warning)}</p>` : ""}
-${savedMaps.length > 0 ? `<p class="muted">Saved import maps: ${savedMapLinks}</p>` : ""}
+${savedMaps.length > 0 ? `<p class="muted">Saved import maps: ${savedMapLinks} &middot; <a href="/app/import/maps">Import Map Editor</a></p>` : `<p class="muted"><a href="/app/import/maps">Import Map Editor</a></p>`}
 <form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}">
 ${
   categories.length > 0
@@ -13250,18 +13577,29 @@ ${
     }
     const saveMapName = formValue(body, "save_map_name");
     if (saveMapName) {
-      this.sql.exec(
-        "INSERT INTO gcw_import_maps (id, book_id, name, kind, mapping_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        newGuid(),
+      const mapName = saveMapName.slice(0, 120);
+      const mappingJson = JSON.stringify({
+        categories: categoryAccounts,
+        default_account: defaultAccount.guid,
+      });
+      const existingMap = this.rows<{ id: string }>(
+        "SELECT id FROM gcw_import_maps WHERE book_id = ? AND name = ? LIMIT 1",
         bookId,
-        saveMapName.slice(0, 120),
-        batch.source,
-        JSON.stringify({
-          categories: categoryAccounts,
-          default_account: defaultAccount.guid,
-        }),
-        nowIso(),
-      );
+        mapName,
+      )[0];
+      if (existingMap) {
+        updateImportMap(this.sql, existingMap.id, bookId, mapName, mappingJson);
+      } else {
+        this.sql.exec(
+          "INSERT INTO gcw_import_maps (id, book_id, name, kind, mapping_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+          newGuid(),
+          bookId,
+          mapName,
+          batch.source,
+          mappingJson,
+          nowIso(),
+        );
+      }
     }
     const planned = planImport(selected, {
       targetAccountGuid: target.guid,
@@ -14027,7 +14365,7 @@ ${
 <div class="card"><h3 style="margin-top:0">Tax schedules</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/schedule-c">Schedule C</a></li><li><a href="/app/reports/schedule-e">Schedule E</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Reshapes your own numbers into these schedules' line items -- not tax advice. See each report for the full disclaimer; CSV, Excel and TXF export links are on each schedule page.</p></div>
 <div class="card card-wide"><h3 style="margin-top:0">Export</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/export/xml">Download .gnucash (gzip XML)</a> &middot; <a href="/app/export/sqlite.gnucash">Download .gnucash (SQLite)</a></li><li><a href="/app/export/quickbooks.iif">Export to QuickBooks (.IIF)</a></li><li><a href="/app/export/quickbooks-coa.csv">QuickBooks Online: Chart of Accounts (CSV)</a> &middot; <a href="/app/export/quickbooks-coa.xlsx">Excel</a></li><li><a href="/app/export/quickbooks-journal.csv">QuickBooks Online: Journal Entries (CSV)</a> &middot; <a href="/app/export/quickbooks-journal.xlsx">Excel</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Your full chart of accounts and every transaction, in the file format QuickBooks Desktop imports. QuickBooks Online's own Import Data screen can bring in the chart of accounts (you match up its columns as you upload); both QuickBooks Online downloads above are laid out for the common third-party importer apps (e.g. SaasAnt Transactions, Rightworks Transaction Pro) your accountant or bookkeeper may already use to bring in a whole journal &mdash; not a one-click "import into QuickBooks Online" button.</p></div>
 </div>
-<p class="muted">Closing entries from Tools &rarr; Close Book are excluded from the Income Statement and Transaction Report by default and included in Trial Balance/Balance Sheet raw balances like GnuCash. Custom Scheme/Guile reports and non-SimpleFIN online banking are the only out-of-scope workflows; every built-in report (including Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter, Balance Forecast and Transaction Breakdown) is above. Invoice/bill print pages use the built-in Classic, Compact, Formal or Tax Invoice layout chosen in Settings &rarr; Company &amp; invoice details (browser Print / Save as PDF).</p>`,
+<p class="muted">Closing entries from Tools &rarr; Close Book are excluded from the Income Statement and Transaction Report by default and included in Trial Balance/Balance Sheet raw balances like GnuCash. Every report Saldima implements is above; GnuCash's custom Scheme/Guile and sample/eguile report variants, pie/line charts, Custom Multicolumn/Dashboard, Income and GST Statement and separate printable General Journal report are not built, and non-SimpleFIN online banking is out of scope (see <a href="/app/help">Help</a> and the repo's docs/plans/gnucash-parity.md). Invoice/bill print pages use the built-in Classic, Compact, Formal or Tax Invoice layout chosen in Settings &rarr; Company &amp; invoice details (browser Print / Save as PDF).</p>`,
       ),
       200,
     );
@@ -14664,19 +15002,21 @@ ${rowsHtml || `<tr><td colspan="5">No transactions in this period.</td></tr>`}
 <input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}"></div>
 <div class="filter-field"><label for="to">To</label>
 <input id="to" name="to" type="date" value="${escapeHtml(toRaw)}"></div>
+<div class="filter-field"><label for="currency">Report currency</label>
+<input id="currency" name="currency" placeholder="e.g. USD" value="${escapeHtml(currency)}"></div>
 <label class="inline-check"><input type="checkbox" name="include_closing"${includeClosing ? " checked" : ""}> Include closing entries</label>
 <label class="inline-check"><input type="checkbox" name="include_voided"${includeVoided ? " checked" : ""}> Include voided</label>
 <button type="submit">Apply</button>
 </div>
-<div class="filter-presets"><div class="filter-group">${periodPresetLinks("/app/reports/transaction", today, fromRaw, toRaw, { ...(accountGuid ? { account: accountGuid } : {}), ...(includeClosing ? { include_closing: "on" } : {}), ...(includeVoided ? { include_voided: "on" } : {}) })}</div></div>
+<div class="filter-presets"><div class="filter-group">${periodPresetLinks("/app/reports/transaction", today, fromRaw, toRaw, { ...(accountGuid ? { account: accountGuid } : {}), ...(currency ? { currency } : {}), ...(includeClosing ? { include_closing: "on" } : {}), ...(includeVoided ? { include_voided: "on" } : {}) })}</div></div>
 </form>
 <div class="card" style="margin-top:1rem">
-<p class="muted" style="margin-top:0">${periodLabel}</p>
+<p class="muted" style="margin-top:0">${periodLabel}${currency ? ` · converted to ${escapeHtml(currency)}` : ""}</p>
 ${body}
 </div>
-<p><a href="/app/reports/transaction/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}&account=${encodeURIComponent(accountGuid)}${includeClosing ? "&include_closing=on" : ""}${includeVoided ? "&include_voided=on" : ""}">Print / Save as PDF</a>${
+<p><a href="/app/reports/transaction/print?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}&account=${encodeURIComponent(accountGuid)}${currency ? `&currency=${encodeURIComponent(currency)}` : ""}${includeClosing ? "&include_closing=on" : ""}${includeVoided ? "&include_voided=on" : ""}">Print / Save as PDF</a>${
           showAccountColumn
-            ? ` · <a href="/app/reports/transaction/csv?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}">Export general ledger (CSV)</a> · <a href="/app/reports/transaction/xlsx?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}">Export general ledger (Excel)</a>`
+            ? ` · <a href="/app/reports/transaction/csv?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}${currency ? `&currency=${encodeURIComponent(currency)}` : ""}">Export general ledger (CSV)</a> · <a href="/app/reports/transaction/xlsx?from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}${currency ? `&currency=${encodeURIComponent(currency)}` : ""}">Export general ledger (Excel)</a>`
             : ""
         } · <a href="/app/reports">Back to Reports</a></p>`,
       ),
@@ -15713,10 +16053,20 @@ ${body}
     // specifically (every account's activity); a single account's own
     // register already has its own export at
     // `/app/accounts/:guid/export/{csv,qif}`.
-    const splits = await this.splitRowsInRange(bookId, {
+    let splits = await this.splitRowsInRange(bookId, {
       ...(period.from && { from: period.from }),
       ...(period.to && { to: period.to }),
     });
+    const currency = (c.req.query("currency") ?? "").trim();
+    if (currency) {
+      splits = this.convertReportSplits(
+        (await this.store.get(bookId)) as GncXmlDocument,
+        splits,
+        currency,
+        toRaw || today,
+        this.bookById(bookId)?.currency ?? "USD",
+      );
+    }
     const report = transactionReport(accounts, splits, { period });
     return { report, accounts };
   }
@@ -16606,7 +16956,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Importing a bank statement",
-        "Upload a QIF, CSV or OFX/QFX file against the bank or card account it belongs to. Map statement categories to accounts, then post. Rows matching an existing posting on the same account, amount and a date within three days are marked as possible duplicates and skipped unless you include them.",
+        "Upload a QIF, CSV, OFX/QFX or MT940 file against the bank or card account it belongs to. Map statement categories to accounts, optionally save that mapping as a named import map (manage saved maps in the Import Map Editor), then post. Rows matching an existing posting on the same account, amount and a date within three days are marked as possible duplicates and skipped unless you include them. Investment QIF and OFX investment-statement files are rejected with a clear message -- import a .gnucash file for securities and investment history.",
       ],
       [
         "Linking a bank account",
@@ -16614,11 +16964,11 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Reports",
-        "Saldima's Reports page includes Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Equity Statement, General Ledger, Average Balance, Sales Tax Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation Report, Customer/Vendor/Employee/Job Owner Report, Customer/Vendor/Employee/Job Summary, Future Scheduled Transactions Summary, Transaction Breakdown, Capital Gains, Portfolio Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter, Balance Forecast, A/R and A/P Aging, Monthly Multicolumn reports, Saved report configurations, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts, Budget Reports plus Budget Income Statement and Budget Balance Sheet (from each Budget) and Schedule C/E tax schedules with CSV/Excel/TXF exports. Each report page has its own date range or as-of date and a Print / Save as PDF link; the five core reports (Balance Sheet, Income Statement, Trial Balance, Account Summary, Transaction Report) also accept optional Report-currency conversion, and Multicolumn Reports accept a report currency on MCP. Closing entries from Close Book are excluded from Income Statement and Transaction Report by default. Custom Scheme/Guile reports are not supported (see the repo's docs/research/scheme-custom-reports.md feasibility investigation).",
+        "Saldima's Reports page includes Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Equity Statement, General Ledger, Average Balance, Sales Tax Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation Report, Customer/Vendor/Employee/Job Owner Report, Customer/Vendor/Employee/Job Summary, Future Scheduled Transactions Summary, Transaction Breakdown, Capital Gains, Portfolio Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter, Balance Forecast, A/R and A/P Aging, Monthly Multicolumn reports, Saved report configurations, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts, Budget Reports plus Budget Income Statement and Budget Balance Sheet (from each Budget) and Schedule C/E tax schedules with CSV/Excel/TXF exports. Each report page has its own date range or as-of date and a Print / Save as PDF link; the five core reports (Balance Sheet, Income Statement, Trial Balance, Account Summary, Transaction Report) also accept optional Report-currency conversion, and Multicolumn Reports accept a report currency on MCP. Closing entries from Close Book are excluded from Income Statement and Transaction Report by default. Custom Scheme/Guile reports, sample/eguile report variants, pie/line charts, Custom Multicolumn/Dashboard, Income and GST Statement and a separate printable General Journal report are not built (see the repo's docs/research/scheme-custom-reports.md feasibility investigation and docs/plans/gnucash-parity.md).",
       ],
       [
         "Tools, securities and investments",
-        'Tools includes <a href="/app/scheduled">Scheduled Transactions</a> (with exact arithmetic split formulas, memo/action fields and Postpone), <a href="/app/prices">Price Database</a> (exact rational precision, nearest-price conversion using either a direct or reciprocal stored pair, and Get Quotes online fetching from a fixed symbol-validated Yahoo Finance endpoint with source <code>yahoo</code>), <a href="/app/prices/convert">Convert money</a>, <a href="/app/tools/exchange">Currency / commodity exchange</a> (posts GnuCash-style Trading account splits automatically), <a href="/app/securities">Securities</a> (Security Editor), <a href="/app/tools/stock-split">Stock split helper</a> and the lot-based <a href="/app/reports/capital-gains">Capital Gains report</a>, the <a href="/app/reports/advanced-portfolio">Advanced Portfolio</a>, <a href="/app/reports/investment-lots">Investment Lots</a>, <a href="/app/reports/ifrs-cost-basis">IFRS Cost Basis</a>, <a href="/app/reports/price-scatter">Price Scatter</a>, <a href="/app/reports/balance-forecast">Balance Forecast</a> and <a href="/app/reports/transaction-breakdown">Transaction Breakdown</a> reports, <a href="/app/tools/calculator">Financial calculator</a>, <a href="/app/tools/loan">Loan repayment calculator</a> and <a href="/app/tools/close-book">Close Book</a>. Scheduled formulas support decimal literals, + - * / ^ and parentheses -- not general Guile expressions. Accounts carry the GnuCash Income Tax Info fields and the Opening Balance helper (equity-type opening-balance account per currency). Stock/Mutual Fund accounts hold share quantities from the Journal; report market values use stored prices (use Get Quotes on Prices to refresh them).',
+        'Tools includes <a href="/app/scheduled">Scheduled Transactions</a> (with exact arithmetic split formulas, memo/action fields and Postpone), <a href="/app/prices">Price Database</a> (exact rational precision, nearest-price conversion using either a direct or reciprocal stored pair, and Get Quotes online fetching from a fixed symbol-validated Yahoo Finance endpoint with source <code>yahoo</code>), <a href="/app/prices/convert">Convert money</a>, <a href="/app/tools/exchange">Currency / commodity exchange</a> (posts GnuCash-style Trading account splits automatically), <a href="/app/securities">Securities</a> (Security Editor), <a href="/app/import/maps">Import Map Editor</a>, <a href="/app/tools/stock-split">Stock split helper</a> and the lot-based <a href="/app/reports/capital-gains">Capital Gains report</a>, the <a href="/app/reports/advanced-portfolio">Advanced Portfolio</a>, <a href="/app/reports/investment-lots">Investment Lots</a>, <a href="/app/reports/ifrs-cost-basis">IFRS Cost Basis</a>, <a href="/app/reports/price-scatter">Price Scatter</a>, <a href="/app/reports/balance-forecast">Balance Forecast</a> and <a href="/app/reports/transaction-breakdown">Transaction Breakdown</a> reports, <a href="/app/tools/calculator">Financial calculator</a>, <a href="/app/tools/loan">Loan repayment calculator</a> and <a href="/app/tools/close-book">Close Book</a>. Scheduled formulas support decimal literals, + - * / ^ and parentheses -- not general Guile expressions. GnuCash\'s Stock Transaction Assistant, billable/chargeback invoice lines, bill/invoice CSV import and automatic FIFO lot scrubbing are not built (see docs/plans/gnucash-parity.md). Accounts carry the GnuCash Income Tax Info fields and the Opening Balance helper (equity-type opening-balance account per currency). Stock/Mutual Fund accounts hold share quantities from the Journal; report market values use stored prices (use Get Quotes on Prices to refresh them).',
       ],
       [
         "Closing the books",
@@ -16634,7 +16984,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "General ledger and tax schedule exports",
-        'The dedicated General Ledger report groups every account\'s postings for a period with opening, running and ending balances plus the offsetting transfer account, and the Transaction Report (with its general-ledger CSV and Excel export) gives the flat all-accounts listing an auditor or tax professional can open directly. The Transaction Breakdown report adds one row per transaction with a column per linked account. <a href="/app/reports/schedule-c">Schedule C</a> and <a href="/app/reports/schedule-e">Schedule E</a> reshape the same numbers into those IRS schedules\' line items instead, with an optional Qualified Joint Venture split on Schedule C, each exportable as CSV or Excel too. Not tax advice -- have your tax professional confirm every line before you file.',
+        'The dedicated General Ledger report groups every account\'s postings for a period with opening, running and ending balances plus the offsetting transfer account, and the Transaction Report (with its general-ledger CSV and Excel export) gives the flat all-accounts listing an auditor or tax professional can open directly. The Transaction Breakdown report adds one row per transaction with a column per linked account. <a href="/app/reports/schedule-c">Schedule C</a> and <a href="/app/reports/schedule-e">Schedule E</a> reshape the same numbers into those IRS schedules\' line items instead, with an optional Qualified Joint Venture split on Schedule C, each exportable as CSV or Excel too. GnuCash\'s separate printable General Journal report is not built (the interactive <a href="/app/journal">General Journal</a> is the register view). Not tax advice -- have your tax professional confirm every line before you file.',
       ],
       [
         "Connect an AI assistant",
@@ -19202,11 +19552,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 
     const accounts = await this.budgetableAccountRows(bookId);
     const body = await c.req.parseBody();
+    const updates: Array<{ accountGuid: string; index: number; value: Money | null }> =
+      [];
     for (const account of accounts) {
       for (let index = 0; index < budget.periodCount; index += 1) {
         const raw = formValue(body, `amount-${account.guid}-${index}`).trim();
         if (raw === "") {
-          document.setBudgetAmount(budget.guid, account.guid, index, null);
+          updates.push({ accountGuid: account.guid, index, value: null });
           continue;
         }
         let value: Money;
@@ -19218,8 +19570,16 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             `"${raw}" isn't a valid amount for ${account.name}, period ${index}.`,
           );
         }
-        document.setBudgetAmount(budget.guid, account.guid, index, value);
+        updates.push({ accountGuid: account.guid, index, value });
       }
+    }
+    for (const update of updates) {
+      document.setBudgetAmount(
+        budget.guid,
+        update.accountGuid,
+        update.index,
+        update.value,
+      );
     }
     await this.store.save(bookId, document, nowIso());
     this.logAudit(
@@ -25740,13 +26100,17 @@ ${output}`,
     const date = formValue(body, "credit_date") || nowIso().slice(0, 10);
     let result: ReturnType<typeof toolApplyCredit>;
     try {
-      result = toolApplyCredit(document, this.bookById(bookId)?.currency ?? "USD", {
-        target_kind: targetKind,
-        target_id: guid,
-        credit_lot_id: creditLotId,
-        date,
-        ...(creditAmount ? { amount: creditAmount } : {}),
-      });
+      result = toolApplyCredit(
+        document,
+        target.currency?.id ?? this.bookById(bookId)?.currency ?? "USD",
+        {
+          target_kind: targetKind,
+          target_id: guid,
+          credit_lot_id: creditLotId,
+          date,
+          ...(creditAmount ? { amount: creditAmount } : {}),
+        },
+      );
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Could not apply that credit.";
@@ -25880,28 +26244,26 @@ ${
     if (!document) return c.text("Book not found", 404);
     const body = await c.req.parseBody();
     const partyId = formValue(body, "party");
-    const kind = document.customer(partyId)
-      ? "customer"
-      : document.vendor(partyId)
-        ? "vendor"
-        : null;
+    const customer = document.customer(partyId);
+    const vendor = customer ? null : document.vendor(partyId);
+    const kind = customer ? "customer" : vendor ? "vendor" : null;
     if (!kind) return this.lotsPage(c, "", "Choose a valid customer or vendor.");
+    const partyCurrency =
+      (customer?.currency ?? vendor?.currency)?.id ??
+      this.bookById(bookId)?.currency ??
+      "USD";
     try {
-      const result = toolRecordPrepayment(
-        document,
-        this.bookById(bookId)?.currency ?? "USD",
-        {
-          kind,
-          party_id: partyId,
-          account_id: formValue(body, "account"),
-          control_account_id: formValue(body, "control_account"),
-          amount: formValue(body, "amount"),
-          date: formValue(body, "date"),
-          ...(formValue(body, "description")
-            ? { description: formValue(body, "description") }
-            : {}),
-        },
-      );
+      const result = toolRecordPrepayment(document, partyCurrency, {
+        kind,
+        party_id: partyId,
+        account_id: formValue(body, "account"),
+        control_account_id: formValue(body, "control_account"),
+        amount: formValue(body, "amount"),
+        date: formValue(body, "date"),
+        ...(formValue(body, "description")
+          ? { description: formValue(body, "description") }
+          : {}),
+      });
       await this.store.save(bookId, document, nowIso());
       this.logAudit(
         bookId,
@@ -25936,18 +26298,19 @@ ${
     // optional :lotId route form.
     const lotId = c.req.param("lotId") ?? formValue(body, "lot");
     const amount = formValue(body, "refund_amount") || formValue(body, "amount");
+    const lot = document.lot(lotId);
+    const lotControl = lot ? document.account(lot.accountGuid) : null;
+    const lotCurrency =
+      lotControl?.commodity?.space === "CURRENCY"
+        ? lotControl.commodity.id
+        : (this.bookById(bookId)?.currency ?? "USD");
     try {
-      const result = toolRefundPrepayment(
-        document,
-        this.bookById(bookId)?.currency ?? "USD",
-        {
-          lot_id: lotId,
-          account_id:
-            formValue(body, "refund_account") || formValue(body, "account_id"),
-          date: formValue(body, "refund_date") || formValue(body, "date"),
-          ...(amount ? { amount } : {}),
-        },
-      );
+      const result = toolRefundPrepayment(document, lotCurrency, {
+        lot_id: lotId,
+        account_id: formValue(body, "refund_account") || formValue(body, "account_id"),
+        date: formValue(body, "refund_date") || formValue(body, "date"),
+        ...(amount ? { amount } : {}),
+      });
       await this.store.save(bookId, document, nowIso());
       this.logAudit(
         bookId,
@@ -26158,6 +26521,8 @@ ${body}
     const bookCurrency = this.bookById(bookId)?.currency ?? "USD";
     const today = nowIso().slice(0, 10);
     const asOf = (c.req.query("as_of") ?? today).trim() || today;
+    const currencyRaw = (c.req.query("currency") ?? bookCurrency).trim().toUpperCase();
+    const currency = /^[A-Z]{3}$/.test(currencyRaw) ? currencyRaw : bookCurrency;
     const accounts = document
       .accounts()
       .filter((account) => account.type === "STOCK" || account.type === "MUTUAL");
@@ -26178,7 +26543,7 @@ ${body}
       const priceEntry = account.commodity
         ? document.nearestPrice(
             account.commodity,
-            { space: "CURRENCY", id: bookCurrency },
+            { space: "CURRENCY", id: currency },
             asOf,
           )
         : null;
@@ -26195,20 +26560,20 @@ ${body}
         marketValue,
       };
     });
-    const report = portfolioReport(holdings, { asOf, currency: bookCurrency });
+    const report = portfolioReport(holdings, { asOf, currency });
     const rows = report.holdings
       .map(
         (row) =>
           `<tr><td>${escapeHtml(row.account)}</td><td>${escapeHtml(row.symbol)}</td><td class="amount">${escapeHtml(formatDecimal(row.units, 6))}</td><td class="amount">${formatMoney(row.bookValue, 100n)}</td><td class="amount">${row.price ? escapeHtml(formatDecimal(row.price, 6)) : `<span class="muted">no price</span>`}</td><td class="amount">${row.marketValue ? formatMoney(row.marketValue, 100n) : "—"}</td><td class="amount">${row.unrealizedGain ? formatMoney(row.unrealizedGain, 100n) : "—"}</td></tr>`,
       )
       .join("");
-    const body = `<table><thead><tr><th>Account</th><th>Symbol</th><th class="amount">Units</th><th class="amount">Book value</th><th class="amount">Nearest price (${escapeHtml(bookCurrency)})</th><th class="amount">Market value</th><th class="amount">Unrealized gain</th></tr></thead><tbody>
+    const body = `<table><thead><tr><th>Account</th><th>Symbol</th><th class="amount">Units</th><th class="amount">Book value</th><th class="amount">Nearest price (${escapeHtml(currency)})</th><th class="amount">Market value</th><th class="amount">Unrealized gain</th></tr></thead><tbody>
 ${rows || `<tr><td colspan="7" class="muted">No Stock or Mutual Fund accounts in this book.</td></tr>`}
 <tr class="total grand-total"><td colspan="3">Totals</td><td class="amount">${formatMoney(report.totalBookValue, 100n)}</td><td></td><td class="amount">${formatMoney(report.totalMarketValue, 100n)}</td><td class="amount">${formatMoney(report.totalUnrealizedGain, 100n)}</td></tr></tbody></table>
 <p class="muted">${report.unpricedAccounts > 0 ? `${report.unpricedAccounts} account${report.unpricedAccounts === 1 ? " has" : "s have"} no price in the Price Database, so market value and gain exclude them. ` : ""}Market values use the nearest stored price on or before the as-of date; use Price Database → Get Quotes to fetch current online prices.</p>`;
     if (print) {
       return c.html(
-        reportPrintPage("Portfolio Report", `as of ${asOf} (${bookCurrency})`, body),
+        reportPrintPage("Portfolio Report", `as of ${asOf} (${currency})`, body),
         200,
       );
     }
@@ -26217,9 +26582,9 @@ ${rows || `<tr><td colspan="7" class="muted">No Stock or Mutual Fund accounts in
         c,
         "Portfolio Report",
         `<h1>Portfolio Report</h1>
-<form method="get" action="/app/reports/portfolio" class="card filter-bar"><div class="filter-fields"><div class="filter-field"><label for="as_of">As of</label><input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}"></div><button type="submit">Apply</button></div></form>
+<form method="get" action="/app/reports/portfolio" class="card filter-bar"><div class="filter-fields"><div class="filter-field"><label for="as_of">As of</label><input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}"></div><div class="filter-field"><label for="currency">Report currency</label><input id="currency" name="currency" maxlength="3" placeholder="e.g. USD" value="${escapeHtml(currency)}"></div><button type="submit">Apply</button></div></form>
 <div class="card" style="margin-top:1rem">${body}</div>
-<p><a href="/app/reports/portfolio/print?as_of=${encodeURIComponent(asOf)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+<p><a href="/app/reports/portfolio/print?as_of=${encodeURIComponent(asOf)}&currency=${encodeURIComponent(currency)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
       ),
       200,
     );
@@ -28095,6 +28460,8 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
     const yearRaw = c.req.query("year") ?? today.slice(0, 4);
     const year = /^\d{4}$/.test(yearRaw) ? yearRaw : today.slice(0, 4);
     const kind = c.req.query("report") === "balance" ? "balance" : "income";
+    const currencyRaw = (c.req.query("currency") ?? "").trim().toUpperCase();
+    const currency = /^[A-Z]{3}$/.test(currencyRaw) ? currencyRaw : "";
     const months = Array.from({ length: 12 }, (_, index) => {
       const month = String(index + 1).padStart(2, "0");
       const lastDay = String(daysInMonth(Number(year), index + 1)).padStart(2, "0");
@@ -28111,11 +28478,18 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
     for (const month of months) {
       const totals =
         kind === "income"
-          ? await this.periodActivityTotals(bookId, accounts, {
-              from: month.from,
-              to: month.to,
-            })
-          : await this.accountBalanceTotals(bookId, accounts, month.to);
+          ? await this.periodActivityTotals(
+              bookId,
+              accounts,
+              { from: month.from, to: month.to },
+              currency || undefined,
+            )
+          : await this.accountBalanceTotals(
+              bookId,
+              accounts,
+              month.to,
+              currency || undefined,
+            );
       columns.push({ label: month.label, rows: totals });
     }
     const accountRows =
@@ -28179,9 +28553,10 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
 <form method="get" action="/app/reports/multicolumn" class="card filter-bar"><div class="filter-fields">
 <div class="filter-field"><label for="report">Report</label><select id="report" name="report"><option value="income"${kind === "income" ? " selected" : ""}>Income Statement by Month</option><option value="balance"${kind === "balance" ? " selected" : ""}>Balance Sheet by Month</option></select></div>
 <div class="filter-field"><label for="year">Year</label><input id="year" name="year" type="number" min="1900" max="9999" value="${escapeHtml(year)}"></div>
+<div class="filter-field"><label for="currency">Report currency</label><input id="currency" name="currency" maxlength="3" placeholder="e.g. USD" value="${escapeHtml(currency)}"></div>
 <button type="submit">Apply</button></div></form>
 <div class="card" style="margin-top:1rem;overflow-x:auto">${body}</div>
-<p><a href="/app/reports/multicolumn/print?report=${kind}&year=${encodeURIComponent(year)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+<p><a href="/app/reports/multicolumn/print?report=${kind}&year=${encodeURIComponent(year)}${currency ? `&currency=${encodeURIComponent(currency)}` : ""}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
       ),
       200,
     );

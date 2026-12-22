@@ -80,6 +80,22 @@ T1.00
     expect(() => parseQif("not a qif file")).toThrow(ImportFormatError);
   });
 
+  it("rejects investment QIF records with a clear error instead of misreading them as bank rows", () => {
+    const investmentQif = `!Type:Invst
+D01/15/2024
+NBuy
+YACME
+I10.00
+Q10
+T-100.00
+^
+`;
+    expect(() => parseQif(investmentQif)).toThrow(/investment QIF/i);
+    expect(() => parseImportFile("brokerage.qif", investmentQif)).toThrow(
+      /investment QIF/i,
+    );
+  });
+
   it("keeps the last record without a terminator and warns about odd splits", () => {
     const result = parseQif(`!Type:Bank
 !Option:AutoSwitch
@@ -126,7 +142,7 @@ $9.00
         date: "2026-03-01",
         amount: { num: -6000n, denom: 100n },
         payee: "Store",
-        memo: "",
+        memo: "Split purchase",
         reference: "",
         category: "",
         splits: [
@@ -151,7 +167,7 @@ $9.00
         date: "2026-03-01",
         amount: { num: -6000n, denom: 100n },
         payee: "Store",
-        memo: "",
+        memo: "Split purchase",
         reference: "",
         category: "",
         splits: [
@@ -162,9 +178,18 @@ $9.00
     ];
     const serialized = serializeCsv(rows);
     expect(serialized).toContain("Food:Groceries=-40.00; Household=-20.00");
-    expect(parseCsv(serialized).rows[0]?.category).toBe(
-      "Food:Groceries=-40.00; Household=-20.00",
-    );
+    const roundTripped = parseCsv(serialized);
+    expect(roundTripped.rows[0]?.memo).toBe("Split purchase");
+    expect(roundTripped.rows[0]?.category).toBe("");
+    expect(
+      roundTripped.rows[0]?.splits.map((split) => [
+        split.category,
+        formatMoney(split.amount, 100n),
+      ]),
+    ).toEqual([
+      ["Food:Groceries", "-40.00"],
+      ["Household", "-20.00"],
+    ]);
   });
 
   it("omits blank optional fields when serializing", () => {
@@ -359,10 +384,73 @@ describe("OFX", () => {
   it("rejects files without transactions", () => {
     expect(() => parseOfx("<OFX></OFX>")).toThrow(ImportFormatError);
   });
+
+  it("rejects investment OFX statements with a clear error instead of as an empty statement", () => {
+    const investmentOfx = `OFXHEADER:100
+<OFX><INVSTMTRS><INVTRANLIST><BUYSTMT><INVBUY><INVTRAN>
+<FITID>1<DTTRADE>20240115
+</INVTRAN><SECID><UNIQUEID>ACME</UNIQUEID></SECID><UNITS>10<TOTAL>-100</TOTAL></INVBUY></BUYSTMT></INVTRANLIST></INVSTMTRS></OFX>`;
+    expect(() => parseOfx(investmentOfx)).toThrow(/investment OFX/i);
+    expect(() => parseImportFile("brokerage.ofx", investmentOfx)).toThrow(
+      /investment OFX/i,
+    );
+  });
+});
+
+describe("MT940", () => {
+  const MT940 = `:20:STMT20240115
+:25:DE89370400440532013000
+:60F:C240114USD1000,00
+:61:2401150115D45,67NTRFREF123//BANKREF
+:86:Card purchase
+:61:2401160116C1500,00NTRFN2024//BANKREF2
+:86:Client payment?00SEPA?20Round 3
+:62F:C240116USD2454,33
+-`;
+
+  it("parses statement lines with signs, dates, references and descriptions", () => {
+    const result = parseImportFile("statement.mt940", MT940);
+    expect(result.source).toBe("mt940");
+    expect(result.rows).toHaveLength(2);
+    expect(result.rows[0]).toMatchObject({
+      date: "2024-01-15",
+      reference: "REF123",
+    });
+    expect(result.rows[0]?.payee).toContain("Card purchase");
+    expect(result.rows[1]?.payee).toContain("Client payment");
+    expect(amounts(result.rows)).toEqual(["-45.67", "1500.00"]);
+    expect(detectImportSource("statement.txt", MT940)).toBe("mt940");
+  });
+
+  it("supports debit and credit reversal markers and skips unusable lines", () => {
+    const result = parseImportFile(
+      "statement.sta",
+      `:20:REVERSALS
+:61:240201D10,00NTRFREF1
+:61:240202RD5,50NTRFREF2
+:61:240203C20,00NTRFREF3
+:61:240204RC1,25NTRFREF4
+:61:badline
+:62F:C240204USD24,75
+-`,
+    );
+    // RD reverses a debit (money back in); RC reverses a credit (money out).
+    expect(amounts(result.rows)).toEqual(["-10.00", "5.50", "20.00", "-1.25"]);
+    expect(result.warnings).toHaveLength(1);
+  });
+
+  it("rejects an MT940 file with no usable transactions", () => {
+    expect(() =>
+      parseImportFile("empty.mt940", ":20:X\n:62F:C240204USD0,00\n"),
+    ).toThrow(ImportFormatError);
+  });
 });
 
 describe("format detection", () => {
-  it("sniffs QIF, OFX and CSV regardless of extension", () => {
+  it("sniffs QIF, OFX, MT940 and CSV regardless of extension", () => {
+    expect(detectImportSource("statement.txt", ":20:REF\n:61:240115D1,00NTRF\n")).toBe(
+      "mt940",
+    );
     expect(detectImportSource("statement.txt", QIF)).toBe("qif");
     expect(detectImportSource("statement.csv", OFX_SGML)).toBe("ofx");
     expect(detectImportSource("statement.qif", "Date,Amount\n2024-01-01,5.00")).toBe(

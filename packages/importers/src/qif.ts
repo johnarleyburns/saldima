@@ -48,6 +48,11 @@ function finishSplit(
 }
 
 export function parseQif(text: string): ImportResult {
+  if (/(^|\n)\s*!Type:\s*Invst\b/i.test(text)) {
+    throw new ImportFormatError(
+      "Investment QIF records are not supported by bank-statement import; import a .gnucash file to bring in securities and investment transactions.",
+    );
+  }
   const rows: ImportRow[] = [];
   const warnings: string[] = [];
   let record = blankRecord();

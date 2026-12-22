@@ -3097,13 +3097,21 @@ export class GncXmlDocument {
     }
     this.insertAccountNode(accountNode);
     this.accountNodes.set(guid, accountNode);
+    const commodityFraction =
+      input.commodityScu ??
+      this.commodities().find(
+        (commodity) =>
+          commodity.space === input.commodity.space &&
+          commodity.id === input.commodity.id,
+      )?.fraction ??
+      100;
     this.accountTable.push({
       guid,
       name: input.name,
       type: input.type,
       parentGuid: input.parentGuid,
       commodity: input.commodity,
-      commodityScu: input.commodityScu ?? 100,
+      commodityScu: commodityFraction,
       code: input.code ?? "",
       description: input.description ?? "",
     });
@@ -5366,6 +5374,12 @@ export class GncXmlDocument {
     patch: { readonly title?: string; readonly notes?: string },
   ): XmlLot {
     this.assertRichFeature("lots");
+    if (patch.title !== undefined && patch.title.length > 200) {
+      throw new GncXmlError("Lot title must be 200 characters or fewer.");
+    }
+    if (patch.notes !== undefined && patch.notes.length > 2000) {
+      throw new GncXmlError("Lot notes must be 2000 characters or fewer.");
+    }
     for (const [accountGuid, accountNode] of this.accountNodes) {
       const lotsNode = first(accountNode, "lots");
       if (!lotsNode) continue;

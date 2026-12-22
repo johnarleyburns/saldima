@@ -131,7 +131,7 @@ packages/
   sync/               lease state machine, three-way merge by GUID
   api-contract/       zod schemas, OpenAPI, recorded fixtures for saldima-ios
   testkit/            Ports, fakes, manual clock, contract suites
-  importers/          CSV, OFX/QFX, QIF and matcher
+  importers/          CSV, OFX/QFX, QIF, MT940 and matcher
   billing/            Stripe Checkout, Billing, refunds
   ui/                 shared JSX and CSS tokens
 containers/converter/ python3-gnucash, separate process only

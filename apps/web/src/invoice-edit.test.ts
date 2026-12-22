@@ -9,9 +9,13 @@ import {
   toolCreateBill,
   toolCreateBillTerm,
   toolCreateCustomer,
+  toolCreateEmployee,
   toolCreateInvoice,
+  toolCreateJob,
   toolCreateTaxTable,
   toolCreateVendor,
+  toolPayBill,
+  toolPayInvoice,
   toolPostBill,
   toolPostInvoice,
   toolUpdateBill,
@@ -100,6 +104,49 @@ function fixture() {
 }
 
 describe("MCP draft invoice and bill editing tools", () => {
+  it("updates draft invoice and bill owners across customer, vendor, employee and job types", () => {
+    const data = fixture();
+    const customerJob = toolCreateJob(data.document, {
+      job_number: "CJ-1",
+      name: "Customer Job",
+      owner_id: data.customerId,
+      owner_type: "gncCustomer",
+    });
+    const vendorJob = toolCreateJob(data.document, {
+      job_number: "VJ-1",
+      name: "Vendor Job",
+      owner_id: data.vendorId,
+      owner_type: "gncVendor",
+    });
+    const employee = toolCreateEmployee(data.document, "USD", {
+      username: "job-worker",
+      employee_number: "E-9",
+    });
+    expect(
+      toolUpdateInvoice(data.document, {
+        invoice_id: data.invoiceId,
+        owner_type: "gncJob",
+        customer_id: customerJob.job_id,
+      }),
+    ).toMatchObject({ owner_type: "gncJob", owner_id: customerJob.job_id });
+    expect(
+      toolUpdateBill(data.document, {
+        bill_id: data.billId,
+        owner_type: "gncEmployee",
+        vendor_id: employee.employee_id,
+      }),
+    ).toMatchObject({
+      owner_type: "gncEmployee",
+      owner_id: employee.employee_id,
+    });
+    expect(
+      toolUpdateBill(data.document, {
+        bill_id: data.billId,
+        owner_type: "gncJob",
+        vendor_id: vendorJob.job_id,
+      }),
+    ).toMatchObject({ owner_type: "gncJob", owner_id: vendorJob.job_id });
+  });
   it("updates draft invoice headers and lines with validation", () => {
     const data = fixture();
     const updated = toolUpdateInvoice(data.document, {
@@ -542,6 +589,26 @@ describe("invoice/bill tax tables, discounts and foreign-currency posting", () =
       { accountGuid: data.taxGuid, value: { num: 19n, denom: 2n } },
       { accountGuid: data.payableGuid, value: { num: -209n, denom: 2n } },
     ]);
+
+    // Payments use the document's own currency, not the book currency.
+    const paidInvoice = toolPayInvoice(data.document, "USD", {
+      invoice_id: foreignInvoice.invoice_id,
+      account_id: data.bankGuid,
+      amount: "209.00",
+      date: "2026-03-05",
+    });
+    expect(data.document.transaction(paidInvoice.transaction_id)?.currency?.id).toBe(
+      "EUR",
+    );
+    const paidBill = toolPayBill(data.document, "USD", {
+      bill_id: foreignBill.bill_id,
+      account_id: data.bankGuid,
+      amount: "104.50",
+      date: "2026-03-06",
+    });
+    expect(data.document.transaction(paidBill.transaction_id)?.currency?.id).toBe(
+      "GBP",
+    );
 
     expect(() =>
       toolUpdateInvoiceLine(data.document, {

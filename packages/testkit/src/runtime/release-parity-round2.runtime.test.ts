@@ -197,6 +197,20 @@ describe("release parity round 2 (workerd)", () => {
     });
     expect(found.transactions).toHaveLength(1);
 
+    // Auto interest transfer flag is honored on non-bank accounts too.
+    const flaggedAsset = await callTool(stub, accessToken, "create_account", {
+      name: "Interest-bearing asset",
+      type: "ASSET",
+      auto_interest_transfer: true,
+    });
+    const flaggedReconcile = await request(
+      stub,
+      `/app/accounts/${flaggedAsset.account_id}/reconcile`,
+      { headers: { cookie } },
+    );
+    expect(flaggedReconcile.status).toBe(200);
+    expect(await flaggedReconcile.text()).toContain("Enter interest payment");
+
     // Due reminders page and MCP.
     const duePage = await request(stub, "/app/due", { headers: { cookie } });
     expect(duePage.status).toBe(200);

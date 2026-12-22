@@ -2,6 +2,7 @@
 
 import {
   addMoney,
+  equalsMoney,
   formatMoney,
   isZeroMoney,
   type Money,
@@ -10,11 +11,17 @@ import {
 
 import { parseImportAmount } from "./amount.ts";
 import { parseImportDate } from "./date.ts";
-import { ImportFormatError, type ImportResult, type ImportRow } from "./types.ts";
+import {
+  ImportFormatError,
+  type ImportResult,
+  type ImportRow,
+  type ImportSplit,
+} from "./types.ts";
 
 export interface CsvColumnMap {
   readonly dateIndex: number;
   readonly descriptionIndex: number;
+  readonly memoIndex: number | null;
   readonly valueIndex: number | null;
   readonly outflowIndex: number | null;
   readonly inflowIndex: number | null;
@@ -48,6 +55,7 @@ const DESCRIPTION_NAMES = [
   "merchant",
   "memo",
 ];
+const MEMO_NAMES = ["memo", "notes", "note"];
 const VALUE_NAMES = ["amount", "value", "transactionamount", "amountusd", "amt"];
 const OUTFLOW_NAMES = [
   "debit",
@@ -189,6 +197,7 @@ export function detectCsvMap(header: readonly string[]): CsvColumnMap {
 
   const dateIndex = take(DATE_NAMES);
   let descriptionIndex = take(DESCRIPTION_NAMES);
+  const memoIndex = take(MEMO_NAMES);
   if (descriptionIndex === null) {
     const fallback = header.findIndex((_value, index) => !claimed.has(index));
     if (fallback >= 0) {
@@ -217,6 +226,7 @@ export function detectCsvMap(header: readonly string[]): CsvColumnMap {
   return {
     dateIndex,
     descriptionIndex,
+    memoIndex,
     valueIndex,
     outflowIndex,
     inflowIndex,
@@ -227,6 +237,33 @@ export function detectCsvMap(header: readonly string[]): CsvColumnMap {
 
 function cell(row: readonly string[], index: number | null): string {
   return index === null ? "" : (row[index] ?? "").trim();
+}
+
+/**
+ * Parses the split breakdown `serializeCsv` writes into its Category cell
+ * (`Category=amount; Other=amount`) back into real split rows, but only
+ * when every part is a valid amount and the splits sum to the row amount.
+ * Anything else stays a plain category string.
+ */
+function parseCategorySplits(category: string, rowAmount: Money): ImportSplit[] | null {
+  if (!category.includes("=")) return null;
+  const parts = category
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length < 2) return null;
+  const splits: ImportSplit[] = [];
+  let total = { num: 0n, denom: 1n };
+  for (const part of parts) {
+    const separator = part.lastIndexOf("=");
+    if (separator <= 0) return null;
+    const name = part.slice(0, separator).trim();
+    const amount = parseImportAmount(part.slice(separator + 1));
+    if (!name || !amount) return null;
+    splits.push({ category: name, amount });
+    total = addMoney(total, amount);
+  }
+  return equalsMoney(total, rowAmount) ? splits : null;
 }
 
 export function parseCsv(text: string, map?: CsvColumnMap): ImportResult {
@@ -278,14 +315,16 @@ export function parseCsv(text: string, map?: CsvColumnMap): ImportResult {
       return;
     }
 
+    const rawCategory = cell(row, columns.categoryIndex);
+    const parsedSplits = rawCategory ? parseCategorySplits(rawCategory, amount) : null;
     rows.push({
       date,
       amount,
       payee: cell(row, columns.descriptionIndex),
-      memo: "",
+      memo: cell(row, columns.memoIndex),
       reference: cell(row, columns.referenceIndex),
-      category: cell(row, columns.categoryIndex),
-      splits: [],
+      category: parsedSplits ? "" : rawCategory,
+      splits: parsedSplits ?? [],
     });
   });
 

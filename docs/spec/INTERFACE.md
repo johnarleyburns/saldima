@@ -5,20 +5,28 @@
 > parity track. Shipped development is web + MCP only (the iPhone track was
 > deprecated 2026-12-05), and the live app uses a grouped navigation menu and
 > responsive pages rather than the menu bar/tabs described here. Most desktop features named below are built, including Business/aging
-> reports, Security Editor, Loan Repayment Calculator, import map saving,
-> Close Book, Price Database/currency conversion, budgets and reconciliation
+> reports, Security Editor, Loan Repayment Calculator, the Import Map Editor
+> (saved statement maps can be created, reloaded, edited and deleted), Close
+> Book, Price Database/currency conversion, budgets and reconciliation
 > print/report views; capital-gains and the full investment report suite
 > (Advanced Portfolio, Investment Lots, IFRS cost basis, Price Scatter),
 > Balance Forecast, Transaction Breakdown, stock splits, trading-account
 > exchanges, online quote fetching, account Income Tax Info fields, GnuCash 5
 > balance limits/Auto interest transfer and the Opening Balance helper, Book
 > Options company details, the 161-tool universal MCP connector and built-in
-> invoice/bill print layouts are shipped.
+> invoice/bill print layouts are shipped. Statement import covers QIF, CSV,
+> OFX/QFX and MT940 bank transactions.
 > Custom Scheme/Guile reports and online banking beyond SimpleFIN are out of
 > scope; automatic FIFO lot scrubbing, the full income-tax code catalogue,
-> custom check formats, the full Bayesian Import Map Editor and session UI
-> preferences/accounting-period options remain partial (see
-> `docs/plans/gnucash-parity.md`).
+> custom check formats, the full Bayesian/online-ID Import Map Editor
+> auto-matching, Book Options beyond company details, reconcile Include
+> Sub-accounts, session UI preferences/accounting-period options, narrow
+> Security Editor fields (namespace/symbol/name/fraction only), Stock
+> Transaction Assistant, billable/chargeback entries, bill/invoice CSV import,
+> separate printable General Journal report, pie/line charts, Custom
+> Multicolumn/Dashboard and Income and GST Statement remain partial or not
+> built (see `docs/plans/gnucash-parity.md`). Investment QIF and investment
+> OFX/QFX records are rejected with a clear error by bank-statement import.
 
 Goal: a GnuCash desktop user can move to Saldima with **no retraining**. Same
 vocabulary, same task order, same tree and register behaviours, in-app help that
@@ -43,7 +51,7 @@ labels such as *File*, *Reports*, *Help*, and accounting terms.
 | Register's Actions → Reconcile… | `Reconcile` screen opened from an account. | Reconcile from the register. |
 | Reports menu (Assets & Liabilities, Income & Expense, Business, …) | `Reports` menu grouped identically for the groups that exist. | `Reports` tab with the same groups. |
 | Tools: General Journal, Price Database, Security Editor, Loan Repayment Calculator, Close Book, Import Map Editor | `Tools` menu (same names where the feature exists). | Tools inside `⋯` / Settings. |
-| Edit → Preferences | Settings screen with the same groups (Accounting Period, Register, Business, Warnings). | Settings tab, same groups. |
+| Edit → Preferences | Settings covers Book Options company/invoice details, book rename, backups/version history, security and MCP connections; GnuCash's Accounting Period/Register/Warnings preference groups are not built (see `docs/plans/gnucash-parity.md`). | Settings tab with the shipped groups. |
 | Help: Contents, Tutorial & Concepts Guide, About | Help overlay with the same chapter structure, search, and per-screen context help. | Help inside Settings plus `?` on every screen. |
 | Window menu / open windows | Browser tabs and in-app tab strip. | Recent screens and register tabs. |
 
@@ -61,7 +69,7 @@ labels such as *File*, *Reports*, *Help*, and accounting terms.
   ("Net Assets:" / "Profits:"). Amounts use half-even display.
 - Import/export lives in the File menu on desktop GnuCash (File → Import,
   File → Export), surfaced from the account/book screens here: `.gnucash` XML
-  and SQLite first, then QIF, CSV and OFX with mapping and duplicate
+  and SQLite first, then QIF, CSV, OFX/QFX and MT940 with mapping and duplicate
   detection.
 
 ## 2. Terminology (never paraphrase these)

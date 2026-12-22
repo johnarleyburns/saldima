@@ -517,14 +517,73 @@ describe("release parity round 3 (workerd)", () => {
     const afterComplete = await callTool(stub, accessToken, "get_transaction", {
       transaction_id: imported.transaction.guid,
     });
+    const afterSplits = afterComplete.transaction.splits as Array<{
+      accountGuid: string;
+      reconcileState: string;
+      reconcileDate: string | null;
+    }>;
+    const completedChecking = afterSplits.find(
+      (split) => split.accountGuid === checking,
+    );
+    expect(completedChecking?.reconcileState).toBe("y");
+    expect(completedChecking?.reconcileDate).toContain(" +0000");
+    // The counter-split on the other account is not part of this statement.
     expect(
-      (
-        afterComplete.transaction.splits as Array<{
-          accountGuid: string;
-          reconcileState: string;
-        }>
-      ).find((split) => split.accountGuid === checking)?.reconcileState,
-    ).toBe("y");
+      afterSplits.find((split) => split.accountGuid === salary)?.reconcileState,
+    ).toBe("n");
+
+    // Statement edit locks the account (no misleading select) and can clear
+    // reconciled_at, matching MCP update_statement.
+    const statementEdit = await request(
+      stub,
+      `/app/statements/${statement.statement_id}/edit`,
+      { headers: { cookie } },
+    );
+    expect(statementEdit.status).toBe(200);
+    const statementEditHtml = await statementEdit.text();
+    expect(statementEditHtml).not.toContain('<select id="account"');
+    expect(statementEditHtml).toContain(`name="account" value="${checking}"`);
+    expect(statementEditHtml).toContain('name="reconciled_at"');
+    const changeAccount = await form(
+      stub,
+      `/app/statements/${statement.statement_id}`,
+      cookie,
+      {
+        account: salary,
+        period_start: "2026-05-01",
+        period_end: "2026-05-31",
+        beginning_balance: "0.00",
+        ending_balance: "-75.00",
+        source: "web",
+        reconciled_at: "",
+      },
+    );
+    expect(changeAccount.status).toBe(200);
+    expect(await changeAccount.text()).toContain("cannot be changed");
+    const stillChecking = await callTool(stub, accessToken, "get_statement", {
+      statement_id: statement.statement_id,
+    });
+    expect(stillChecking.account_id).toBe(checking);
+    expect(stillChecking.reconciled_at).not.toBeNull();
+    const clearedStatement = await form(
+      stub,
+      `/app/statements/${statement.statement_id}`,
+      cookie,
+      {
+        account: checking,
+        period_start: "2026-05-01",
+        period_end: "2026-05-31",
+        beginning_balance: "0.00",
+        ending_balance: "-75.00",
+        source: "web",
+        reconciled_at: "",
+      },
+    );
+    expect(clearedStatement.status).toBe(302);
+    const cleared = await callTool(stub, accessToken, "get_statement", {
+      statement_id: statement.statement_id,
+    });
+    expect(cleared.reconciled_at).toBeNull();
 
     // MCP price tools keep full rational precision through dispatch.
     const price = await callTool(stub, accessToken, "create_price", {
@@ -550,6 +609,37 @@ describe("release parity round 3 (workerd)", () => {
         (entry: { price_id: string }) => entry.price_id === price.price_id,
       )?.value,
     ).toBe("0.00012345");
+
+    // Report-currency controls are reachable and preserved in print links on
+    // the web Transaction Report, Multicolumn and Portfolio reports.
+    const transactionEur = await request(
+      stub,
+      "/app/reports/transaction?from=2026-01-01&to=2026-12-31&currency=EUR",
+      { headers: { cookie } },
+    );
+    expect(transactionEur.status).toBe(200);
+    const transactionEurHtml = await transactionEur.text();
+    expect(transactionEurHtml).toContain('name="currency"');
+    expect(transactionEurHtml).toContain("converted to EUR");
+    expect(transactionEurHtml).toContain("currency=EUR");
+    const multiEur = await request(
+      stub,
+      "/app/reports/multicolumn?report=income&year=2026&currency=EUR",
+      { headers: { cookie } },
+    );
+    expect(multiEur.status).toBe(200);
+    const multiEurHtml = await multiEur.text();
+    expect(multiEurHtml).toContain('name="currency"');
+    expect(multiEurHtml).toContain("currency=EUR");
+    const portfolioEur = await request(
+      stub,
+      "/app/reports/portfolio?as_of=2026-12-31&currency=EUR",
+      { headers: { cookie } },
+    );
+    expect(portfolioEur.status).toBe(200);
+    const portfolioEurHtml = await portfolioEur.text();
+    expect(portfolioEurHtml).toContain("Nearest price (EUR)");
+    expect(portfolioEurHtml).toContain("currency=EUR");
 
     // Web invoice and bill document currency, plus MCP draft currency edit.
     const customer = await callTool(stub, accessToken, "create_customer", {

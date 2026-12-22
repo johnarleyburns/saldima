@@ -221,6 +221,33 @@ function parseBalanceLimit(
   }
 }
 
+function normalizeCurrencyCode(value: string, label = "currency"): string {
+  const code = value.trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) {
+    throw new GncXmlError(`Enter a 3-letter ISO 4217 ${label}.`);
+  }
+  return code;
+}
+
+function validateWeekendAdjust(value: string | undefined): WeekendAdjust | undefined {
+  if (value === undefined) return undefined;
+  if (value !== "none" && value !== "back" && value !== "forward") {
+    throw new GncXmlError("weekend_adjust must be none, back or forward.");
+  }
+  return value;
+}
+
+function validateNonNegativeWholeNumber(
+  label: string,
+  value: number | undefined,
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (!Number.isInteger(value) || value < 0) {
+    throw new GncXmlError(`${label} must be a whole number of 0 or more.`);
+  }
+  return value;
+}
+
 function validateTaxUsCopyNumber(
   value: string | null | undefined,
 ): string | null | undefined {
@@ -1028,20 +1055,26 @@ export function toolCompleteStatementReconciliation(
           ),
       );
   }
+  const reconcileDate = gncTimestamp(today);
   let splitsReconciled = 0;
+  let transactionsReconciled = 0;
   for (const transaction of targetTransactions) {
+    let touched = false;
     for (const split of transaction.splits) {
+      if (split.accountGuid !== statement.accountGuid) continue;
       if (split.reconcileState === "f") continue;
-      document.setSplitReconcileState(transaction.guid, split.guid, "y", today);
+      document.setSplitReconcileState(transaction.guid, split.guid, "y", reconcileDate);
       splitsReconciled += 1;
+      touched = true;
     }
+    if (touched) transactionsReconciled += 1;
   }
   document.updateStatement(args.statement_id, { reconciledAt });
 
   return {
     reconciled: true,
     statement_id: args.statement_id,
-    transactions_reconciled: targetTransactions.length,
+    transactions_reconciled: transactionsReconciled,
     splits_reconciled: splitsReconciled,
   };
 }
@@ -1086,6 +1119,7 @@ export function toolCreateBudget(
   if (!Number.isInteger(args.period_count) || args.period_count < 1) {
     throw new GncXmlError("Enter a whole number of periods, 1 or more.");
   }
+  const weekendAdjust = validateWeekendAdjust(args.weekend_adjust) ?? "none";
   const budget = document.createBudget(
     {
       name: args.name,
@@ -1095,7 +1129,7 @@ export function toolCreateBudget(
         periodType: args.period_type as PeriodType,
         multiplier,
         start: args.start,
-        weekendAdjust: args.weekend_adjust ?? "none",
+        weekendAdjust,
       },
     },
     newGuid(),
@@ -1127,8 +1161,14 @@ export function toolSetBudgetAmount(
       `unknown account_id "${args.account_id}" (path: ${accountPathOrGuid(document, args.account_id)})`,
     );
   }
-  if (!Number.isInteger(args.period_index) || args.period_index < 0) {
-    throw new GncXmlError("periodIndex must be 0 or greater");
+  if (
+    !Number.isInteger(args.period_index) ||
+    args.period_index < 0 ||
+    args.period_index >= budget.periodCount
+  ) {
+    throw new GncXmlError(
+      `period_index must be between 0 and ${budget.periodCount - 1}.`,
+    );
   }
   if (args.amount === null) {
     document.setBudgetAmount(budget.guid, args.account_id, args.period_index, null);
@@ -1324,6 +1364,9 @@ export function toolCreateScheduledTransaction(
   if (!(SCHEDULED_PERIOD_TYPES as readonly string[]).includes(args.period_type)) {
     throw new GncXmlError("Choose how it recurs.");
   }
+  const weekendAdjust = validateWeekendAdjust(args.weekend_adjust) ?? "none";
+  validateNonNegativeWholeNumber("advance_create_days", args.advance_create_days);
+  validateNonNegativeWholeNumber("advance_remind_days", args.advance_remind_days);
   const multiplier = args.multiplier ?? 1;
   if (!Number.isInteger(multiplier) || multiplier < 1) {
     throw new GncXmlError("Enter a whole number of 1 or more.");
@@ -1354,7 +1397,7 @@ export function toolCreateScheduledTransaction(
         periodType: args.period_type as PeriodType,
         multiplier,
         start: args.start,
-        weekendAdjust: args.weekend_adjust ?? "none",
+        weekendAdjust,
       },
       templateSplits,
       ...(args.end_occurrences !== undefined
@@ -1608,8 +1651,7 @@ export function toolUpdateScheduledTransaction(
     patch.end = null;
   }
   if (args.currency !== undefined) {
-    const currency = args.currency.trim();
-    if (!currency) throw new GncXmlError("Enter a currency.");
+    const currency = normalizeCurrencyCode(args.currency, "currency");
     patch.currency = { space: "CURRENCY", id: currency };
   }
   let templateSplitIds: Array<ReturnType<typeof newGuid>> | undefined;
@@ -1918,6 +1960,83 @@ export function toolUpdateAccount(
   };
 }
 
+/** Why an account still cannot be deleted, or null when it is safe. */
+export function accountDeleteBlocker(
+  document: GncXmlDocument,
+  accountGuid: string,
+): string | null {
+  if (document.accounts().some((candidate) => candidate.parentGuid === accountGuid)) {
+    return "Move or delete this account's children before deleting it.";
+  }
+  if (document.transactionsMatching({ accountGuid, limit: 1 }).totalMatched > 0) {
+    return "This account has transactions and cannot be deleted.";
+  }
+  if (document.statements(accountGuid).length > 0) {
+    return "This account is referenced by a recorded statement and cannot be deleted.";
+  }
+  if (document.lots().some((lot) => lot.accountGuid === accountGuid)) {
+    return "This account has lots assigned and cannot be deleted.";
+  }
+  if (
+    document
+      .scheduledTransactions()
+      .some(
+        (sx) =>
+          sx.templateAccountGuid === accountGuid ||
+          sx.templateSplits.some((split) => split.accountGuid === accountGuid),
+      )
+  ) {
+    return "This account is used by a scheduled transaction and cannot be deleted.";
+  }
+  if (
+    document
+      .invoices()
+      .some(
+        (invoice) =>
+          invoice.receivableAccountGuid === accountGuid ||
+          document
+            .invoiceEntries(invoice.guid)
+            .some((entry) => entry.incomeAccountGuid === accountGuid),
+      )
+  ) {
+    return "This account is used by an invoice line and cannot be deleted.";
+  }
+  if (
+    document
+      .bills()
+      .some(
+        (bill) =>
+          bill.payableAccountGuid === accountGuid ||
+          document
+            .billEntries(bill.guid)
+            .some((entry) => entry.expenseAccountGuid === accountGuid),
+      )
+  ) {
+    return "This account is used by a bill line and cannot be deleted.";
+  }
+  if (
+    document
+      .taxTables()
+      .some((table) => table.entries.some((entry) => entry.accountGuid === accountGuid))
+  ) {
+    return "This account is used by a tax table and cannot be deleted.";
+  }
+  if (document.employees().some((employee) => employee.ccardGuid === accountGuid)) {
+    return "This account is used as an employee credit card and cannot be deleted.";
+  }
+  for (const budget of document.budgets()) {
+    for (let index = 0; index < budget.periodCount; index += 1) {
+      if (
+        document.budgetAmount(budget.guid, accountGuid, index) !== null ||
+        document.budgetNote(budget.guid, accountGuid, index) !== null
+      ) {
+        return "This account is used in a budget and cannot be deleted.";
+      }
+    }
+  }
+  return null;
+}
+
 export function toolDeleteAccount(
   document: GncXmlDocument,
   visibleRows: readonly AccountRowLike[],
@@ -1928,17 +2047,8 @@ export function toolDeleteAccount(
   if (!visibleRows.some((row) => row.guid === args.account_id)) {
     throw new GncXmlError(`account "${args.account_id}" is not editable`);
   }
-  if (
-    document.accounts().some((candidate) => candidate.parentGuid === args.account_id)
-  ) {
-    throw new GncXmlError("Move or delete this account's children before deleting it.");
-  }
-  if (
-    document.transactionsMatching({ accountGuid: args.account_id, limit: 1 })
-      .totalMatched > 0
-  ) {
-    throw new GncXmlError("This account has transactions and cannot be deleted.");
-  }
+  const blocker = accountDeleteBlocker(document, args.account_id);
+  if (blocker) throw new GncXmlError(blocker);
   document.deleteAccount(args.account_id);
   return { account_id: args.account_id, deleted: true };
 }
@@ -2260,8 +2370,7 @@ export function toolCreateCustomer(
 ): CustomerView {
   const name = args.name.trim();
   if (!name || name.length > 200) throw new GncXmlError("Enter a name.");
-  const currency = (args.currency ?? defaultCurrency).trim();
-  if (!currency) throw new GncXmlError("Enter a valid currency.");
+  const currency = normalizeCurrencyCode(args.currency ?? defaultCurrency);
   const customer = document.createCustomer(
     {
       name,
@@ -2413,8 +2522,7 @@ export function toolUpdateCustomer(
   if (args.notes !== undefined) patch.notes = args.notes;
   if (args.active !== undefined) patch.active = args.active;
   if (args.currency !== undefined) {
-    const currency = args.currency.trim();
-    if (!currency) throw new GncXmlError("Enter a valid currency.");
+    const currency = normalizeCurrencyCode(args.currency);
     patch.currency = { space: "CURRENCY", id: currency };
   }
   if (args.terms_id !== undefined) {
@@ -2485,8 +2593,7 @@ export function toolCreateVendor(
 ): VendorView {
   const name = args.name.trim();
   if (!name || name.length > 200) throw new GncXmlError("Enter a name.");
-  const currency = (args.currency ?? defaultCurrency).trim();
-  if (!currency) throw new GncXmlError("Enter a valid currency.");
+  const currency = normalizeCurrencyCode(args.currency ?? defaultCurrency);
   const vendor = document.createVendor(
     {
       name,
@@ -2575,8 +2682,7 @@ export function toolUpdateVendor(
   if (args.notes !== undefined) patch.notes = args.notes;
   if (args.active !== undefined) patch.active = args.active;
   if (args.currency !== undefined) {
-    const currency = args.currency.trim();
-    if (!currency) throw new GncXmlError("Enter a valid currency.");
+    const currency = normalizeCurrencyCode(args.currency);
     patch.currency = { space: "CURRENCY", id: currency };
   }
   if (args.terms_id !== undefined) {
@@ -2649,8 +2755,10 @@ export function toolCreateInvoice(
   const invoiceNumber = args.invoice_number.trim();
   if (!invoiceNumber) throw new GncXmlError("Enter an invoice number.");
   requireIsoDate("date_opened", args.date_opened);
-  const currency = (args.currency ?? defaultCurrency).trim();
-  if (!currency) throw new GncXmlError("Enter a valid currency.");
+  const currency = (args.currency ?? defaultCurrency).trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    throw new GncXmlError("Enter a 3-letter ISO 4217 currency code.");
+  }
   if (args.terms_id !== undefined && args.terms_id !== null && args.terms_id !== "") {
     if (!document.billTerm(args.terms_id)) {
       throw new GncXmlError("Choose a valid billing term.");
@@ -2909,9 +3017,6 @@ export function toolUpdateInvoice(
     patch.invoiceNumber = invoiceNumber;
   }
   if (args.customer_id !== undefined) {
-    if (!document.customer(args.customer_id)) {
-      throw new GncXmlError(`unknown customer_id "${args.customer_id}"`);
-    }
     patch.customerGuid = args.customer_id;
   }
   if (args.date_opened !== undefined) {
@@ -3103,8 +3208,10 @@ export function toolCreateBill(
   const billNumber = args.bill_number.trim();
   if (!billNumber) throw new GncXmlError("Enter a bill number.");
   requireIsoDate("date_opened", args.date_opened);
-  const currency = (args.currency ?? defaultCurrency).trim();
-  if (!currency) throw new GncXmlError("Enter a valid currency.");
+  const currency = (args.currency ?? defaultCurrency).trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    throw new GncXmlError("Enter a 3-letter ISO 4217 currency code.");
+  }
   if (args.terms_id !== undefined && args.terms_id !== null && args.terms_id !== "") {
     if (!document.billTerm(args.terms_id)) {
       throw new GncXmlError("Choose a valid billing term.");
@@ -3373,9 +3480,6 @@ export function toolUpdateBill(
     patch.billNumber = billNumber;
   }
   if (args.vendor_id !== undefined) {
-    if (!document.vendor(args.vendor_id)) {
-      throw new GncXmlError(`unknown vendor_id "${args.vendor_id}"`);
-    }
     patch.vendorGuid = args.vendor_id;
   }
   if (args.date_opened !== undefined) {
@@ -3692,6 +3796,7 @@ export function toolPayInvoice(
   }
   const applied = exceeds ? (outstanding.num > 0n ? outstanding : money(0n)) : amount;
   const excess = subtractMoney(amount, applied);
+  const currency = invoice.currency?.id ?? defaultCurrency;
   const transactionId = newGuid();
   let overpaymentLotId: string | undefined;
   const splits: Array<{ accountGuid: string; value: Money; lotGuid?: string }> = [
@@ -3718,7 +3823,7 @@ export function toolPayInvoice(
   }
   document.postTransaction(
     {
-      currency: { space: "CURRENCY", id: defaultCurrency },
+      currency: { space: "CURRENCY", id: currency },
       datePosted: gncTimestamp(args.date),
       dateEntered: gncTimestamp(args.date),
       description: args.description ?? `Payment for Invoice ${invoice.invoiceNumber}`,
@@ -3787,6 +3892,7 @@ export function toolPayBill(
   }
   const applied = exceeds ? (outstanding.num > 0n ? outstanding : money(0n)) : amount;
   const excess = subtractMoney(amount, applied);
+  const currency = bill.currency?.id ?? defaultCurrency;
   const transactionId = newGuid();
   let overpaymentLotId: string | undefined;
   const splits: Array<{ accountGuid: string; value: Money; lotGuid?: string }> = [];
@@ -3812,7 +3918,7 @@ export function toolPayBill(
   splits.push({ accountGuid: account.guid, value: negateMoney(amount) });
   document.postTransaction(
     {
-      currency: { space: "CURRENCY", id: defaultCurrency },
+      currency: { space: "CURRENCY", id: currency },
       datePosted: gncTimestamp(args.date),
       dateEntered: gncTimestamp(args.date),
       description: args.description ?? `Payment for Bill ${bill.billNumber}`,
@@ -3899,6 +4005,7 @@ export function toolRecordPrepayment(
     title: `${args.kind === "customer" ? "Customer" : "Vendor"} prepayment: ${party.name}`,
     notes: "Prepayment held as credit",
   });
+  const currency = party.currency?.id ?? defaultCurrency;
   const transactionId = newGuid();
   const splits =
     args.kind === "customer"
@@ -3912,7 +4019,7 @@ export function toolRecordPrepayment(
         ];
   document.postTransaction(
     {
-      currency: { space: "CURRENCY", id: defaultCurrency },
+      currency: { space: "CURRENCY", id: currency },
       datePosted: gncTimestamp(args.date),
       dateEntered: gncTimestamp(args.date),
       description:
@@ -4043,10 +4150,11 @@ export function toolApplyCredit(
   }
   const targetChange = targetBalance.num > 0n ? negateMoney(requested) : requested;
   const creditChange = creditBalance.num > 0n ? negateMoney(requested) : requested;
+  const currency = target.currency?.id ?? defaultCurrency;
   const transactionId = newGuid();
   document.postTransaction(
     {
-      currency: { space: "CURRENCY", id: defaultCurrency },
+      currency: { space: "CURRENCY", id: currency },
       datePosted: gncTimestamp(args.date),
       dateEntered: gncTimestamp(args.date),
       description:
@@ -4093,10 +4201,26 @@ export function toolRefundPrepayment(
   requireIsoDate("date", args.date);
   const lot = document.lot(args.lot_id);
   if (!lot) throw new GncXmlError(`unknown lot_id "${args.lot_id}"`);
+  const control = document.account(lot.accountGuid);
+  if (!control || (control.type !== "RECEIVABLE" && control.type !== "PAYABLE")) {
+    throw new GncXmlError(
+      "Only customer or vendor prepayment/credit lots can be refunded.",
+    );
+  }
   const account = document.account(args.account_id);
   if (!account || account.placeholder) {
     throw new GncXmlError("Choose a valid cash/bank account.");
   }
+  const controlCurrency =
+    control.commodity?.space === "CURRENCY" ? control.commodity.id : null;
+  const bankCurrency =
+    account.commodity?.space === "CURRENCY" ? account.commodity.id : null;
+  if (controlCurrency && bankCurrency && controlCurrency !== bankCurrency) {
+    throw new GncXmlError(
+      `Refund account currency ${bankCurrency} does not match the lot account currency ${controlCurrency}.`,
+    );
+  }
+  const currency = controlCurrency ?? defaultCurrency;
   const current = document.lotBalance(lot.accountGuid, lot.guid);
   if (current.num === 0n) throw new GncXmlError("That lot has no remaining balance.");
   const available = current.num < 0n ? negateMoney(current) : current;
@@ -4114,7 +4238,7 @@ export function toolRefundPrepayment(
   const transactionId = newGuid();
   document.postTransaction(
     {
-      currency: { space: "CURRENCY", id: defaultCurrency },
+      currency: { space: "CURRENCY", id: currency },
       datePosted: gncTimestamp(args.date),
       dateEntered: gncTimestamp(args.date),
       description: args.description ?? `Refund prepayment: ${lot.title || lot.guid}`,
@@ -4463,7 +4587,11 @@ export function toolUpdateEmployee(
     currency?: { readonly space: string; readonly id: string };
     ccardGuid?: string | null;
   } = {};
-  if (args.username !== undefined) patch.username = args.username;
+  if (args.username !== undefined) {
+    const username = args.username.trim();
+    if (!username) throw new GncXmlError("Enter a username.");
+    patch.username = username;
+  }
   if (args.employee_number !== undefined) patch.employeeId = args.employee_number;
   if (args.address_name !== undefined) patch.addressName = args.address_name;
   if (args.address_line1 !== undefined) patch.addressLine1 = args.address_line1;
@@ -4479,8 +4607,7 @@ export function toolUpdateEmployee(
   if (workday !== undefined) patch.workday = workday;
   if (rate !== undefined) patch.rate = rate;
   if (args.currency !== undefined) {
-    const currency = args.currency.trim();
-    if (!currency) throw new GncXmlError("Enter a valid currency.");
+    const currency = normalizeCurrencyCode(args.currency);
     patch.currency = { space: "CURRENCY", id: currency };
   }
   if (args.ccard_account_id !== undefined) {
@@ -4571,10 +4698,32 @@ export function toolUpdateJob(
     active?: boolean;
   } = {};
   if (args.job_number !== undefined) patch.jobNumber = args.job_number;
-  if (args.name !== undefined) patch.name = args.name;
+  if (args.name !== undefined) {
+    const name = args.name.trim();
+    if (!name) throw new GncXmlError("Enter a job name.");
+    patch.name = name;
+  }
   if (args.reference !== undefined) patch.reference = args.reference;
-  if (args.owner_id !== undefined) patch.ownerGuid = args.owner_id;
-  if (args.owner_type !== undefined) patch.ownerType = args.owner_type;
+  if (args.owner_id !== undefined) {
+    const owner = document.job(args.job_id);
+    const type =
+      args.owner_type ??
+      (owner?.ownerType === "gncVendor" ? "gncVendor" : "gncCustomer");
+    if (
+      type === "gncVendor"
+        ? !document.vendor(args.owner_id)
+        : !document.customer(args.owner_id)
+    ) {
+      throw new GncXmlError(`unknown job owner "${args.owner_id}"`);
+    }
+    patch.ownerGuid = args.owner_id;
+  }
+  if (args.owner_type !== undefined) {
+    if (args.owner_type !== "gncCustomer" && args.owner_type !== "gncVendor") {
+      throw new GncXmlError('owner_type must be "gncCustomer" or "gncVendor".');
+    }
+    patch.ownerType = args.owner_type;
+  }
   if (args.active !== undefined) patch.active = args.active;
   if (Object.keys(patch).length === 0) {
     throw new GncXmlError("Provide at least one field to update.");
@@ -4905,8 +5054,22 @@ export function toolSetBudgetNote(
   period_index: number;
   note: string | null;
 } {
-  if (!document.budget(args.budget_id)) {
-    throw new GncXmlError(`unknown budget_id "${args.budget_id}"`);
+  const budget = document.budget(args.budget_id);
+  if (!budget) throw new GncXmlError(`unknown budget_id "${args.budget_id}"`);
+  const account = document.account(args.account_id);
+  if (!account) {
+    throw new GncXmlError(
+      `unknown account_id "${args.account_id}" (path: ${accountPathOrGuid(document, args.account_id)})`,
+    );
+  }
+  if (
+    !Number.isInteger(args.period_index) ||
+    args.period_index < 0 ||
+    args.period_index >= budget.periodCount
+  ) {
+    throw new GncXmlError(
+      `period_index must be between 0 and ${budget.periodCount - 1}.`,
+    );
   }
   document.setBudgetNote(args.budget_id, args.account_id, args.period_index, args.note);
   return {
@@ -4957,6 +5120,9 @@ export function toolUpdateSecurity(
     readonly fraction?: number | undefined;
   },
 ): { space: string; id: string; name: string | null; fraction: number | null } {
+  if (args.name === undefined && args.fraction === undefined) {
+    throw new GncXmlError("Provide at least one field to update.");
+  }
   const commodity = document.updateCommodity(args.space, args.id, {
     ...(args.name !== undefined ? { name: args.name } : {}),
     ...(args.fraction !== undefined ? { fraction: args.fraction } : {}),
@@ -4973,6 +5139,13 @@ export function toolDeleteSecurity(
   document: GncXmlDocument,
   args: { readonly space: string; readonly id: string },
 ): { space: string; id: string; deleted: true } {
+  if (
+    !document
+      .commodities()
+      .some((commodity) => commodity.space === args.space && commodity.id === args.id)
+  ) {
+    throw new GncXmlError(`unknown security ${args.space}:${args.id}`);
+  }
   document.deleteCommodity(args.space, args.id);
   return { space: args.space, id: args.id, deleted: true };
 }
@@ -5053,8 +5226,15 @@ export function toolUpdateLot(
   if (args.title === undefined && args.notes === undefined) {
     throw new GncXmlError("Provide title and/or notes to update.");
   }
+  const title = args.title === undefined ? undefined : args.title.trim();
+  if (title !== undefined && title.length > 200) {
+    throw new GncXmlError("Lot title must be 200 characters or fewer.");
+  }
+  if (args.notes !== undefined && args.notes.length > 2000) {
+    throw new GncXmlError("Lot notes must be 2000 characters or fewer.");
+  }
   const lot = document.updateLot(args.lot_id, {
-    ...(args.title !== undefined ? { title: args.title } : {}),
+    ...(title !== undefined ? { title } : {}),
     ...(args.notes !== undefined ? { notes: args.notes } : {}),
   });
   return {
@@ -5228,10 +5408,31 @@ export function toolRecordInterestPayment(
 } {
   const account = document.account(args.account_id);
   const other = document.account(args.other_account_id);
-  if (!account || account.type === "ROOT" || account.placeholder) {
+  const bankCreditTypes = new Set([
+    "BANK",
+    "CHECKING",
+    "SAVINGS",
+    "MONEYMRKT",
+    "CASH",
+    "CREDIT",
+    "CREDITLINE",
+    "ASSET",
+    "LIABILITY",
+  ]);
+  if (
+    !account ||
+    account.type === "ROOT" ||
+    account.placeholder ||
+    !bankCreditTypes.has(account.type)
+  ) {
     throw new GncXmlError("Choose a valid bank/credit account.");
   }
-  if (!other || other.type === "ROOT" || other.placeholder) {
+  if (
+    !other ||
+    other.type === "ROOT" ||
+    other.placeholder ||
+    (other.type !== "INCOME" && other.type !== "EXPENSE")
+  ) {
     throw new GncXmlError("Choose a valid income/expense account.");
   }
   if (account.guid === other.guid) {
