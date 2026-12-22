@@ -13,9 +13,12 @@
 > Balance Forecast, Transaction Breakdown, stock splits, trading-account
 > exchanges, online quote fetching, account Income Tax Info fields, GnuCash 5
 > balance limits/Auto interest transfer and the Opening Balance helper, Book
-> Options company details, the 176-tool universal MCP connector, built-in
+> Options company details, invoice/bill Document Links and Active flags,
+> invoice chargeback project/amount, line Action/Notes and bill Payment type,
+> Job Rate, Business Linked Documents, the 176-tool universal MCP connector, built-in
 > invoice/bill print layouts (including Receipt), Customer Summary, Register
-> report and the Register Account Report are shipped. Statement import covers QIF, CSV,
+> report and the Register Account Report are shipped; saved report
+> configurations cover all 34 report pages. Statement import covers QIF, CSV,
 > OFX/QFX and MT940 bank transactions.
 > Custom Scheme/Guile reports and online banking beyond SimpleFIN are out of
 scope. All in-scope parity items are shipped, including automatic FIFO lot

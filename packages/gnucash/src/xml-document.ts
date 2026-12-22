@@ -698,6 +698,8 @@ export interface XmlInvoiceEntry {
   readonly invoiceGuid: string;
   readonly date: string;
   readonly description: string;
+  readonly action: string;
+  readonly notes: string;
   readonly quantity: Money;
   readonly unitPrice: Money;
   readonly incomeAccountGuid: string;
@@ -713,6 +715,8 @@ export interface CreateInvoiceEntryInput {
   readonly invoiceGuid: string;
   readonly date: string;
   readonly description: string;
+  readonly action?: string;
+  readonly notes?: string;
   readonly quantity: Money;
   readonly unitPrice: Money;
   readonly incomeAccountGuid: string;
@@ -758,6 +762,8 @@ export interface XmlInvoice {
   readonly chargebackOwnerGuid: string | null;
   /** GnuCash's `<invoice:charge-amt>` chargeback amount, if set. */
   readonly chargeAmount: Money | null;
+  /** GnuCash's `assoc_uri` document-link slot on the invoice, if set. */
+  readonly docLink: string | null;
 }
 
 export interface CreateInvoiceInput {
@@ -771,6 +777,8 @@ export interface CreateInvoiceInput {
   /** Defaults to `gncCustomer`; pass `gncJob`/`gncEmployee` for job invoices and expense vouchers. */
   readonly ownerType?: string;
   readonly creditNote?: boolean;
+  readonly active?: boolean;
+  readonly docLink?: string | null;
   readonly chargebackOwnerType?: string;
   readonly chargebackOwnerGuid?: string;
   readonly chargeAmount?: Money;
@@ -786,6 +794,8 @@ export interface UpdateInvoiceInput {
   readonly billingId?: string;
   readonly ownerType?: string;
   readonly creditNote?: boolean;
+  readonly active?: boolean;
+  readonly docLink?: string | null;
   readonly currency?: CommodityRef;
   readonly chargebackOwnerType?: string | null;
   readonly chargebackOwnerGuid?: string | null;
@@ -796,6 +806,8 @@ export interface UpdateInvoiceInput {
 export interface UpdateInvoiceEntryInput {
   readonly date?: string;
   readonly description?: string;
+  readonly action?: string;
+  readonly notes?: string;
   readonly quantity?: Money;
   readonly unitPrice?: Money;
   readonly incomeAccountGuid?: string;
@@ -880,6 +892,8 @@ export interface XmlBillEntry {
   readonly billGuid: string;
   readonly date: string;
   readonly description: string;
+  readonly action: string;
+  readonly notes: string;
   readonly quantity: Money;
   readonly unitPrice: Money;
   readonly expenseAccountGuid: string;
@@ -896,12 +910,16 @@ export interface XmlBillEntry {
   readonly billToOwnerGuid: string | null;
   /** Invoice this billable line has been pulled onto (Saldima bookkeeping slot), if any. */
   readonly pulledInvoiceGuid: string | null;
+  /** GnuCash entry bill payment type (`entry:b-pay`: CASH or CARD), if set. */
+  readonly paymentType: "CASH" | "CARD" | null;
 }
 
 export interface CreateBillEntryInput {
   readonly billGuid: string;
   readonly date: string;
   readonly description: string;
+  readonly action?: string;
+  readonly notes?: string;
   readonly quantity: Money;
   readonly unitPrice: Money;
   readonly expenseAccountGuid: string;
@@ -914,6 +932,7 @@ export interface CreateBillEntryInput {
   readonly billable?: boolean;
   readonly billToOwnerType?: string;
   readonly billToOwnerGuid?: string;
+  readonly paymentType?: "CASH" | "CARD" | null;
 }
 
 /**
@@ -948,6 +967,8 @@ export interface XmlBill {
   readonly chargebackOwnerGuid: string | null;
   /** GnuCash's `<invoice:charge-amt>` chargeback amount, if set. */
   readonly chargeAmount: Money | null;
+  /** GnuCash's `assoc_uri` document-link slot on the bill, if set. */
+  readonly docLink: string | null;
 }
 
 export interface CreateBillInput {
@@ -961,6 +982,8 @@ export interface CreateBillInput {
   /** Defaults to `gncVendor`; pass `gncEmployee`/`gncJob` for employee expense vouchers/job bills. */
   readonly ownerType?: string;
   readonly creditNote?: boolean;
+  readonly active?: boolean;
+  readonly docLink?: string | null;
   readonly chargebackOwnerType?: string;
   readonly chargebackOwnerGuid?: string;
   readonly chargeAmount?: Money;
@@ -976,6 +999,8 @@ export interface UpdateBillInput {
   readonly billingId?: string;
   readonly ownerType?: string;
   readonly creditNote?: boolean;
+  readonly active?: boolean;
+  readonly docLink?: string | null;
   readonly currency?: CommodityRef;
   readonly chargebackOwnerType?: string | null;
   readonly chargebackOwnerGuid?: string | null;
@@ -986,6 +1011,8 @@ export interface UpdateBillInput {
 export interface UpdateBillEntryInput {
   readonly date?: string;
   readonly description?: string;
+  readonly action?: string;
+  readonly notes?: string;
   readonly quantity?: Money;
   readonly unitPrice?: Money;
   readonly expenseAccountGuid?: string;
@@ -998,6 +1025,7 @@ export interface UpdateBillEntryInput {
   readonly billable?: boolean;
   readonly billToOwnerType?: string | null;
   readonly billToOwnerGuid?: string | null;
+  readonly paymentType?: "CASH" | "CARD" | null;
 }
 
 export interface ScrubAccountOptions {
@@ -1147,6 +1175,8 @@ export interface XmlJob {
   readonly ownerType: string;
   readonly ownerGuid: string;
   readonly active: boolean;
+  /** GnuCash job Rate (`job-rate` numeric KVP slot), `0` when unset. */
+  readonly rate: Money;
 }
 
 export interface CreateJobInput {
@@ -1156,6 +1186,7 @@ export interface CreateJobInput {
   readonly ownerType?: string;
   readonly ownerGuid?: string;
   readonly active?: boolean;
+  readonly rate?: Money;
 }
 
 export interface UpdateJobInput {
@@ -1165,6 +1196,7 @@ export interface UpdateJobInput {
   readonly ownerType?: string;
   readonly ownerGuid?: string;
   readonly active?: boolean;
+  readonly rate?: Money;
 }
 
 export interface CreateAccountInput {
@@ -1642,6 +1674,41 @@ function setOptionalChargeAmount(
   parent.children.splice(insertAt, 0, created);
 }
 
+/** Writes or removes GnuCash's `assoc_uri` document link slot on an invoice/bill. */
+function setDocumentDocLink(documentNode: XmlNode, docLink: string | null): void {
+  const existingSlots = first(documentNode, "slots");
+  if (docLink === null || docLink === "") {
+    if (!existingSlots) return;
+    const existing = findSlot(existingSlots, "assoc_uri");
+    if (existing) removeChild(existingSlots, existing);
+    if (existingSlots.children.length === 0) removeChild(documentNode, existingSlots);
+    return;
+  }
+  const slots = existingSlots ?? findOrCreateSlots(documentNode, "invoice");
+  setStringSlot(slots, "assoc_uri", docLink);
+}
+
+function readEntryPaymentType(entryNode: XmlNode): "CASH" | "CARD" | null {
+  const value = decoded(first(entryNode, "b-pay"));
+  return value === "CASH" || value === "CARD" ? value : null;
+}
+
+function setEntryPaymentType(
+  entryNode: XmlNode,
+  paymentType: "CASH" | "CARD" | null,
+): void {
+  const existing = first(entryNode, "b-pay");
+  if (paymentType === null) {
+    if (existing) removeChild(entryNode, existing);
+    return;
+  }
+  if (existing) {
+    setLeafText(entryNode, "entry:b-pay", paymentType);
+    return;
+  }
+  entryNode.children.push(leaf("entry:b-pay", paymentType));
+}
+
 function findOrCreateSlots(
   accountOrTransactionOrSplit: XmlNode,
   ownerTag:
@@ -1653,7 +1720,8 @@ function findOrCreateSlots(
     | "sx"
     | "invoice"
     | "cmdty"
-    | "entry",
+    | "entry"
+    | "job",
 ): XmlNode {
   return setOrCreateChild(accountOrTransactionOrSplit, "slots", () =>
     node(`${ownerTag}:slots`),
@@ -6987,6 +7055,7 @@ export class GncXmlDocument {
       ownerType: owner ? decoded(first(owner, "type")) : "",
       ownerGuid: owner ? decoded(first(owner, "id")) : "",
       active: decoded(first(node_, "active")) !== "0",
+      rate: readNumericSlotDirect(first(node_, "slots"), "job-rate") ?? money(0n),
     };
   }
 
@@ -7011,6 +7080,9 @@ export class GncXmlDocument {
     }
     children_.push(leaf("job:active", input.active === false ? "0" : "1"));
     const node_ = node("gnc:GncJob", { version: "2.0.0" }, children_);
+    if (input.rate && input.rate.num !== 0n) {
+      setNumericSlot(findOrCreateSlots(node_, "job"), "job-rate", input.rate);
+    }
     this.book.children.push(node_);
     this.jobNodes.set(guid, node_);
     return this.readJob(node_);
@@ -7031,6 +7103,21 @@ export class GncXmlDocument {
     }
     if (patch.active !== undefined) {
       setLeafText(node_, "job:active", patch.active ? "1" : "0");
+    }
+    if (patch.rate !== undefined) {
+      const slots = first(node_, "slots");
+      if (patch.rate.num === 0n) {
+        if (slots) {
+          setNumericSlot(slots, "job-rate", null);
+          if (slots.children.length === 0) removeChild(node_, slots);
+        }
+      } else {
+        setNumericSlot(
+          slots ?? findOrCreateSlots(node_, "job"),
+          "job-rate",
+          patch.rate,
+        );
+      }
     }
     if (patch.ownerType !== undefined || patch.ownerGuid !== undefined) {
       const current = this.readJob(node_);
@@ -8339,6 +8426,7 @@ export class GncXmlDocument {
           chargeAmount: charge ? rational(text(charge)) : null,
         };
       })(),
+      docLink: readStringSlot(invoiceNode, "assoc_uri"),
     };
   }
 
@@ -8361,6 +8449,8 @@ export class GncXmlDocument {
       invoiceGuid,
       date: decoded(nested(entryNode, "date", "date")),
       description: decoded(first(entryNode, "description")),
+      action: decoded(first(entryNode, "action")),
+      notes: decoded(first(entryNode, "notes")),
       quantity: rational(text(first(entryNode, "qty"))),
       unitPrice: rational(text(first(entryNode, "i-price"))),
       incomeAccountGuid,
@@ -8389,7 +8479,7 @@ export class GncXmlDocument {
       ...(input.termsGuid ? [guidNode("invoice:terms", input.termsGuid)] : []),
       ...(input.billingId ? [leaf("invoice:billing_id", input.billingId)] : []),
       leaf("invoice:notes", input.notes ?? ""),
-      leaf("invoice:active", "1"),
+      leaf("invoice:active", input.active === false ? "0" : "1"),
       commodityNode("invoice:currency", input.currency),
     ]);
     if (input.chargebackOwnerGuid) {
@@ -8407,6 +8497,7 @@ export class GncXmlDocument {
     }
     this.book.children.push(invoiceNode);
     this.invoiceNodes.set(guid, invoiceNode);
+    if (input.docLink) setDocumentDocLink(invoiceNode, input.docLink);
     if (input.creditNote) this.setDocumentCreditNote(invoiceNode, true);
     return this.readInvoice(invoiceNode);
   }
@@ -8524,6 +8615,12 @@ export class GncXmlDocument {
     if (patch.creditNote !== undefined) {
       this.setDocumentCreditNote(invoiceNode, patch.creditNote);
     }
+    if (patch.active !== undefined) {
+      setLeafText(invoiceNode, "invoice:active", patch.active ? "1" : "0");
+    }
+    if (patch.docLink !== undefined) {
+      setDocumentDocLink(invoiceNode, patch.docLink);
+    }
     if (patch.dateOpened !== undefined) {
       setTimestampChild(invoiceNode, "opened", "invoice:opened", patch.dateOpened);
     }
@@ -8557,6 +8654,8 @@ export class GncXmlDocument {
       node("entry:date", {}, [leaf("ts:date", input.date)]),
       node("entry:entered", {}, [leaf("ts:date", input.date)]),
       leaf("entry:description", input.description),
+      leaf("entry:action", input.action ?? ""),
+      leaf("entry:notes", input.notes ?? ""),
       leaf("entry:qty", rationalText(input.quantity)),
       guidNode("entry:i-acct", input.incomeAccountGuid),
       leaf("entry:i-price", rationalText(input.unitPrice)),
@@ -8604,6 +8703,12 @@ export class GncXmlDocument {
     }
     if (patch.description !== undefined) {
       setLeafText(entryNode, "description", patch.description);
+    }
+    if (patch.action !== undefined) {
+      setLeafText(entryNode, "action", patch.action);
+    }
+    if (patch.notes !== undefined) {
+      setLeafText(entryNode, "notes", patch.notes);
     }
     if (patch.quantity !== undefined) {
       setLeafText(entryNode, "qty", rationalText(patch.quantity));
@@ -8965,6 +9070,7 @@ export class GncXmlDocument {
           chargeAmount: charge ? rational(text(charge)) : null,
         };
       })(),
+      docLink: readStringSlot(billNode, "assoc_uri"),
     };
   }
 
@@ -8987,6 +9093,8 @@ export class GncXmlDocument {
       billGuid,
       date: decoded(nested(entryNode, "date", "date")),
       description: decoded(first(entryNode, "description")),
+      action: decoded(first(entryNode, "action")),
+      notes: decoded(first(entryNode, "notes")),
       quantity: rational(text(first(entryNode, "qty"))),
       unitPrice: rational(text(first(entryNode, "b-price"))),
       expenseAccountGuid,
@@ -9001,6 +9109,7 @@ export class GncXmlDocument {
           billToOwnerType: billto ? billto.type : null,
           billToOwnerGuid: billto ? billto.guid : null,
           pulledInvoiceGuid: readStringSlot(entryNode, "saldima/billable-invoice"),
+          paymentType: readEntryPaymentType(entryNode),
         };
       })(),
     };
@@ -9024,7 +9133,7 @@ export class GncXmlDocument {
       ...(input.termsGuid ? [guidNode("invoice:terms", input.termsGuid)] : []),
       ...(input.billingId ? [leaf("invoice:billing_id", input.billingId)] : []),
       leaf("invoice:notes", input.notes ?? ""),
-      leaf("invoice:active", "1"),
+      leaf("invoice:active", input.active === false ? "0" : "1"),
       commodityNode("invoice:currency", input.currency),
     ]);
     if (input.chargebackOwnerGuid) {
@@ -9042,6 +9151,7 @@ export class GncXmlDocument {
     }
     this.book.children.push(billNode);
     this.invoiceNodes.set(guid, billNode);
+    if (input.docLink) setDocumentDocLink(billNode, input.docLink);
     if (input.creditNote) this.setDocumentCreditNote(billNode, true);
     return this.readBill(billNode);
   }
@@ -9105,6 +9215,12 @@ export class GncXmlDocument {
     if (patch.creditNote !== undefined) {
       this.setDocumentCreditNote(billNode, patch.creditNote);
     }
+    if (patch.active !== undefined) {
+      setLeafText(billNode, "invoice:active", patch.active ? "1" : "0");
+    }
+    if (patch.docLink !== undefined) {
+      setDocumentDocLink(billNode, patch.docLink);
+    }
     if (patch.dateOpened !== undefined) {
       setTimestampChild(billNode, "opened", "invoice:opened", patch.dateOpened);
     }
@@ -9138,6 +9254,8 @@ export class GncXmlDocument {
       node("entry:date", {}, [leaf("ts:date", input.date)]),
       node("entry:entered", {}, [leaf("ts:date", input.date)]),
       leaf("entry:description", input.description),
+      leaf("entry:action", input.action ?? ""),
+      leaf("entry:notes", input.notes ?? ""),
       leaf("entry:qty", rationalText(input.quantity)),
       guidNode("entry:b-acct", input.expenseAccountGuid),
       leaf("entry:b-price", rationalText(input.unitPrice)),
@@ -9157,6 +9275,7 @@ export class GncXmlDocument {
       leaf("entry:b-taxable", input.taxable ? "1" : "0"),
       leaf("entry:b-taxincluded", input.taxIncluded ? "1" : "0"),
       ...(input.taxTableGuid ? [guidNode("entry:b-taxtable", input.taxTableGuid)] : []),
+      ...(input.paymentType ? [leaf("entry:b-pay", input.paymentType)] : []),
     ]);
     this.book.children.push(entryNode);
     const entry = this.readBillEntry(entryNode);
@@ -9195,6 +9314,12 @@ export class GncXmlDocument {
     if (patch.description !== undefined) {
       setLeafText(entryNode, "description", patch.description);
     }
+    if (patch.action !== undefined) {
+      setLeafText(entryNode, "action", patch.action);
+    }
+    if (patch.notes !== undefined) {
+      setLeafText(entryNode, "notes", patch.notes);
+    }
     if (patch.quantity !== undefined) {
       setLeafText(entryNode, "qty", rationalText(patch.quantity));
     }
@@ -9232,6 +9357,9 @@ export class GncXmlDocument {
       patch.billToOwnerGuid,
       "gncCustomer",
     );
+    if (patch.paymentType !== undefined) {
+      setEntryPaymentType(entryNode, patch.paymentType);
+    }
     const entry = this.readBillEntry(entryNode);
     if (!entry) throw new GncXmlError(`failed to update bill line ${guid}`);
     return entry;

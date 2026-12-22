@@ -3226,6 +3226,9 @@ export class Book {
     app.get("/app/tools/calculator", (c) => this.financialCalculatorPage(c));
     app.get("/app/tools/loan", (c) => this.loanRepaymentPage(c));
     app.get("/app/tools/linked-documents", (c) => this.linkedDocumentsPage(c));
+    app.get("/app/tools/business-linked-documents", (c) =>
+      this.businessLinkedDocumentsPage(c),
+    );
     app.get("/app/tools/stock-split", (c) => this.stockSplitPage(c));
     app.post("/app/tools/stock-split", (c) => this.stockSplitSubmit(c));
     app.get("/app/tools/exchange", (c) => this.exchangePage(c));
@@ -9018,6 +9021,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const currency = stringArg(args, "currency");
         const ownerType = stringArg(args, "owner_type");
         const creditNote = booleanArg(args, "credit_note");
+        const active = booleanArg(args, "active");
+        const docLink = args.doc_link === null ? null : stringArg(args, "doc_link");
+        const chargebackOwnerType = stringArg(args, "chargeback_owner_type");
+        const chargebackOwnerId =
+          "chargeback_owner_id" in args
+            ? nullableStringArg(args, "chargeback_owner_id")
+            : undefined;
+        const chargeAmount =
+          "charge_amount" in args
+            ? nullableStringArg(args, "charge_amount")
+            : undefined;
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
         return this.mcpWrite(
           bookId,
@@ -9036,6 +9050,20 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 ? { owner_type: ownerType as "gncCustomer" | "gncJob" }
                 : {}),
               ...(creditNote !== undefined ? { credit_note: creditNote } : {}),
+              ...(active !== undefined ? { active } : {}),
+              ...(docLink !== undefined ? { doc_link: docLink } : {}),
+              ...(chargebackOwnerType !== undefined
+                ? {
+                    chargeback_owner_type: chargebackOwnerType as
+                      | "gncCustomer"
+                      | "gncJob"
+                      | null,
+                  }
+                : {}),
+              ...(chargebackOwnerId !== undefined
+                ? { chargeback_owner_id: chargebackOwnerId }
+                : {}),
+              ...(chargeAmount !== undefined ? { charge_amount: chargeAmount } : {}),
             }),
           {
             actor,
@@ -9059,6 +9087,20 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const currency = stringArg(args, "currency");
         const ownerType = stringArg(args, "owner_type");
         const creditNote = booleanArg(args, "credit_note");
+        const active = booleanArg(args, "active");
+        const docLink = args.doc_link === null ? null : stringArg(args, "doc_link");
+        const chargebackOwnerType =
+          "chargeback_owner_type" in args
+            ? nullableStringArg(args, "chargeback_owner_type")
+            : undefined;
+        const chargebackOwnerId =
+          "chargeback_owner_id" in args
+            ? nullableStringArg(args, "chargeback_owner_id")
+            : undefined;
+        const chargeAmount =
+          "charge_amount" in args
+            ? nullableStringArg(args, "charge_amount")
+            : undefined;
         return this.mcpWrite(
           bookId,
           document,
@@ -9077,6 +9119,20 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 ? { owner_type: ownerType as "gncCustomer" | "gncJob" }
                 : {}),
               ...(creditNote !== undefined ? { credit_note: creditNote } : {}),
+              ...(active !== undefined ? { active } : {}),
+              ...(docLink !== undefined ? { doc_link: docLink } : {}),
+              ...(chargebackOwnerType !== undefined
+                ? {
+                    chargeback_owner_type: chargebackOwnerType as
+                      | "gncCustomer"
+                      | "gncJob"
+                      | null,
+                  }
+                : {}),
+              ...(chargebackOwnerId !== undefined
+                ? { chargeback_owner_id: chargebackOwnerId }
+                : {}),
+              ...(chargeAmount !== undefined ? { charge_amount: chargeAmount } : {}),
             }),
           {
             actor,
@@ -9098,6 +9154,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const discount = stringArg(args, "discount");
         const discountType = stringArg(args, "discount_type");
         const discountHow = stringArg(args, "discount_how");
+        const action = stringArg(args, "action");
+        const notes = stringArg(args, "notes");
         return this.mcpWrite(
           bookId,
           document,
@@ -9107,6 +9165,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
               invoice_id: invoiceId,
               date: requiredStringArg(args, "date"),
               description: requiredStringArg(args, "description"),
+              ...(action !== undefined ? { action } : {}),
+              ...(notes !== undefined ? { notes } : {}),
               quantity: requiredStringArg(args, "quantity"),
               unit_price: requiredStringArg(args, "unit_price"),
               income_account_id: requiredStringArg(args, "income_account_id"),
@@ -9147,6 +9207,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const discount = stringArg(args, "discount");
         const discountType = stringArg(args, "discount_type");
         const discountHow = stringArg(args, "discount_how");
+        const action = stringArg(args, "action");
+        const notes = stringArg(args, "notes");
         return this.mcpWrite(
           bookId,
           document,
@@ -9157,6 +9219,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
               line_id: lineId,
               ...(date !== undefined ? { date } : {}),
               ...(description !== undefined ? { description } : {}),
+              ...(action !== undefined ? { action } : {}),
+              ...(notes !== undefined ? { notes } : {}),
               ...(quantity !== undefined ? { quantity } : {}),
               ...(unitPrice !== undefined ? { unit_price: unitPrice } : {}),
               ...(incomeAccountId !== undefined
@@ -9298,6 +9362,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "charge_amount" in args
             ? nullableStringArg(args, "charge_amount")
             : undefined;
+        const active = booleanArg(args, "active");
+        const docLink = args.doc_link === null ? null : stringArg(args, "doc_link");
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
         return this.mcpWrite(
           bookId,
@@ -9329,6 +9395,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 ? { chargeback_owner_id: chargebackOwnerId }
                 : {}),
               ...(chargeAmount !== undefined ? { charge_amount: chargeAmount } : {}),
+              ...(active !== undefined ? { active } : {}),
+              ...(docLink !== undefined ? { doc_link: docLink } : {}),
             }),
           {
             actor,
@@ -9364,6 +9432,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "charge_amount" in args
             ? nullableStringArg(args, "charge_amount")
             : undefined;
+        const active = booleanArg(args, "active");
+        const docLink = args.doc_link === null ? null : stringArg(args, "doc_link");
         return this.mcpWrite(
           bookId,
           document,
@@ -9396,6 +9466,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 ? { chargeback_owner_id: chargebackOwnerId }
                 : {}),
               ...(chargeAmount !== undefined ? { charge_amount: chargeAmount } : {}),
+              ...(active !== undefined ? { active } : {}),
+              ...(docLink !== undefined ? { doc_link: docLink } : {}),
             }),
           {
             actor,
@@ -9423,6 +9495,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "bill_to_owner_id" in args
             ? nullableStringArg(args, "bill_to_owner_id")
             : undefined;
+        const action = stringArg(args, "action");
+        const notes = stringArg(args, "notes");
+        const paymentType =
+          args.payment_type === null ? null : stringArg(args, "payment_type");
         return this.mcpWrite(
           bookId,
           document,
@@ -9432,6 +9508,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
               bill_id: billId,
               date: requiredStringArg(args, "date"),
               description: requiredStringArg(args, "description"),
+              ...(action !== undefined ? { action } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+              ...(paymentType !== undefined
+                ? {
+                    payment_type: paymentType as "CASH" | "CARD" | null,
+                  }
+                : {}),
               quantity: requiredStringArg(args, "quantity"),
               unit_price: requiredStringArg(args, "unit_price"),
               expense_account_id: requiredStringArg(args, "expense_account_id"),
@@ -9490,6 +9573,14 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "bill_to_owner_id" in args
             ? nullableStringArg(args, "bill_to_owner_id")
             : undefined;
+        const action = stringArg(args, "action");
+        const notes = stringArg(args, "notes");
+        const paymentType =
+          "payment_type" in args
+            ? args.payment_type === null
+              ? null
+              : stringArg(args, "payment_type")
+            : undefined;
         return this.mcpWrite(
           bookId,
           document,
@@ -9500,6 +9591,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
               line_id: lineId,
               ...(date !== undefined ? { date } : {}),
               ...(description !== undefined ? { description } : {}),
+              ...(action !== undefined ? { action } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+              ...(paymentType !== undefined
+                ? {
+                    payment_type: paymentType as "CASH" | "CARD" | null,
+                  }
+                : {}),
               ...(quantity !== undefined ? { quantity } : {}),
               ...(unitPrice !== undefined ? { unit_price: unitPrice } : {}),
               ...(expenseAccountId !== undefined
@@ -9966,6 +10064,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "register",
           "charts",
           "capital-gains",
+          "general-journal",
+          "income-gst",
+          "dashboard",
+          "custom-multicolumn",
         ]);
         if (!reportName || !allowed.has(reportType)) {
           throw new GncXmlError("Enter a name and choose a valid report type.");
@@ -10544,6 +10646,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const ownerId = stringArg(args, "owner_id");
         const ownerType = stringArg(args, "owner_type");
         const active = booleanArg(args, "active");
+        const rate = stringArg(args, "rate");
         return this.mcpWrite(
           bookId,
           document,
@@ -10558,6 +10661,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 ? { owner_type: ownerType }
                 : {}),
               ...(active !== undefined ? { active } : {}),
+              ...(rate !== undefined ? { rate } : {}),
             }),
           {
             actor,
@@ -10578,6 +10682,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const ownerId = stringArg(args, "owner_id");
         const ownerType = stringArg(args, "owner_type");
         const active = booleanArg(args, "active");
+        const rate = stringArg(args, "rate");
         return this.mcpWrite(
           bookId,
           document,
@@ -10593,6 +10698,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 ? { owner_type: ownerType }
                 : {}),
               ...(active !== undefined ? { active } : {}),
+              ...(rate !== undefined ? { rate } : {}),
             }),
           {
             actor,
@@ -18205,6 +18311,8 @@ ${
     let receiptCustomerInvoice = false;
     let lines: Array<{
       description: string;
+      action: string;
+      notes: string;
       date: string;
       quantity: Money;
       unitPrice: Money;
@@ -18238,6 +18346,8 @@ ${
       receiptCustomerInvoice = !invoice.isCreditNote;
       lines = document.invoiceEntries(guid).map((entry) => ({
         description: entry.description,
+        action: entry.action,
+        notes: entry.notes,
         date: entry.date,
         quantity: entry.quantity,
         unitPrice: entry.unitPrice,
@@ -18264,6 +18374,8 @@ ${
       isEmployeeVoucher = bill.ownerType === "gncEmployee";
       lines = document.billEntries(guid).map((entry) => ({
         description: entry.description,
+        action: entry.action,
+        notes: entry.notes,
         date: entry.date,
         quantity: entry.quantity,
         unitPrice: entry.unitPrice,
@@ -18284,7 +18396,14 @@ ${
         const pricingCells = hasPricing
           ? `<td class="amount">${escapeHtml(formatMoney(line.totals.discount, 100n))}</td><td class="amount">${escapeHtml(formatMoney(line.totals.tax, 100n))}</td>`
           : "";
-        return `<tr><td>${escapeHtml(line.date.slice(0, 10))}</td><td>${escapeHtml(line.description)}</td><td class="amount">${escapeHtml(formatMoney(line.quantity, 10_000n))}</td><td class="amount">${escapeHtml(formatMoney(line.unitPrice, 100n))}</td>${pricingCells}<td class="amount">${escapeHtml(formatMoney(line.totals.total, 100n))}</td></tr>`;
+        const lineDetails = [
+          line.action ? `Action: ${line.action}` : "",
+          line.notes ? `Notes: ${line.notes}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const descriptionCell = `${escapeHtml(line.description)}${lineDetails ? `<div class="muted" style="font-size:0.85em">${escapeHtml(lineDetails)}</div>` : ""}`;
+        return `<tr><td>${escapeHtml(line.date.slice(0, 10))}</td><td>${descriptionCell}</td><td class="amount">${escapeHtml(formatMoney(line.quantity, 10_000n))}</td><td class="amount">${escapeHtml(formatMoney(line.unitPrice, 100n))}</td>${pricingCells}<td class="amount">${escapeHtml(formatMoney(line.totals.total, 100n))}</td></tr>`;
       })
       .join("");
     const columnCount = hasPricing ? 7 : 5;
@@ -18444,7 +18563,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Tools, securities and investments",
-        'Tools includes <a href="/app/scheduled">Scheduled Transactions</a> (with exact arithmetic split formulas, memo/action fields and Postpone), <a href="/app/prices">Price Database</a> (exact rational precision, nearest-price conversion using either a direct or reciprocal stored pair, and Get Quotes online fetching from a fixed symbol-validated Yahoo Finance endpoint with source <code>yahoo</code>), <a href="/app/prices/convert">Convert money</a>, <a href="/app/tools/exchange">Currency / commodity exchange</a> (posts GnuCash-style Trading account splits automatically), <a href="/app/securities">Securities</a> (Security Editor), <a href="/app/import/maps">Import Map Editor</a>, <a href="/app/tools/linked-documents">Transaction Linked Documents</a>, <a href="/app/tools/stock-split">Stock split helper</a> and the lot-based <a href="/app/reports/capital-gains">Capital Gains report</a>, the <a href="/app/reports/advanced-portfolio">Advanced Portfolio</a>, <a href="/app/reports/investment-lots">Investment Lots</a>, <a href="/app/reports/ifrs-cost-basis">IFRS Cost Basis</a>, <a href="/app/reports/price-scatter">Price Scatter</a>, <a href="/app/reports/balance-forecast">Balance Forecast</a> and <a href="/app/reports/transaction-breakdown">Transaction Breakdown</a> reports, <a href="/app/tools/calculator">Financial calculator</a>, <a href="/app/tools/loan">Loan repayment calculator</a> and <a href="/app/tools/close-book">Close Book</a>. Scheduled formulas support decimal literals, + - * / ^ and parentheses -- not general Guile expressions. The Stock Transaction Assistant, Scrub Account automatic FIFO lot scrubbing, billable/chargeback invoice lines and bill/invoice CSV import are built in (see docs/plans/gnucash-parity.md). Accounts carry the GnuCash Income Tax Info fields and the Opening Balance helper (equity-type opening-balance account per currency). Stock/Mutual Fund accounts hold share quantities from the Journal; report market values use stored prices (use Get Quotes on Prices to refresh them).',
+        'Tools includes <a href="/app/scheduled">Scheduled Transactions</a> (with exact arithmetic split formulas, memo/action fields and Postpone), <a href="/app/prices">Price Database</a> (exact rational precision, nearest-price conversion using either a direct or reciprocal stored pair, and Get Quotes online fetching from a fixed symbol-validated Yahoo Finance endpoint with source <code>yahoo</code>), <a href="/app/prices/convert">Convert money</a>, <a href="/app/tools/exchange">Currency / commodity exchange</a> (posts GnuCash-style Trading account splits automatically), <a href="/app/securities">Securities</a> (Security Editor), <a href="/app/import/maps">Import Map Editor</a>, <a href="/app/tools/linked-documents">Transaction Linked Documents</a>, <a href="/app/tools/business-linked-documents">Business Linked Documents</a>, <a href="/app/tools/stock-split">Stock split helper</a> and the lot-based <a href="/app/reports/capital-gains">Capital Gains report</a>, the <a href="/app/reports/advanced-portfolio">Advanced Portfolio</a>, <a href="/app/reports/investment-lots">Investment Lots</a>, <a href="/app/reports/ifrs-cost-basis">IFRS Cost Basis</a>, <a href="/app/reports/price-scatter">Price Scatter</a>, <a href="/app/reports/balance-forecast">Balance Forecast</a> and <a href="/app/reports/transaction-breakdown">Transaction Breakdown</a> reports, <a href="/app/tools/calculator">Financial calculator</a>, <a href="/app/tools/loan">Loan repayment calculator</a> and <a href="/app/tools/close-book">Close Book</a>. Scheduled formulas support decimal literals, + - * / ^ and parentheses -- not general Guile expressions. The Stock Transaction Assistant, Scrub Account automatic FIFO lot scrubbing, billable/chargeback invoice lines and bill/invoice CSV import are built in (see docs/plans/gnucash-parity.md). Accounts carry the GnuCash Income Tax Info fields and the Opening Balance helper (equity-type opening-balance account per currency). Stock/Mutual Fund accounts hold share quantities from the Journal; report market values use stored prices (use Get Quotes on Prices to refresh them).',
       ],
       [
         "Closing the books",
@@ -18452,7 +18571,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Invoices, bills and receipts",
-        "Customers, vendors, employees and jobs hold their full GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, shipping address, billing terms, tax-included override/tax table, discount percentage and credit limit; employees include address, rate, workday, language, access control and credit card; jobs carry owner, reference, number and active state. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; lines support optional tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, headers carry a document currency, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal, Tax Invoice or Receipt layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact and a custom footer. Business lists carry Find-style filters, Invoices/Bills Due Reminders live at Due reminders, and the Lots page links each lot to an editor for its title, notes and linked splits. Receipts capture an expense and image together on the web.",
+        "Customers, vendors, employees and jobs hold their full GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, shipping address, billing terms, tax-included override/tax table, discount percentage and credit limit; employees include address, rate, workday, language, access control and credit card; jobs carry owner, reference, number, active state and GnuCash Rate. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; headers carry a document currency, active flag, GnuCash Document Link and chargeback project/amount; lines support optional Action, Notes, bill Payment type, tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal, Tax Invoice or Receipt layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact and a custom footer. Business lists carry Find-style filters, Invoices/Bills Due Reminders live at Due reminders, Business Linked Documents lists every invoice/bill with a Document Link, and the Lots page links each lot to an editor for its title, notes and linked splits. Receipts capture an expense and image together on the web.",
       ],
       [
         "Budgets, prices and conversion",
@@ -26210,6 +26329,34 @@ ${this.customerFormFields(document, customer)}
     throw new GncXmlError("Choose a valid chargeback customer or job.");
   }
 
+  private parseDocumentDocLink(raw: string): string | null {
+    const value = raw.trim();
+    if (!value) return null;
+    if (value.length > 2048) {
+      throw new GncXmlError("Linked file or URL must be at most 2048 characters.");
+    }
+    if (containsControlCharacter(value)) {
+      throw new GncXmlError("Linked file or URL cannot contain control characters.");
+    }
+    return value;
+  }
+
+  private parseBillPaymentType(raw: string): "CASH" | "CARD" | null {
+    const value = raw.trim().toUpperCase();
+    if (!value) return null;
+    if (value !== "CASH" && value !== "CARD") {
+      throw new GncXmlError("Choose Cash, Card or None for payment type.");
+    }
+    return value;
+  }
+
+  private documentDocLinkHtml(link: string | null): string {
+    if (!link) return "";
+    return /^https?:\/\//i.test(link)
+      ? `<a href="${escapeHtml(link)}" rel="noopener noreferrer">${escapeHtml(link)}</a>`
+      : `<code>${escapeHtml(link)}</code>`;
+  }
+
   private billableOwnerOptions(
     document: GncXmlDocument,
     selectedType: string | null | undefined,
@@ -26385,6 +26532,7 @@ ${this.customerFormFields(document, customer)}
 <a class="button secondary" href="/app/invoices/new">New invoice</a>
 <a class="button secondary" href="/app/customers">Clients</a>
 <a class="button secondary" href="/app/due?kind=invoice">Due reminders</a>
+<a class="button secondary" href="/app/tools/business-linked-documents">Linked documents</a>
 </div>
 <form method="get" action="/app/invoices" class="card filter-bar"><div class="filter-fields">
 <div class="filter-field"><label for="q">Find invoice</label><input id="q" name="q" type="search" value="${escapeHtml(q)}" placeholder="Number, client, reference..."></div>
@@ -26463,6 +26611,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <select id="terms" name="terms"><option value="">None</option>${termsOptions}</select>
 <label for="notes">Notes (optional)</label>
 <textarea id="notes" name="notes" rows="3"></textarea>
+<label for="doc_link">Linked file or URL (optional, GnuCash Document Link)</label>
+<input id="doc_link" name="doc_link" type="text" maxlength="2048" placeholder="https://example.com/invoice.pdf">
+<label for="chargeback_owner">Default chargeback project customer or job (optional)</label>
+<select id="chargeback_owner" name="chargeback_owner">${document ? this.customerJobOptions(document) : `<option value="">None</option>`}</select>
+<label for="charge_amount">Additional to card / chargeback amount (optional)</label>
+<input id="charge_amount" name="charge_amount" inputmode="decimal">
 <button type="submit">Create</button>
 </form>
 <p><a href="/app/invoices">Cancel</a></p>`,
@@ -26511,6 +26665,39 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       return this.newInvoicePage(c, "Choose a valid billing term.");
     }
     const creditNote = formValue(body, "credit_note") !== "";
+    let docLink: string | null = null;
+    try {
+      docLink = this.parseDocumentDocLink(formValue(body, "doc_link"));
+    } catch (error) {
+      return this.newInvoicePage(
+        c,
+        error instanceof Error ? error.message : "Enter a valid linked file or URL.",
+      );
+    }
+    let chargebackOwner: { type: "gncCustomer" | "gncJob"; guid: string } | null;
+    try {
+      chargebackOwner = this.parseChargebackOwner(
+        document,
+        formValue(body, "chargeback_owner"),
+      );
+    } catch (error) {
+      return this.newInvoicePage(
+        c,
+        error instanceof Error ? error.message : "Choose a valid chargeback owner.",
+      );
+    }
+    const chargeAmountRaw = formValue(body, "charge_amount").trim();
+    let chargeAmount: Money | undefined;
+    if (chargeAmountRaw) {
+      try {
+        chargeAmount = parseMoneyHalfUp(chargeAmountRaw, 100n);
+      } catch {
+        return this.newInvoicePage(c, "Enter a valid chargeback amount.");
+      }
+      if (chargeAmount.num < 0n) {
+        return this.newInvoicePage(c, "Chargeback amount cannot be negative.");
+      }
+    }
     const invoice = document.createInvoice(
       {
         customerGuid,
@@ -26520,10 +26707,18 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         ...(termsGuid ? { termsGuid } : {}),
         ...(ownerType === "gncJob" ? { ownerType } : {}),
         ...(creditNote ? { creditNote: true } : {}),
+        ...(docLink ? { docLink } : {}),
         ...(formValue(body, "billing_id")
           ? { billingId: formValue(body, "billing_id") }
           : {}),
         ...(formValue(body, "notes") ? { notes: formValue(body, "notes") } : {}),
+        ...(chargebackOwner
+          ? {
+              chargebackOwnerType: chargebackOwner.type,
+              chargebackOwnerGuid: chargebackOwner.guid,
+            }
+          : {}),
+        ...(chargeAmount ? { chargeAmount } : {}),
       },
       newGuid(),
     );
@@ -26600,6 +26795,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <select id="terms" name="terms"><option value="">None</option>${termsOptions}</select>
 <label for="notes">Notes (optional)</label>
 <textarea id="notes" name="notes" rows="3">${escapeHtml(invoice.notes)}</textarea>
+<label for="doc_link">Linked file or URL (optional, GnuCash Document Link)</label>
+<input id="doc_link" name="doc_link" type="text" maxlength="2048" value="${escapeHtml(invoice.docLink ?? "")}" placeholder="https://example.com/invoice.pdf">
+<label for="chargeback_owner">Default chargeback project customer or job (optional)</label>
+<select id="chargeback_owner" name="chargeback_owner">${this.billableOwnerOptions(document, invoice.chargebackOwnerType, invoice.chargebackOwnerGuid)}</select>
+<label for="charge_amount">Additional to card / chargeback amount (optional)</label>
+<input id="charge_amount" name="charge_amount" inputmode="decimal" value="${invoice.chargeAmount ? escapeHtml(formatMoney(invoice.chargeAmount, 100n)) : ""}">
+<input type="hidden" name="active_present" value="1"><label><input type="checkbox" name="active"${invoice.active ? " checked" : ""}> Active</label>
 <button type="submit">Save draft</button>
 </form>
 <p><a href="/app/invoices/${escapeHtml(guid)}">Cancel</a></p>`,
@@ -26649,6 +26851,46 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (termsGuid && !document.billTerm(termsGuid)) {
       return this.editInvoicePage(c, guid, "Choose a valid billing term.");
     }
+    let docLink: string | null | undefined;
+    if ("doc_link" in body) {
+      try {
+        docLink = this.parseDocumentDocLink(formValue(body, "doc_link"));
+      } catch (error) {
+        return this.editInvoicePage(
+          c,
+          guid,
+          error instanceof Error ? error.message : "Enter a valid linked file or URL.",
+        );
+      }
+    }
+    const hasChargebackUpdate = "chargeback_owner" in body || "charge_amount" in body;
+    let chargebackOwner: { type: "gncCustomer" | "gncJob"; guid: string } | null = null;
+    if (hasChargebackUpdate) {
+      try {
+        chargebackOwner = this.parseChargebackOwner(
+          document,
+          formValue(body, "chargeback_owner"),
+        );
+      } catch (error) {
+        return this.editInvoicePage(
+          c,
+          guid,
+          error instanceof Error ? error.message : "Choose a valid chargeback owner.",
+        );
+      }
+    }
+    const chargeAmountRaw = formValue(body, "charge_amount").trim();
+    let chargeAmount: Money | null = null;
+    if (hasChargebackUpdate && chargeAmountRaw) {
+      try {
+        chargeAmount = parseMoneyHalfUp(chargeAmountRaw, 100n);
+      } catch {
+        return this.editInvoicePage(c, guid, "Enter a valid chargeback amount.");
+      }
+      if (chargeAmount.num < 0n) {
+        return this.editInvoicePage(c, guid, "Chargeback amount cannot be negative.");
+      }
+    }
     const updated = document.updateInvoice(guid, {
       customerGuid,
       invoiceNumber,
@@ -26659,6 +26901,15 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       notes,
       ownerType,
       creditNote: formValue(body, "credit_note") !== "",
+      ...(docLink !== undefined ? { docLink } : {}),
+      ...("active_present" in body ? { active: body.active === "on" } : {}),
+      ...(hasChargebackUpdate
+        ? {
+            chargebackOwnerType: chargebackOwner?.type ?? null,
+            chargebackOwnerGuid: chargebackOwner?.guid ?? null,
+            chargeAmount,
+          }
+        : {}),
     });
     await this.store.save(bookId, document, nowIso());
     this.logAudit(
@@ -26704,6 +26955,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/app/invoices/${escapeHtml(guid)}/lines/${escapeHtml(lineGuid)}" class="form-card">
 <label for="description">Description</label>
 <input id="description" name="description" type="text" required value="${escapeHtml(entry.description)}">
+<label for="action">Action (optional)</label>
+<input id="action" name="action" type="text" value="${escapeHtml(entry.action)}">
+<label for="line_notes">Notes (optional)</label>
+<input id="line_notes" name="line_notes" type="text" value="${escapeHtml(entry.notes)}">
 <label for="line_date">Date</label>
 <input id="line_date" name="line_date" type="date" required value="${escapeHtml(entry.date.slice(0, 10))}">
 <label for="quantity">Quantity</label>
@@ -26788,6 +27043,8 @@ ${this.businessLinePricingFields(document, entry)}
       quantity,
       unitPrice,
       incomeAccountGuid: incomeAccount,
+      ...("action" in body ? { action: formValue(body, "action") } : {}),
+      ...("line_notes" in body ? { notes: formValue(body, "line_notes") } : {}),
       ...pricing,
     });
     await this.store.save(bookId, document, nowIso());
@@ -26837,6 +27094,8 @@ ${this.businessLinePricingFields(document, entry)}
         const lineTotals = entryTotals.get(entry.guid);
         const amount = lineTotals?.total ?? money(0n);
         const pricingNotes = [
+          entry.action ? `Action: ${entry.action}` : "",
+          entry.notes ? `Notes: ${entry.notes}` : "",
           lineTotals && lineTotals.discount.num !== 0n
             ? `Discount ${formatMoney(lineTotals.discount, 100n)}`
             : "",
@@ -26951,6 +27210,10 @@ ${pullableRows ? `<ul class="journal">${pullableRows}</ul>` : `<p class="muted">
 <form method="post" action="/app/invoices/${escapeHtml(guid)}/lines">
 <label for="description">Description</label>
 <input id="description" name="description" type="text" required>
+<label for="action">Action (optional)</label>
+<input id="action" name="action" type="text">
+<label for="line_notes">Notes (optional)</label>
+<input id="line_notes" name="line_notes" type="text">
 <label for="line_date">Date</label>
 <input id="line_date" name="line_date" type="date" required value="${nowIso().slice(0, 10)}">
 <label for="quantity">Quantity</label>
@@ -26982,7 +27245,7 @@ ${this.businessLinePricingFields(document)}
         invoice.invoiceNumber || "Invoice",
         `<h1>${escapeHtml(invoice.invoiceNumber || "Invoice")} ${invoice.isCreditNote ? '<span class="chip">Credit Note</span>' : ""}</h1>
 ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
-<p class="muted">Owner: <strong>${escapeHtml(ownerName)}</strong> &middot; Opened ${escapeHtml(invoice.dateOpened.slice(0, 10))}${terms ? ` &middot; Terms: ${escapeHtml(terms.name)}` : ""}${invoice.billingId ? ` &middot; Reference: ${escapeHtml(invoice.billingId)}` : ""}</p>
+<p class="muted">Owner: <strong>${escapeHtml(ownerName)}</strong> &middot; Opened ${escapeHtml(invoice.dateOpened.slice(0, 10))}${terms ? ` &middot; Terms: ${escapeHtml(terms.name)}` : ""}${invoice.billingId ? ` &middot; Reference: ${escapeHtml(invoice.billingId)}` : ""}${invoice.active ? "" : ` &middot; <span class="chip">Inactive</span>`}${invoice.chargebackOwnerGuid ? ` &middot; Chargeback: ${escapeHtml(invoice.chargebackOwnerType === "gncJob" ? `Job ${document.job(invoice.chargebackOwnerGuid)?.name ?? invoice.chargebackOwnerGuid}` : `Client ${document.customer(invoice.chargebackOwnerGuid)?.name ?? invoice.chargebackOwnerGuid}`)}${invoice.chargeAmount ? ` (${formatMoney(invoice.chargeAmount, 100n)})` : ""}` : ""}${invoice.docLink ? ` &middot; Linked document: ${this.documentDocLinkHtml(invoice.docLink)}` : ""}</p>
 ${invoice.datePosted ? "" : `<p><a class="button secondary" href="/app/invoices/${escapeHtml(guid)}/edit">Edit draft</a></p>`}
 <ul class="journal">${lineRows || `<li><span class="muted">No lines yet.</span></li>`}</ul>
 <p><strong>Total: ${formatMoney(total, 100n)}</strong>${invoice.datePosted ? ` &middot; Outstanding: ${formatMoney(outstanding, 100n)}` : ""}</p>
@@ -27046,6 +27309,8 @@ ${pullBillableForm}
         invoiceGuid: guid,
         date: lineDate,
         description,
+        action: formValue(body, "action"),
+        notes: formValue(body, "line_notes"),
         quantity,
         unitPrice,
         incomeAccountGuid: incomeAccount,
@@ -27620,6 +27885,7 @@ ${this.vendorFormFields(document, vendor)}
 <a class="button secondary" href="/app/bills/new">New bill</a>
 <a class="button secondary" href="/app/vendors">Vendors</a>
 <a class="button secondary" href="/app/due?kind=bill">Due reminders</a>
+<a class="button secondary" href="/app/tools/business-linked-documents">Linked documents</a>
 </div>
 <form method="get" action="/app/bills" class="card filter-bar"><div class="filter-fields">
 <div class="filter-field"><label for="q">Find bill</label><input id="q" name="q" type="search" value="${escapeHtml(q)}" placeholder="Number, vendor, reference..."></div>
@@ -27707,6 +27973,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <select id="terms" name="terms"><option value="">None</option>${termsOptions}</select>
 <label for="notes">Notes (optional)</label>
 <textarea id="notes" name="notes" rows="3"></textarea>
+<label for="doc_link">Linked file or URL (optional, GnuCash Document Link)</label>
+<input id="doc_link" name="doc_link" type="text" maxlength="2048" placeholder="https://example.com/bill.pdf">
 <label for="chargeback_owner">Chargeback project customer or job (optional)</label>
 <select id="chargeback_owner" name="chargeback_owner">${document ? this.customerJobOptions(document) : `<option value="">None</option>`}</select>
 <label for="charge_amount">Chargeback amount (optional)</label>
@@ -27764,6 +28032,15 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       return this.newBillPage(c, "Choose a valid billing term.");
     }
     const creditNote = formValue(body, "credit_note") !== "";
+    let docLink: string | null = null;
+    try {
+      docLink = this.parseDocumentDocLink(formValue(body, "doc_link"));
+    } catch (error) {
+      return this.newBillPage(
+        c,
+        error instanceof Error ? error.message : "Enter a valid linked file or URL.",
+      );
+    }
     let chargebackOwner: { type: "gncCustomer" | "gncJob"; guid: string } | null;
     try {
       chargebackOwner = this.parseChargebackOwner(
@@ -27797,6 +28074,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         ...(termsGuid ? { termsGuid } : {}),
         ...(ownerType === "gncEmployee" || ownerType === "gncJob" ? { ownerType } : {}),
         ...(creditNote ? { creditNote: true } : {}),
+        ...(docLink ? { docLink } : {}),
         ...(chargebackOwner
           ? {
               chargebackOwnerType: chargebackOwner.type,
@@ -27892,10 +28170,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <select id="terms" name="terms"><option value="">None</option>${termsOptions}</select>
 <label for="notes">Notes (optional)</label>
 <textarea id="notes" name="notes" rows="3">${escapeHtml(bill.notes)}</textarea>
+<label for="doc_link">Linked file or URL (optional, GnuCash Document Link)</label>
+<input id="doc_link" name="doc_link" type="text" maxlength="2048" value="${escapeHtml(bill.docLink ?? "")}" placeholder="https://example.com/bill.pdf">
 <label for="chargeback_owner">Chargeback project customer or job (optional)</label>
 <select id="chargeback_owner" name="chargeback_owner">${this.billableOwnerOptions(document, bill.chargebackOwnerType, bill.chargebackOwnerGuid)}</select>
 <label for="charge_amount">Chargeback amount (optional)</label>
 <input id="charge_amount" name="charge_amount" inputmode="decimal" value="${bill.chargeAmount ? escapeHtml(formatMoney(bill.chargeAmount, 100n)) : ""}">
+<input type="hidden" name="active_present" value="1"><label><input type="checkbox" name="active"${bill.active ? " checked" : ""}> Active</label>
 <button type="submit">Save draft</button>
 </form>
 <p><a href="/app/bills/${escapeHtml(guid)}">Cancel</a></p>`,
@@ -27951,6 +28232,18 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (termsGuid && !document.billTerm(termsGuid)) {
       return this.editBillPage(c, guid, "Choose a valid billing term.");
     }
+    let docLink: string | null | undefined;
+    if ("doc_link" in body) {
+      try {
+        docLink = this.parseDocumentDocLink(formValue(body, "doc_link"));
+      } catch (error) {
+        return this.editBillPage(
+          c,
+          guid,
+          error instanceof Error ? error.message : "Enter a valid linked file or URL.",
+        );
+      }
+    }
     let chargebackOwner: { type: "gncCustomer" | "gncJob"; guid: string } | null;
     try {
       chargebackOwner = this.parseChargebackOwner(
@@ -27986,6 +28279,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       notes,
       ownerType,
       creditNote: formValue(body, "credit_note") !== "",
+      ...(docLink !== undefined ? { docLink } : {}),
+      ...("active_present" in body ? { active: body.active === "on" } : {}),
       chargebackOwnerType: chargebackOwner?.type ?? null,
       chargebackOwnerGuid: chargebackOwner?.guid ?? null,
       chargeAmount,
@@ -28034,6 +28329,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/app/bills/${escapeHtml(guid)}/lines/${escapeHtml(lineGuid)}" class="form-card">
 <label for="description">Description</label>
 <input id="description" name="description" type="text" required value="${escapeHtml(entry.description)}">
+<label for="action">Action (optional)</label>
+<input id="action" name="action" type="text" value="${escapeHtml(entry.action)}">
+<label for="line_notes">Notes (optional)</label>
+<input id="line_notes" name="line_notes" type="text" value="${escapeHtml(entry.notes)}">
+<label for="payment_type">Payment type (optional, GnuCash bill entry Payment)</label>
+<select id="payment_type" name="payment_type"><option value="">None</option><option value="CASH"${entry.paymentType === "CASH" ? " selected" : ""}>Cash</option><option value="CARD"${entry.paymentType === "CARD" ? " selected" : ""}>Card</option></select>
 <label for="line_date">Date</label>
 <input id="line_date" name="line_date" type="date" required value="${escapeHtml(entry.date.slice(0, 10))}">
 <label for="quantity">Quantity</label>
@@ -28131,12 +28432,28 @@ ${this.businessLinePricingFields(document, entry)}
           : "Choose a valid bill-to customer or job.",
       );
     }
+    let paymentType: "CASH" | "CARD" | null | undefined;
+    if ("payment_type" in body) {
+      try {
+        paymentType = this.parseBillPaymentType(formValue(body, "payment_type"));
+      } catch (error) {
+        return this.editBillLinePage(
+          c,
+          guid,
+          lineGuid,
+          error instanceof Error ? error.message : "Choose a valid payment type.",
+        );
+      }
+    }
     document.updateBillEntry(lineGuid, {
       date: lineDate,
       description,
       quantity,
       unitPrice,
       expenseAccountGuid: expenseAccount,
+      ...("action" in body ? { action: formValue(body, "action") } : {}),
+      ...("line_notes" in body ? { notes: formValue(body, "line_notes") } : {}),
+      ...(paymentType !== undefined ? { paymentType } : {}),
       ...pricing,
       billable: body.billable === "on",
       billToOwnerType: billToOwner?.type ?? null,
@@ -28205,6 +28522,11 @@ ${this.businessLinePricingFields(document, entry)}
           ? ""
           : `<form method="post" action="/app/bills/${escapeHtml(guid)}/lines/${escapeHtml(entry.guid)}/delete"><button type="submit" class="secondary">Remove</button></form>`;
         const billableNotes = [
+          entry.action ? `Action: ${entry.action}` : "",
+          entry.notes ? `Notes: ${entry.notes}` : "",
+          entry.paymentType
+            ? `Payment: ${entry.paymentType === "CASH" ? "Cash" : "Card"}`
+            : "",
           entry.billable ? "Billable" : "",
           entry.pulledInvoiceGuid ? "Pulled to invoice" : "",
           entry.billToOwnerGuid
@@ -28289,6 +28611,12 @@ ${this.businessLinePricingFields(document, entry)}
 <form method="post" action="/app/bills/${escapeHtml(guid)}/lines">
 <label for="description">Description</label>
 <input id="description" name="description" type="text" required>
+<label for="action">Action (optional)</label>
+<input id="action" name="action" type="text">
+<label for="line_notes">Notes (optional)</label>
+<input id="line_notes" name="line_notes" type="text">
+<label for="payment_type">Payment type (optional, GnuCash bill entry Payment)</label>
+<select id="payment_type" name="payment_type"><option value="">None</option><option value="CASH">Cash</option><option value="CARD">Card</option></select>
 <label for="line_date">Date</label>
 <input id="line_date" name="line_date" type="date" required value="${nowIso().slice(0, 10)}">
 <label for="quantity">Quantity</label>
@@ -28323,7 +28651,7 @@ ${this.businessLinePricingFields(document)}
         bill.billNumber || "Bill",
         `<h1>${escapeHtml(bill.billNumber || "Bill")} ${bill.isCreditNote ? '<span class="chip">Credit Note</span>' : bill.ownerType === "gncEmployee" ? '<span class="chip">Expense Voucher</span>' : ""}</h1>
 ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
-<p class="muted">Owner: <strong>${escapeHtml(ownerName)}</strong> &middot; Opened ${escapeHtml(bill.dateOpened.slice(0, 10))}${terms ? ` &middot; Terms: ${escapeHtml(terms.name)}` : ""}${bill.billingId ? ` &middot; Reference: ${escapeHtml(bill.billingId)}` : ""}${bill.chargebackOwnerGuid ? ` &middot; Chargeback: ${escapeHtml(bill.chargebackOwnerType === "gncJob" ? `Job ${document.job(bill.chargebackOwnerGuid)?.name ?? bill.chargebackOwnerGuid}` : `Client ${document.customer(bill.chargebackOwnerGuid)?.name ?? bill.chargebackOwnerGuid}`)}${bill.chargeAmount ? ` (${formatMoney(bill.chargeAmount, 100n)})` : ""}` : ""}</p>
+<p class="muted">Owner: <strong>${escapeHtml(ownerName)}</strong> &middot; Opened ${escapeHtml(bill.dateOpened.slice(0, 10))}${terms ? ` &middot; Terms: ${escapeHtml(terms.name)}` : ""}${bill.billingId ? ` &middot; Reference: ${escapeHtml(bill.billingId)}` : ""}${bill.active ? "" : ` &middot; <span class="chip">Inactive</span>`}${bill.chargebackOwnerGuid ? ` &middot; Chargeback: ${escapeHtml(bill.chargebackOwnerType === "gncJob" ? `Job ${document.job(bill.chargebackOwnerGuid)?.name ?? bill.chargebackOwnerGuid}` : `Client ${document.customer(bill.chargebackOwnerGuid)?.name ?? bill.chargebackOwnerGuid}`)}${bill.chargeAmount ? ` (${formatMoney(bill.chargeAmount, 100n)})` : ""}` : ""}${bill.docLink ? ` &middot; Linked document: ${this.documentDocLinkHtml(bill.docLink)}` : ""}</p>
 ${bill.datePosted ? "" : `<p><a class="button secondary" href="/app/bills/${escapeHtml(guid)}/edit">Edit draft</a></p>`}
 <ul class="journal">${lineRows || `<li><span class="muted">No lines yet.</span></li>`}</ul>
 <p><strong>Total: ${formatMoney(total, 100n)}</strong>${bill.datePosted ? ` &middot; Outstanding: ${formatMoney(outstanding, 100n)}` : ""}</p>
@@ -28392,15 +28720,28 @@ ${actions}
           : "Choose a valid bill-to customer or job.",
       );
     }
+    let paymentType: "CASH" | "CARD" | null;
+    try {
+      paymentType = this.parseBillPaymentType(formValue(body, "payment_type"));
+    } catch (error) {
+      return this.billDetailPage(
+        c,
+        guid,
+        error instanceof Error ? error.message : "Choose a valid payment type.",
+      );
+    }
     document.addBillEntry(
       {
         billGuid: guid,
         date: lineDate,
         description,
+        action: formValue(body, "action"),
+        notes: formValue(body, "line_notes"),
         quantity,
         unitPrice,
         expenseAccountGuid: expenseAccount,
         ...pricing,
+        ...(paymentType ? { paymentType } : {}),
         billable: body.billable === "on",
         ...(billToOwner
           ? { billToOwnerType: billToOwner.type, billToOwnerGuid: billToOwner.guid }
@@ -29124,7 +29465,62 @@ ${result}
         `<h1>Transaction Linked Documents</h1>
 <p class="muted">Every transaction with a GnuCash Associate File/Location (<code>assoc_uri</code>) -- the desktop Tools &rarr; Transaction Linked Documents view. Edit a transaction's link from its detail page; receipt images are captured under Receipts.</p>
 <ul style="list-style:none;padding:0">${rows || `<p class="muted">No transactions have a linked file or URL yet.</p>`}</ul>
-<p><a href="/app/journal">General Journal</a> &middot; <a href="/app/receipts">Receipts</a></p>`,
+<p><a href="/app/tools/business-linked-documents">Business Linked Documents</a> &middot; <a href="/app/journal">General Journal</a> &middot; <a href="/app/receipts">Receipts</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async businessLinkedDocumentsPage(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const rows = [
+      ...(document?.invoices() ?? []).map((invoice) => ({
+        kind: invoice.isCreditNote ? "Credit Note" : "Invoice",
+        guid: invoice.guid,
+        number: invoice.invoiceNumber,
+        date: invoice.dateOpened,
+        docLink: invoice.docLink,
+        href: `/app/invoices/${invoice.guid}`,
+      })),
+      ...(document?.bills() ?? []).map((bill) => ({
+        kind: bill.isCreditNote
+          ? "Credit Note"
+          : bill.ownerType === "gncEmployee"
+            ? "Expense Voucher"
+            : "Bill",
+        guid: bill.guid,
+        number: bill.billNumber,
+        date: bill.dateOpened,
+        docLink: bill.docLink,
+        href: `/app/bills/${bill.guid}`,
+      })),
+    ]
+      .filter((row) => row.docLink !== null && row.docLink !== "")
+      .sort((left, right) =>
+        left.date === right.date
+          ? left.guid.localeCompare(right.guid)
+          : right.date.localeCompare(left.date),
+      )
+      .map(
+        (row) => `<li class="card" style="margin-bottom:0.5rem">
+<a href="${escapeHtml(row.href)}"><strong>${escapeHtml(row.number || row.kind)}</strong> <span class="chip">${escapeHtml(row.kind)}</span></a>
+<span class="muted">${escapeHtml(row.date.slice(0, 10))}</span>
+<div>${this.documentDocLinkHtml(row.docLink)}</div>
+</li>`,
+      )
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        "Business linked documents",
+        `<h1>Business Linked Documents</h1>
+<p class="muted">Every invoice, credit note, bill or expense voucher with a GnuCash Document Link (the <code>assoc_uri</code> slot on the business document) -- the desktop Business &rarr; Business Linked Documents view. Edit a document's link from its edit page.</p>
+<ul style="list-style:none;padding:0">${rows || `<p class="muted">No business documents have a linked file or URL yet.</p>`}</ul>
+<p><a href="/app/tools/linked-documents">Transaction Linked Documents</a> &middot; <a href="/app/invoices">Invoices</a> &middot; <a href="/app/bills">Bills</a></p>`,
       ),
       200,
     );
@@ -30753,6 +31149,7 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
     return `<label for="job_number">Job number</label><input id="job_number" name="job_number" placeholder="Blank = next GnuCash job number" value="${escapeHtml(job?.jobNumber ?? "")}">
 <label for="name">Name</label><input id="name" name="name" required value="${escapeHtml(job?.name ?? "")}">
 <label for="reference">Reference</label><input id="reference" name="reference" value="${escapeHtml(job?.reference ?? "")}">
+<label for="rate">Rate</label><input id="rate" name="rate" inputmode="decimal" value="${escapeHtml(job ? formatMoney(job.rate, 100n) : "0.00")}">
 <label for="owner">Owner</label><select id="owner" name="owner"><option value="">None</option>${ownerOptions}</select>
 <input type="hidden" name="owner_type" value="${escapeHtml(currentType)}">
 <label><input type="checkbox" name="active" ${job?.active === false ? "" : "checked"}> Active</label>`;
@@ -30795,7 +31192,7 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
     const rows = jobs
       .map(
         (job) =>
-          `<li class="card" style="margin-bottom:0.5rem"><a href="/app/jobs/${escapeHtml(job.guid)}/edit"><strong>${escapeHtml(job.name || job.jobNumber)}</strong></a> <span class="muted">${escapeHtml(job.jobNumber)} · ${escapeHtml(job.reference)} · ${job.active ? "Active" : "Inactive"}</span></li>`,
+          `<li class="card" style="margin-bottom:0.5rem"><a href="/app/jobs/${escapeHtml(job.guid)}/edit"><strong>${escapeHtml(job.name || job.jobNumber)}</strong></a> <span class="muted">${escapeHtml(job.jobNumber)} · ${escapeHtml(job.reference)}${job.rate.num !== 0n ? ` · Rate ${formatMoney(job.rate, 100n)}` : ""} · ${job.active ? "Active" : "Inactive"}</span></li>`,
       )
       .join("");
     return c.html(
@@ -30857,6 +31254,20 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
     const jobNumberInput = formValue(body, "job_number").trim();
     const jobNumber =
       jobNumberInput || (existingGuid ? "" : document.nextCounterFormatted("job"));
+    const rateRaw = formValue(body, "rate").trim();
+    let rate: Money;
+    try {
+      rate = parseDecimal(rateRaw || "0");
+    } catch {
+      return existingGuid
+        ? this.editJobPage(c, existingGuid, "Enter a valid job rate.")
+        : this.newJobPage(c, "Enter a valid job rate.");
+    }
+    if (rate.num < 0n) {
+      return existingGuid
+        ? this.editJobPage(c, existingGuid, "Job rate cannot be negative.")
+        : this.newJobPage(c, "Job rate cannot be negative.");
+    }
     const input = {
       jobNumber,
       name,
@@ -30864,6 +31275,7 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
       ownerGuid,
       ownerType,
       active: formValue(body, "active") === "on",
+      rate,
     };
     const job = existingGuid
       ? document.updateJob(existingGuid, input)
@@ -31601,6 +32013,10 @@ ${this.securityExtraFields(commodity)}
         "Income / Expense / Assets / Liabilities / Net Worth / Cash Flow Charts",
       ],
       ["capital-gains", "Capital Gains"],
+      ["general-journal", "General Journal"],
+      ["income-gst", "Income and GST Statement"],
+      ["dashboard", "Dashboard"],
+      ["custom-multicolumn", "Custom Multicolumn Report"],
     ];
     const rows = saved
       .map((report) => {
@@ -31672,6 +32088,10 @@ ${this.securityExtraFields(commodity)}
       "register",
       "charts",
       "capital-gains",
+      "general-journal",
+      "income-gst",
+      "dashboard",
+      "custom-multicolumn",
     ]);
     if (!name || !allowedTypes.has(reportType)) {
       return this.savedReportsPage(c, "Enter a name and choose a valid report.");

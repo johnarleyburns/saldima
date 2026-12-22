@@ -12,8 +12,11 @@ Nov 20, 2026 · @j
 > Development is web + MCP only; the iPhone track was deprecated 2026-12-05.
 > Import caps and known feature limitations are listed in `README.md`. The
 > feature matrix also includes GnuCash Actions → Auto clear, budget Copy/Estimate/
-> All Periods tools, Find Account/Open Subaccounts and Export Accounts to a new
-> `.gnucash` file.
+> All Periods tools, Find Account/Open Subaccounts, Export Accounts to a new
+> `.gnucash` file, invoice/bill Document Links and Active flags, invoice
+> chargeback project/amount, line Action/Notes and bill Payment type, Job Rate,
+> Business Linked Documents and saved report configurations for all 34 report
+> pages.
 >
 > **Also superseded (billing/lifecycle):** refunds are not offered (all
 > payments final), passkeys are not built (password + TOTP only), and inactive

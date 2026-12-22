@@ -12,7 +12,9 @@
 > both XML and SQLite are lossless GnuCash formats). The universal MCP connector
 > lives at `https://mcp.saldima.com/mcp` (176 tools; business/report CRUD,
 > transaction detail/edit/delete, Close Book, recorded statements, lots and
-> prepayments, credit notes/unposting, stock splits and trading exchanges,
+> prepayments, credit notes/unposting, invoice/bill Document Links and Active
+> flags, invoice chargeback project/amount, line Action/Notes/bill Payment
+> type, Job Rate, Business Linked Documents, stock splits and trading exchanges,
 > account Income Tax Info fields, GnuCash 5 balance limits/Auto interest transfer
 and Opening Balance helper, Book Options
 > company details, five built-in invoice/bill print layouts including Receipt, online quote fetching,
