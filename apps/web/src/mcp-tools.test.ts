@@ -192,6 +192,43 @@ describe("toolSearchTransactions", () => {
     const { document } = buildFixture();
     expect(toolSearchTransactions(document, { limit: 1 }).transactions).toHaveLength(1);
   });
+
+  it("filters by amount range and reconcile state like GnuCash Find Transaction", () => {
+    const { document, bankGuid } = buildFixture();
+    const tx = document.transactions()[0];
+    if (!tx) throw new Error("missing fixture transaction");
+    const bankSplit = tx.splits.find((split) => split.accountGuid === bankGuid);
+    if (!bankSplit) throw new Error("missing bank split");
+    document.setSplitReconcileState(tx.guid, bankSplit.guid, "c");
+
+    expect(
+      toolSearchTransactions(document, { min_amount: "50.00" }).transactions,
+    ).toHaveLength(1);
+    expect(
+      toolSearchTransactions(document, { max_amount: "50.00" }).transactions.map(
+        (row) => row.description,
+      ),
+    ).toEqual(["February rent"]);
+    expect(
+      toolSearchTransactions(document, { max_amount: "10.00" }).transactions,
+    ).toEqual([]);
+    expect(
+      toolSearchTransactions(document, {
+        min_amount: "50.00",
+        max_amount: "150.00",
+        reconcile_state: "c",
+      }).transactions,
+    ).toHaveLength(1);
+    expect(
+      toolSearchTransactions(document, { reconcile_state: "y" }).transactions,
+    ).toEqual([]);
+    expect(() => toolSearchTransactions(document, { min_amount: "-5.00" })).toThrow(
+      /min_amount/,
+    );
+    expect(() => toolSearchTransactions(document, { reconcile_state: "x" })).toThrow(
+      /reconcile_state/,
+    );
+  });
 });
 
 describe("toolGetAccountBalance", () => {

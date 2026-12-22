@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { GncXmlDocument, XmlTransaction } from "@saldima/gnucash";
+import {
+  type GncXmlDocument,
+  type Money,
+  subtractMoney,
+  type XmlSplit,
+  type XmlTransaction,
+} from "@saldima/gnucash";
 import { SqliteBookDocument } from "./sqlite-book-store.ts";
 
 export interface SearchTransactionsOptions {
@@ -12,10 +18,59 @@ export interface SearchTransactionsOptions {
   readonly from?: string;
   /** Inclusive upper bound, `YYYY-MM-DD`. */
   readonly to?: string;
+  /** Matches a split whose absolute value is at least this amount (scoped to `accountGuid` when given). */
+  readonly minAmount?: Money;
+  /** Matches a split whose absolute value is at most this amount (scoped to `accountGuid` when given). */
+  readonly maxAmount?: Money;
+  /** Matches a split with this reconcile state (`n`/`c`/`y`/`f`, scoped to `accountGuid` when given). */
+  readonly reconcileState?: string;
   /** Materialize at most this many transactions (newest-first within the matched range). Omit for every match. */
   readonly limit?: number;
-  /** Resume after a previous call's {@linkcode SearchTransactionsResult.nextCursor} (ignored once `query` is non-empty -- see the module doc). */
+  /** Resume after a previous call's {@linkcode SearchTransactionsResult.nextCursor} (ignored once `query` or a split filter is non-empty -- see the module doc). */
   readonly cursor?: number;
+}
+
+function compareMoney(left: Money, right: Money): number {
+  const diff = subtractMoney(left, right);
+  return diff.num === 0n ? 0 : diff.num < 0n ? -1 : 1;
+}
+
+function splitMatchesFilters(
+  split: XmlSplit,
+  options: SearchTransactionsOptions,
+): boolean {
+  if (
+    options.reconcileState !== undefined &&
+    split.reconcileState !== options.reconcileState
+  ) {
+    return false;
+  }
+  const magnitude: Money = {
+    num: split.value.num < 0n ? -split.value.num : split.value.num,
+    denom: split.value.denom,
+  };
+  if (
+    options.minAmount !== undefined &&
+    compareMoney(magnitude, options.minAmount) < 0
+  ) {
+    return false;
+  }
+  if (
+    options.maxAmount !== undefined &&
+    compareMoney(magnitude, options.maxAmount) > 0
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Whether any split filter is set (which forces the generic filtered scan; see module doc). */
+function hasSplitFilters(options: SearchTransactionsOptions): boolean {
+  return (
+    options.minAmount !== undefined ||
+    options.maxAmount !== undefined ||
+    options.reconcileState !== undefined
+  );
 }
 
 export interface SearchTransactionsResult {
@@ -51,8 +106,9 @@ export function searchTransactions(
   options: SearchTransactionsOptions = {},
 ): SearchTransactionsResult {
   const needle = (options.query ?? "").trim().toLowerCase();
+  const splitFilters = hasSplitFilters(options);
 
-  if (needle === "") {
+  if (needle === "" && !splitFilters) {
     const page = document.transactionsMatching({
       ...(options.accountGuid !== undefined
         ? { accountGuid: options.accountGuid }
@@ -69,7 +125,7 @@ export function searchTransactions(
     };
   }
 
-  if (document instanceof SqliteBookDocument) {
+  if (document instanceof SqliteBookDocument && !splitFilters) {
     const result = document.searchTransactions({
       query: needle,
       ...(options.accountGuid !== undefined
@@ -85,6 +141,7 @@ export function searchTransactions(
   const accountNames = new Map(document.accounts().map((a) => [a.guid, a.name]));
 
   const matchesQuery = (tx: XmlTransaction): boolean => {
+    if (needle === "") return true;
     if (tx.description.toLowerCase().includes(needle)) return true;
     if (tx.num.toLowerCase().includes(needle)) return true;
     if (tx.notes.toLowerCase().includes(needle)) return true;
@@ -107,6 +164,14 @@ export function searchTransactions(
     const day = tx.datePosted.slice(0, 10);
     if (options.from && day < options.from) return false;
     if (options.to && day > options.to) return false;
+    if (splitFilters) {
+      const scoped = options.accountGuid
+        ? tx.splits.filter((split) => split.accountGuid === options.accountGuid)
+        : tx.splits;
+      if (!scoped.some((split) => splitMatchesFilters(split, options))) {
+        return false;
+      }
+    }
     return true;
   };
 
@@ -123,4 +188,41 @@ export function searchTransactions(
       options.limit === undefined ? matched : matched.slice(0, options.limit),
     totalMatched: matched.length,
   };
+}
+
+/**
+ * Recent non-empty transaction descriptions, newest first and deduplicated,
+ * for desktop GnuCash-style register autocomplete (`<datalist>` on the web
+ * transaction form). Pages through the document's sorted transaction index
+ * and stops after `limit` unique descriptions or a bounded scan, so it never
+ * has to materialize a whole large book just to build a suggestion list.
+ */
+export function recentTransactionDescriptions(
+  document: GncXmlDocument | null | undefined,
+  limit = 100,
+): string[] {
+  if (!document || limit <= 0) return [];
+  const descriptions: string[] = [];
+  const seen = new Set<string>();
+  let cursor: number | undefined;
+  let scanned = 0;
+  const maxScan = Math.max(limit * 20, 500);
+  while (descriptions.length < limit && scanned < maxScan) {
+    const page = document.transactionsMatching({
+      limit: 200,
+      ...(cursor !== undefined ? { cursor } : {}),
+    });
+    if (page.transactions.length === 0) break;
+    for (const tx of page.transactions) {
+      scanned += 1;
+      const description = tx.description.trim();
+      if (!description || seen.has(description)) continue;
+      seen.add(description);
+      descriptions.push(description);
+      if (descriptions.length >= limit) break;
+    }
+    if (page.nextCursor === undefined) break;
+    cursor = page.nextCursor;
+  }
+  return descriptions;
 }

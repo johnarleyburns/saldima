@@ -66,6 +66,7 @@ import {
   readBookXmlChunks,
   readSqliteBookDocument,
   type ScheduleExportRow,
+  serializeAccountTreeCsv,
   serializeGeneralLedgerCsv,
   serializeGeneralLedgerXlsx,
   serializeIif,
@@ -494,7 +495,10 @@ import {
   type TotpResetDeps,
   type TotpResetEmailPort,
 } from "./totp-reset.ts";
-import { searchTransactions } from "./transaction-search.ts";
+import {
+  recentTransactionDescriptions,
+  searchTransactions,
+} from "./transaction-search.ts";
 import { VaultStore } from "./vault-store.ts";
 
 // MARK: - Report period presets
@@ -1712,6 +1716,14 @@ function formValue(body: Record<string, unknown>, key: string): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function containsControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
 /**
  * The real client address Cloudflare's own edge sets on every request
  * reaching a Worker -- never attacker-controlled the way `X-Forwarded-For`
@@ -2794,6 +2806,7 @@ export class Book {
     );
     app.get("/app/export/xml", (c) => this.exportXml(c));
     app.get("/app/export/sqlite.gnucash", (c) => this.exportSqlite(c));
+    app.get("/app/export/accounts.csv", (c) => this.exportAccountTreeCsv(c));
     app.get("/app/export/quickbooks.iif", (c) => this.exportQuickbooksIif(c));
     app.get("/app/export/quickbooks-coa.csv", (c) => this.exportQuickbooksCoaCsv(c));
     app.get("/app/export/quickbooks-coa.xlsx", (c) => this.exportQuickbooksCoaXlsx(c));
@@ -5713,6 +5726,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           account_id?: string;
           from?: string;
           to?: string;
+          min_amount?: string;
+          max_amount?: string;
+          reconcile_state?: string;
           limit?: number;
         } = {};
         const query = stringArg(args, "query");
@@ -5723,6 +5739,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         if (from !== undefined) options.from = from;
         const to = stringArg(args, "to");
         if (to !== undefined) options.to = to;
+        const minAmount = stringArg(args, "min_amount");
+        if (minAmount !== undefined) options.min_amount = minAmount;
+        const maxAmount = stringArg(args, "max_amount");
+        if (maxAmount !== undefined) options.max_amount = maxAmount;
+        const reconcileState = stringArg(args, "reconcile_state");
+        if (reconcileState !== undefined) options.reconcile_state = reconcileState;
         const limit = numberArg(args, "limit");
         if (limit !== undefined) options.limit = limit;
         return toolSearchTransactions(document, options);
@@ -6063,6 +6085,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const currency = stringArg(args, "currency");
         const num = stringArg(args, "num");
         const notes = stringArg(args, "notes");
+        const docLink = args.doc_link === null ? null : stringArg(args, "doc_link");
         const splits = splitArgs(args, "splits");
         const visible = await this.visibleAccountRows(bookId);
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
@@ -6082,6 +6105,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 ...(currency !== undefined ? { currency } : {}),
                 ...(num !== undefined ? { num } : {}),
                 ...(notes !== undefined ? { notes } : {}),
+                ...(docLink !== undefined ? { doc_link: docLink } : {}),
               },
               dryRun,
             ),
@@ -6117,6 +6141,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const currency = stringArg(args, "currency");
         const num = stringArg(args, "num");
         const notes = stringArg(args, "notes");
+        const docLink = args.doc_link === null ? null : stringArg(args, "doc_link");
         const splits =
           args.splits === undefined ? undefined : splitArgs(args, "splits");
         const visible = await this.visibleAccountRows(bookId);
@@ -6139,6 +6164,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 ...(currency !== undefined ? { currency } : {}),
                 ...(num !== undefined ? { num } : {}),
                 ...(notes !== undefined ? { notes } : {}),
+                ...(docLink !== undefined ? { doc_link: docLink } : {}),
                 ...(splits !== undefined ? { splits } : {}),
               },
               dryRun,
@@ -6210,6 +6236,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const currency = stringArg(args, "currency");
         const num = stringArg(args, "num");
         const notes = stringArg(args, "notes");
+        const docLink = args.doc_link === null ? null : stringArg(args, "doc_link");
         const splits = splitArgs(args, "splits");
         const visible = await this.visibleAccountRows(bookId);
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
@@ -6230,6 +6257,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 ...(currency !== undefined ? { currency } : {}),
                 ...(num !== undefined ? { num } : {}),
                 ...(notes !== undefined ? { notes } : {}),
+                ...(docLink !== undefined ? { doc_link: docLink } : {}),
               },
               dryRun,
             ),
@@ -11151,6 +11179,7 @@ ${this.statementFormFields(accounts, statement)}
 <a class="button secondary" href="/app/accounts/new">Add account</a>
 <a class="button secondary" href="/app/import">Import</a>
 <a class="button secondary" href="/app/export/xml">Export</a>
+<a class="button secondary" href="/app/export/accounts.csv">Export accounts (CSV)</a>
 <a class="button secondary" href="/app/statements">Statements</a>
 <a class="button secondary" href="/app/lots">Lots &amp; prepayments</a>
 <a class="button secondary" href="/app/settings/bank-accounts">View all linked bank accounts</a>
@@ -12408,6 +12437,22 @@ ${
       headers: {
         "content-type": "text/csv",
         "content-disposition": `attachment; filename="${this.registerExportFilename(account.name, "csv")}"`,
+      },
+    });
+  }
+
+  private async exportAccountTreeCsv(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const body = serializeAccountTreeCsv(document.accounts());
+    return new Response(body, {
+      headers: {
+        "content-type": "text/csv",
+        "content-disposition": 'attachment; filename="accounts.csv"',
       },
     });
   }
@@ -14795,7 +14840,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Journal and register",
-        "Post a balanced entry from the Journal. Every split keeps an exact fraction, and the accounts update immediately. Open a transaction to view its full splits and metadata, edit its date, description, check number, notes or splits (with memo and action) in place, duplicate it with fresh split ids, or delete it with an explicit confirmation; Void, Unvoid and Reverse remain available for audit-friendly removal, and every change is audited.",
+        "Post a balanced entry from the Journal, with optional check/reference number, transaction currency, linked file or URL (GnuCash Associate File/Location), notes and up to six splits (description autocompletes from recent transactions). Filter the Journal by text, account, date range, split amount range and reconcile state; click a split's account name to jump to that account's register. Every split keeps an exact fraction, and the accounts update immediately. Open a transaction to view its full splits and metadata, edit its date, description, check number, currency, linked location, notes or splits (with memo and action) in place, duplicate it with fresh split ids, or delete it with an explicit confirmation; Void, Unvoid and Reverse remain available for audit-friendly removal, and every change is audited.",
       ],
       [
         "Importing a bank statement",
@@ -14835,7 +14880,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Exporting your book",
-        'Your book is always yours. <a href="/app/export/xml">Download it as a .gnucash file</a> any time; desktop GnuCash opens it directly. Accounts also offers QIF and CSV exports.',
+        'Your book is always yours. <a href="/app/export/xml">Download it as a .gnucash file</a> any time; desktop GnuCash opens it directly. Accounts also offers QIF and CSV per-account exports plus <a href="/app/export/accounts.csv">Export accounts (CSV)</a>, the same account-tree CSV layout desktop GnuCash writes.',
       ],
       [
         "Exporting and importing QuickBooks",
@@ -15093,6 +15138,47 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
     const accountFilter = (c.req.query("account") ?? "").trim();
     const fromFilter = (c.req.query("from") ?? "").trim();
     const toFilter = (c.req.query("to") ?? "").trim();
+    const reconcileRaw = (c.req.query("reconcile") ?? "").trim();
+    const minAmountRaw = (c.req.query("min_amount") ?? "").trim();
+    const maxAmountRaw = (c.req.query("max_amount") ?? "").trim();
+    let filterError = "";
+    const reconcileFilter =
+      reconcileRaw === "n" ||
+      reconcileRaw === "c" ||
+      reconcileRaw === "y" ||
+      reconcileRaw === "f"
+        ? reconcileRaw
+        : "";
+    if (reconcileRaw && !reconcileFilter) {
+      filterError = "Choose a valid reconcile state.";
+    }
+    const parseFilterAmount = (label: string, raw: string): Money | undefined => {
+      if (!raw) return undefined;
+      try {
+        const value = parseMoneyHalfUp(raw, 100n);
+        if (value.num < 0n) throw new RangeError("negative");
+        return value;
+      } catch {
+        filterError = `Enter ${label} as a non-negative amount like 50.00.`;
+        return undefined;
+      }
+    };
+    const minAmount = parseFilterAmount("minimum amount", minAmountRaw);
+    const maxAmount = parseFilterAmount("maximum amount", maxAmountRaw);
+    const filterAccountOptions = (document?.accounts() ?? [])
+      .filter((account) => account.type !== "ROOT")
+      .map((account) => ({
+        guid: account.guid,
+        path: document ? accountPath(document, account) : account.name,
+      }))
+      .sort((left, right) => left.path.localeCompare(right.path));
+    const hasFilter =
+      Boolean(accountFilter) ||
+      Boolean(fromFilter) ||
+      Boolean(toFilter) ||
+      Boolean(reconcileFilter) ||
+      Boolean(minAmountRaw) ||
+      Boolean(maxAmountRaw);
     // `limit: 200` lets `searchTransactions` materialize at most 200
     // transactions for the common no-query, no-filter case (via
     // `GncXmlDocument.transactionsMatching`'s sorted index) instead of
@@ -15105,6 +15191,9 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
           ...(accountFilter && { accountGuid: accountFilter }),
           ...(fromFilter && { from: fromFilter }),
           ...(toFilter && { to: toFilter }),
+          ...(minAmount !== undefined && { minAmount }),
+          ...(maxAmount !== undefined && { maxAmount }),
+          ...(reconcileFilter && { reconcileState: reconcileFilter }),
           limit: 200,
         })
       : { transactions: [], totalMatched: 0 };
@@ -15119,7 +15208,7 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
         const rows = tx.splits
           .map(
             (split) =>
-              `<li><span>${escapeHtml(accounts.get(split.accountGuid) ?? "?")}</span><span class="amount">${formatMoney(split.value, 100n)}</span></li>`,
+              `<li><span><a href="/app/journal?account=${escapeHtml(split.accountGuid)}">${escapeHtml(accounts.get(split.accountGuid) ?? "?")}</a></span><span class="amount">${formatMoney(split.value, 100n)}</span></li>`,
           )
           .join("");
         const voidControls = tx.voided
@@ -15235,15 +15324,56 @@ ${
       accountFilter && accounts.has(accountFilter)
         ? `<div class="actions"><a class="button secondary" href="/app/accounts/${escapeHtml(accountFilter)}/edit">Edit account</a></div>`
         : "";
-    const filterBanner =
-      accountFilter || fromFilter || toFilter
-        ? `<p class="muted">Showing ${accountFilter ? `only <strong>${escapeHtml(accountFilterName)}</strong>` : "all accounts"}${
-            fromFilter || toFilter
-              ? `, ${escapeHtml(fromFilter || "the start")} to ${escapeHtml(toFilter || "now")}`
-              : ""
-          }. <a href="/app/journal${query ? `?q=${encodeURIComponent(query)}` : ""}">Clear filter</a></p>
+    const bannerBits: string[] = [];
+    bannerBits.push(
+      accountFilter
+        ? `only <strong>${escapeHtml(accountFilterName)}</strong>`
+        : "all accounts",
+    );
+    if (fromFilter || toFilter) {
+      bannerBits.push(
+        `${escapeHtml(fromFilter || "the start")} to ${escapeHtml(toFilter || "now")}`,
+      );
+    }
+    if (minAmountRaw || maxAmountRaw) {
+      bannerBits.push(
+        `amount ${escapeHtml(minAmountRaw || "0")}${maxAmountRaw ? ` to ${escapeHtml(maxAmountRaw)}` : "+"}`,
+      );
+    }
+    if (reconcileFilter) {
+      const stateLabels: Record<string, string> = {
+        n: "not reconciled",
+        c: "cleared",
+        y: "reconciled",
+        f: "frozen",
+      };
+      bannerBits.push(
+        `reconcile state ${stateLabels[reconcileFilter] ?? reconcileFilter}`,
+      );
+    }
+    const filterBanner = hasFilter
+      ? `<p class="muted">Showing ${bannerBits.join(", ")}. <a href="/app/journal${query ? `?q=${encodeURIComponent(query)}` : ""}">Clear filter</a></p>
 ${editAccountButton}`
-        : "";
+      : "";
+    const accountFilterOptions = [
+      `<option value="">All accounts</option>`,
+      ...filterAccountOptions.map(
+        (account) =>
+          `<option value="${escapeHtml(account.guid)}"${account.guid === accountFilter ? " selected" : ""}>${escapeHtml(account.path)}</option>`,
+      ),
+    ].join("");
+    const reconcileFilterOptions = [
+      ["", "Any state"],
+      ["n", "Not reconciled"],
+      ["c", "Cleared"],
+      ["y", "Reconciled"],
+      ["f", "Frozen"],
+    ]
+      .map(
+        ([value, label]) =>
+          `<option value="${value}"${value === reconcileFilter ? " selected" : ""}>${label}</option>`,
+      )
+      .join("");
     return c.html(
       this.appPage(
         c,
@@ -15253,18 +15383,31 @@ ${editAccountButton}`
 <p><a href="/app/journal/new" class="cta">New transaction</a> · <a href="/app/scheduled">Scheduled transactions</a></p>
 ${reviewBanner}
 ${filterBanner}
+${filterError ? `<p class="error">${escapeHtml(filterError)}</p>` : ""}
 <form method="get" action="/app/journal" class="card filter-bar" style="margin-bottom:1rem">
 <div class="filter-fields">
 <div class="filter-field wide"><label for="journal-search">Find transactions</label>
 <input id="journal-search" name="q" type="text" placeholder="Description, number, notes, memo or account" value="${escapeHtml(query)}"></div>
+<div class="filter-field"><label for="filter-account">Account</label>
+<select id="filter-account" name="account">${accountFilterOptions}</select></div>
+<div class="filter-field"><label for="filter-from">From</label>
+<input id="filter-from" name="from" type="date" value="${escapeHtml(fromFilter)}"></div>
+<div class="filter-field"><label for="filter-to">To</label>
+<input id="filter-to" name="to" type="date" value="${escapeHtml(toFilter)}"></div>
+<div class="filter-field"><label for="filter-reconcile">Reconcile state</label>
+<select id="filter-reconcile" name="reconcile">${reconcileFilterOptions}</select></div>
+<div class="filter-field"><label for="filter-min-amount">Min amount</label>
+<input id="filter-min-amount" name="min_amount" inputmode="decimal" placeholder="0.00" value="${escapeHtml(minAmountRaw)}"></div>
+<div class="filter-field"><label for="filter-max-amount">Max amount</label>
+<input id="filter-max-amount" name="max_amount" inputmode="decimal" placeholder="100.00" value="${escapeHtml(maxAmountRaw)}"></div>
 <div class="actions">
 <button type="submit" class="secondary">Search</button>
-${query ? `<a class="button secondary" href="/app/journal">Clear</a>` : ""}
+${query || hasFilter ? `<a class="button secondary" href="/app/journal">Clear</a>` : ""}
 </div>
 </div>
 </form>
 ${query ? `<p class="muted">${searchResult.totalMatched} match${searchResult.totalMatched === 1 ? "" : "es"} for "${escapeHtml(query)}".</p>` : ""}
-${items || `<p class="muted">${query ? "No matching transactions." : "No transactions yet."}</p>`}${searchResult.totalMatched > 200 ? `<p class="muted">Showing the most recent 200 of ${searchResult.totalMatched} transactions.</p>` : ""}`,
+${items || `<p class="muted">${query || hasFilter ? "No matching transactions." : "No transactions yet."}</p>`}${searchResult.totalMatched > 200 ? `<p class="muted">Showing the most recent 200 of ${searchResult.totalMatched} transactions.</p>` : ""}`,
       ),
       200,
     );
@@ -15279,8 +15422,14 @@ ${items || `<p class="muted">${query ? "No matching transactions." : "No transac
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
-    const visible = await this.visibleAccountRows(c.get("bookId"));
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+    const visible = await this.visibleAccountRows(bookId);
     const splitAccountPaths = accountRowPaths(visible);
+    const datalistOptions = recentTransactionDescriptions(document)
+      .map((description) => `<option value="${escapeHtml(description)}"></option>`)
+      .join("");
     const options = visible
       .filter((row) => !row.placeholder && !row.hidden)
       .map(
@@ -15320,8 +15469,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <div><label for="date">Date</label>
 <input id="date" name="date" type="date" required value="${nowIso().slice(0, 10)}"></div>
 <div><label for="description">Description</label>
-<input id="description" name="description" type="text" required maxlength="200"></div>
+<input id="description" name="description" type="text" list="transaction-descriptions" required maxlength="200"></div>
 </div>
+<datalist id="transaction-descriptions">${datalistOptions}</datalist>
+<div class="entry-head">
+<div><label for="num">Check or reference number (optional)</label>
+<input id="num" name="num" type="text" maxlength="40"></div>
+<div><label for="currency">Currency (ISO 4217)</label>
+<input id="currency" name="currency" type="text" maxlength="3" required value="${escapeHtml(defaultCurrency)}"></div>
+</div>
+<label for="doc_link">Linked file or URL (optional, GnuCash Associate File/Location)</label>
+<input id="doc_link" name="doc_link" type="text" maxlength="2048" placeholder="https://example.com/receipt.pdf">
 <label for="notes">Notes (optional)</label>
 <textarea id="notes" name="notes" rows="2"></textarea>
 <div class="split-rows">
@@ -15349,7 +15507,7 @@ ${rows}
     const splitsHtml = tx.splits
       .map((split) => {
         const account = accountRows.get(split.accountGuid);
-        return `<li><span>${escapeHtml(account?.name ?? "?")}</span><span class="amount">${formatMoney(split.value, 100n)}</span></li>`;
+        return `<li><span><a href="/app/journal?account=${escapeHtml(split.accountGuid)}">${escapeHtml(account?.name ?? "?")}</a></span><span class="amount">${formatMoney(split.value, 100n)}</span></li>`;
       })
       .join("");
 
@@ -15448,6 +15606,10 @@ ${rows}
       if (tx.docLink.startsWith("receipts/")) {
         attachments.push(
           `<li>Receipt attached · <a href="/app/receipts/${escapeHtml(tx.guid)}">View receipt &amp; image</a></li>`,
+        );
+      } else if (/^https?:\/\//i.test(tx.docLink)) {
+        attachments.push(
+          `<li>Attached document: <a href="${escapeHtml(tx.docLink)}" rel="noopener noreferrer">${escapeHtml(tx.docLink)}</a></li>`,
         );
       } else {
         attachments.push(
@@ -15588,6 +15750,10 @@ ${
             `<option value="${escapeHtml(row.guid)}"${row.guid === selected ? " selected" : ""}>${escapeHtml(splitAccountPaths.get(row.guid) ?? row.name)}</option>`,
         )
         .join("");
+    const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+    const datalistOptions = recentTransactionDescriptions(document)
+      .map((description) => `<option value="${escapeHtml(description)}"></option>`)
+      .join("");
     const rowCount = Math.max(Book.SPLIT_ROWS, tx.splits.length);
     const rows = Array.from({ length: rowCount }, (_, index) => {
       const split = tx.splits[index];
@@ -15635,16 +15801,23 @@ ${
         "Edit transaction",
         `<h1>Edit transaction</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<p class="muted">Change the date, description, check number or splits. Clearing a split removes it; splits must still sum to zero. The transaction keeps its guid and audit history.</p>
+<p class="muted">Change the date, description, check number, currency, linked file/URL or splits. Clearing a split removes it; splits must still sum to zero. The transaction keeps its guid and audit history.</p>
 <form method="post" action="/app/journal/${escapeHtml(guid)}" class="entry-form">
 <div class="entry-head">
 <div><label for="date">Date</label>
 <input id="date" name="date" type="date" required value="${escapeHtml(tx.datePosted.slice(0, 10))}"></div>
 <div><label for="description">Description</label>
-<input id="description" name="description" type="text" required maxlength="200" value="${escapeHtml(tx.description)}"></div>
+<input id="description" name="description" type="text" list="transaction-descriptions" required maxlength="200" value="${escapeHtml(tx.description)}"></div>
 </div>
-<label for="num">Check or reference number (optional)</label>
-<input id="num" name="num" type="text" maxlength="40" value="${escapeHtml(tx.num)}">
+<datalist id="transaction-descriptions">${datalistOptions}</datalist>
+<div class="entry-head">
+<div><label for="num">Check or reference number (optional)</label>
+<input id="num" name="num" type="text" maxlength="40" value="${escapeHtml(tx.num)}"></div>
+<div><label for="currency">Currency (ISO 4217)</label>
+<input id="currency" name="currency" type="text" maxlength="3" required value="${escapeHtml(tx.currency?.id ?? defaultCurrency)}"></div>
+</div>
+<label for="doc_link">Linked file or URL (optional, GnuCash Associate File/Location)</label>
+<input id="doc_link" name="doc_link" type="text" maxlength="2048" value="${escapeHtml(tx.docLink ?? "")}">
 <label for="notes">Notes (optional)</label>
 <textarea id="notes" name="notes" rows="2">${escapeHtml(tx.notes)}</textarea>
 <div class="split-rows">${rows}</div>
@@ -15673,11 +15846,37 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const description = formValue(body, "description");
     const num = formValue(body, "num");
     const notesSubmitted = "notes" in body;
+    const docLinkSubmitted = "doc_link" in body;
+    const docLink = formValue(body, "doc_link").trim();
+    const currencyRaw = formValue(body, "currency").trim().toUpperCase();
+    const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+    const currency = currencyRaw || tx.currency?.id || defaultCurrency;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return this.editTransactionPage(c, guid, "Enter a valid date.");
     }
     if (!description || description.length > 200) {
       return this.editTransactionPage(c, guid, "Enter a description.");
+    }
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      return this.editTransactionPage(
+        c,
+        guid,
+        "Enter a 3-letter ISO 4217 currency code.",
+      );
+    }
+    if (docLink.length > 2048) {
+      return this.editTransactionPage(
+        c,
+        guid,
+        "The linked file or URL must be 2048 characters or fewer.",
+      );
+    }
+    if (containsControlCharacter(docLink)) {
+      return this.editTransactionPage(
+        c,
+        guid,
+        "The linked file or URL cannot contain control characters.",
+      );
     }
     const visibleRows = await this.visibleAccountRows(bookId);
     const accounts = new Set(visibleRows.map((row) => row.guid));
@@ -15827,6 +16026,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       document.updateTransaction(guid, {
         description,
         num,
+        ...(currency !== (tx.currency?.id ?? defaultCurrency)
+          ? { currency: { space: "CURRENCY", id: currency } }
+          : {}),
         ...(notesSubmitted ? { notes: formValue(body, "notes") } : {}),
         datePosted: sameDate ? tx.datePosted : gncTimestamp(date),
         dateEntered: sameDate ? tx.dateEntered : gncTimestamp(date),
@@ -15846,6 +16048,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           ...(split.lotGuid !== undefined ? { lotGuid: split.lotGuid } : {}),
         })),
       });
+      if (docLinkSubmitted) {
+        document.setTransactionDocLink(guid, docLink || null);
+      }
     } catch (error) {
       return this.editTransactionPage(
         c,
@@ -15930,7 +16135,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const date = formValue(body, "date");
     const description = formValue(body, "description");
     const notes = formValue(body, "notes");
+    const num = formValue(body, "num").trim();
+    const docLink = formValue(body, "doc_link").trim();
+    const currencyRaw = formValue(body, "currency").trim().toUpperCase();
     const bookId = c.get("bookId");
+    const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+    const currency = currencyRaw || defaultCurrency;
     const visibleRows = await this.visibleAccountRows(bookId);
     const accounts = new Set(visibleRows.map((row) => row.guid));
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -15938,6 +16148,27 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
     if (!description || description.length > 200) {
       return this.newTransactionPage(c, "Enter a description.");
+    }
+    if (num.length > 40) {
+      return this.newTransactionPage(
+        c,
+        "Check or reference number must be 40 characters or fewer.",
+      );
+    }
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      return this.newTransactionPage(c, "Enter a 3-letter ISO 4217 currency code.");
+    }
+    if (docLink.length > 2048) {
+      return this.newTransactionPage(
+        c,
+        "The linked file or URL must be 2048 characters or fewer.",
+      );
+    }
+    if (containsControlCharacter(docLink)) {
+      return this.newTransactionPage(
+        c,
+        "The linked file or URL cannot contain control characters.",
+      );
     }
 
     const splits: Array<{
@@ -15995,13 +16226,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
-    const currency = this.bookById(bookId)?.currency ?? "USD";
     const posted = document.postTransaction(
       {
         currency: { space: "CURRENCY", id: currency },
         datePosted: gncTimestamp(date),
         dateEntered: gncTimestamp(date),
         description,
+        ...(num ? { num } : {}),
         ...(notes ? { notes } : {}),
         splits: splits.map((split) => ({
           accountGuid: split.account,
@@ -16016,6 +16247,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         splits: splits.map(() => newGuid()),
       },
     );
+    if (docLink) document.setTransactionDocLink(posted.guid, docLink);
     await this.store.save(bookId, document, nowIso());
     const actor = this.actorForSession(session);
     const enteredAt = nowIso();

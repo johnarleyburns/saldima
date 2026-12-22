@@ -35,6 +35,12 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
       "include_closing",
       "include_voided",
       "book_closing",
+      "assoc_uri",
+      "doc_link",
+      "account_id",
+      "min_amount",
+      "max_amount",
+      "reconcile_state",
     ]);
     for (const match of parity.matchAll(/`([a-z][a-z0-9_]+)`/g)) {
       const name = match[1] ?? "";

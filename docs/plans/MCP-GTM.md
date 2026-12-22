@@ -679,6 +679,18 @@ for the vertical plan.
   Balance Forecast / Transaction Breakdown reports on web and MCP, and
   aligned all docs, guide/help copy and marketplace metadata. Only Scheme
   custom reports and non-SimpleFIN online banking remain out of scope.
+- Seventh release parity audit/pass (2026-12-22): kept the 147-tool surface
+  and closed the remaining transaction-entry/find/export gaps: New/Edit
+  transaction forms now carry check/reference numbers, transaction currency,
+  GnuCash Associate File/Location (`assoc_uri`) linked file/URL and
+  recent-description autocomplete; split account names jump to their register;
+  General Journal and MCP `search_transactions` filter by split amount range
+  and reconcile state in addition to text/account/date; MCP
+  `create_transaction`/`update_transaction`/`import_transaction` accept
+  `doc_link` and search/get return it; GnuCash Export Account Tree to CSV is
+  available at `/app/export/accounts.csv`. README, parity matrix, spec parity
+  rows, P2 SQLite status, STATUS, guide/help copy, marketplace release notes
+  and tests updated.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.

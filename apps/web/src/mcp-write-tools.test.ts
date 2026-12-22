@@ -58,6 +58,7 @@ import {
   toolUpdatePrice,
   toolUpdateScheduledTransaction,
   toolUpdateStatement,
+  toolUpdateTransaction,
   toolUpdateVendor,
   toolVoidTransaction,
 } from "./mcp-write-tools.ts";
@@ -324,6 +325,74 @@ describe("toolCreateTransaction", () => {
       },
     });
     expect(document.transactions()).toHaveLength(before);
+  });
+
+  it("stores a GnuCash Associate File/Location doc_link on create and clears/sets it on update", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const created = toolCreateTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        date: "2026-03-01",
+        description: "Water bill",
+        doc_link: "https://example.test/water-bill.pdf",
+        splits: [
+          { account_id: rentGuid, amount: "40.00" },
+          { account_id: bankGuid, amount: "-40.00" },
+        ],
+      },
+      false,
+    );
+    if (!("transaction_id" in created))
+      throw new Error("expected a posted transaction");
+    expect(document.transaction(created.transaction_id)?.docLink).toBe(
+      "https://example.test/water-bill.pdf",
+    );
+
+    toolUpdateTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        transaction_id: created.transaction_id,
+        doc_link: "receipts/new-receipt.jpg",
+      },
+      false,
+    );
+    expect(document.transaction(created.transaction_id)?.docLink).toBe(
+      "receipts/new-receipt.jpg",
+    );
+
+    toolUpdateTransaction(
+      document,
+      visibleRows(document),
+      "USD",
+      {
+        transaction_id: created.transaction_id,
+        doc_link: null,
+      },
+      false,
+    );
+    expect(document.transaction(created.transaction_id)?.docLink).toBeNull();
+
+    expect(() =>
+      toolCreateTransaction(
+        document,
+        visibleRows(document),
+        "USD",
+        {
+          date: "2026-03-01",
+          description: "Bad link",
+          doc_link: "https://example.test/" + "x".repeat(3000),
+          splits: [
+            { account_id: rentGuid, amount: "40.00" },
+            { account_id: bankGuid, amount: "-40.00" },
+          ],
+        },
+        false,
+      ),
+    ).toThrow(/doc_link/i);
   });
 
   it("rejects unbalanced splits", () => {
