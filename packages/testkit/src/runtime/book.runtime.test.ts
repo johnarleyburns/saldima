@@ -76,6 +76,102 @@ const NAV_ROUTES = [
   "/app/settings/bank-accounts",
 ];
 
+describe("apex sign-in handoff into a tenant", () => {
+  it("verifies email/password on the tenant, redeems a one-time handoff once, then finishes TOTP into the active book", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-web-handoff"));
+    const setup = await request(stub, "/app/setup", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        token: "local-setup-token",
+        name: "Handoff Owner",
+        email: "handoff@example.test",
+        password: "correct horse battery staple",
+        template: "personal",
+      }),
+    });
+    expect(setup.status).toBe(302);
+    const setupCookie = cookieFrom(setup);
+    const totpPage = await request(stub, "/app/security/totp", {
+      headers: { cookie: setupCookie },
+    });
+    const secret = /data-secret="([A-Z2-7]+)"/.exec(await totpPage.text())?.[1];
+    if (!secret) throw new Error("missing TOTP secret");
+    const enrolled = await request(stub, "/app/security/totp", {
+      method: "POST",
+      headers: {
+        cookie: setupCookie,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ code: await totpCode(secret, Date.now()) }),
+    });
+    expect(enrolled.status).toBe(302);
+    expect(enrolled.headers.get("location")).toBe("/app/accounts");
+
+    const authenticate = (secretHeader: string, password: string) =>
+      request(stub, "/internal/web-signin/authenticate", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${secretHeader}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ email: "handoff@example.test", password }),
+      });
+
+    const forbidden = await authenticate(
+      "wrong-secret",
+      "correct horse battery staple",
+    );
+    expect(forbidden.status).toBe(403);
+    const badPassword = await authenticate(env.PROVISION_SECRET, "wrong password");
+    expect(badPassword.status).toBe(401);
+
+    const authenticated = await authenticate(
+      env.PROVISION_SECRET,
+      "correct horse battery staple",
+    );
+    expect(authenticated.status).toBe(200);
+    const { token } = (await authenticated.json()) as { token: string };
+    expect(token.length).toBeGreaterThan(20);
+
+    const handoff = await request(
+      stub,
+      `/app/login/handoff?token=${encodeURIComponent(token)}`,
+    );
+    expect(handoff.status).toBe(302);
+    expect(handoff.headers.get("location")).toBe("/app/security/totp");
+    const handoffCookie = cookieFrom(handoff);
+
+    const replayed = await request(
+      stub,
+      `/app/login/handoff?token=${encodeURIComponent(token)}`,
+    );
+    expect(replayed.status).toBe(400);
+
+    const totp = await request(stub, "/app/security/totp", {
+      headers: { cookie: handoffCookie },
+    });
+    expect(await totp.text()).toContain("Two-factor code");
+    const verified = await request(stub, "/app/security/totp", {
+      method: "POST",
+      headers: {
+        cookie: handoffCookie,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        code: await totpCode(secret, Date.now() + 30_000),
+      }),
+    });
+    expect(verified.status).toBe(302);
+    expect(verified.headers.get("location")).toBe("/app/accounts");
+    const accounts = await request(stub, "/app/accounts", {
+      headers: { cookie: handoffCookie },
+    });
+    expect(accounts.status).toBe(200);
+    expect(await accounts.text()).toContain("Savings");
+  });
+});
+
 describe("Book sign-in page", () => {
   it("shows the book's name, with the raw tenant id only behind a reveal", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-signin-page"));
@@ -221,11 +317,11 @@ describe("Book auth in workerd", () => {
       body: new URLSearchParams({ code }),
     });
     expect(enrolled.status).toBe(302);
-    expect(enrolled.headers.get("location")).toBe("/app/books");
+    expect(enrolled.headers.get("location")).toBe("/app/accounts");
 
     const appRoot = await request(stub, "/app", { headers: { cookie } });
     expect(appRoot.status).toBe(302);
-    expect(appRoot.headers.get("location")).toBe("/app/books");
+    expect(appRoot.headers.get("location")).toBe("/app/accounts");
 
     const books = await request(stub, "/app/books", { headers: { cookie } });
     expect(books.status).toBe(200);
@@ -371,7 +467,7 @@ describe("Book auth in workerd", () => {
       body: new URLSearchParams({ code: codeAgain }),
     });
     expect(verified.status).toBe(302);
-    expect(verified.headers.get("location")).toBe("/app/books");
+    expect(verified.headers.get("location")).toBe("/app/accounts");
   });
 
   it("posts a multi-split transaction (expense + input tax + payable)", async () => {

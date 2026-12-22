@@ -26,6 +26,8 @@ export interface SearchTransactionsOptions {
   readonly maxAmount?: Money;
   /** Matches a split with this reconcile state (`n`/`c`/`y`/`f`, scoped to `accountGuid` when given). */
   readonly reconcileState?: string;
+  /** With `true`, only transactions carrying a GnuCash Associate File/Location (`docLink`); with `false`, only those without. */
+  readonly hasDocLink?: boolean;
   /** Materialize at most this many transactions (newest-first within the matched range). Omit for every match. */
   readonly limit?: number;
   /** Resume after a previous call's {@linkcode SearchTransactionsResult.nextCursor} (ignored once `query` or a split filter is non-empty -- see the module doc). */
@@ -138,6 +140,7 @@ export function searchTransactions(
   if (
     needle === "" &&
     !splitFilters &&
+    options.hasDocLink === undefined &&
     (accountSet === null || fastAccountGuid !== undefined)
   ) {
     const page = document.transactionsMatching({
@@ -157,6 +160,7 @@ export function searchTransactions(
   if (
     document instanceof SqliteBookDocument &&
     !splitFilters &&
+    options.hasDocLink === undefined &&
     (accountSet === null || fastAccountGuid !== undefined)
   ) {
     const result = document.searchTransactions({
@@ -186,6 +190,12 @@ export function searchTransactions(
 
   const matches = (tx: XmlTransaction): boolean => {
     if (!matchesQuery(tx)) return false;
+    if (
+      options.hasDocLink !== undefined &&
+      (tx.docLink !== null) !== options.hasDocLink
+    ) {
+      return false;
+    }
     if (accountSet && !tx.splits.some((split) => accountSet.has(split.accountGuid))) {
       return false;
     }

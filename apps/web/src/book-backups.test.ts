@@ -3,6 +3,11 @@
 import type { BookSnapshot } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import {
+  DAILY_BACKUP_CRON,
+  MONTHLY_ARCHIVE_CRON,
+  runScheduledBackup,
+} from "./backup-schedule.ts";
+import {
   BookBackupWriter,
   type ErasableBackupBucketLike,
   monthlyArchiveKey,
@@ -13,11 +18,6 @@ import {
   writeOnlyBucket,
 } from "./book-backups.ts";
 import { BookXmlStore } from "./book-xml-store.ts";
-import {
-  DAILY_BACKUP_CRON,
-  MONTHLY_ARCHIVE_CRON,
-  runScheduledBackup,
-} from "./index.ts";
 import type { R2BucketLike, R2ObjectLike } from "./ports/cloudflare-r2.ts";
 
 const MASTER_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";

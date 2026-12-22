@@ -82,7 +82,7 @@ test("password change: evicts every other session, old password stops working, n
   if (!secret) throw new Error("missing TOTP secret");
   await page.getByLabel("6-digit code").fill(totp(secret));
   await page.getByRole("button", { name: "Enable two-factor" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
 
   // A second, independent browser session for the same owner -- this is
   // the session the password change must evict.
@@ -97,7 +97,7 @@ test("password change: evicts every other session, old password stops working, n
   ).toBeVisible();
   await otherPage.getByLabel("6-digit code").fill(totpAt(secret, Date.now() + 30_000));
   await otherPage.getByRole("button", { name: "Verify" }).click();
-  await expect(otherPage.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(otherPage.getByRole("heading", { name: "Accounts" })).toBeVisible();
   await otherPage.goto(bookUrl(book, testInfo, "/app/settings"));
   await expect(otherPage.getByRole("heading", { name: "Settings" })).toBeVisible();
 

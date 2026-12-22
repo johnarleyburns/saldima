@@ -23,7 +23,18 @@ stand-ins for the `BOOK_BACKUPS` and `BOOK_ARCHIVE` backup buckets. It creates
 `local-setup-token`; it is development-only.
 
 `pnpm e2e` uses a separate `.wrangler/e2e-state` and port 8789, so it never
-disturbs local data.
+disturbs local data. It also starts a local-only dummy SMTP sink
+(`scripts/dummy-smtp.mjs`, SMTP port 2525, health port 2526) and passes
+`--var SMTP_HOST:127.0.0.1 --var SMTP_PORT:2525 --var SMTP_USER:test
+--var SMTP_PASS:test` to Wrangler, so test email sends never leave the machine
+even when `.dev.vars` contains real Zoho credentials.
+
+The public sign-in page at `saldima.com/signin` logs an owner in with email +
+password (no book address needed): the edge resolves the tenant through the
+email index, the tenant's `Book` DO verifies the password and returns a
+single-use handoff token, and the owner finishes TOTP on the tenant host and
+lands in the active book's Accounts page. Book-address and email-reminder
+forms remain as secondary helpers.
 
 Local `wrangler dev` plus the full local Playwright e2e suite (`pnpm e2e`) is
 the real pre-production gate. `ci.yml` runs the automated guards (typecheck,

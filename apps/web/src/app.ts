@@ -234,39 +234,49 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 </main></body></html>`;
 }
 
-// Each book lives at its own subdomain (tenantHost()). This page takes a
-// returning owner straight to their own book two ways: (1) the address
-// itself, typed as a bare name or pasted as a full hostname/URL -- looked
-// up exactly as given, with nothing (no environment suffix) added, since
-// the owner already has their real, complete address and isn't choosing a
-// new short name the way signup's own form is; and (2) email, for an
-// owner who no longer has the address at all -- see email-lookup.ts for
-// why that sends only an address reminder, not a passwordless login link.
-function signinPage(error = "", notice = ""): string {
+// One login for all owners: the primary form asks for the Saldima account
+// email and password, resolves which book(s) that email owns (the KV
+// `email:<email>` index written at signup), verifies the password inside
+// that tenant's own Book DO, and redirects straight into the tenant to
+// finish two-factor authentication -- no need to remember or type a book
+// address first. The book-address and email-reminder fallbacks remain
+// available for recovery/multiple books, but are deliberately secondary.
+function signinPage(error = "", notice = "", email = "", book = ""): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in to Saldima</title>
 <style>${designCss}</style></head>
 <body><main class="narrow">
 <a class="brand" href="/">Saldima</a>
-<h1>Sign in to your book</h1>
-<p class="muted">Every Saldima book lives at its own address, like <code>acme.saldima.com</code> -- not a shared saldima.com login.</p>
+<h1>Sign in to Saldima</h1>
+<p class="muted">Use your account email and password -- you don't need to know your book's own address. We'll take you straight to your book, where you'll enter your 6-digit authenticator code.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
 <div class="card">
+<form method="post" action="/signin">
+<label for="signin-email">Email address</label>
+<input id="signin-email" name="email" type="email" autocomplete="username" required value="${escapeHtml(email)}" placeholder="you@example.com">
+<label for="signin-password">Password</label>
+<input id="signin-password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Sign in</button>
+</form>
+</div>
+<details class="card">
+<summary>Know your book address instead?</summary>
 <form method="get" action="/signin/go">
 <label for="name">Book address</label>
-<input id="name" name="name" required minlength="3" maxlength="255" placeholder="acme or acme.saldima.com">
+<input id="name" name="name" required minlength="3" maxlength="255" value="${escapeHtml(book)}" placeholder="acme or acme.saldima.com">
 <p class="muted">Enter just your book's name (like <code>acme</code>) or its full address (like <code>acme.saldima.com</code>) -- whatever you type is looked up exactly as entered, nothing added.</p>
 <button type="submit">Continue</button>
 </form>
-</div>
-<div class="card">
+</details>
+<details class="card">
+<summary>Forgot your book address?</summary>
 <form method="post" action="/signin/email">
 <label for="email">Or email me my book's address</label>
 <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@example.com">
 <button type="submit">Send</button>
 </form>
-</div>
+</details>
 <p class="muted">New here? <a href="/signup">Start a book</a></p>
 </main></body></html>`;
 }
@@ -1118,6 +1128,102 @@ export function createApp(): Hono<AppEnv> {
   app.get("/signin", (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);
     return c.html(signinPage(), 200);
+  });
+
+  // Primary unified sign-in: resolve the tenant(s) recorded for this email
+  // and verify the password in each candidate tenant DO (which also applies
+  // that tenant's brute-force lockout). Only after a successful check does
+  // the edge redirect to that tenant with a short-lived single-use handoff
+  // token; the tenant DO sets its host-only session cookie at
+  // /app/login/handoff and sends the owner to its normal 6-digit TOTP step.
+  app.post("/signin", async (c) => {
+    if (c.get("tenantId")) return c.text("Not found", 404);
+    const body = (await c.req.parseBody()) as Record<string, unknown>;
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!validateEmail(email) || !password) {
+      return c.html(signinPage("Enter your email and password.", "", email), 400);
+    }
+    const secret = c.env.PROVISION_SECRET;
+    if (!secret) {
+      return c.html(
+        signinPage("Sign in is temporarily unavailable. Please try again.", "", email),
+        503,
+      );
+    }
+    const requestInit = {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${secret}`,
+        "content-type": "application/json",
+        "CF-Connecting-IP": clientIp(c.req.raw),
+      },
+      body: JSON.stringify({ email, password }),
+    };
+    const tryTenant = async (
+      tenantId: string,
+    ): Promise<{ readonly token: string } | "locked" | null> => {
+      try {
+        const stub = c.env.BOOK.get(c.env.BOOK.idFromName(tenantId));
+        const response = await stub.fetch(
+          new Request(
+            "https://book.internal/internal/web-signin/authenticate",
+            requestInit,
+          ),
+        );
+        if (response.status === 429) return "locked";
+        if (!response.ok) return null;
+        const parsed = (await response.json()) as { token?: unknown };
+        return typeof parsed.token === "string" ? { token: parsed.token } : null;
+      } catch (error) {
+        console.error("signin_tenant_lookup_failed", error);
+        return null;
+      }
+    };
+    const hosts = await hostsForEmail(c.env.KV, email);
+    let locked = false;
+    for (const host of hosts) {
+      const tenantId = await c.env.KV.get(`host:${host}`);
+      if (!tenantId) continue;
+      const result = await tryTenant(tenantId);
+      if (result === "locked") {
+        locked = true;
+        continue;
+      }
+      if (!result) continue;
+      const origin = new URL(c.env.APP_ORIGIN ?? new URL(c.req.url).origin);
+      const port = origin.port ? `:${origin.port}` : "";
+      const hostname = host.includes(":") ? host : `${host}${port}`;
+      return c.redirect(
+        `${origin.protocol}//${hostname}/app/login/handoff?token=${encodeURIComponent(result.token)}`,
+        302,
+      );
+    }
+    if (hosts.length === 0) {
+      // Keep an unknown email on the same defensive PBKDF2 path as a real
+      // tenant with a wrong password: a fixed, empty Book DO runs the
+      // engine's own dummy password check before returning 401.
+      try {
+        await c.env.BOOK.get(c.env.BOOK.idFromName("signin-dummy")).fetch(
+          new Request(
+            "https://book.internal/internal/web-signin/authenticate",
+            requestInit,
+          ),
+        );
+      } catch (error) {
+        console.error("signin_dummy_lookup_failed", error);
+      }
+    }
+    return c.html(
+      signinPage(
+        locked
+          ? "Too many attempts. Try again later."
+          : "Email or password is incorrect.",
+        "",
+        email,
+      ),
+      200,
+    );
   });
 
   // Convenience redirect only, not an authentication step: it looks up the

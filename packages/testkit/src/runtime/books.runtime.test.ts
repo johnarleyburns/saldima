@@ -116,7 +116,7 @@ describe("multi-company books", () => {
     expect(firstListHtml).toContain("USD");
     const appRoot = await request(stub, "/app", { headers: { cookie } });
     expect(appRoot.status).toBe(302);
-    expect(appRoot.headers.get("location")).toBe("/app/books");
+    expect(appRoot.headers.get("location")).toBe("/app/accounts");
 
     const accountsA = await request(stub, "/app/accounts", {
       headers: { cookie },

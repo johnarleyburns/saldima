@@ -175,7 +175,7 @@ describe("TOTP reset flow in workerd", () => {
       body: new URLSearchParams({ code: await totpCode(secret, Date.now() + 30_000) }),
     });
     expect(verified.status).toBe(302);
-    expect(verified.headers.get("location")).toBe("/app/books");
+    expect(verified.headers.get("location")).toBe("/app/accounts");
   });
 
   it("accepts a correct password request and then rate-limits repeats", async () => {
@@ -237,6 +237,6 @@ describe("TOTP reset flow in workerd", () => {
       body: new URLSearchParams({ code: await totpCode(secret, Date.now() + 30_000) }),
     });
     expect(verified.status).toBe(302);
-    expect(verified.headers.get("location")).toBe("/app/books");
+    expect(verified.headers.get("location")).toBe("/app/accounts");
   });
 });

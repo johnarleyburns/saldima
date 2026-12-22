@@ -106,7 +106,7 @@ async function secondVerifiedSession(
     body: new URLSearchParams({ code: await totpCode(secret, Date.now() + 30_000) }),
   });
   expect(verify.status).toBe(302);
-  expect(verify.headers.get("location")).toBe("/app/books");
+  expect(verify.headers.get("location")).toBe("/app/accounts");
   return cookie;
 }
 
