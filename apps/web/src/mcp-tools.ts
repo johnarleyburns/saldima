@@ -179,7 +179,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "search_transactions",
     description:
-      "Search the book's posted transactions by description, check number, notes, split memo, account name, and/or date range. Returns each transaction's splits with account paths and signed amounts.",
+      "Search the book's posted transactions by description, check number, notes, split memo, account name, date range, split amount range and/or reconcile state (like desktop GnuCash's Find Transaction). Returns each transaction's splits with account paths and signed amounts.",
     inputSchema: schema({
       query: {
         type: "string",
@@ -188,10 +188,26 @@ const RAW_TOOL_DEFINITIONS = [
       },
       account_id: {
         type: "string",
-        description: "Only transactions touching this account guid.",
+        description:
+          "Only transactions touching this account guid; amount and reconcile filters then apply to this account's split.",
       },
       from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
       to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
+      min_amount: {
+        type: "string",
+        description:
+          "Match a split whose absolute value is at least this decimal amount, e.g. 50.00.",
+      },
+      max_amount: {
+        type: "string",
+        description:
+          "Match a split whose absolute value is at most this decimal amount, e.g. 500.00.",
+      },
+      reconcile_state: {
+        type: "string",
+        enum: ["n", "c", "y", "f"],
+        description: 'Match split reconcile state: "n"/"c"/"y"/"f".',
+      },
       limit: {
         type: "integer",
         minimum: 1,
@@ -542,7 +558,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "create_transaction",
     description:
-      "Post a new transaction (e.g. a bank statement or credit card line item) to the book. Splits must balance to zero; if you aren't sure of an account, call find_account first rather than guessing.",
+      "Post a new transaction (e.g. a bank statement or credit card line item) to the book, including optional check number, currency, notes and GnuCash Associate File/Location (doc_link). Splits must balance to zero; if you aren't sure of an account, call find_account first rather than guessing.",
     inputSchema: schema(
       {
         date: { type: "string", description: "Posting date, YYYY-MM-DD." },
@@ -557,6 +573,11 @@ const RAW_TOOL_DEFINITIONS = [
         },
         num: { type: "string", description: "Check or reference number." },
         notes: { type: "string", description: "Transaction notes." },
+        doc_link: {
+          type: ["string", "null"],
+          description:
+            'GnuCash Associate File/Location (`assoc_uri`, e.g. "https://example.com/receipt.pdf" or a relative path), or null for none.',
+        },
         splits: {
           type: "array",
           minItems: 2,
@@ -601,7 +622,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_transaction",
     description:
-      "Edit an existing transaction's date, description, currency, check number, notes and/or splits. Omitted fields keep their current values; splits must balance to zero and preserve the transaction's guid. Voided transactions must be unvoided first. Use dry_run to preview.",
+      "Edit an existing transaction's date, description, currency, check number, notes, GnuCash Associate File/Location (doc_link, null clears) and/or splits. Omitted fields keep their current values; splits must balance to zero and preserve the transaction's guid. Voided transactions must be unvoided first. Use dry_run to preview.",
     inputSchema: schema(
       {
         transaction_id: {
@@ -613,6 +634,11 @@ const RAW_TOOL_DEFINITIONS = [
         currency: { type: "string", description: "ISO 4217 code, e.g. USD." },
         num: { type: "string", description: "New check or reference number." },
         notes: { type: "string", description: "New transaction notes." },
+        doc_link: {
+          type: ["string", "null"],
+          description:
+            "New GnuCash Associate File/Location (`assoc_uri`), or null/empty to clear it.",
+        },
         splits: {
           type: "array",
           minItems: 2,
@@ -775,7 +801,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "import_transaction",
     description:
-      "Posts a transaction from an already-parsed statement line (the MCP client itself extracts the date/description/amounts, e.g. via OCR on a PDF -- this tool does none of that) and tags it as belonging to one statement (see create_statement), the same way create_transaction posts one, so complete_statement_reconciliation can later find every transaction imported under that statement.",
+      "Posts a transaction from an already-parsed statement line (the MCP client itself extracts the date/description/amounts, e.g. via OCR on a PDF -- this tool does none of that), including optional check number, currency, notes and GnuCash Associate File/Location (doc_link), and tags it as belonging to one statement (see create_statement), the same way create_transaction posts one, so complete_statement_reconciliation can later find every transaction imported under that statement.",
     inputSchema: schema(
       {
         statement_id: {
@@ -794,6 +820,12 @@ const RAW_TOOL_DEFINITIONS = [
           description: "ISO 4217 code; defaults to the book's own currency.",
         },
         num: { type: "string", description: "Check or reference number." },
+        notes: { type: "string", description: "Transaction notes." },
+        doc_link: {
+          type: ["string", "null"],
+          description:
+            "GnuCash Associate File/Location (`assoc_uri`), or null for none.",
+        },
         splits: {
           type: "array",
           minItems: 2,
@@ -3967,9 +3999,28 @@ export interface TransactionView {
   readonly num: string;
   readonly notes: string;
   readonly currency: string | null;
+  readonly docLink: string | null;
   readonly voided: boolean;
   readonly reversedBy: string | null;
   readonly splits: readonly TransactionSplitView[];
+}
+
+function parseSearchAmount(label: string, text: string): Money {
+  let value: Money;
+  try {
+    value = parseDecimal(text);
+  } catch {
+    throw new GncXmlError(`"${text}" is not a valid decimal amount for ${label}`);
+  }
+  if (value.num < 0n) throw new GncXmlError(`${label} must be zero or greater.`);
+  return value;
+}
+
+function parseSearchReconcileState(value: string): string {
+  if (value !== "n" && value !== "c" && value !== "y" && value !== "f") {
+    throw new GncXmlError('reconcile_state must be one of "n", "c", "y" or "f".');
+  }
+  return value;
 }
 
 export function toolSearchTransactions(
@@ -3979,14 +4030,32 @@ export function toolSearchTransactions(
     readonly account_id?: string;
     readonly from?: string;
     readonly to?: string;
+    readonly min_amount?: string;
+    readonly max_amount?: string;
+    readonly reconcile_state?: string;
     readonly limit?: number;
   },
 ): { transactions: TransactionView[] } {
+  const minAmount =
+    args.min_amount !== undefined
+      ? parseSearchAmount("min_amount", args.min_amount)
+      : undefined;
+  const maxAmount =
+    args.max_amount !== undefined
+      ? parseSearchAmount("max_amount", args.max_amount)
+      : undefined;
+  const reconcileState =
+    args.reconcile_state !== undefined
+      ? parseSearchReconcileState(args.reconcile_state)
+      : undefined;
   const { transactions: matched } = searchTransactions(document, {
     ...(args.query !== undefined ? { query: args.query } : {}),
     ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
     ...(args.from !== undefined ? { from: args.from } : {}),
     ...(args.to !== undefined ? { to: args.to } : {}),
+    ...(minAmount !== undefined ? { minAmount } : {}),
+    ...(maxAmount !== undefined ? { maxAmount } : {}),
+    ...(reconcileState !== undefined ? { reconcileState } : {}),
     limit: args.limit ?? 50,
   });
   const transactions = matched.map((tx) => ({
@@ -3996,6 +4065,7 @@ export function toolSearchTransactions(
     num: tx.num,
     notes: tx.notes,
     currency: tx.currency?.id ?? null,
+    docLink: tx.docLink,
     voided: tx.voided,
     reversedBy: tx.reversedBy,
     splits: tx.splits.map((split) => ({

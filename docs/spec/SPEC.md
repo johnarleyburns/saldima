@@ -213,17 +213,17 @@ Everything except custom Scheme/Guile reports and online banking beyond SimpleFI
 
 | Area | Desktop feature | gnucash-web today | Target | Phase |
 | --- | --- | --- | --- | --- |
-| Accounts | Create, edit, move, hide, delete; all account types; placeholder, hidden, tax-related, notes, color, code/description | Browse only | Full | P1 — **shipped** (accounts, notes/color, full GnuCash Income Tax Info, equity-type, all 18 creatable types) |
+| Accounts | Create, edit, move, hide, delete; all account types; placeholder, hidden, tax-related, notes, color, code/description | Browse only | Full | P1 — **shipped** (accounts, notes/color, full GnuCash Income Tax Info, equity-type, all 18 creatable types; account-tree CSV export shipped) |
 | Accounts | New book from template (personal, small business, insurance agency), opening balances | None | Full | P1 — **shipped** (templates plus GnuCash-style Opening Balance helper and equity-type account slots) |
-| Register | Multi-split transactions; basic ledger, auto-split and journal views | Two-split add/edit | Full | P2 — **shipped** (multi-split journal/register, running balances, split quantities) |
-| Register | Autocomplete from past transactions, num/action, notes, memo | Partial | Full | P2 — **num, split memo/action, split quantity and transaction notes shipped on web + MCP; description autocomplete not built** |
-| Register | Void, reverse, duplicate, delete, jump to other account | Edit only | Full | P2 — **all shipped on web + MCP (with explicit delete confirmation)** |
+| Register | Multi-split transactions; basic ledger, auto-split and journal views | Two-split add/edit | Full | P2 — **shipped** (multi-split journal/register, running balances, split quantities, check number and transaction currency on new/edit) |
+| Register | Autocomplete from past transactions, num/action, notes, memo | Partial | Full | P2 — **shipped** (num, split memo/action, split quantity, transaction notes and search filters on web + MCP; recent-description datalist autocomplete on the web new/edit forms) |
+| Register | Void, reverse, duplicate, delete, jump to other account | Edit only | Full | P2 — **shipped on web + MCP (with explicit delete confirmation); split account names jump to that account's register** |
 | Reports | Balance sheet, income statement (profit and loss) | None | Rebuilt in TypeScript; CSV and PDF | P2 — **shipped with CSV/Excel, print/PDF and optional Report currency** |
-| Sync | Upload from and download to desktop GnuCash, XML and SQLite | None | Full, with leases and three-way merge | P3 |
-| Backup | Snapshots and restore | None | Hourly R2 snapshots, one-click restore | P3 |
-| Reconcile | Reconcile window against a statement balance and date | None | Full, phone and desktop | P4 |
-| Register | Find and filter (date, amount, text, account, reconcile status) | Basic | Full, saved searches | P4 |
-| Register | Linked files and URLs on transactions | None | Full | P5 |
+| Sync | Upload from and download to desktop GnuCash, XML and SQLite | None | Full, with leases and three-way merge | P3 — **file upload/download shipped (XML, SQLite, gzip XML); no simultaneous desktop lease/three-way merge** |
+| Backup | Snapshots and restore | None | Hourly R2 snapshots, one-click restore | P3 — **shipped (30 rollback versions, daily/monthly encrypted backups, one-click restore)** |
+| Reconcile | Reconcile window against a statement balance and date | None | Full, phone and desktop | P4 — **shipped** (reconcile window, n/c/y/f states, recorded statements) |
+| Register | Find and filter (date, amount, text, account, reconcile status) | Basic | Full, saved searches | P4 — **shipped** (text, number, notes/memo, account, from/to, min/max amount and reconcile state filters on web + MCP); saved searches not built |
+| Register | Linked files and URLs on transactions | None | Full | P5 — **shipped** (GnuCash `assoc_uri` linked file/URL on new/edit web + MCP `doc_link`, clickable http(s) link on transaction detail, plus receipt image upload on web)** |
 | Scheduled | Scheduled transactions and Since Last Run | None | Full | P5 — **shipped** (web #98, iOS #79, Android #51), ahead of schedule |
 | Import | CSV, OFX/QFX and QIF import with the matcher | None | Full | P5 — **shipped** (CSV/QIF/OFX-QFX statement import, GnuCash XML/SQLite, QuickBooks IIF; QIF/CSV/IIF/QBO/SQLite/XML export) |
 | Budgets | Budgets by period, budget report | None | Full | P5 — **shipped** (web #102/#103, iOS #81/#82, Android #53), ahead of schedule |

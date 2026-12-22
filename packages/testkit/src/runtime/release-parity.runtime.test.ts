@@ -454,4 +454,154 @@ describe("release parity gaps (workerd)", () => {
     });
     expect(buy.transaction_id).toBeTruthy();
   });
+
+  it("supports transaction check numbers, currency, linked locations, autocomplete, filters, account-tree CSV export and MCP search filters", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-transaction-parity"));
+    const cookie = await setUpVerifiedOwner(
+      stub,
+      "transaction-parity@example.test",
+      Date.now(),
+    );
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+    const accountsHtml = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    expect(accountsHtml).toContain('href="/app/export/accounts.csv"');
+    const checking = accountGuid(accountsHtml, "Checking");
+    const salary = accountGuid(accountsHtml, "Salary");
+
+    const created = await form(stub, "/app/journal", cookie, {
+      date: "2026-04-01",
+      description: "Parity coffee",
+      num: "CHK-900",
+      currency: "USD",
+      doc_link: "https://example.test/receipt?id=1",
+      notes: "Team coffee",
+      "split-account-0": checking,
+      "split-amount-0": "-25.00",
+      "split-account-1": salary,
+      "split-amount-1": "25.00",
+    });
+    expect(created.status).toBe(302);
+    const search = await callTool(stub, accessToken, "search_transactions", {
+      query: "Parity coffee",
+    });
+    expect(search.transactions).toHaveLength(1);
+    const transactionId = search.transactions[0].guid as string;
+    expect(search.transactions[0]).toMatchObject({
+      num: "CHK-900",
+      currency: "USD",
+      docLink: "https://example.test/receipt?id=1",
+      notes: "Team coffee",
+    });
+
+    const newHtml = await (
+      await request(stub, "/app/journal/new", { headers: { cookie } })
+    ).text();
+    expect(newHtml).toContain('<datalist id="transaction-descriptions">');
+    expect(newHtml).toContain('<option value="Parity coffee"></option>');
+    expect(newHtml).toContain('name="num"');
+    expect(newHtml).toContain('name="currency"');
+    expect(newHtml).toContain('name="doc_link"');
+
+    const detailHtml = await (
+      await request(stub, `/app/journal/${transactionId}`, { headers: { cookie } })
+    ).text();
+    expect(detailHtml).toContain('href="https://example.test/receipt?id=1"');
+    expect(detailHtml).toContain(`/app/journal?account=${checking}`);
+
+    const editHtml = await (
+      await request(stub, `/app/journal/${transactionId}/edit`, {
+        headers: { cookie },
+      })
+    ).text();
+    expect(editHtml).toContain('value="CHK-900"');
+    expect(editHtml).toContain('value="USD"');
+    expect(editHtml).toContain('value="https://example.test/receipt?id=1"');
+    const split0 = /name="split-id-0" value="([0-9a-f]{32})"/.exec(editHtml)?.[1];
+    const split1 = /name="split-id-1" value="([0-9a-f]{32})"/.exec(editHtml)?.[1];
+    if (!split0 || !split1) throw new Error("missing split ids in edit form");
+
+    const updated = await form(stub, `/app/journal/${transactionId}`, cookie, {
+      date: "2026-04-01",
+      description: "Parity coffee",
+      num: "CHK-901",
+      currency: "USD",
+      doc_link: "https://example.test/receipt?id=2",
+      notes: "Team coffee",
+      "split-id-0": split0,
+      "split-account-0": checking,
+      "split-amount-0": "-25.00",
+      "split-id-1": split1,
+      "split-account-1": salary,
+      "split-amount-1": "25.00",
+    });
+    expect(updated.status).toBe(302);
+    expect(
+      await callTool(stub, accessToken, "get_transaction", {
+        transaction_id: transactionId,
+      }),
+    ).toMatchObject({
+      transaction: {
+        num: "CHK-901",
+        docLink: "https://example.test/receipt?id=2",
+      },
+    });
+
+    await callTool(stub, accessToken, "reconcile_split", {
+      transaction_id: transactionId,
+      account_id: checking,
+      state: "c",
+    });
+    const filteredHtml = await (
+      await request(stub, "/app/journal?min_amount=20&max_amount=30&reconcile=c", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(filteredHtml).toContain("Parity coffee");
+    expect(filteredHtml).toContain("reconcile state cleared");
+    expect(filteredHtml).toContain("amount 20 to 30");
+    const excludedHtml = await (
+      await request(stub, "/app/journal?min_amount=100", {
+        headers: { cookie },
+      })
+    ).text();
+    expect(excludedHtml).not.toContain("Parity coffee");
+
+    const mcpCreated = await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-04-02",
+      description: "MCP linked",
+      doc_link: "https://example.test/mcp",
+      splits: [
+        { account_id: checking, amount: "-10.00" },
+        { account_id: salary, amount: "10.00" },
+      ],
+    });
+    expect(
+      await callTool(stub, accessToken, "get_transaction", {
+        transaction_id: mcpCreated.transaction_id,
+      }),
+    ).toMatchObject({
+      transaction: { docLink: "https://example.test/mcp" },
+    });
+    const mcpFiltered = await callTool(stub, accessToken, "search_transactions", {
+      min_amount: "20.00",
+      max_amount: "30.00",
+      reconcile_state: "c",
+    });
+    expect(
+      mcpFiltered.transactions.map((tx: { description: string }) => tx.description),
+    ).toEqual(["Parity coffee"]);
+
+    const exportResp = await request(stub, "/app/export/accounts.csv", {
+      headers: { cookie },
+    });
+    expect(exportResp.status).toBe(200);
+    expect(exportResp.headers.get("content-type")).toContain("text/csv");
+    const csv = await exportResp.text();
+    expect(csv).toContain(
+      "Type,Full Account Name,Account Name,Account Code,Description,Account Color,Notes,Symbol,Namespace,Hidden,Tax Info,Placeholder",
+    );
+    expect(csv).toContain("Checking");
+  });
 });

@@ -22,11 +22,15 @@ early-stage foundation. As of this writing, the app has:
   Income, Expense and Trading) with account notes/color, GnuCash's full
   Income Tax Info (tax-related flag, tax-US code, payer-name-source,
   copy-number), equity-type/Opening Balance helper, Book Options company
-  details, transactions and splits (including notes, split memo/action, full
-  transaction editing, duplication and deletion from web and MCP), plus manual
-  reconciliation (GnuCash's Reconcile window), void/unvoid, scheduled
-  transactions, Close Book closing entries and a multi-currency price database
-  with currency conversion and online quote fetching.
+  details, transactions and splits (including check/reference numbers,
+  transaction currency, linked file/URL — GnuCash's Associate File/Location —
+  notes, split memo/action, recent-description autocomplete, Journal
+  text/account/date/amount/reconcile-state filters with split-account register
+  jumps, full transaction editing, duplication and deletion from web and MCP,
+  and GnuCash account-tree CSV export), plus manual reconciliation (GnuCash's
+  Reconcile window), void/unvoid, scheduled transactions, Close Book closing
+  entries and a multi-currency price database with currency conversion and
+  online quote fetching.
 - **Invoicing, bills, customers and vendors** as real GnuCash business
   objects — full customer/vendor contact, address, shipping, terms,
   tax-included/tax-table override, discount and credit-limit fields; job
@@ -54,8 +58,10 @@ early-stage foundation. As of this writing, the app has:
   with dynamic client registration and per-customer root-domain login) that
   Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 147
   annotated tools covering accounts, transactions/splits (including full
-  transaction detail, editing and deletion, plus optional split quantities
-  for securities/foreign currency), reconciliation (n/c/y/f), void/unvoid/
+  transaction detail, editing and deletion, check/reference numbers,
+  transaction currency, linked file/URL `doc_link`, optional split quantities
+  for securities/foreign currency, and search filters for account/date/split
+  amount/reconcile state), reconciliation (n/c/y/f), void/unvoid/
   reverse, scheduled transactions (including arithmetic formulas and
   Postpone), budget editing, budget notes, default budget and budget reports,
   Close Book, prices/currency conversion, securities, statements,
@@ -144,21 +150,30 @@ early-stage foundation. As of this writing, the app has:
   fresh empty book first if you want to keep existing hand-entered data
   separate.
 - **Export format:** `.gnucash` export is offered as both gzip GnuCash XML and
-  a real GnuCash SQLite book (both open in desktop GnuCash), plus per-account
-  QIF/CSV, QuickBooks IIF, QuickBooks Online CSV/Excel, general-ledger
-  CSV/Excel, Schedule C/E CSV/Excel/TXF and full-book encrypted backups. The
-  SQLite download is not available for a book currently held in large-book
-  DO-SQLite mode (the route returns a clear 409 pointing at the XML export,
-  which desktop GnuCash opens directly).
-- **Transactions:** every posted transaction opens to a full detail page
-  showing its splits, quantities, reconcile state/lot metadata, source and
-  attachments, reverse form and audit history. It can be edited in place
-  (date, description, check number, notes and splits with memo/action, preserving
-  its guid and split identities), duplicated with fresh guids, or deleted behind
-  an explicit confirmation that states what is
-  removed; earlier encrypted backups under Settings → Backups remain
-  available for restore, and Void, Unvoid and Reverse remain available for
-  audit-friendly removal. Both web and MCP expose these actions.
+  a real GnuCash SQLite book (both open in desktop GnuCash), plus GnuCash's
+  Export Account Tree to CSV (`/app/export/accounts.csv`), per-account QIF/CSV,
+  QuickBooks IIF, QuickBooks Online CSV/Excel, general-ledger CSV/Excel,
+  Schedule C/E CSV/Excel/TXF and full-book encrypted backups. The SQLite
+  download is not available for a book currently held in large-book DO-SQLite
+  mode (the route returns a clear 409 pointing at the XML export, which desktop
+  GnuCash opens directly).
+- **Transactions:** the New and Edit transaction forms carry a check/reference
+  number, transaction currency (ISO 4217), GnuCash Associate File/Location
+  (`assoc_uri` linked file or URL) and description autocomplete from recent
+  posted transactions; MCP `create_transaction`/`update_transaction`/
+  `import_transaction` accept `doc_link`, and `get_transaction`/
+  `search_transactions` return it. The General Journal filters by text,
+  account, date range, split amount range and reconcile state (`n`/`c`/`y`/
+  `f`), and split account names jump to that account's register. Every posted
+  transaction opens to a full detail page showing its splits, quantities,
+  reconcile state/lot metadata, source and attachments, reverse form and audit
+  history. It can be edited in place (date, description, check number,
+  currency, linked location, notes and splits with memo/action, preserving its
+  guid and split identities), duplicated with fresh guids, or deleted behind an
+  explicit confirmation that states what is removed; earlier encrypted backups
+  under Settings → Backups remain available for restore, and Void, Unvoid and
+  Reverse remain available for audit-friendly removal. Both web and MCP expose
+  these actions.
 - **Reports:** Trial Balance, Balance Sheet, Income Statement, Cash Flow
   Statement, Equity Statement, General Ledger, Average Balance, Sales Tax
   Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation

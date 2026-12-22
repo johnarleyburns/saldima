@@ -467,8 +467,30 @@ function postBuiltSplits(
   );
 }
 
+function containsControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+function normalizeDocLink(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 2048) {
+    throw new GncXmlError("doc_link must be at most 2048 characters.");
+  }
+  if (containsControlCharacter(trimmed)) {
+    throw new GncXmlError("doc_link cannot contain control characters.");
+  }
+  return trimmed;
+}
+
 export interface TransactionPreview {
   readonly currency: string;
+  readonly doc_link?: string | null;
   readonly splits: ReadonlyArray<{
     accountPath: string;
     amount: string;
@@ -481,9 +503,11 @@ function previewTransaction(
   document: GncXmlDocument,
   currency: string,
   built: readonly BuiltSplit[],
+  docLink?: string | null,
 ): TransactionPreview {
   return {
     currency,
+    ...(docLink !== undefined ? { doc_link: docLink } : {}),
     splits: built.map((split) => ({
       accountPath: accountPathOrGuid(document, split.accountGuid),
       amount: formatMoney(split.value, FRACTION),
@@ -501,6 +525,7 @@ export interface CreateTransactionArgs {
   readonly currency?: string;
   readonly num?: string;
   readonly notes?: string;
+  readonly doc_link?: string | null;
   readonly splits: readonly TransactionSplitArg[];
 }
 
@@ -514,8 +539,18 @@ export function toolCreateTransaction(
   requireIsoDate("date", args.date);
   if (!args.description.trim()) throw new GncXmlError("Enter a description.");
   const built = buildTransactionSplits(visibleRows, args.splits);
+  const docLink = normalizeDocLink(args.doc_link);
   const currency = args.currency ?? defaultCurrency;
-  if (dryRun) return { preview: previewTransaction(document, currency, built) };
+  if (dryRun) {
+    return {
+      preview: previewTransaction(
+        document,
+        currency,
+        built,
+        args.doc_link !== undefined ? docLink : undefined,
+      ),
+    };
+  }
   const posted = postBuiltSplits(
     document,
     {
@@ -527,6 +562,7 @@ export function toolCreateTransaction(
     },
     built,
   );
+  if (docLink !== null) document.setTransactionDocLink(posted.guid, docLink);
   return { transaction_id: posted.guid };
 }
 
@@ -548,11 +584,17 @@ export function toolImportTransaction(
   requireIsoDate("date", args.date);
   if (!args.description.trim()) throw new GncXmlError("Enter a description.");
   const built = buildTransactionSplits(visibleRows, args.splits);
+  const docLink = normalizeDocLink(args.doc_link);
   const currency = args.currency ?? defaultCurrency;
   if (dryRun) {
     return {
       statement_id: args.statement_id,
-      preview: previewTransaction(document, currency, built),
+      preview: previewTransaction(
+        document,
+        currency,
+        built,
+        args.doc_link !== undefined ? docLink : undefined,
+      ),
     };
   }
   const posted = postBuiltSplits(
@@ -566,6 +608,7 @@ export function toolImportTransaction(
     },
     built,
   );
+  if (docLink !== null) document.setTransactionDocLink(posted.guid, docLink);
   document.setTransactionStatementGuid(posted.guid, args.statement_id);
   return { transaction_id: posted.guid, statement_id: args.statement_id };
 }
@@ -577,6 +620,7 @@ export interface UpdateTransactionArgs {
   readonly currency?: string;
   readonly num?: string;
   readonly notes?: string;
+  readonly doc_link?: string | null;
   readonly splits?: readonly TransactionSplitArg[];
 }
 
@@ -599,12 +643,15 @@ export function toolUpdateTransaction(
     args.currency !== undefined ||
     args.num !== undefined ||
     args.notes !== undefined ||
+    args.doc_link !== undefined ||
     args.splits !== undefined;
   if (!hasField) throw new GncXmlError("Provide at least one field to update.");
   if (args.date !== undefined) requireIsoDate("date", args.date);
   if (args.description !== undefined && !args.description.trim()) {
     throw new GncXmlError("Enter a description.");
   }
+  const docLink =
+    args.doc_link !== undefined ? normalizeDocLink(args.doc_link) : undefined;
   const currency = args.currency ?? existing.currency?.id ?? defaultCurrency;
   const built =
     args.splits !== undefined
@@ -621,7 +668,12 @@ export function toolUpdateTransaction(
   if (dryRun) {
     return {
       transaction_id: existing.guid,
-      preview: previewTransaction(document, currency, built),
+      preview: previewTransaction(
+        document,
+        currency,
+        built,
+        docLink !== undefined ? docLink : undefined,
+      ),
     };
   }
   const patch: {
@@ -669,6 +721,9 @@ export function toolUpdateTransaction(
     });
   }
   const updated = document.updateTransaction(args.transaction_id, patch);
+  if (docLink !== undefined) {
+    document.setTransactionDocLink(updated.guid, docLink);
+  }
   return { transaction_id: updated.guid };
 }
 
