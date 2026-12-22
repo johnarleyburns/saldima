@@ -46,7 +46,9 @@ import {
   negateMoney,
   normalizeMoney,
   parseDecimal,
+  subtractMoney,
 } from "./money.ts";
+import { newGuid } from "./new-guid.ts";
 import {
   addDays,
   daysBetween,
@@ -80,6 +82,16 @@ export interface CommodityRef {
 export interface XmlCommodity extends CommodityRef {
   readonly name: string | null;
   readonly fraction: number | null;
+  /** ISIN, CUSIP or other security identifier (`<cmdty:xcode>`), or null. */
+  readonly cusip: string | null;
+  /** Whether desktop GnuCash should fetch online quotes (`<cmdty:get_quotes/>`). */
+  readonly getQuotes: boolean;
+  /** Quote source id (`<cmdty:quote_source>`), or null. */
+  readonly quoteSource: string | null;
+  /** Quote timezone (`<cmdty:quote_tz>`), or null. */
+  readonly quoteTimezone: string | null;
+  /** Security Editor display symbol (`user_symbol` KVP slot), or null. */
+  readonly displaySymbol: string | null;
 }
 
 export interface CreateCommodityInput {
@@ -87,11 +99,21 @@ export interface CreateCommodityInput {
   readonly id: string;
   readonly name?: string;
   readonly fraction?: number;
+  readonly cusip?: string | null;
+  readonly getQuotes?: boolean;
+  readonly quoteSource?: string | null;
+  readonly quoteTimezone?: string | null;
+  readonly displaySymbol?: string | null;
 }
 
 export interface UpdateCommodityInput {
   readonly name?: string | null;
   readonly fraction?: number | null;
+  readonly cusip?: string | null;
+  readonly getQuotes?: boolean;
+  readonly quoteSource?: string | null;
+  readonly quoteTimezone?: string | null;
+  readonly displaySymbol?: string | null;
 }
 
 /** A GnuCash `gnc:lot` under an account's `<act:lots>` (GnuCash's real lot tracking). */
@@ -133,6 +155,66 @@ export interface UpdateBookBusinessInfoInput {
   readonly companyContactPerson?: string | null;
   readonly invoiceStyle?: InvoicePrintStyle | null;
   readonly invoiceFooter?: string | null;
+}
+
+/** GnuCash's fancy date formats (`gnc_date_dateformat_to_string`). */
+export const FANCY_DATE_FORMATS = [
+  "us",
+  "uk",
+  "ce",
+  "iso",
+  "locale",
+  "utc",
+  "custom",
+] as const;
+export type FancyDateFormatStyle = (typeof FANCY_DATE_FORMATS)[number];
+export const FANCY_MONTH_FORMATS = ["number", "abbrev", "name"] as const;
+export type FancyMonthFormat = (typeof FANCY_MONTH_FORMATS)[number];
+
+export interface FancyDateFormat {
+  readonly format: FancyDateFormatStyle;
+  readonly months: FancyMonthFormat;
+  readonly years: boolean;
+  readonly custom: string;
+}
+
+export const BOOK_COUNTER_KINDS = [
+  "customer",
+  "vendor",
+  "employee",
+  "invoice",
+  "bill",
+  "expenseVoucher",
+  "job",
+  "order",
+] as const;
+export type BookCounterKind = (typeof BOOK_COUNTER_KINDS)[number];
+
+export interface BookCounterState {
+  readonly value: number;
+  readonly format: string;
+}
+
+/** GnuCash Book Options (Accounts, Business, Tax, Fancy Date, Counters). */
+export interface BookOptions {
+  readonly useTradingAccounts: boolean;
+  readonly autoReadOnlyDays: number;
+  readonly useSplitActionForNumber: boolean;
+  readonly defaultCustomerTaxTableGuid: string | null;
+  readonly defaultVendorTaxTableGuid: string | null;
+  readonly fancyDateFormat: FancyDateFormat;
+  readonly taxNumber: string;
+  readonly counters: Readonly<Record<BookCounterKind, BookCounterState>>;
+}
+
+export interface UpdateBookOptionsInput {
+  readonly useTradingAccounts?: boolean;
+  readonly autoReadOnlyDays?: number;
+  readonly useSplitActionForNumber?: boolean;
+  readonly defaultCustomerTaxTableGuid?: string | null;
+  readonly defaultVendorTaxTableGuid?: string | null;
+  readonly fancyDateFormat?: Partial<FancyDateFormat>;
+  readonly taxNumber?: string | null;
 }
 
 export interface XmlAccount {
@@ -665,6 +747,11 @@ export interface XmlInvoice {
   readonly billingId: string;
   /** The lot created when this invoice was posted (`<invoice:postlot>`), or `null`. */
   readonly postLotGuid: string | null;
+  /** GnuCash's `<invoice:billto>` default chargeback project owner, if set. */
+  readonly chargebackOwnerType: string | null;
+  readonly chargebackOwnerGuid: string | null;
+  /** GnuCash's `<invoice:charge-amt>` chargeback amount, if set. */
+  readonly chargeAmount: Money | null;
 }
 
 export interface CreateInvoiceInput {
@@ -678,6 +765,9 @@ export interface CreateInvoiceInput {
   /** Defaults to `gncCustomer`; pass `gncJob`/`gncEmployee` for job invoices and expense vouchers. */
   readonly ownerType?: string;
   readonly creditNote?: boolean;
+  readonly chargebackOwnerType?: string;
+  readonly chargebackOwnerGuid?: string;
+  readonly chargeAmount?: Money;
 }
 
 /** Draft-only header edits for an open invoice. */
@@ -691,6 +781,9 @@ export interface UpdateInvoiceInput {
   readonly ownerType?: string;
   readonly creditNote?: boolean;
   readonly currency?: CommodityRef;
+  readonly chargebackOwnerType?: string | null;
+  readonly chargebackOwnerGuid?: string | null;
+  readonly chargeAmount?: Money | null;
 }
 
 /** Draft-only line edits for an open invoice. */
@@ -790,6 +883,13 @@ export interface XmlBillEntry {
   readonly taxable: boolean;
   readonly taxIncluded: boolean;
   readonly taxTableGuid: string | null;
+  /** GnuCash's `entry:billable` flag: can this line be charged back to a customer/job? */
+  readonly billable: boolean;
+  /** GnuCash's `entry:billto` owner (chargeback customer or job), if set. */
+  readonly billToOwnerType: string | null;
+  readonly billToOwnerGuid: string | null;
+  /** Invoice this billable line has been pulled onto (Saldima bookkeeping slot), if any. */
+  readonly pulledInvoiceGuid: string | null;
 }
 
 export interface CreateBillEntryInput {
@@ -805,6 +905,9 @@ export interface CreateBillEntryInput {
   readonly taxable?: boolean;
   readonly taxIncluded?: boolean;
   readonly taxTableGuid?: string | null;
+  readonly billable?: boolean;
+  readonly billToOwnerType?: string;
+  readonly billToOwnerGuid?: string;
 }
 
 /**
@@ -834,6 +937,11 @@ export interface XmlBill {
   readonly termsGuid: string | null;
   readonly billingId: string;
   readonly postLotGuid: string | null;
+  /** GnuCash's `<invoice:billto>` default chargeback project owner, if set. */
+  readonly chargebackOwnerType: string | null;
+  readonly chargebackOwnerGuid: string | null;
+  /** GnuCash's `<invoice:charge-amt>` chargeback amount, if set. */
+  readonly chargeAmount: Money | null;
 }
 
 export interface CreateBillInput {
@@ -847,6 +955,9 @@ export interface CreateBillInput {
   /** Defaults to `gncVendor`; pass `gncEmployee`/`gncJob` for employee expense vouchers/job bills. */
   readonly ownerType?: string;
   readonly creditNote?: boolean;
+  readonly chargebackOwnerType?: string;
+  readonly chargebackOwnerGuid?: string;
+  readonly chargeAmount?: Money;
 }
 
 /** Draft-only header edits for an open bill. */
@@ -860,6 +971,9 @@ export interface UpdateBillInput {
   readonly ownerType?: string;
   readonly creditNote?: boolean;
   readonly currency?: CommodityRef;
+  readonly chargebackOwnerType?: string | null;
+  readonly chargebackOwnerGuid?: string | null;
+  readonly chargeAmount?: Money | null;
 }
 
 /** Draft-only line edits for an open bill. */
@@ -875,6 +989,26 @@ export interface UpdateBillEntryInput {
   readonly taxable?: boolean;
   readonly taxIncluded?: boolean;
   readonly taxTableGuid?: string | null;
+  readonly billable?: boolean;
+  readonly billToOwnerType?: string | null;
+  readonly billToOwnerGuid?: string | null;
+}
+
+export interface ScrubAccountOptions {
+  /** Optional income/expense account for capital gain/loss postings; defaults to Orphaned Gains-<CUR>. */
+  readonly gainAccountGuid?: string | null;
+}
+
+export interface ScrubAccountResult {
+  readonly account_id: string;
+  readonly lots_created: number;
+  readonly sales_linked: number;
+  readonly splits_added: number;
+  readonly gains_posted: number;
+  readonly total_gain: Money;
+  readonly created_lot_ids: readonly string[];
+  readonly created_transaction_ids: readonly string[];
+  readonly unlinked_sales: number;
 }
 
 /** Billing terms (`gnc:GncBillTerm`): due/discount days or a Proximo cutoff/due day. */
@@ -1449,9 +1583,71 @@ function normalizeDocumentOwnerType(
     : fallback;
 }
 
+/** Reads an `<invoice:billto>`/`<entry:billto>` owner child. */
+function readOwnerChild(
+  parent: XmlNode,
+  tag: string,
+): { readonly type: string; readonly guid: string } | null {
+  const owner = first(parent, tag);
+  if (!owner) return null;
+  const type = decoded(first(owner, "type"));
+  const guid = decoded(first(owner, "id"));
+  return guid ? { type: type || "gncCustomer", guid } : null;
+}
+
+/** Writes or removes an owner reference (`<*:billto>`) preserving unrelated children. */
+function setOptionalOwnerChild(
+  parent: XmlNode,
+  tag: string,
+  type: string | null | undefined,
+  guid: string | null | undefined,
+  fallbackType: string,
+): void {
+  if (type === undefined && guid === undefined) return;
+  const current = readOwnerChild(parent, tag);
+  const nextType = type === undefined ? (current?.type ?? fallbackType) : type;
+  const nextGuid = guid === undefined ? (current?.guid ?? "") : guid;
+  const existing = first(parent, local(tag));
+  if (existing) removeChild(parent, existing);
+  if (!nextGuid) return;
+  const created = node(tag, { version: "2.0.0" }, [
+    leaf("owner:type", nextType || fallbackType),
+    guidNode("owner:id", nextGuid),
+  ]);
+  const owner = first(parent, "owner");
+  const insertAt = owner ? parent.children.indexOf(owner) + 1 : parent.children.length;
+  parent.children.splice(insertAt, 0, created);
+}
+
+/** Writes or removes `<invoice:charge-amt>` (zero/null clears it). */
+function setOptionalChargeAmount(
+  parent: XmlNode,
+  amount: Money | null | undefined,
+): void {
+  if (amount === undefined) return;
+  const existing = first(parent, "charge-amt");
+  if (existing) removeChild(parent, existing);
+  if (amount === null || amount.num === 0n) return;
+  const billto = first(parent, "billto");
+  const created = leaf("invoice:charge-amt", rationalText(amount));
+  const insertAt = billto
+    ? parent.children.indexOf(billto) + 1
+    : parent.children.length;
+  parent.children.splice(insertAt, 0, created);
+}
+
 function findOrCreateSlots(
   accountOrTransactionOrSplit: XmlNode,
-  ownerTag: "act" | "trn" | "split" | "bgt" | "book" | "sx" | "invoice",
+  ownerTag:
+    | "act"
+    | "trn"
+    | "split"
+    | "bgt"
+    | "book"
+    | "sx"
+    | "invoice"
+    | "cmdty"
+    | "entry",
 ): XmlNode {
   return setOrCreateChild(accountOrTransactionOrSplit, "slots", () =>
     node(`${ownerTag}:slots`),
@@ -1912,6 +2108,172 @@ function setFrameEntry(frame: XmlNode, key: string, type: string, value: string)
   frame.children.push(
     node("slot", {}, [leaf("slot:key", key), leaf("slot:value", value, { type })]),
   );
+}
+
+/** Sets one frame entry and forces its KVP `type` attribute, even when editing an existing entry. */
+function setTypedFrameEntry(
+  frame: XmlNode,
+  key: string,
+  type: string,
+  value: string,
+): void {
+  const existing = findFrameEntry(frame, key);
+  if (existing) {
+    const valueNode = first(existing, "value");
+    if (valueNode) {
+      const index = existing.children.indexOf(valueNode);
+      if (index !== -1) {
+        existing.children[index] = leaf("slot:value", value, { type });
+        return;
+      }
+    }
+  }
+  setFrameEntry(frame, key, type, value);
+}
+
+/** Reads a typed frame entry; returns null when absent. */
+function readTypedFrameEntry(
+  frame: XmlNode | undefined,
+  key: string,
+): { readonly text: string; readonly type: string; readonly value: XmlNode } | null {
+  if (!frame) return null;
+  const entry = findFrameEntry(frame, key);
+  const value = entry ? first(entry, "value") : undefined;
+  if (!value) return null;
+  return { text: decoded(value), type: value.attributes.type ?? "", value };
+}
+
+const BOOK_COUNTER_PATHS: Readonly<Record<BookCounterKind, string>> = {
+  customer: "gncCustomer",
+  vendor: "gncVendor",
+  employee: "gncEmployee",
+  invoice: "gncInvoice",
+  bill: "gncBill",
+  expenseVoucher: "gncExpVoucher",
+  job: "gncJob",
+  order: "gncOrder",
+};
+
+function formatCounterValue(format: string, value: number): string {
+  if (format === "") return String(value);
+  let matched = false;
+  const rendered = format.replace(
+    /%%|%([#0 +'-]*)([0-9]+)?(?:\.([0-9]+))?(?:l|ll|I64)?([diuxXo])/g,
+    (
+      match,
+      flagsRaw: string,
+      widthRaw: string | undefined,
+      precisionRaw: string | undefined,
+      conversion: string,
+    ) => {
+      if (match === "%%") return "%";
+      matched = true;
+      const flags = flagsRaw ?? "";
+      const width = widthRaw ? Number(widthRaw) : 0;
+      const precision = precisionRaw === undefined ? null : Number(precisionRaw);
+      const unsigned = conversion === "u";
+      const valueToRender = unsigned ? Math.max(0, value) : value;
+      let digits: string;
+      if (conversion === "x") digits = (value >>> 0).toString(16);
+      else if (conversion === "X") digits = (value >>> 0).toString(16).toUpperCase();
+      else if (conversion === "o") digits = (value >>> 0).toString(8);
+      else digits = String(valueToRender);
+      if (precision !== null && digits.length < precision) {
+        digits = digits.padStart(precision, "0");
+      }
+      let sign = "";
+      if (conversion === "d" || conversion === "i") {
+        if (value < 0) sign = "-";
+        else if (flags.includes("+")) sign = "+";
+        else if (flags.includes(" ")) sign = " ";
+      }
+      const padChar =
+        flags.includes("0") && !flags.includes("-") && precision === null ? "0" : " ";
+      const totalLength = sign.length + digits.length;
+      if (width > totalLength) {
+        const padding = padChar.repeat(width - totalLength);
+        if (flags.includes("-")) return `${sign}${digits}${padding}`;
+        if (padChar === "0") return `${sign}${padding}${digits}`;
+        return `${padding}${sign}${digits}`;
+      }
+      return `${sign}${digits}`;
+    },
+  );
+  return matched ? rendered : format;
+}
+
+const MONTH_ABBREVIATIONS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+function containsControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function formatFancyDateValue(fancy: FancyDateFormat, rawDate: string): string {
+  const day = rawDate.slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return day;
+  const year = match[1] as string;
+  const month = Number(match[2]);
+  const date = Number(match[3]);
+  const mm = String(month).padStart(2, "0");
+  const dd = String(date).padStart(2, "0");
+  const shortYear = fancy.years ? year : year.slice(2);
+  switch (fancy.format) {
+    case "us":
+      return `${mm}/${dd}/${shortYear}`;
+    case "uk":
+      return `${dd}/${mm}/${shortYear}`;
+    case "ce":
+      return `${dd}.${mm}.${shortYear}`;
+    case "iso":
+    case "locale":
+    case "utc":
+      return `${year}-${mm}-${dd}`;
+    case "custom":
+      return fancy.custom
+        .replace(/%%/g, "\u0000")
+        .replace(/%[Yy]/g, shortYear)
+        .replace(/%B/g, MONTH_NAMES[month - 1] ?? mm)
+        .replace(/%b/g, MONTH_ABBREVIATIONS[month - 1] ?? mm)
+        .replace(/%m/g, mm)
+        .replace(/%d/g, dd)
+        .replace(/%e/g, String(date))
+        .split(String.fromCharCode(0))
+        .join("%");
+    default:
+      return `${year}-${mm}-${dd}`;
+  }
 }
 
 function removeFrameEntry(frame: XmlNode, key: string): void {
@@ -2857,7 +3219,156 @@ export class GncXmlDocument {
   }
 
   commodities(): XmlCommodity[] {
-    return [...this.commodityTable.entries()].map(([, record]) => record);
+    return [...this.commodityTable.entries()].map(([index]) =>
+      this.readCommodity(index),
+    );
+  }
+
+  /** Finds one retained extra child of a commodity by local tag name. */
+  private commodityExtra(index: number, localName: string): XmlNode | undefined {
+    const order = this.commodityOrder[index];
+    if (!order) return undefined;
+    for (const slot of order) {
+      if ("extra" in slot && local(slot.extra.name) === localName) return slot.extra;
+    }
+    return undefined;
+  }
+
+  /** Adds, replaces or removes one retained extra child while keeping its serialization order. */
+  private setCommodityExtra(
+    index: number,
+    localName: string,
+    replacement: XmlNode | null,
+  ): void {
+    const order = this.commodityOrder[index];
+    const container = this.commodityNodes[index];
+    if (!order || !container) return;
+    const existingSlotIndex = order.findIndex(
+      (slot) => "extra" in slot && local(slot.extra.name) === localName,
+    );
+    if (replacement === null) {
+      if (existingSlotIndex === -1) return;
+      const [removed] = order.splice(existingSlotIndex, 1);
+      if (removed && "extra" in removed) {
+        const childIndex = container.children.indexOf(removed.extra);
+        if (childIndex !== -1) container.children.splice(childIndex, 1);
+      }
+      return;
+    }
+    if (existingSlotIndex !== -1) {
+      const previous = order[existingSlotIndex] as { readonly extra: XmlNode };
+      order[existingSlotIndex] = { extra: replacement };
+      const childIndex = container.children.indexOf(previous.extra);
+      if (childIndex !== -1) container.children[childIndex] = replacement;
+      else container.children.push(replacement);
+      return;
+    }
+    // Put it just before the first scalar/extra that canonically follows it,
+    // otherwise append (the same argument order GnuCash writes: xcode before
+    // fraction, quote fields after fraction, slots last).
+    const after: Record<string, readonly string[]> = {
+      xcode: ["fraction", "get_quotes", "quote_source", "quote_tz", "slots"],
+      get_quotes: ["quote_source", "quote_tz", "slots"],
+      quote_source: ["quote_tz", "slots"],
+      quote_tz: ["slots"],
+      slots: [],
+    };
+    const followers = new Set(after[localName] ?? []);
+    let insertAt = order.length;
+    if (followers.size > 0) {
+      const firstFollower = order.findIndex((slot) =>
+        "extra" in slot
+          ? followers.has(local(slot.extra.name))
+          : slot.scalar === "fraction" || followers.has(slot.scalar),
+      );
+      if (firstFollower !== -1) insertAt = firstFollower;
+    }
+    order.splice(insertAt, 0, { extra: replacement });
+    container.children.push(replacement);
+  }
+
+  private commoditySlots(index: number, create: boolean): XmlNode | undefined {
+    const existing = this.commodityExtra(index, "slots");
+    if (existing) return existing;
+    if (!create) return undefined;
+    const container = this.commodityNodes[index];
+    if (!container) return undefined;
+    const slots = findOrCreateSlots(container, "cmdty");
+    const order = this.commodityOrder[index];
+    if (order && !order.some((slot) => "extra" in slot && slot.extra === slots)) {
+      order.push({ extra: slots });
+    }
+    return slots;
+  }
+
+  private readCommodity(index: number): XmlCommodity {
+    const record = this.commodityTable.get(index);
+    const textOf = (localName: string): string | null => {
+      const node_ = this.commodityExtra(index, localName);
+      if (!node_) return null;
+      const value = decoded(node_);
+      return value === "" ? null : value;
+    };
+    const container = this.commodityNodes[index];
+    const displaySymbol =
+      container && this.commodityExtra(index, "slots")
+        ? readStringSlot(container, "user_symbol")
+        : null;
+    return {
+      ...record,
+      cusip: textOf("xcode"),
+      getQuotes: this.commodityExtra(index, "get_quotes") !== undefined,
+      quoteSource: textOf("quote_source"),
+      quoteTimezone: textOf("quote_tz"),
+      displaySymbol: displaySymbol || null,
+    };
+  }
+
+  private applyCommodityFields(
+    index: number,
+    input: {
+      readonly cusip?: string | null;
+      readonly getQuotes?: boolean;
+      readonly quoteSource?: string | null;
+      readonly quoteTimezone?: string | null;
+      readonly displaySymbol?: string | null;
+    },
+  ): void {
+    const setOptionalText = (
+      key: "xcode" | "quote_source" | "quote_tz",
+      value: string | null | undefined,
+    ): void => {
+      if (value === undefined) return;
+      const trimmed = (value ?? "").trim();
+      this.setCommodityExtra(
+        index,
+        key === "xcode" ? "xcode" : key,
+        trimmed ? leaf(`cmdty:${key}`, trimmed) : null,
+      );
+    };
+    setOptionalText("xcode", input.cusip);
+    if (input.getQuotes !== undefined) {
+      this.setCommodityExtra(
+        index,
+        "get_quotes",
+        input.getQuotes ? node("cmdty:get_quotes", {}, []) : null,
+      );
+    }
+    setOptionalText("quote_source", input.quoteSource);
+    setOptionalText("quote_tz", input.quoteTimezone);
+    if (input.displaySymbol !== undefined) {
+      const trimmed = (input.displaySymbol ?? "").trim();
+      const container = this.commodityNodes[index];
+      if (container) {
+        const slots = this.commoditySlots(index, trimmed !== "");
+        if (slots) {
+          setStringSlot(slots, "user_symbol", trimmed || null);
+          if (slots.children.length === 0) {
+            this.setCommodityExtra(index, "slots", null);
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -2904,15 +3415,15 @@ export class GncXmlDocument {
       ? this.book.children.indexOf(lastCommodityNode) + 1
       : 0;
     this.book.children.splice(index, 0, fragment);
+    const commodityIndex = this.commodityTable.size;
     this.commodityNodes.push(fragment);
     const order: ChildSlot[] = [{ scalar: "space" }, { scalar: "id" }];
     if (name !== null) order.push({ scalar: "name" });
     order.push({ scalar: "fraction" });
     this.commodityOrder.push(order);
     this.commodityTable.push({ space, id, name, fraction });
-    return this.commodities().find(
-      (commodity) => commodity.space === space && commodity.id === id,
-    ) as XmlCommodity;
+    this.applyCommodityFields(commodityIndex, input);
+    return this.readCommodity(commodityIndex);
   }
 
   updateCommodity(
@@ -2946,7 +3457,8 @@ export class GncXmlDocument {
         else order.splice(fractionIndex, 0, { scalar: "name" });
       }
     }
-    return this.commodityTable.get(index);
+    this.applyCommodityFields(index, patch);
+    return this.readCommodity(index);
   }
 
   commodityInUse(space: string, id: string): boolean {
@@ -3597,11 +4109,82 @@ export class GncXmlDocument {
     this.transactionRuns.set(anchor, { start: txIndex, end: txIndex });
   }
 
+  /**
+   * Applies the book's "Use Trading Accounts" option: when a transaction
+   * touches more than one commodity and does not already balance each
+   * commodity's quantities (and no explicit Trading split is present),
+   * mirrors every split into its GnuCash Trading/<namespace>/<symbol>
+   * account with the opposite value and quantity. Returns the original
+   * input unchanged when trading accounts are off or not needed.
+   */
+  private expandTradingAccounts(
+    input: PostTransactionInput,
+    ids: PostTransactionIds,
+  ): { input: PostTransactionInput; ids: PostTransactionIds } {
+    if (!this.bookOptions().useTradingAccounts) return { input, ids };
+    const accounts = new Map(
+      this.accounts().map((account) => [account.guid, account] as const),
+    );
+    const commodities = new Map<string, CommodityRef>();
+    for (const split of input.splits) {
+      const account = accounts.get(split.accountGuid);
+      if (!account) return { input, ids };
+      if (account.type === "TRADING") return { input, ids };
+      const commodity = account.commodity;
+      if (!commodity) continue;
+      commodities.set(`${commodity.space}\u0000${commodity.id}`, commodity);
+    }
+    if (commodities.size <= 1) return { input, ids };
+    const quantityByCommodity = new Map<string, Money>();
+    for (const split of input.splits) {
+      const account = accounts.get(split.accountGuid);
+      const commodity = account?.commodity;
+      if (!commodity) continue;
+      const key = `${commodity.space}\u0000${commodity.id}`;
+      const quantity = split.quantity ?? split.value;
+      quantityByCommodity.set(
+        key,
+        addMoney(quantityByCommodity.get(key) ?? money(0n), quantity),
+      );
+    }
+    if (
+      [...quantityByCommodity.values()].every((quantity) =>
+        equalsMoney(quantity, money(0n)),
+      )
+    ) {
+      return { input, ids };
+    }
+    const extraSplits: PostSplitInput[] = [];
+    for (const split of input.splits) {
+      const account = accounts.get(split.accountGuid);
+      const commodity = account?.commodity ?? input.currency;
+      const tradingAccountGuid = this.ensureTradingAccount(commodity, input.currency);
+      const quantity = split.quantity ?? split.value;
+      extraSplits.push({
+        accountGuid: tradingAccountGuid,
+        value: negateMoney(split.value),
+        quantity: negateMoney(quantity),
+        memo: split.memo ?? "",
+        action: split.action ?? "",
+      });
+    }
+    return {
+      input: { ...input, splits: [...input.splits, ...extraSplits] },
+      ids: {
+        transaction: ids.transaction,
+        splits: [...ids.splits, ...extraSplits.map(() => newGuid())],
+      },
+    };
+  }
+
   /** Splits must have at least two entries and sum to exactly zero. */
   postTransaction(
     input: PostTransactionInput,
     ids: PostTransactionIds,
-    options: { readonly allowSingleZeroValueSplit?: boolean } = {},
+    options: {
+      readonly allowSingleZeroValueSplit?: boolean;
+      readonly skipTradingAccounts?: boolean;
+    } = {},
   ): XmlTransaction {
     if (this.transactionTable.indexOf(ids.transaction) !== undefined) {
       throw new GncXmlError(`duplicate transaction ${ids.transaction}`);
@@ -3625,6 +4208,18 @@ export class GncXmlDocument {
     for (const split of input.splits) total = addMoney(total, split.value);
     if (!equalsMoney(total, { num: 0n, denom: 1n })) {
       throw new GncXmlError("split values must sum to zero");
+    }
+    const seenPrecheck = new Set<string>();
+    for (const splitId of ids.splits) {
+      if (seenPrecheck.has(splitId) || this.splitTable.indexOf(splitId) !== undefined) {
+        throw new GncXmlError(`duplicate split ${splitId}`);
+      }
+      seenPrecheck.add(splitId);
+    }
+    if (!options.skipTradingAccounts) {
+      const expanded = this.expandTradingAccounts(input, ids);
+      input = expanded.input;
+      ids = expanded.ids;
     }
 
     // Validate and build every split record as pure data first, so a bad
@@ -5440,6 +6035,501 @@ export class GncXmlDocument {
     return total;
   }
 
+  /**
+   * Desktop GnuCash's "Scrub Account" for a STOCK/MUTUAL account:
+   * creates one lot per unlinked buy split, links sale splits to open lots
+   * FIFO (splitting a sale into multiple sub-splits when it spans lots),
+   * and posts a separate capital gain/loss transaction per lot when the
+   * consumed basis differs from proceeds. Idempotent: already linked
+   * buys/sales and already-posted gain transactions are left untouched, and
+   * nothing is ever deleted.
+   */
+  scrubAccount(
+    accountGuid: string,
+    options: ScrubAccountOptions = {},
+  ): ScrubAccountResult {
+    this.assertRichFeature("lots");
+    const account = this.account(accountGuid);
+    if (!account) throw new GncXmlError(`unknown account ${accountGuid}`);
+    if (account.type !== "STOCK" && account.type !== "MUTUAL") {
+      throw new GncXmlError("Lot scrubbing only applies to STOCK or MUTUAL accounts.");
+    }
+    if (options.gainAccountGuid) {
+      const gainAccount = this.account(options.gainAccountGuid);
+      if (!gainAccount) {
+        throw new GncXmlError(`unknown gainAccountGuid ${options.gainAccountGuid}`);
+      }
+    }
+    const lessMoney = (left: Money, right: Money): boolean =>
+      left.num * right.denom < right.num * left.denom;
+    const minMoney = (left: Money, right: Money): Money =>
+      lessMoney(left, right) ? left : right;
+
+    interface BuyEvent {
+      readonly kind: "buy";
+      readonly tx: XmlTransaction;
+      readonly split: XmlSplit;
+      readonly order: number;
+      readonly quantity: Money;
+    }
+    interface StockSplitEvent {
+      readonly kind: "stockSplit";
+      readonly tx: XmlTransaction;
+      readonly split: XmlSplit;
+      readonly order: number;
+    }
+    interface SaleRecordEvent {
+      readonly kind: "sale";
+      readonly tx: XmlTransaction;
+      readonly split: XmlSplit;
+      readonly order: number;
+    }
+    const events: Array<BuyEvent | StockSplitEvent | SaleRecordEvent> = [];
+    let order = 0;
+    for (const tx of this.transactions()) {
+      if (tx.voided) continue;
+      for (const split of tx.splits) {
+        if (split.accountGuid !== accountGuid) continue;
+        const splitIndex = this.splitTable.indexOf(split.guid);
+        const slotsNode =
+          splitIndex === undefined ? undefined : this.splitSlotsNode.get(splitIndex);
+        const splitType =
+          slotsNode && findSlot(slotsNode, "split-type")
+            ? decoded(first(findSlot(slotsNode, "split-type") as XmlNode, "value"))
+            : "";
+        // Stock splits are identified by the GnuCash split-type slot, or a
+        // zero-value share adjustment created by the stock-split helper.
+        if (
+          splitType === "stock-split" ||
+          (split.value.num === 0n && split.quantity.num !== 0n)
+        ) {
+          events.push({ kind: "stockSplit", tx, split, order: order++ });
+        } else if (split.quantity.num > 0n) {
+          events.push({
+            kind: "buy",
+            tx,
+            split,
+            order: order++,
+            quantity: split.quantity,
+          });
+        } else if (split.quantity.num < 0n) {
+          events.push({ kind: "sale", tx, split, order: order++ });
+        }
+      }
+    }
+    events.sort((left, right) => {
+      if (left.tx.datePosted !== right.tx.datePosted) {
+        return left.tx.datePosted < right.tx.datePosted ? -1 : 1;
+      }
+      if (left.tx.dateEntered !== right.tx.dateEntered) {
+        return left.tx.dateEntered < right.tx.dateEntered ? -1 : 1;
+      }
+      if (left.tx.guid !== right.tx.guid) return left.tx.guid < right.tx.guid ? -1 : 1;
+      return left.order - right.order;
+    });
+
+    interface LiveLot {
+      readonly guid: string;
+      remainingQuantity: Money;
+      remainingBasis: Money;
+      readonly created: boolean;
+    }
+    const lots = new Map<string, LiveLot>();
+    const createdLotIds: string[] = [];
+    const createdTransactionIds: string[] = [];
+    const saleReplacements = new Map<
+      string,
+      {
+        readonly tx: XmlTransaction;
+        readonly replacements: Array<{
+          readonly originalGuid: string;
+          readonly pieces: Array<{
+            readonly splitGuid: Guid;
+            readonly value: Money;
+            readonly quantity: Money;
+            readonly lotGuid: string;
+          }>;
+        }>;
+      }
+    >();
+    const gainByLot = new Map<
+      string,
+      {
+        gain: Money;
+        proceeds: Money;
+        basis: Money;
+        saleDate: string;
+        currency: CommodityRef;
+      }
+    >();
+    let lotsCreated = 0;
+    let salesLinked = 0;
+    let splitsAdded = 0;
+    let unlinkedSales = 0;
+
+    const findLot = (lotGuid: string): LiveLot => {
+      const existing = lots.get(lotGuid);
+      if (existing) return existing;
+      const lot = {
+        guid: lotGuid,
+        remainingQuantity: money(0n),
+        remainingBasis: money(0n),
+        created: false,
+      };
+      lots.set(lotGuid, lot);
+      return lot;
+    };
+
+    for (const event of events) {
+      if (event.kind === "stockSplit") {
+        const lotGuid = event.split.lotGuid;
+        const targets = lotGuid
+          ? [findLot(lotGuid)].filter((lot) => lot.remainingQuantity.num > 0n)
+          : [...lots.values()].filter((lot) => lot.remainingQuantity.num > 0n);
+        if (targets.length === 0) continue;
+        // A stock split adds shares proportionally, preserving total basis.
+        const targetTotal = targets.reduce(
+          (total, lot) => addMoney(total, lot.remainingQuantity),
+          money(0n),
+        );
+        if (targetTotal.num === 0n) continue;
+        // The split's own quantity is the added shares; infer ratio from the
+        // total account quantity before/after where possible: for lot-linked
+        // stock splits the recorded share adjustment is proportionally
+        // applied to each matching lot using its own balance at that time.
+        for (const lot of targets) {
+          if (lotGuid) {
+            // A lot-linked stock split stores its added shares directly.
+            const ratio =
+              lot.remainingQuantity.num === 0n
+                ? money(1n)
+                : divideMoney(
+                    addMoney(lot.remainingQuantity, event.split.quantity),
+                    lot.remainingQuantity,
+                  );
+            lot.remainingQuantity = multiplyMoney(lot.remainingQuantity, ratio);
+          } else {
+            const ratio = divideMoney(
+              addMoney(targetTotal, event.split.quantity),
+              targetTotal,
+            );
+            lot.remainingQuantity = multiplyMoney(lot.remainingQuantity, ratio);
+          }
+        }
+        continue;
+      }
+      if (event.kind === "buy") {
+        let lotGuid = event.split.lotGuid;
+        if (!lotGuid) {
+          lotGuid = newGuid();
+          this.createLot(accountGuid, lotGuid, {
+            title: `Buy ${event.split.quantity.num}/${event.split.quantity.denom} ${account.name} on ${event.tx.datePosted.slice(0, 10)}`,
+          });
+          this.setSplitLot(event.tx.guid, event.split.guid, lotGuid);
+          lotsCreated += 1;
+          createdLotIds.push(lotGuid);
+        }
+        const lot = findLot(lotGuid);
+        lot.remainingQuantity = addMoney(lot.remainingQuantity, event.quantity);
+        lot.remainingBasis = addMoney(lot.remainingBasis, event.split.value);
+        continue;
+      }
+      // Sale split. Existing lot-linked sales still consume lot state so a
+      // later unlinked sale cannot oversell; they are not relinked or taxed
+      // again.
+      if (event.split.lotGuid) {
+        const lot = lots.get(event.split.lotGuid);
+        if (lot && lot.remainingQuantity.num > 0n) {
+          const consumed = minMoney(
+            negateMoney(event.split.quantity),
+            lot.remainingQuantity,
+          );
+          if (consumed.num > 0n) {
+            const portion = divideMoney(consumed, lot.remainingQuantity);
+            lot.remainingQuantity = subtractMoney(lot.remainingQuantity, consumed);
+            lot.remainingBasis = subtractMoney(
+              lot.remainingBasis,
+              multiplyMoney(lot.remainingBasis, portion),
+            );
+          }
+        }
+        continue;
+      }
+      const totalSaleQuantity = negateMoney(event.split.quantity);
+      if (totalSaleQuantity.num <= 0n) continue;
+      let need = totalSaleQuantity;
+      const pieces: Array<{
+        readonly splitGuid: Guid;
+        readonly value: Money;
+        readonly quantity: Money;
+        readonly lotGuid: string;
+      }> = [];
+      for (const lot of lots.values()) {
+        if (need.num <= 0n) break;
+        if (lot.remainingQuantity.num <= 0n) continue;
+        if (lot.remainingBasis.num < 0n) continue;
+        const consumed = minMoney(need, lot.remainingQuantity);
+        const portion = divideMoney(consumed, lot.remainingQuantity);
+        const basisConsumed = multiplyMoney(lot.remainingBasis, portion);
+        const salePortionRatio = divideMoney(consumed, totalSaleQuantity);
+        const valuePiece = multiplyMoney(event.split.value, salePortionRatio);
+        pieces.push({
+          splitGuid: newGuid(),
+          value: valuePiece,
+          quantity: negateMoney(consumed),
+          lotGuid: lot.guid,
+        });
+        lot.remainingQuantity = subtractMoney(lot.remainingQuantity, consumed);
+        lot.remainingBasis = subtractMoney(lot.remainingBasis, basisConsumed);
+        need = subtractMoney(need, consumed);
+        const proceeds = negateMoney(valuePiece);
+        const currentGain = gainByLot.get(lot.guid) ?? {
+          gain: money(0n),
+          proceeds: money(0n),
+          basis: money(0n),
+          saleDate: event.tx.datePosted,
+          currency: event.tx.currency ?? { space: "CURRENCY", id: "USD" },
+        };
+        gainByLot.set(lot.guid, {
+          gain: addMoney(currentGain.gain, subtractMoney(proceeds, basisConsumed)),
+          proceeds: addMoney(currentGain.proceeds, proceeds),
+          basis: addMoney(currentGain.basis, basisConsumed),
+          saleDate:
+            event.tx.datePosted > currentGain.saleDate
+              ? event.tx.datePosted
+              : currentGain.saleDate,
+          currency: event.tx.currency ?? currentGain.currency,
+        });
+      }
+      if (pieces.length === 0) {
+        unlinkedSales += 1;
+        continue;
+      }
+      salesLinked += 1;
+      // Preserve the original split GUID on the first piece so existing
+      // metadata/reconcile state attaches there; extra pieces are new.
+      const originalGuid = event.split.guid as Guid;
+      const withOriginalGuid = pieces.map((piece, index) =>
+        index === 0 ? { ...piece, splitGuid: originalGuid } : piece,
+      );
+      if (withOriginalGuid.length === 1) {
+        const only = withOriginalGuid[0] as (typeof pieces)[number];
+        this.setSplitLot(event.tx.guid, event.split.guid, only.lotGuid);
+        if (
+          event.split.quantity !== only.quantity ||
+          event.split.value !== only.value
+        ) {
+          // Adjust the single linked split's allocation if sale quantity was
+          // partially matched (the rest remains unlinked in a new split).
+          const remainingQty = subtractMoney(
+            totalSaleQuantity,
+            negateMoney(only.quantity),
+          );
+          if (remainingQty.num > 0n) {
+            const remainderValue = subtractMoney(event.split.value, only.value);
+            const all: Array<{
+              readonly splitGuid: Guid;
+              readonly value: Money;
+              readonly quantity: Money;
+              readonly lotGuid?: string;
+            }> = event.tx.splits.map((split) =>
+              split.guid === event.split.guid
+                ? {
+                    splitGuid: split.guid as Guid,
+                    value: only.value,
+                    quantity: only.quantity,
+                    lotGuid: only.lotGuid,
+                  }
+                : {
+                    splitGuid: split.guid as Guid,
+                    value: split.value,
+                    quantity: split.quantity,
+                    ...(split.lotGuid ? { lotGuid: split.lotGuid } : {}),
+                  },
+            );
+            all.push({
+              splitGuid: newGuid(),
+              value: remainderValue,
+              quantity: negateMoney(remainingQty),
+            });
+            splitsAdded += 1;
+            const existing = saleReplacements.get(event.tx.guid);
+            if (existing) {
+              existing.replacements.push({
+                originalGuid: event.split.guid,
+                pieces: [
+                  {
+                    splitGuid: only.splitGuid,
+                    value: only.value,
+                    quantity: only.quantity,
+                    lotGuid: only.lotGuid,
+                  },
+                  {
+                    splitGuid: all[all.length - 1]!.splitGuid,
+                    value: remainderValue,
+                    quantity: negateMoney(remainingQty),
+                    lotGuid: "",
+                  },
+                ],
+              });
+            } else {
+              saleReplacements.set(event.tx.guid, {
+                tx: event.tx,
+                replacements: [
+                  {
+                    originalGuid: event.split.guid,
+                    pieces: [
+                      {
+                        splitGuid: only.splitGuid,
+                        value: only.value,
+                        quantity: only.quantity,
+                        lotGuid: only.lotGuid,
+                      },
+                      {
+                        splitGuid: all[all.length - 1]!.splitGuid,
+                        value: remainderValue,
+                        quantity: negateMoney(remainingQty),
+                        lotGuid: "",
+                      },
+                    ],
+                  },
+                ],
+              });
+            }
+          }
+        }
+      } else {
+        splitsAdded += withOriginalGuid.length - 1;
+        const existing = saleReplacements.get(event.tx.guid);
+        const replacement = {
+          originalGuid: event.split.guid,
+          pieces: withOriginalGuid,
+        };
+        if (existing) existing.replacements.push(replacement);
+        else
+          saleReplacements.set(event.tx.guid, {
+            tx: event.tx,
+            replacements: [replacement],
+          });
+      }
+    }
+
+    // Apply any sale-split splitting only after every event was planned.
+    for (const { tx, replacements } of saleReplacements.values()) {
+      const byOriginal = new Map(
+        replacements.map((replacement) => [replacement.originalGuid, replacement]),
+      );
+      const newSplits: UpdateTransactionSplitInput[] = [];
+      for (const split of tx.splits) {
+        const replacement = byOriginal.get(split.guid);
+        if (!replacement) {
+          newSplits.push({
+            splitGuid: split.guid as Guid,
+            accountGuid: split.accountGuid,
+            value: split.value,
+            quantity: split.quantity,
+            memo: split.memo,
+            action: split.action,
+            reconcileState: split.reconcileState,
+            reconcileDate: split.reconcileDate,
+            ...(split.lotGuid ? { lotGuid: split.lotGuid } : {}),
+          });
+          continue;
+        }
+        replacement.pieces.forEach((piece, index) => {
+          newSplits.push({
+            splitGuid: piece.splitGuid,
+            accountGuid,
+            value: piece.value,
+            quantity: piece.quantity,
+            ...(index === 0
+              ? {
+                  memo: split.memo,
+                  action: split.action,
+                  reconcileState: split.reconcileState,
+                  reconcileDate: split.reconcileDate,
+                }
+              : {}),
+            ...(piece.lotGuid ? { lotGuid: piece.lotGuid } : {}),
+          });
+        });
+      }
+      this.updateTransaction(tx.guid, { splits: newSplits });
+    }
+
+    // Resolve/create the capital gain/loss account now that mutations are
+    // known, and post one balanced gain transaction per lot with a gain.
+    let gainAccountGuid = options.gainAccountGuid ?? null;
+    if (!gainAccountGuid) {
+      const currencyCode =
+        account.commodity?.space === "CURRENCY" ? account.commodity.id : "USD";
+      const existing = this.accounts().find(
+        (candidate) =>
+          candidate.type === "INCOME" &&
+          candidate.name === `Orphaned Gains-${currencyCode}`,
+      );
+      if (existing) gainAccountGuid = existing.guid;
+    }
+    let gainsPosted = 0;
+    let totalGain = money(0n);
+    for (const [lotGuid, gain] of gainByLot) {
+      if (gain.gain.num === 0n) continue;
+      if (!gainAccountGuid) {
+        const root = this.accounts().find((candidate) => candidate.type === "ROOT");
+        if (!root) throw new GncXmlError("Book has no root account.");
+        const currencyName = gain.currency.id;
+        const created = this.createAccount(
+          {
+            name: `Orphaned Gains-${currencyName}`,
+            type: "INCOME",
+            parentGuid: root.guid,
+            commodity: { space: "CURRENCY", id: currencyName },
+          },
+          newGuid(),
+        );
+        gainAccountGuid = created.guid;
+      }
+      const txId = newGuid();
+      this.postTransaction(
+        {
+          currency: gain.currency,
+          datePosted: gain.saleDate,
+          dateEntered: gain.saleDate,
+          description: `Capital gain/loss on ${account.name} (lot ${lotGuid.slice(0, 8)})`,
+          splits: [
+            {
+              accountGuid,
+              value: gain.gain,
+              quantity: money(0n),
+              memo: `Lot ${lotGuid.slice(0, 8)} gain/loss`,
+            },
+            {
+              accountGuid: gainAccountGuid,
+              value: negateMoney(gain.gain),
+            },
+          ],
+        },
+        { transaction: txId, splits: [newGuid(), newGuid()] },
+        { skipTradingAccounts: true },
+      );
+      gainsPosted += 1;
+      createdTransactionIds.push(txId);
+      totalGain = addMoney(totalGain, gain.gain);
+    }
+
+    return {
+      account_id: accountGuid,
+      lots_created: lotsCreated,
+      sales_linked: salesLinked,
+      splits_added: splitsAdded,
+      gains_posted: gainsPosted,
+      total_gain: totalGain,
+      created_lot_ids: createdLotIds,
+      created_transaction_ids: createdTransactionIds,
+      unlinked_sales: unlinkedSales,
+    };
+  }
+
   // MARK: billing terms, tax tables, employees and jobs
 
   billTerms(): XmlBillTerm[] {
@@ -6093,17 +7183,26 @@ export class GncXmlDocument {
     }
   }
 
-  /** The book's default budget guid (`book:slots/default-budget`), if set. */
+  /**
+   * The book's default budget guid. Desktop GnuCash 5 stores it at
+   * `book:slots/options/Budgeting/Default Budget` (GUID KVP), while older
+   * Saldima files used the flat `book:slots/default-budget` slot; both are
+   * read, with the real GnuCash option taking precedence.
+   */
   defaultBudgetGuid(): string | null {
     const slots = first(this.book, "slots");
     if (!slots) return null;
+    const options = findFrameValue(slots, "options");
+    const budgeting = findFrameValue(options, "Budgeting");
+    const option = readTypedFrameEntry(budgeting, "Default Budget");
+    if (option && option.text.trim()) return option.text.trim();
     const slot = findSlot(slots, "default-budget");
     const value = slot ? first(slot, "value") : undefined;
     const guid = value ? decoded(value) : "";
     return guid || null;
   }
 
-  /** Sets or clears the book's default budget, using GnuCash's `default-budget` book slot. */
+  /** Sets or clears the book's default budget in GnuCash's real option path plus the legacy slot. */
   setDefaultBudget(guid: string | null): void {
     this.assertRichFeature("budgets");
     if (guid !== null && !this.budgetNodes.has(guid)) {
@@ -6113,9 +7212,20 @@ export class GncXmlDocument {
     if (guid === null) {
       const existing = findSlot(slots, "default-budget");
       if (existing) removeChild(slots, existing);
+      const options = findFrameValue(slots, "options");
+      const budgeting = findFrameValue(options, "Budgeting");
+      if (budgeting) {
+        removeFrameEntry(budgeting, "Default Budget");
+        pruneEmptyFrameSlot(options as XmlNode, "Budgeting");
+        pruneEmptyFrameSlot(slots, "options");
+      }
+      if (slots.children.length === 0) removeChild(this.book, slots);
       return;
     }
     setGuidSlot(slots, "default-budget", guid);
+    const options = findOrCreateFrameValue(slots, "options");
+    const budgeting = findOrCreateFrameValue(options, "Budgeting");
+    setTypedFrameEntry(budgeting, "Default Budget", "guid", guid);
   }
 
   // MARK: book options / business info
@@ -6202,6 +7312,342 @@ export class GncXmlDocument {
     pruneEmptyFrameSlot(slots, "options");
     if (slots.children.length === 0) removeChild(this.book, slots);
     return this.bookBusinessInfo();
+  }
+
+  /** Reads GnuCash's full Book Options: Accounts, Business defaults, Tax and Counters. */
+  bookOptions(): BookOptions {
+    const slots = first(this.book, "slots");
+    const options = findFrameValue(slots, "options");
+    const accounts = findFrameValue(options, "Accounts");
+    const business = findFrameValue(options, "Business");
+    const tax = findFrameValue(options, "Tax");
+    const booleanValue = (frame: XmlNode | undefined, key: string): boolean => {
+      const entry = readTypedFrameEntry(frame, key);
+      if (!entry) return false;
+      const value = entry.text.trim().toLowerCase();
+      return value === "t" || value === "true" || value === "1" || value === "yes";
+    };
+    const guidValue = (frame: XmlNode | undefined, key: string): string | null => {
+      const entry = readTypedFrameEntry(frame, key);
+      return entry && entry.text.trim() ? entry.text.trim() : null;
+    };
+    const daysEntry = readTypedFrameEntry(
+      accounts,
+      "Day Threshold for Read-Only Transactions (red line)",
+    );
+    const parsedDays = daysEntry ? Number(daysEntry.text.trim()) : 0;
+    const autoReadOnlyDays =
+      Number.isFinite(parsedDays) && parsedDays >= 0
+        ? Math.min(3650, Math.trunc(parsedDays))
+        : 0;
+    const fancyEntry = readTypedFrameEntry(business, "Fancy Date Format");
+    const fancyFrame =
+      fancyEntry?.value.attributes.type === "frame" ? fancyEntry.value : undefined;
+    const fancyFormatRaw = readTypedFrameEntry(fancyFrame, "fmt")?.text.trim() ?? "";
+    const fancyFormat: FancyDateFormatStyle = (
+      FANCY_DATE_FORMATS as readonly string[]
+    ).includes(fancyFormatRaw)
+      ? (fancyFormatRaw as FancyDateFormatStyle)
+      : "us";
+    const fancyMonthsRaw = readTypedFrameEntry(fancyFrame, "month")?.text.trim() ?? "";
+    const fancyMonths: FancyMonthFormat = (
+      FANCY_MONTH_FORMATS as readonly string[]
+    ).includes(fancyMonthsRaw)
+      ? (fancyMonthsRaw as FancyMonthFormat)
+      : "number";
+    const fancyYearsRaw = readTypedFrameEntry(fancyFrame, "years")?.text.trim();
+    const fancyYears =
+      fancyYearsRaw === undefined
+        ? true
+        : !(
+            fancyYearsRaw === "0" ||
+            fancyYearsRaw.toLowerCase() === "false" ||
+            fancyYearsRaw.toLowerCase() === "f"
+          );
+    const fancyCustom = readTypedFrameEntry(fancyFrame, "custom")?.text ?? "";
+    const counterValues = findFrameValue(slots, "counters");
+    const counterFormats = findFrameValue(slots, "counter_formats");
+    const counters = {} as Record<BookCounterKind, BookCounterState>;
+    for (const kind of BOOK_COUNTER_KINDS) {
+      const path = BOOK_COUNTER_PATHS[kind];
+      const valueEntry = readTypedFrameEntry(counterValues, path);
+      const rawValue = valueEntry ? Number(valueEntry.text.trim()) : 0;
+      const value =
+        Number.isFinite(rawValue) && rawValue > 0
+          ? Math.min(999999999, Math.trunc(rawValue))
+          : 0;
+      const format = readTypedFrameEntry(counterFormats, path)?.text ?? "";
+      counters[kind] = { value, format };
+    }
+    return {
+      useTradingAccounts: booleanValue(accounts, "Use Trading Accounts"),
+      autoReadOnlyDays,
+      useSplitActionForNumber: booleanValue(
+        accounts,
+        "Use Split Action Field for Number",
+      ),
+      defaultCustomerTaxTableGuid: guidValue(business, "Default Customer Tax Table"),
+      defaultVendorTaxTableGuid: guidValue(business, "Default Vendor Tax Table"),
+      fancyDateFormat: {
+        format: fancyFormat,
+        months: fancyMonths,
+        years: fancyYears,
+        custom: fancyCustom,
+      },
+      taxNumber: readTypedFrameEntry(tax, "Tax Number")?.text ?? "",
+      counters,
+    };
+  }
+
+  /**
+   * Updates the supplied Book Options, preserving every unknown option,
+   * frame entry and unrelated book slot. Validates every supplied value
+   * before mutating anything, so a bad option never leaves a partial write.
+   */
+  updateBookOptions(patch: UpdateBookOptionsInput): BookOptions {
+    const current = this.bookOptions();
+    if (patch.autoReadOnlyDays !== undefined) {
+      if (
+        !Number.isInteger(patch.autoReadOnlyDays) ||
+        patch.autoReadOnlyDays < 0 ||
+        patch.autoReadOnlyDays > 3650
+      ) {
+        throw new GncXmlError(
+          "autoReadOnlyDays must be a whole number from 0 to 3650.",
+        );
+      }
+    }
+    if (patch.defaultCustomerTaxTableGuid !== undefined) {
+      const guid = patch.defaultCustomerTaxTableGuid?.trim() ?? "";
+      if (guid && !this.taxTableNodes.has(guid)) {
+        throw new GncXmlError(`unknown default customer tax table ${guid}`);
+      }
+    }
+    if (patch.defaultVendorTaxTableGuid !== undefined) {
+      const guid = patch.defaultVendorTaxTableGuid?.trim() ?? "";
+      if (guid && !this.taxTableNodes.has(guid)) {
+        throw new GncXmlError(`unknown default vendor tax table ${guid}`);
+      }
+    }
+    if (patch.taxNumber !== undefined && patch.taxNumber !== null) {
+      if (patch.taxNumber.length > 120 || containsControlCharacter(patch.taxNumber)) {
+        throw new GncXmlError("Tax number must be 120 characters or fewer.");
+      }
+    }
+    const fancy: FancyDateFormat = {
+      ...current.fancyDateFormat,
+      ...(patch.fancyDateFormat ?? {}),
+    };
+    if (patch.fancyDateFormat !== undefined) {
+      if (!(FANCY_DATE_FORMATS as readonly string[]).includes(fancy.format)) {
+        throw new GncXmlError(
+          `fancyDateFormat.format must be one of ${FANCY_DATE_FORMATS.join(", ")}`,
+        );
+      }
+      if (!(FANCY_MONTH_FORMATS as readonly string[]).includes(fancy.months)) {
+        throw new GncXmlError(
+          `fancyDateFormat.months must be one of ${FANCY_MONTH_FORMATS.join(", ")}`,
+        );
+      }
+      if (fancy.custom.length > 120 || containsControlCharacter(fancy.custom)) {
+        throw new GncXmlError("Fancy date format must be 120 characters or fewer.");
+      }
+    }
+
+    const hasAccountsChange =
+      patch.useTradingAccounts !== undefined ||
+      patch.autoReadOnlyDays !== undefined ||
+      patch.useSplitActionForNumber !== undefined;
+    const hasBusinessChange =
+      patch.defaultCustomerTaxTableGuid !== undefined ||
+      patch.defaultVendorTaxTableGuid !== undefined ||
+      patch.fancyDateFormat !== undefined;
+    const hasTaxChange = patch.taxNumber !== undefined;
+    if (!hasAccountsChange && !hasBusinessChange && !hasTaxChange) {
+      return current;
+    }
+
+    let slots = first(this.book, "slots");
+    const ensureSlots = (): XmlNode => {
+      const created = findOrCreateSlots(this.book, "book");
+      slots = created;
+      return created;
+    };
+    const ensureSection = (section: string): { frame: XmlNode; options: XmlNode } => {
+      const parentSlots = ensureSlots();
+      const options = findOrCreateFrameValue(parentSlots, "options");
+      const frame = findOrCreateFrameValue(options, section);
+      return { frame, options };
+    };
+    const pruneSections = (options: XmlNode, sections: string[]): void => {
+      for (const section of sections) pruneEmptyFrameSlot(options, section);
+      pruneEmptyFrameSlot(slots as XmlNode, "options");
+      if (slots && slots.children.length === 0) removeChild(this.book, slots);
+    };
+
+    if (hasAccountsChange) {
+      const { frame, options } = ensureSection("Accounts");
+      if (patch.useTradingAccounts !== undefined) {
+        setTypedFrameEntry(
+          frame,
+          "Use Trading Accounts",
+          "string",
+          patch.useTradingAccounts ? "t" : "f",
+        );
+      }
+      if (patch.autoReadOnlyDays !== undefined) {
+        setTypedFrameEntry(
+          frame,
+          "Day Threshold for Read-Only Transactions (red line)",
+          "double",
+          String(patch.autoReadOnlyDays),
+        );
+      }
+      if (patch.useSplitActionForNumber !== undefined) {
+        setTypedFrameEntry(
+          frame,
+          "Use Split Action Field for Number",
+          "string",
+          patch.useSplitActionForNumber ? "t" : "f",
+        );
+      }
+      pruneSections(options, ["Accounts"]);
+    }
+    if (hasBusinessChange) {
+      const { frame, options } = ensureSection("Business");
+      for (const [field, key] of [
+        ["defaultCustomerTaxTableGuid", "Default Customer Tax Table"],
+        ["defaultVendorTaxTableGuid", "Default Vendor Tax Table"],
+      ] as const) {
+        if (patch[field] === undefined) continue;
+        const guid = patch[field]?.trim() ?? "";
+        if (guid) setTypedFrameEntry(frame, key, "guid", guid);
+        else removeFrameEntry(frame, key);
+      }
+      if (patch.fancyDateFormat !== undefined) {
+        const fancyFrame = findOrCreateFrameValue(frame, "Fancy Date Format");
+        setTypedFrameEntry(fancyFrame, "fmt", "string", fancy.format);
+        setTypedFrameEntry(fancyFrame, "month", "string", fancy.months);
+        setTypedFrameEntry(fancyFrame, "years", "int64", fancy.years ? "1" : "0");
+        setTypedFrameEntry(fancyFrame, "custom", "string", fancy.custom);
+      }
+      pruneSections(options, ["Business"]);
+    }
+    if (hasTaxChange) {
+      const { frame, options } = ensureSection("Tax");
+      const taxNumber = patch.taxNumber ?? "";
+      if (taxNumber) setTypedFrameEntry(frame, "Tax Number", "string", taxNumber);
+      else removeFrameEntry(frame, "Tax Number");
+      pruneSections(options, ["Tax"]);
+    }
+    return this.bookOptions();
+  }
+
+  /** Updates one GnuCash document counter's current value and/or printf-style format. */
+  updateBookCounter(
+    kind: BookCounterKind,
+    patch: { readonly value?: number; readonly format?: string },
+  ): BookCounterState {
+    const path = BOOK_COUNTER_PATHS[kind];
+    if (!path) throw new GncXmlError(`unknown book counter "${String(kind)}"`);
+    if (patch.value !== undefined) {
+      if (
+        !Number.isInteger(patch.value) ||
+        patch.value < 0 ||
+        patch.value > 999999999
+      ) {
+        throw new GncXmlError(
+          "Counter value must be a whole number from 0 to 999999999.",
+        );
+      }
+    }
+    if (patch.format !== undefined) {
+      if (patch.format.length > 64 || containsControlCharacter(patch.format)) {
+        throw new GncXmlError("Counter format must be 64 characters or fewer.");
+      }
+    }
+    const slots = findOrCreateSlots(this.book, "book");
+    if (patch.value !== undefined) {
+      const counters = findOrCreateFrameValue(slots, "counters");
+      setTypedFrameEntry(counters, path, "int64", String(patch.value));
+    }
+    if (patch.format !== undefined) {
+      const formats = findOrCreateFrameValue(slots, "counter_formats");
+      setTypedFrameEntry(formats, path, "string", patch.format);
+    }
+    return this.bookOptions().counters[kind];
+  }
+
+  /** Increments one GnuCash document counter, persists it, and returns the formatted value. */
+  nextCounterFormatted(kind: BookCounterKind): string {
+    const state = this.bookOptions().counters[kind];
+    if (state.value >= 999999999) {
+      throw new GncXmlError("Counter is at GnuCash's maximum value (999999999).");
+    }
+    const next = state.value + 1;
+    this.updateBookCounter(kind, { value: next });
+    return formatCounterValue(state.format, next);
+  }
+
+  /** Formats a date using the book's GnuCash Fancy Date Format option. */
+  formatFancyDate(date: string): string {
+    return formatFancyDateValue(this.bookOptions().fancyDateFormat, date);
+  }
+
+  /**
+   * Finds or creates the GnuCash-style Trading account for `commodity` under
+   * Trading/<namespace>/<symbol>, creating placeholder parents as needed.
+   */
+  ensureTradingAccount(
+    commodity: CommodityRef,
+    transactionCurrency: CommodityRef,
+  ): string {
+    const existing = this.accounts().find(
+      (account) =>
+        account.type === "TRADING" &&
+        !account.placeholder &&
+        account.commodity?.space === commodity.space &&
+        account.commodity.id === commodity.id,
+    );
+    if (existing) return existing.guid;
+    const root = this.accounts().find((account) => account.type === "ROOT");
+    if (!root) throw new GncXmlError("Book has no root account.");
+    const bookRef =
+      transactionCurrency.space === "CURRENCY"
+        ? transactionCurrency
+        : { space: "CURRENCY", id: "USD" };
+    const findOrCreatePlaceholder = (name: string, parentGuid: string): string => {
+      const parent = this.account(parentGuid);
+      const existingChild = this.accounts().find(
+        (account) =>
+          account.parentGuid === parentGuid &&
+          account.name === name &&
+          account.type === "TRADING",
+      );
+      if (existingChild) return existingChild.guid;
+      const created = this.createAccount(
+        {
+          name,
+          type: "TRADING",
+          parentGuid: parent?.guid ?? parentGuid,
+          commodity: bookRef,
+          placeholder: true,
+        },
+        newGuid(),
+      );
+      return created.guid;
+    };
+    const tradingGuid = findOrCreatePlaceholder("Trading", root.guid);
+    const namespaceGuid = findOrCreatePlaceholder(commodity.space, tradingGuid);
+    return this.createAccount(
+      {
+        name: commodity.id,
+        type: "TRADING",
+        parentGuid: namespaceGuid,
+        commodity: { space: commodity.space, id: commodity.id },
+      },
+      newGuid(),
+    ).guid;
   }
 
   // MARK: price database
@@ -6654,6 +8100,10 @@ export class GncXmlDocument {
     if (this.customerNodes.has(guid)) {
       throw new GncXmlError(`duplicate customer ${guid}`);
     }
+    const taxTableGuid =
+      input.taxTableGuid !== undefined
+        ? input.taxTableGuid
+        : this.bookOptions().defaultCustomerTaxTableGuid;
     const customerNode = node("gnc:GncCustomer", { version: "2.0.0" }, [
       guidNode("cust:guid", guid),
       leaf("cust:name", input.name),
@@ -6694,7 +8144,7 @@ export class GncXmlDocument {
       leaf("cust:credit", rationalText(input.creditLimit ?? money(0n))),
       commodityNode("cust:currency", input.currency),
       leaf("cust:use-tt", input.taxOverride ? "1" : "0"),
-      ...(input.taxTableGuid ? [guidNode("cust:taxtable", input.taxTableGuid)] : []),
+      ...(taxTableGuid ? [guidNode("cust:taxtable", taxTableGuid)] : []),
     ]);
     this.book.children.push(customerNode);
     this.customerNodes.set(guid, customerNode);
@@ -6874,6 +8324,15 @@ export class GncXmlDocument {
       postLotGuid: first(invoiceNode, "postlot")
         ? decoded(first(invoiceNode, "postlot"))
         : null,
+      ...(() => {
+        const billto = readOwnerChild(invoiceNode, "billto");
+        const charge = first(invoiceNode, "charge-amt");
+        return {
+          chargebackOwnerType: billto ? billto.type : null,
+          chargebackOwnerGuid: billto ? billto.guid : null,
+          chargeAmount: charge ? rational(text(charge)) : null,
+        };
+      })(),
     };
   }
 
@@ -6927,6 +8386,19 @@ export class GncXmlDocument {
       leaf("invoice:active", "1"),
       commodityNode("invoice:currency", input.currency),
     ]);
+    if (input.chargebackOwnerGuid) {
+      invoiceNode.children.push(
+        node("invoice:billto", { version: "2.0.0" }, [
+          leaf("owner:type", input.chargebackOwnerType ?? "gncCustomer"),
+          guidNode("owner:id", input.chargebackOwnerGuid),
+        ]),
+      );
+    }
+    if (input.chargeAmount && input.chargeAmount.num !== 0n) {
+      invoiceNode.children.push(
+        leaf("invoice:charge-amt", rationalText(input.chargeAmount)),
+      );
+    }
     this.book.children.push(invoiceNode);
     this.invoiceNodes.set(guid, invoiceNode);
     if (input.creditNote) this.setDocumentCreditNote(invoiceNode, true);
@@ -7061,6 +8533,14 @@ export class GncXmlDocument {
     if (patch.currency !== undefined) {
       setCommodityNode(invoiceNode, "invoice:currency", patch.currency);
     }
+    setOptionalOwnerChild(
+      invoiceNode,
+      "invoice:billto",
+      patch.chargebackOwnerType,
+      patch.chargebackOwnerGuid,
+      "gncCustomer",
+    );
+    setOptionalChargeAmount(invoiceNode, patch.chargeAmount);
     return this.readInvoice(invoiceNode);
   }
 
@@ -7324,6 +8804,10 @@ export class GncXmlDocument {
     if (this.vendorNodes.has(guid)) {
       throw new GncXmlError(`duplicate vendor ${guid}`);
     }
+    const taxTableGuid =
+      input.taxTableGuid !== undefined
+        ? input.taxTableGuid
+        : this.bookOptions().defaultVendorTaxTableGuid;
     const vendorNode = node("gnc:GncVendor", { version: "2.0.0" }, [
       guidNode("vendor:guid", guid),
       leaf("vendor:name", input.name),
@@ -7348,7 +8832,7 @@ export class GncXmlDocument {
       leaf("vendor:active", input.active === false ? "0" : "1"),
       commodityNode("vendor:currency", input.currency),
       leaf("vendor:use-tt", input.taxOverride ? "1" : "0"),
-      ...(input.taxTableGuid ? [guidNode("vendor:taxtable", input.taxTableGuid)] : []),
+      ...(taxTableGuid ? [guidNode("vendor:taxtable", taxTableGuid)] : []),
     ]);
     this.book.children.push(vendorNode);
     this.vendorNodes.set(guid, vendorNode);
@@ -7466,6 +8950,15 @@ export class GncXmlDocument {
       postLotGuid: first(billNode, "postlot")
         ? decoded(first(billNode, "postlot"))
         : null,
+      ...(() => {
+        const billto = readOwnerChild(billNode, "billto");
+        const charge = first(billNode, "charge-amt");
+        return {
+          chargebackOwnerType: billto ? billto.type : null,
+          chargebackOwnerGuid: billto ? billto.guid : null,
+          chargeAmount: charge ? rational(text(charge)) : null,
+        };
+      })(),
     };
   }
 
@@ -7495,6 +8988,15 @@ export class GncXmlDocument {
       taxable: booleanFlag(decoded(first(entryNode, "b-taxable"))),
       taxIncluded: booleanFlag(decoded(first(entryNode, "b-taxincluded"))),
       taxTableGuid: optionalGuidValue(entryNode, "b-taxtable"),
+      ...(() => {
+        const billto = readOwnerChild(entryNode, "billto");
+        return {
+          billable: booleanFlag(decoded(first(entryNode, "billable"))),
+          billToOwnerType: billto ? billto.type : null,
+          billToOwnerGuid: billto ? billto.guid : null,
+          pulledInvoiceGuid: readStringSlot(entryNode, "saldima/billable-invoice"),
+        };
+      })(),
     };
   }
 
@@ -7519,6 +9021,19 @@ export class GncXmlDocument {
       leaf("invoice:active", "1"),
       commodityNode("invoice:currency", input.currency),
     ]);
+    if (input.chargebackOwnerGuid) {
+      billNode.children.push(
+        node("invoice:billto", { version: "2.0.0" }, [
+          leaf("owner:type", input.chargebackOwnerType ?? "gncCustomer"),
+          guidNode("owner:id", input.chargebackOwnerGuid),
+        ]),
+      );
+    }
+    if (input.chargeAmount && input.chargeAmount.num !== 0n) {
+      billNode.children.push(
+        leaf("invoice:charge-amt", rationalText(input.chargeAmount)),
+      );
+    }
     this.book.children.push(billNode);
     this.invoiceNodes.set(guid, billNode);
     if (input.creditNote) this.setDocumentCreditNote(billNode, true);
@@ -7599,6 +9114,14 @@ export class GncXmlDocument {
     if (patch.currency !== undefined) {
       setCommodityNode(billNode, "invoice:currency", patch.currency);
     }
+    setOptionalOwnerChild(
+      billNode,
+      "invoice:billto",
+      patch.chargebackOwnerType,
+      patch.chargebackOwnerGuid,
+      "gncCustomer",
+    );
+    setOptionalChargeAmount(billNode, patch.chargeAmount);
     return this.readBill(billNode);
   }
 
@@ -7616,7 +9139,15 @@ export class GncXmlDocument {
       guidNode("entry:bill", input.billGuid),
       leaf("entry:i-disc-type", input.discountType ?? "PERCENT"),
       leaf("entry:i-disc-how", input.discountHow ?? "PRETAX"),
-      leaf("entry:billable", "0"),
+      leaf("entry:billable", input.billable ? "1" : "0"),
+      ...(input.billToOwnerGuid
+        ? [
+            node("entry:billto", { version: "2.0.0" }, [
+              leaf("owner:type", input.billToOwnerType ?? "gncCustomer"),
+              guidNode("owner:id", input.billToOwnerGuid),
+            ]),
+          ]
+        : []),
       leaf("entry:b-taxable", input.taxable ? "1" : "0"),
       leaf("entry:b-taxincluded", input.taxIncluded ? "1" : "0"),
       ...(input.taxTableGuid ? [guidNode("entry:b-taxtable", input.taxTableGuid)] : []),
@@ -7685,9 +9216,152 @@ export class GncXmlDocument {
     if (patch.taxTableGuid !== undefined) {
       setOptionalGuidChild(entryNode, "b-taxtable", patch.taxTableGuid);
     }
+    if (patch.billable !== undefined) {
+      setLeafText(entryNode, "billable", patch.billable ? "1" : "0");
+    }
+    setOptionalOwnerChild(
+      entryNode,
+      "entry:billto",
+      patch.billToOwnerType,
+      patch.billToOwnerGuid,
+      "gncCustomer",
+    );
     const entry = this.readBillEntry(entryNode);
     if (!entry) throw new GncXmlError(`failed to update bill line ${guid}`);
     return entry;
+  }
+
+  /**
+   * Every bill line marked billable, optionally filtered to one chargeback
+   * customer/job and/or excluding lines already pulled onto an invoice.
+   */
+  billableBillEntries(
+    filter: {
+      readonly ownerType?: string;
+      readonly ownerGuid?: string;
+      readonly includePulled?: boolean;
+    } = {},
+  ): XmlBillEntry[] {
+    this.assertRichFeature("bills");
+    return children(this.book, "GncEntry")
+      .map((entryNode) => this.readBillEntry(entryNode))
+      .filter((entry): entry is XmlBillEntry =>
+        Boolean(
+          entry &&
+            entry.billable &&
+            (filter.includePulled || !entry.pulledInvoiceGuid) &&
+            (filter.ownerGuid === undefined ||
+              entry.billToOwnerGuid === filter.ownerGuid ||
+              entry.billToOwnerGuid === null) &&
+            (filter.ownerType === undefined ||
+              entry.billToOwnerType === filter.ownerType ||
+              entry.billToOwnerType === null),
+        ),
+      )
+      .sort((a, b) =>
+        a.date === b.date ? (a.guid < b.guid ? -1 : 1) : a.date < b.date ? -1 : 1,
+      );
+  }
+
+  /**
+   * Pulls billable bill/expense lines onto a draft invoice by creating
+   * matching invoice lines (same account, quantity, price, tax/discount
+   * fields) and marking each source line with the target invoice GUID so a
+   * later pull cannot duplicate it.
+   */
+  pullBillableEntries(
+    invoiceGuid: string,
+    entryGuids: readonly string[],
+    options: { readonly incomeAccountGuid?: string | null } = {},
+  ): {
+    readonly invoiceId: string;
+    readonly pulled: XmlInvoiceEntry[];
+  } {
+    this.assertRichFeature("invoices");
+    const invoiceNode = this.invoiceNodes.get(invoiceGuid);
+    if (!invoiceNode || this.isBillDocument(invoiceNode)) {
+      throw new GncXmlError(`unknown invoice ${invoiceGuid}`);
+    }
+    const invoice = this.readInvoice(invoiceNode);
+    if (invoice.datePosted) {
+      throw new GncXmlError("A posted invoice cannot be edited.");
+    }
+    if (entryGuids.length === 0) {
+      throw new GncXmlError("Choose at least one billable entry to pull.");
+    }
+    const incomeAccountGuid = options.incomeAccountGuid?.trim() || null;
+    if (incomeAccountGuid && !this.account(incomeAccountGuid)) {
+      throw new GncXmlError(`unknown income_account_id "${incomeAccountGuid}"`);
+    }
+    const entryNodes = new Map<string, XmlNode>();
+    for (const entryNode of children(this.book, "GncEntry")) {
+      const guid = decoded(first(entryNode, "guid"));
+      if (guid && first(entryNode, "bill")) entryNodes.set(guid, entryNode);
+    }
+    // Validate the whole batch first so an invalid line never leaves a
+    // partially-pulled invoice.
+    const plans: Array<{ entry: XmlBillEntry; node: XmlNode }> = [];
+    const seen = new Set<string>();
+    for (const entryGuid of entryGuids) {
+      if (seen.has(entryGuid)) continue;
+      seen.add(entryGuid);
+      const entryNode = entryNodes.get(entryGuid);
+      const entry = entryNode ? this.readBillEntry(entryNode) : null;
+      if (!entryNode || !entry) {
+        throw new GncXmlError(`unknown bill entry "${entryGuid}"`);
+      }
+      if (!entry.billable) {
+        throw new GncXmlError(`bill entry "${entryGuid}" is not marked billable.`);
+      }
+      if (entry.pulledInvoiceGuid) {
+        throw new GncXmlError(
+          `bill entry "${entryGuid}" is already pulled onto invoice ${entry.pulledInvoiceGuid}.`,
+        );
+      }
+      if (
+        entry.billToOwnerGuid &&
+        (entry.billToOwnerGuid !== invoice.ownerGuid ||
+          (entry.billToOwnerType && entry.billToOwnerType !== invoice.ownerType))
+      ) {
+        throw new GncXmlError(
+          `bill entry "${entryGuid}" is billable to a different customer/job.`,
+        );
+      }
+      if (incomeAccountGuid && !this.account(incomeAccountGuid)) {
+        throw new GncXmlError(`unknown income_account_id "${incomeAccountGuid}"`);
+      }
+      plans.push({ entry, node: entryNode });
+    }
+    const pulled: XmlInvoiceEntry[] = [];
+    for (const { entry, node: entryNode } of plans) {
+      const incomeAccount = incomeAccountGuid ?? entry.expenseAccountGuid;
+      if (!this.account(incomeAccount)) {
+        throw new GncXmlError(
+          `unknown income account "${incomeAccount}" for bill entry ${entry.guid}`,
+        );
+      }
+      const created = this.addInvoiceEntry(
+        {
+          invoiceGuid,
+          date: entry.date,
+          description: entry.description,
+          quantity: entry.quantity,
+          unitPrice: entry.unitPrice,
+          incomeAccountGuid: incomeAccount,
+          discount: entry.discount,
+          discountType: entry.discountType,
+          discountHow: entry.discountHow,
+          taxable: entry.taxable,
+          taxIncluded: entry.taxIncluded,
+          taxTableGuid: entry.taxTableGuid,
+        },
+        newGuid(),
+      );
+      const slots = findOrCreateSlots(entryNode, "entry");
+      setStringSlot(slots, "saldima/billable-invoice", invoiceGuid);
+      pulled.push(created);
+    }
+    return { invoiceId: invoiceGuid, pulled };
   }
 
   /** Unposts a posted bill/voucher back to an editable draft. */

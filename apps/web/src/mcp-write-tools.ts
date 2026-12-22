@@ -35,6 +35,7 @@
 
 import {
   addMoney,
+  type BookCounterKind,
   type BusinessEntryDiscountHow,
   type BusinessEntryDiscountType,
   businessPostingSplits,
@@ -44,6 +45,7 @@ import {
   createOpeningBalance,
   equalsMoney,
   evaluateScheduledFormula,
+  type FancyDateFormat,
   formatDecimal,
   formatMoney,
   formatRational,
@@ -69,6 +71,7 @@ import {
   type XmlScheduledTransaction,
 } from "@saldima/gnucash";
 import { accountPathOrGuid, hasDuplicateAccountPath } from "./account-view.ts";
+import { importBillsInvoicesCsv } from "./business-csv-import.ts";
 import {
   importAccountsCsv,
   importCustomersVendorsCsv,
@@ -129,6 +132,17 @@ function requireIsoDate(label: string, value: string): string {
     throw new GncXmlError(`${label} must be YYYY-MM-DD, got "${value}"`);
   }
   return value;
+}
+
+/**
+ * Whether a tax-US code is one this app maps to a Schedule C/E line or a
+ * valid GnuCash-style code (`N` followed by digits); GnuCash's full US tax
+ * catalogue uses the same `N###` code shape, so other codes from desktop
+ * GnuCash files can be entered and preserved too.
+ */
+export function isSupportedTaxCode(code: string): boolean {
+  if (taxLineByCode(code)) return true;
+  return /^[A-Za-z]\d{1,5}$/.test(code.trim());
 }
 
 interface BusinessLinePricingArgs {
@@ -300,9 +314,11 @@ export function toolCreateAccount(
     args.tax_us_code !== undefined &&
     args.tax_us_code !== null &&
     args.tax_us_code !== "" &&
-    !taxLineByCode(args.tax_us_code)
+    !isSupportedTaxCode(args.tax_us_code)
   ) {
-    throw new GncXmlError('Choose a valid tax line, or null for "Not tax-related".');
+    throw new GncXmlError(
+      'Choose a valid tax line (GnuCash tax-US code, e.g. N293), or null for "Not tax-related".',
+    );
   }
   const copyNumber = validateTaxUsCopyNumber(args.tax_us_copy_number);
   const higherBalanceLimit = parseBalanceLimit(
@@ -432,12 +448,27 @@ export interface UpdateBookOptionsArgs {
   readonly company_contact_person?: string | null;
   readonly invoice_style?: string | null;
   readonly invoice_footer?: string | null;
+  readonly use_trading_accounts?: boolean;
+  readonly auto_read_only_days?: number;
+  readonly use_split_action_for_number?: boolean;
+  readonly default_customer_tax_table_id?: string | null;
+  readonly default_vendor_tax_table_id?: string | null;
+  readonly fancy_date_format?: string;
+  readonly fancy_date_months?: string;
+  readonly fancy_date_years?: boolean;
+  readonly fancy_date_custom?: string;
+  readonly tax_number?: string | null;
+  readonly counters?: Partial<
+    Record<BookCounterKind, { readonly value?: number; readonly format?: string }>
+  >;
 }
 
 export function toolUpdateBookOptions(
   document: GncXmlDocument,
   args: UpdateBookOptionsArgs,
-): ReturnType<GncXmlDocument["bookBusinessInfo"]> {
+): ReturnType<GncXmlDocument["bookBusinessInfo"]> & {
+  readonly bookOptions: ReturnType<GncXmlDocument["bookOptions"]>;
+} {
   const style = args.invoice_style;
   if (style !== undefined && style !== null && style !== "") {
     if (!(INVOICE_PRINT_STYLES as readonly string[]).includes(style)) {
@@ -446,7 +477,7 @@ export function toolUpdateBookOptions(
       );
     }
   }
-  const patch = {
+  const businessPatch = {
     ...(args.company_name !== undefined ? { companyName: args.company_name } : {}),
     ...(args.company_address !== undefined
       ? { companyAddress: args.company_address }
@@ -473,10 +504,73 @@ export function toolUpdateBookOptions(
       ? { invoiceFooter: args.invoice_footer }
       : {}),
   };
-  if (Object.keys(patch).length === 0) {
+  const fancyPatch =
+    args.fancy_date_format !== undefined ||
+    args.fancy_date_months !== undefined ||
+    args.fancy_date_years !== undefined ||
+    args.fancy_date_custom !== undefined
+      ? {
+          ...(args.fancy_date_format !== undefined
+            ? {
+                format: args.fancy_date_format as FancyDateFormat["format"],
+              }
+            : {}),
+          ...(args.fancy_date_months !== undefined
+            ? {
+                months: args.fancy_date_months as FancyDateFormat["months"],
+              }
+            : {}),
+          ...(args.fancy_date_years !== undefined
+            ? { years: args.fancy_date_years }
+            : {}),
+          ...(args.fancy_date_custom !== undefined
+            ? { custom: args.fancy_date_custom }
+            : {}),
+        }
+      : undefined;
+  const optionsPatch = {
+    ...(args.use_trading_accounts !== undefined
+      ? { useTradingAccounts: args.use_trading_accounts }
+      : {}),
+    ...(args.auto_read_only_days !== undefined
+      ? { autoReadOnlyDays: args.auto_read_only_days }
+      : {}),
+    ...(args.use_split_action_for_number !== undefined
+      ? { useSplitActionForNumber: args.use_split_action_for_number }
+      : {}),
+    ...(args.default_customer_tax_table_id !== undefined
+      ? { defaultCustomerTaxTableGuid: args.default_customer_tax_table_id }
+      : {}),
+    ...(args.default_vendor_tax_table_id !== undefined
+      ? { defaultVendorTaxTableGuid: args.default_vendor_tax_table_id }
+      : {}),
+    ...(fancyPatch !== undefined
+      ? { fancyDateFormat: fancyPatch as FancyDateFormat }
+      : {}),
+    ...(args.tax_number !== undefined ? { taxNumber: args.tax_number } : {}),
+  };
+  const hasBusiness = Object.keys(businessPatch).length > 0;
+  const hasOptions = Object.keys(optionsPatch).length > 0;
+  const counters = args.counters ?? {};
+  const counterEntries = Object.entries(counters).filter(
+    ([, value]) => value !== undefined,
+  );
+  if (!hasBusiness && !hasOptions && counterEntries.length === 0) {
     throw new GncXmlError("Provide at least one book option to update.");
   }
-  return document.updateBookBusinessInfo(patch);
+  if (hasBusiness) document.updateBookBusinessInfo(businessPatch);
+  if (hasOptions) document.updateBookOptions(optionsPatch);
+  for (const [kind, patch] of counterEntries) {
+    if (!patch) continue;
+    if (patch.value === undefined && patch.format === undefined) {
+      throw new GncXmlError("Provide a counter value and/or format.");
+    }
+    document.updateBookCounter(kind as BookCounterKind, {
+      ...(patch.value !== undefined ? { value: patch.value } : {}),
+      ...(patch.format !== undefined ? { format: patch.format } : {}),
+    });
+  }
+  return { ...document.bookBusinessInfo(), bookOptions: document.bookOptions() };
 }
 
 // MARK: - create_transaction / import_transaction
@@ -1937,10 +2031,12 @@ export function toolUpdateAccount(
     if (
       args.tax_us_code !== null &&
       args.tax_us_code !== "" &&
-      !taxLineByCode(args.tax_us_code) &&
+      !isSupportedTaxCode(args.tax_us_code) &&
       args.tax_us_code !== account.taxUsCode
     ) {
-      throw new GncXmlError('Choose a valid tax line, or null for "Not tax-related".');
+      throw new GncXmlError(
+        'Choose a valid tax line (GnuCash tax-US code, e.g. N293), or null for "Not tax-related".',
+      );
     }
     patch.taxUsCode = args.tax_us_code === "" ? null : args.tax_us_code;
   }
@@ -2371,12 +2467,12 @@ export function toolCreateCustomer(
   const name = args.name.trim();
   if (!name || name.length > 200) throw new GncXmlError("Enter a name.");
   const currency = normalizeCurrencyCode(args.currency ?? defaultCurrency);
+  const customerNumber =
+    args.customer_number?.trim() || document.nextCounterFormatted("customer");
   const customer = document.createCustomer(
     {
       name,
-      ...(args.customer_number !== undefined
-        ? { customerNumber: args.customer_number }
-        : {}),
+      customerNumber,
       ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
       ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
       ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
@@ -2594,10 +2690,12 @@ export function toolCreateVendor(
   const name = args.name.trim();
   if (!name || name.length > 200) throw new GncXmlError("Enter a name.");
   const currency = normalizeCurrencyCode(args.currency ?? defaultCurrency);
+  const vendorNumber =
+    args.vendor_number?.trim() || document.nextCounterFormatted("vendor");
   const vendor = document.createVendor(
     {
       name,
-      ...(args.vendor_number !== undefined ? { vendorNumber: args.vendor_number } : {}),
+      vendorNumber,
       ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
       ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
       ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
@@ -2718,7 +2816,7 @@ export function toolDeleteVendor(
 
 export interface CreateInvoiceArgs {
   readonly customer_id: string;
-  readonly invoice_number: string;
+  readonly invoice_number?: string;
   readonly date_opened: string;
   readonly notes?: string;
   readonly terms_id?: string | null;
@@ -2752,8 +2850,8 @@ export function toolCreateInvoice(
     throw new GncXmlError('owner_type must be "gncCustomer" or "gncJob".');
   }
   validateInvoiceOwner(document, ownerType, args.customer_id);
-  const invoiceNumber = args.invoice_number.trim();
-  if (!invoiceNumber) throw new GncXmlError("Enter an invoice number.");
+  const invoiceNumber =
+    args.invoice_number?.trim() || document.nextCounterFormatted("invoice");
   requireIsoDate("date_opened", args.date_opened);
   const currency = (args.currency ?? defaultCurrency).trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) {
@@ -3157,9 +3255,35 @@ export function toolUpdateInvoiceLine(
   return invoiceLineView(document, document.updateInvoiceEntry(args.line_id, patch));
 }
 
-export interface CreateBillArgs {
+export interface ChargebackFields {
+  readonly chargeback_owner_type?: "gncCustomer" | "gncJob" | null;
+  readonly chargeback_owner_id?: string | null;
+  readonly charge_amount?: string | null;
+}
+
+function validateChargebackOwner(
+  document: GncXmlDocument,
+  ownerType: "gncCustomer" | "gncJob" | null | undefined,
+  ownerId: string,
+): { readonly type: "gncCustomer" | "gncJob"; readonly guid: string } {
+  const type = ownerType ?? "gncCustomer";
+  if (type === "gncCustomer") {
+    if (!document.customer(ownerId)) {
+      throw new GncXmlError(`unknown customer_id "${ownerId}"`);
+    }
+  } else if (type === "gncJob") {
+    if (!document.job(ownerId)) {
+      throw new GncXmlError(`unknown job "${ownerId}"`);
+    }
+  } else {
+    throw new GncXmlError('chargeback_owner_type must be "gncCustomer" or "gncJob".');
+  }
+  return { type, guid: ownerId };
+}
+
+export interface CreateBillArgs extends ChargebackFields {
   readonly vendor_id: string;
-  readonly bill_number: string;
+  readonly bill_number?: string;
   readonly date_opened: string;
   readonly notes?: string;
   readonly terms_id?: string | null;
@@ -3205,8 +3329,11 @@ export function toolCreateBill(
     throw new GncXmlError('owner_type must be "gncVendor", "gncEmployee" or "gncJob".');
   }
   validateBillOwner(document, ownerType, args.vendor_id);
-  const billNumber = args.bill_number.trim();
-  if (!billNumber) throw new GncXmlError("Enter a bill number.");
+  const billNumber =
+    args.bill_number?.trim() ||
+    document.nextCounterFormatted(
+      ownerType === "gncEmployee" ? "expenseVoucher" : "bill",
+    );
   requireIsoDate("date_opened", args.date_opened);
   const currency = (args.currency ?? defaultCurrency).trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) {
@@ -3219,6 +3346,23 @@ export function toolCreateBill(
   }
   const termsGuid =
     args.terms_id === undefined || args.terms_id === "" ? null : args.terms_id;
+  let chargebackOwnerType: string | undefined;
+  let chargebackOwnerGuid: string | undefined;
+  if (args.chargeback_owner_id) {
+    const owner = validateChargebackOwner(
+      document,
+      args.chargeback_owner_type,
+      args.chargeback_owner_id,
+    );
+    chargebackOwnerType = owner.type;
+    chargebackOwnerGuid = owner.guid;
+  }
+  const chargeAmount =
+    args.charge_amount === undefined ||
+    args.charge_amount === null ||
+    args.charge_amount === ""
+      ? undefined
+      : parseAmount("charge_amount", args.charge_amount);
   const bill = document.createBill(
     {
       vendorGuid: args.vendor_id,
@@ -3229,6 +3373,13 @@ export function toolCreateBill(
       ...(args.billing_id !== undefined ? { billingId: args.billing_id } : {}),
       ...(ownerType !== "gncVendor" ? { ownerType } : {}),
       ...(args.credit_note ? { creditNote: true } : {}),
+      ...(chargebackOwnerGuid
+        ? {
+            chargebackOwnerType: chargebackOwnerType ?? "gncCustomer",
+            chargebackOwnerGuid,
+          }
+        : {}),
+      ...(chargeAmount ? { chargeAmount } : {}),
       currency: { space: "CURRENCY", id: currency },
     },
     newGuid(),
@@ -3243,6 +3394,9 @@ export interface AddBillLineArgs extends BusinessLinePricingArgs {
   readonly quantity: string;
   readonly unit_price: string;
   readonly expense_account_id: string;
+  readonly billable?: boolean;
+  readonly bill_to_owner_type?: "gncCustomer" | "gncJob";
+  readonly bill_to_owner_id?: string | null;
 }
 
 export function toolAddBillLine(
@@ -3281,6 +3435,20 @@ export function toolAddBillLine(
     document,
     args.tax_table_id === undefined ? null : args.tax_table_id,
   );
+  let billToOwnerType: string | undefined;
+  let billToOwnerGuid: string | undefined;
+  if (args.bill_to_owner_id) {
+    const owner = validateChargebackOwner(
+      document,
+      args.bill_to_owner_type,
+      args.bill_to_owner_id,
+    );
+    billToOwnerType = owner.type;
+    billToOwnerGuid = owner.guid;
+  } else if (args.billable && bill.chargebackOwnerGuid) {
+    billToOwnerType = bill.chargebackOwnerType ?? "gncCustomer";
+    billToOwnerGuid = bill.chargebackOwnerGuid;
+  }
   const entry = document.addBillEntry(
     {
       billGuid: bill.guid,
@@ -3295,6 +3463,10 @@ export function toolAddBillLine(
       taxable: args.taxable ?? false,
       taxIncluded: args.tax_included ?? false,
       taxTableGuid: taxTableGuid,
+      billable: args.billable ?? false,
+      ...(billToOwnerGuid
+        ? { billToOwnerType: billToOwnerType ?? "gncCustomer", billToOwnerGuid }
+        : {}),
     },
     newGuid(),
   );
@@ -3407,7 +3579,7 @@ export function toolUnpostBill(
   return { ...billDetailView(document, bill), unposted: true };
 }
 
-export interface UpdateBillArgs {
+export interface UpdateBillArgs extends ChargebackFields {
   readonly bill_id: string;
   readonly bill_number?: string;
   readonly vendor_id?: string;
@@ -3436,7 +3608,10 @@ export function toolUpdateBill(
     args.billing_id !== undefined ||
     args.currency !== undefined ||
     args.owner_type !== undefined ||
-    args.credit_note !== undefined;
+    args.credit_note !== undefined ||
+    args.chargeback_owner_type !== undefined ||
+    args.chargeback_owner_id !== undefined ||
+    args.charge_amount !== undefined;
   if (!hasField) throw new GncXmlError("Provide at least one field to update.");
   const patch: {
     billNumber?: string;
@@ -3448,6 +3623,9 @@ export function toolUpdateBill(
     ownerType?: "gncVendor" | "gncEmployee" | "gncJob";
     creditNote?: boolean;
     currency?: { space: string; id: string };
+    chargebackOwnerType?: string | null;
+    chargebackOwnerGuid?: string | null;
+    chargeAmount?: Money | null;
   } = {};
   if (args.owner_type !== undefined) {
     if (
@@ -3505,6 +3683,37 @@ export function toolUpdateBill(
     }
     patch.currency = { space: "CURRENCY", id: currency };
   }
+  if (args.chargeback_owner_id !== undefined) {
+    if (args.chargeback_owner_id === null || args.chargeback_owner_id === "") {
+      patch.chargebackOwnerType = null;
+      patch.chargebackOwnerGuid = null;
+    } else {
+      const owner = validateChargebackOwner(
+        document,
+        args.chargeback_owner_type,
+        args.chargeback_owner_id,
+      );
+      patch.chargebackOwnerType = owner.type;
+      patch.chargebackOwnerGuid = owner.guid;
+    }
+  } else if (args.chargeback_owner_type !== undefined) {
+    if (!args.chargeback_owner_type) {
+      patch.chargebackOwnerType = null;
+    } else if (
+      args.chargeback_owner_type !== "gncCustomer" &&
+      args.chargeback_owner_type !== "gncJob"
+    ) {
+      throw new GncXmlError('chargeback_owner_type must be "gncCustomer" or "gncJob".');
+    } else {
+      patch.chargebackOwnerType = args.chargeback_owner_type;
+    }
+  }
+  if (args.charge_amount !== undefined) {
+    patch.chargeAmount =
+      args.charge_amount === null || args.charge_amount === ""
+        ? null
+        : parseAmount("charge_amount", args.charge_amount);
+  }
   return billDetailView(document, document.updateBill(args.bill_id, patch));
 }
 
@@ -3516,6 +3725,9 @@ export interface UpdateBillLineArgs extends BusinessLinePricingArgs {
   readonly quantity?: string;
   readonly unit_price?: string;
   readonly expense_account_id?: string;
+  readonly billable?: boolean;
+  readonly bill_to_owner_type?: "gncCustomer" | "gncJob" | null;
+  readonly bill_to_owner_id?: string | null;
 }
 
 export function toolUpdateBillLine(
@@ -3542,7 +3754,10 @@ export function toolUpdateBillLine(
     args.discount_how !== undefined ||
     args.taxable !== undefined ||
     args.tax_included !== undefined ||
-    args.tax_table_id !== undefined;
+    args.tax_table_id !== undefined ||
+    args.billable !== undefined ||
+    args.bill_to_owner_type !== undefined ||
+    args.bill_to_owner_id !== undefined;
   if (!hasField) throw new GncXmlError("Provide at least one field to update.");
   const patch: {
     date?: string;
@@ -3556,6 +3771,9 @@ export function toolUpdateBillLine(
     taxable?: boolean;
     taxIncluded?: boolean;
     taxTableGuid?: string | null;
+    billable?: boolean;
+    billToOwnerType?: string | null;
+    billToOwnerGuid?: string | null;
   } = {};
   if (args.date !== undefined) {
     requireIsoDate("date", args.date);
@@ -3616,6 +3834,28 @@ export function toolUpdateBillLine(
   if (args.tax_included !== undefined) patch.taxIncluded = args.tax_included;
   if (args.tax_table_id !== undefined) {
     patch.taxTableGuid = validateTaxTableId(document, args.tax_table_id);
+  }
+  if (args.billable !== undefined) patch.billable = args.billable;
+  if (args.bill_to_owner_id !== undefined) {
+    if (args.bill_to_owner_id === null || args.bill_to_owner_id === "") {
+      patch.billToOwnerType = null;
+      patch.billToOwnerGuid = null;
+    } else {
+      const owner = validateChargebackOwner(
+        document,
+        args.bill_to_owner_type ?? undefined,
+        args.bill_to_owner_id,
+      );
+      patch.billToOwnerType = owner.type;
+      patch.billToOwnerGuid = owner.guid;
+    }
+  } else if (args.bill_to_owner_type !== undefined) {
+    if (args.bill_to_owner_type === null) {
+      patch.billToOwnerType = null;
+      patch.billToOwnerGuid = null;
+    } else {
+      patch.billToOwnerType = args.bill_to_owner_type;
+    }
   }
   return billLineView(document, document.updateBillEntry(args.line_id, patch));
 }
@@ -4515,10 +4755,12 @@ export function toolCreateEmployee(
   }
   const workday = parseOptionalDecimal("workday", args.workday);
   const rate = parseOptionalDecimal("rate", args.rate);
+  const employeeId =
+    args.employee_number?.trim() || document.nextCounterFormatted("employee");
   const employee = document.createEmployee(
     {
       username: args.username,
-      employeeId: args.employee_number ?? "",
+      employeeId,
       ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
       ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
       ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
@@ -4642,7 +4884,7 @@ export function toolDeleteEmployee(
 export function toolCreateJob(
   document: GncXmlDocument,
   args: {
-    readonly job_number: string;
+    readonly job_number?: string;
     readonly name: string;
     readonly reference?: string | undefined;
     readonly owner_id?: string | undefined;
@@ -4661,9 +4903,10 @@ export function toolCreateJob(
           : null);
     if (!type) throw new GncXmlError(`unknown job owner "${args.owner_id}"`);
   }
+  const jobNumber = args.job_number?.trim() || document.nextCounterFormatted("job");
   const job = document.createJob(
     {
-      jobNumber: args.job_number,
+      jobNumber,
       name: args.name,
       ...(args.reference !== undefined ? { reference: args.reference } : {}),
       ...(args.owner_id ? { ownerGuid: args.owner_id } : {}),
@@ -4844,6 +5087,411 @@ export function toolStockSplit(
     splits_created: splitPlans.length,
     date: args.date,
   };
+}
+
+export interface StockAssistantArgs {
+  readonly account_id: string;
+  readonly type:
+    | "buy"
+    | "sell"
+    | "dividend"
+    | "return-of-capital"
+    | "notional-distribution"
+    | "stock-split"
+    | "reverse-split";
+  readonly date: string;
+  readonly description?: string;
+  readonly shares?: string;
+  readonly price?: string;
+  readonly amount?: string;
+  readonly cash_account_id?: string;
+  readonly fee_account_id?: string;
+  readonly fee_amount?: string;
+  readonly capitalize_fees?: boolean;
+  readonly income_account_id?: string;
+  readonly capital_gain_account_id?: string;
+  readonly capital_gain?: string;
+  readonly memo?: string;
+  readonly ratio?: string;
+}
+
+/**
+ * GnuCash's Stock Transaction Assistant for STOCK/MUTUAL accounts: Buy,
+ * Sell, Dividend, Return of Capital, Notional Distribution, Stock Split and
+ * Reverse Split, with optional capitalized or expensed commissions/fees and
+ * an optional separate capital gain/loss transaction on a sale.
+ */
+export function toolStockTransactionAssistant(
+  document: GncXmlDocument,
+  defaultCurrency: string,
+  args: StockAssistantArgs,
+): {
+  readonly account_id: string;
+  readonly type: StockAssistantArgs["type"];
+  readonly date: string;
+  readonly transaction_ids: readonly string[];
+  readonly splits_created: number;
+  readonly shares: string | null;
+  readonly amount: string;
+  readonly fee: string;
+  readonly capital_gain_transaction_id: string | null;
+} {
+  const account = document.account(args.account_id);
+  if (!account || account.placeholder) {
+    throw new GncXmlError("Choose a valid stock or mutual fund account.");
+  }
+  if (account.type !== "STOCK" && account.type !== "MUTUAL") {
+    throw new GncXmlError(
+      "The Stock Transaction Assistant only applies to STOCK or MUTUAL accounts.",
+    );
+  }
+  requireIsoDate("date", args.date);
+  const memo = args.memo?.trim() ?? "";
+  const description = args.description?.trim() ?? "";
+  if (args.type === "stock-split" || args.type === "reverse-split") {
+    if (!args.ratio?.trim()) {
+      throw new GncXmlError("ratio is required for a stock split.");
+    }
+    let ratio = parseDecimal(args.ratio);
+    if (args.type === "reverse-split" && ratio.num > ratio.denom) {
+      // GnuCash's Reverse Split option takes "new shares per old share" too,
+      // but accept a conventional "2-for-1 reverse" ratio by inverting it.
+      ratio = { num: ratio.denom, denom: ratio.num };
+    }
+    const result = toolStockSplit(document, defaultCurrency, {
+      account_id: args.account_id,
+      date: args.date,
+      ratio: formatDecimal(ratio, 6).replace(/0+$/, "").replace(/\.$/, ""),
+      ...(description ? { description } : {}),
+    });
+    return {
+      account_id: args.account_id,
+      type: args.type,
+      date: args.date,
+      transaction_ids: [result.transaction_id],
+      splits_created: result.splits_created,
+      shares: result.shares_after,
+      amount: "0.00",
+      fee: "0.00",
+      capital_gain_transaction_id: null,
+    };
+  }
+  const cash = args.cash_account_id
+    ? document.account(args.cash_account_id)
+    : undefined;
+  if (!cash || cash.placeholder) {
+    throw new GncXmlError("Choose a valid cash account for this transaction.");
+  }
+  const parsePositive = (label: string, raw: string | undefined): Money | null => {
+    if (raw === undefined || raw.trim() === "") return null;
+    let value: Money;
+    try {
+      value = parseDecimal(raw.trim());
+    } catch {
+      throw new GncXmlError(`"${raw}" is not a valid decimal for ${label}.`);
+    }
+    if (value.num <= 0n) throw new GncXmlError(`${label} must be greater than zero.`);
+    return value;
+  };
+  const fee = parsePositive("fee_amount", args.fee_amount) ?? money(0n);
+  const feeAccount = args.fee_account_id
+    ? document.account(args.fee_account_id)
+    : undefined;
+  if (
+    fee.num > 0n &&
+    !args.capitalize_fees &&
+    (!feeAccount || feeAccount.placeholder)
+  ) {
+    throw new GncXmlError(
+      "Choose a valid fee_account_id for expensed commissions/fees, or set capitalize_fees to true.",
+    );
+  }
+  const transactionIds: string[] = [];
+  const post = (
+    splits: Array<{
+      accountGuid: string;
+      value: Money;
+      quantity?: Money;
+      memo?: string;
+      action?: string;
+    }>,
+  ): string => {
+    const txId = newGuid();
+    document.postTransaction(
+      {
+        currency: cash.commodity ?? { space: "CURRENCY", id: defaultCurrency },
+        datePosted: gncTimestamp(args.date),
+        dateEntered: gncTimestamp(args.date),
+        description: description || `${args.type.replaceAll("-", " ")} ${account.name}`,
+        splits,
+      },
+      { transaction: txId, splits: splits.map(() => newGuid()) },
+    );
+    transactionIds.push(txId);
+    return txId;
+  };
+  if (args.type === "buy" || args.type === "sell") {
+    const shares = parsePositive("shares", args.shares);
+    if (!shares) throw new GncXmlError("shares is required.");
+    const price = parsePositive("price", args.price);
+    const amount = parsePositive("amount", args.amount);
+    if (!price && !amount) {
+      throw new GncXmlError("Provide price and/or amount for the trade value.");
+    }
+    const tradeValue = amount ?? multiplyMoney(shares, price as Money);
+    const capitalized = args.capitalize_fees === true;
+    const feePortion = capitalized ? fee : money(0n);
+    if (args.type === "buy") {
+      const cashOut = addMoney(tradeValue, fee);
+      const splits: Array<{
+        accountGuid: string;
+        value: Money;
+        quantity?: Money;
+        memo?: string;
+        action?: string;
+      }> = [
+        {
+          accountGuid: account.guid,
+          value: addMoney(tradeValue, feePortion),
+          quantity: shares,
+          ...(memo ? { memo } : {}),
+          action: "Buy",
+        },
+        { accountGuid: cash.guid, value: negateMoney(cashOut), action: "Buy" },
+      ];
+      if (fee.num > 0n && !capitalized) {
+        splits.splice(1, 0, {
+          accountGuid: (feeAccount as { guid: string }).guid,
+          value: fee,
+          action: "Commission",
+        });
+      }
+      post(splits);
+      return {
+        account_id: args.account_id,
+        type: args.type,
+        date: args.date,
+        transaction_ids: transactionIds,
+        splits_created: splits.length,
+        shares: formatDecimal(shares, 6).replace(/0+$/, "").replace(/\.$/, ""),
+        amount: formatMoneyExact(tradeValue),
+        fee: formatMoneyExact(fee),
+        capital_gain_transaction_id: null,
+      };
+    }
+    // Sell: cash received is proceeds net of fees; expensed fees are a
+    // separate debit, capitalized fees reduce the stock split's value.
+    const cashIn = subtractMoney(tradeValue, fee);
+    const stockValue = capitalized ? negateMoney(cashIn) : negateMoney(tradeValue);
+    const splits: Array<{
+      accountGuid: string;
+      value: Money;
+      quantity?: Money;
+      memo?: string;
+      action?: string;
+    }> = [
+      {
+        accountGuid: account.guid,
+        value: stockValue,
+        quantity: negateMoney(shares),
+        ...(memo ? { memo } : {}),
+        action: "Sell",
+      },
+      { accountGuid: cash.guid, value: cashIn, action: "Sell" },
+    ];
+    if (fee.num > 0n && !capitalized) {
+      splits.splice(1, 0, {
+        accountGuid: (feeAccount as { guid: string }).guid,
+        value: fee,
+        action: "Commission",
+      });
+    }
+    post(splits);
+    let gainTxId: string | null = null;
+    if (args.capital_gain !== undefined && args.capital_gain.trim() !== "") {
+      let gain: Money;
+      try {
+        gain = parseDecimal(args.capital_gain.trim());
+      } catch {
+        throw new GncXmlError("capital_gain must be a valid decimal amount.");
+      }
+      if (gain.num !== 0n) {
+        const gainAccount = args.capital_gain_account_id
+          ? document.account(args.capital_gain_account_id)
+          : document
+              .accounts()
+              .find(
+                (candidate) => candidate.type === "INCOME" && !candidate.placeholder,
+              );
+        if (!gainAccount || gainAccount.placeholder) {
+          throw new GncXmlError(
+            "Choose a valid capital_gain_account_id for the gain/loss posting.",
+          );
+        }
+        const gainId = newGuid();
+        document.postTransaction(
+          {
+            currency: cash.commodity ?? { space: "CURRENCY", id: defaultCurrency },
+            datePosted: gncTimestamp(args.date),
+            dateEntered: gncTimestamp(args.date),
+            description: `Capital gain/loss on ${account.name}`,
+            splits: [
+              {
+                accountGuid: account.guid,
+                value: gain,
+                quantity: money(0n),
+                ...(memo ? { memo } : {}),
+                action: "Capital Gain",
+              },
+              { accountGuid: gainAccount.guid, value: negateMoney(gain) },
+            ],
+          },
+          { transaction: gainId, splits: [newGuid(), newGuid()] },
+          { skipTradingAccounts: true },
+        );
+        transactionIds.push(gainId);
+        gainTxId = gainId;
+      }
+    }
+    return {
+      account_id: args.account_id,
+      type: args.type,
+      date: args.date,
+      transaction_ids: transactionIds,
+      splits_created: splits.length,
+      shares: formatDecimal(shares, 6).replace(/0+$/, "").replace(/\.$/, ""),
+      amount: formatMoneyExact(tradeValue),
+      fee: formatMoneyExact(fee),
+      capital_gain_transaction_id: gainTxId,
+    };
+  }
+  const amount = parsePositive("amount", args.amount);
+  if (!amount) throw new GncXmlError("amount is required.");
+  if (args.type === "dividend") {
+    const income = args.income_account_id
+      ? document.account(args.income_account_id)
+      : document
+          .accounts()
+          .find((candidate) => candidate.type === "INCOME" && !candidate.placeholder);
+    if (!income || income.placeholder) {
+      throw new GncXmlError("Choose a valid income_account_id for the dividend.");
+    }
+    post([
+      { accountGuid: cash.guid, value: amount, action: "Dividend" },
+      {
+        accountGuid: income.guid,
+        value: negateMoney(amount),
+        ...(memo ? { memo } : {}),
+        action: "Dividend",
+      },
+    ]);
+    return {
+      account_id: args.account_id,
+      type: args.type,
+      date: args.date,
+      transaction_ids: transactionIds,
+      splits_created: 2,
+      shares: null,
+      amount: formatMoneyExact(amount),
+      fee: "0.00",
+      capital_gain_transaction_id: null,
+    };
+  }
+  // Return of capital / notional distribution reduce the security's cost basis.
+  post([
+    { accountGuid: cash.guid, value: amount, action: args.type },
+    {
+      accountGuid: account.guid,
+      value: negateMoney(amount),
+      quantity: money(0n),
+      ...(memo ? { memo } : {}),
+      action:
+        args.type === "return-of-capital"
+          ? "Return of Capital"
+          : "Notional Distribution",
+    },
+  ]);
+  return {
+    account_id: args.account_id,
+    type: args.type,
+    date: args.date,
+    transaction_ids: transactionIds,
+    splits_created: 2,
+    shares: null,
+    amount: formatMoneyExact(amount),
+    fee: "0.00",
+    capital_gain_transaction_id: null,
+  };
+}
+
+export interface ScrubAccountArgs {
+  readonly account_id: string;
+  readonly gain_account_id?: string | null;
+}
+
+/** Wrapper over `GncXmlDocument.scrubAccount` returning formatted MCP JSON. */
+export function toolScrubAccount(
+  document: GncXmlDocument,
+  args: ScrubAccountArgs,
+): {
+  readonly account_id: string;
+  readonly lots_created: number;
+  readonly sales_linked: number;
+  readonly splits_added: number;
+  readonly gains_posted: number;
+  readonly total_gain: string;
+  readonly created_lot_ids: readonly string[];
+  readonly created_transaction_ids: readonly string[];
+  readonly unlinked_sales: number;
+} {
+  const result = document.scrubAccount(args.account_id, {
+    ...(args.gain_account_id !== undefined
+      ? { gainAccountGuid: args.gain_account_id }
+      : {}),
+  });
+  return {
+    account_id: result.account_id,
+    lots_created: result.lots_created,
+    sales_linked: result.sales_linked,
+    splits_added: result.splits_added,
+    gains_posted: result.gains_posted,
+    total_gain: formatMoneyExact(result.total_gain),
+    created_lot_ids: result.created_lot_ids,
+    created_transaction_ids: result.created_transaction_ids,
+    unlinked_sales: result.unlinked_sales,
+  };
+}
+
+export function toolPullBillableEntries(
+  document: GncXmlDocument,
+  args: {
+    readonly invoice_id: string;
+    readonly entry_ids: readonly string[];
+    readonly income_account_id?: string | null;
+  },
+): { readonly invoice_id: string; readonly pulled: readonly unknown[] } {
+  const result = document.pullBillableEntries(args.invoice_id, args.entry_ids, {
+    ...(args.income_account_id !== undefined
+      ? { incomeAccountGuid: args.income_account_id }
+      : {}),
+  });
+  return {
+    invoice_id: result.invoiceId,
+    pulled: result.pulled.map((entry) => invoiceLineView(document, entry)),
+  };
+}
+
+export function toolImportBillsInvoices(
+  document: GncXmlDocument,
+  defaultCurrency: string,
+  args: { readonly csv: string },
+): ReturnType<typeof importBillsInvoicesCsv> {
+  if (!args.csv.trim()) {
+    throw new GncXmlError("Provide the CSV text to import.");
+  }
+  return importBillsInvoicesCsv(document, args.csv, {
+    defaultCurrency,
+  });
 }
 
 function ensureTradingAccount(
@@ -5088,6 +5736,38 @@ export function toolSetDefaultBudget(
   return { budget_id: args.budget_id };
 }
 
+type SecurityFields = {
+  readonly cusip?: string | null | undefined;
+  readonly get_quotes?: boolean | undefined;
+  readonly quote_source?: string | null | undefined;
+  readonly quote_timezone?: string | null | undefined;
+  readonly display_symbol?: string | null | undefined;
+};
+
+function securityView(commodity: {
+  space: string;
+  id: string;
+  name: string | null;
+  fraction: number | null;
+  cusip: string | null;
+  getQuotes: boolean;
+  quoteSource: string | null;
+  quoteTimezone: string | null;
+  displaySymbol: string | null;
+}) {
+  return {
+    space: commodity.space,
+    id: commodity.id,
+    name: commodity.name,
+    fraction: commodity.fraction,
+    cusip: commodity.cusip,
+    get_quotes: commodity.getQuotes,
+    quote_source: commodity.quoteSource,
+    quote_timezone: commodity.quoteTimezone,
+    display_symbol: commodity.displaySymbol,
+  };
+}
+
 export function toolCreateSecurity(
   document: GncXmlDocument,
   args: {
@@ -5095,20 +5775,24 @@ export function toolCreateSecurity(
     readonly id: string;
     readonly name?: string | undefined;
     readonly fraction?: number | undefined;
-  },
-): { space: string; id: string; name: string | null; fraction: number | null } {
+  } & SecurityFields,
+): ReturnType<typeof securityView> {
   const commodity = document.createCommodity({
     space: args.space,
     id: args.id,
     ...(args.name !== undefined ? { name: args.name } : {}),
     ...(args.fraction !== undefined ? { fraction: args.fraction } : {}),
+    ...(args.cusip !== undefined ? { cusip: args.cusip } : {}),
+    ...(args.get_quotes !== undefined ? { getQuotes: args.get_quotes } : {}),
+    ...(args.quote_source !== undefined ? { quoteSource: args.quote_source } : {}),
+    ...(args.quote_timezone !== undefined
+      ? { quoteTimezone: args.quote_timezone }
+      : {}),
+    ...(args.display_symbol !== undefined
+      ? { displaySymbol: args.display_symbol }
+      : {}),
   });
-  return {
-    space: commodity.space,
-    id: commodity.id,
-    name: commodity.name,
-    fraction: commodity.fraction,
-  };
+  return securityView(commodity);
 }
 
 export function toolUpdateSecurity(
@@ -5118,21 +5802,33 @@ export function toolUpdateSecurity(
     readonly id: string;
     readonly name?: string | undefined;
     readonly fraction?: number | undefined;
-  },
-): { space: string; id: string; name: string | null; fraction: number | null } {
-  if (args.name === undefined && args.fraction === undefined) {
+  } & SecurityFields,
+): ReturnType<typeof securityView> {
+  if (
+    args.name === undefined &&
+    args.fraction === undefined &&
+    args.cusip === undefined &&
+    args.get_quotes === undefined &&
+    args.quote_source === undefined &&
+    args.quote_timezone === undefined &&
+    args.display_symbol === undefined
+  ) {
     throw new GncXmlError("Provide at least one field to update.");
   }
   const commodity = document.updateCommodity(args.space, args.id, {
     ...(args.name !== undefined ? { name: args.name } : {}),
     ...(args.fraction !== undefined ? { fraction: args.fraction } : {}),
+    ...(args.cusip !== undefined ? { cusip: args.cusip } : {}),
+    ...(args.get_quotes !== undefined ? { getQuotes: args.get_quotes } : {}),
+    ...(args.quote_source !== undefined ? { quoteSource: args.quote_source } : {}),
+    ...(args.quote_timezone !== undefined
+      ? { quoteTimezone: args.quote_timezone }
+      : {}),
+    ...(args.display_symbol !== undefined
+      ? { displaySymbol: args.display_symbol }
+      : {}),
   });
-  return {
-    space: commodity.space,
-    id: commodity.id,
-    name: commodity.name,
-    fraction: commodity.fraction,
-  };
+  return securityView(commodity);
 }
 
 export function toolDeleteSecurity(

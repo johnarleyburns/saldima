@@ -18,7 +18,7 @@ Nov 20, 2026 · @j
 >
 > **Current product/GTM deltas (2026-12-22):** live production is the existing
 > `saldima-dev` Worker at `https://saldima.com` with auto-deploy after owner
-> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 161
+> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 170
 > annotated tools, public demo at `https://demo.saldima.com`, reviewer demo at
 > `https://reviewer-demo.saldima.com`, and automatic encrypted backups
 > (30 recent versions + 30-day rotating daily copies + write-only monthly
@@ -213,7 +213,7 @@ A small `gcw` CLI using a per-user API token: `gcw pull` checks out and opens th
 
 ## Feature parity matrix
 
-Scope was everything except custom Scheme/Guile reports and online banking beyond SimpleFIN, phased so the personal-books core ships first and business features come last; `docs/plans/gnucash-parity.md` records what shipped and the remaining partial areas. Phases are defined in the Roadmap. "Out" means a deliberate non-goal; the book still keeps that data intact on round-trip.
+Scope was everything except custom Scheme/Guile reports and online banking beyond SimpleFIN, phased so the personal-books core ships first and business features come last; `docs/plans/gnucash-parity.md` records the shipped matrix and the two deliberate out-of-scope areas (custom Scheme/Guile reports and online banking beyond SimpleFIN). Phases are defined in the Roadmap. "Out" means a deliberate non-goal; the book still keeps that data intact on round-trip.
 
 | Area | Desktop feature | gnucash-web today | Target | Phase |
 | --- | --- | --- | --- | --- |
@@ -233,7 +233,7 @@ Scope was everything except custom Scheme/Guile reports and online banking beyon
 | Budgets | Budgets by period, budget report | None | Full | P5 — **shipped** (web #102/#103, iOS #81/#82, Android #53), ahead of schedule |
 | Reports | Cash flow, trial balance, transaction report, account summary, general journal, charts | None | Rebuilt in TypeScript | P5 — **shipped including General Ledger, Average Balance, Transaction Breakdown, charts and budget statements** |
 | Currencies | Multiple currencies, exchange rates, trading accounts | None | Full | P6 — **price database, manual-rate conversion, multi-currency report conversion, Trading account type and trading-account exchange workflow shipped** |
-| Investments | Securities, price database, online quotes, lots, capital gains, stock splits, portfolio reports | CLI price update | Full | P6 — **basic Security Editor (namespace/symbol/name/fraction; quote-source/CUSIP/display-symbol/notes fields not built), price database, online quote fetching, lot support, split quantities, capital-gains report, stock-split helper, portfolio report, Advanced Portfolio, Investment Lots, IFRS cost basis, Price Scatter, Balance Forecast and Transaction Breakdown shipped** |
+| Investments | Securities, price database, online quotes, lots, capital gains, stock splits, portfolio reports | CLI price update | Full | P6 — **Security Editor with CUSIP/quote source/quote timezone/display symbol fields, price database, online quote fetching, lot support including automatic FIFO Scrub Account, split quantities, capital-gains report, stock transaction assistant, stock-split helper, portfolio report, Advanced Portfolio, Investment Lots, IFRS cost basis, Price Scatter, Balance Forecast and Transaction Breakdown shipped** |
 | Tools | Loan and mortgage assistant, financial calculator, close book | None | Full | P6 — **all three shipped** (web + MCP) |
 | Business | Customers, vendors, employees, jobs; invoices, bills, vouchers, credit notes, payments, PDF invoices | None | Full | P7 — **customers, vendors, employees, jobs, job invoices, vendor job bills, employee vouchers, credit notes, unposting, payments/prepayments/overpayments, credit application/refunds, full customer/vendor fields, Book Options company details, and web-only Classic/Compact/Formal/Tax Invoice print layouts shipped** |
 | Business | Billing terms, tax tables, A/R and A/P aging, sales tax report | None | Full | P7 — **billing terms (including Proximo discounts), tax tables, A/R/A/P aging and Sales Tax Summary (GST/VAT) shipped** |
