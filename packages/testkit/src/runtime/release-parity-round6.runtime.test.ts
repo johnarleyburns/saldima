@@ -208,5 +208,31 @@ describe("release parity round 6 (workerd)", () => {
     );
     expect(journal.status).toBe(200);
     expect(await journal.text()).toContain("Include subaccounts");
+
+    // Desktop Tools -> Transaction Linked Documents view and MCP filter.
+    await callTool(stub, accessToken, "create_transaction", {
+      date: "2026-06-02",
+      description: "Linked document entry",
+      doc_link: "https://example.com/receipt.pdf",
+      splits: [
+        { account_id: bankNew.account_id, amount: "5.00" },
+        { account_id: offset.account_id, amount: "-5.00" },
+      ],
+    });
+    const linked = await callTool(stub, accessToken, "search_transactions", {
+      has_doc_link: true,
+      limit: 50,
+    });
+    expect(
+      linked.transactions.map((tx: { description: string }) => tx.description),
+    ).toContain("Linked document entry");
+    const linkedPage = await request(stub, "/app/tools/linked-documents", {
+      headers: { cookie },
+    });
+    expect(linkedPage.status).toBe(200);
+    const linkedHtml = await linkedPage.text();
+    expect(linkedHtml).toContain("Transaction Linked Documents");
+    expect(linkedHtml).toContain("Linked document entry");
+    expect(linkedHtml).toContain("https://example.com/receipt.pdf");
   });
 });

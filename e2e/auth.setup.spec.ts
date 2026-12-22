@@ -79,7 +79,7 @@ async function enrollTotp(page: Page): Promise<string> {
   if (!secret) throw new Error("missing TOTP secret");
   await page.getByLabel("6-digit code").fill(totp(secret));
   await page.getByRole("button", { name: "Enable two-factor" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
   return secret;
 }
 
@@ -132,7 +132,7 @@ test("alice: wrong setup token is refused, then owner setup, TOTP, sign-out and 
   if (!secret) throw new Error("missing TOTP secret");
   await page.getByLabel("6-digit code").fill(totp(secret));
   await page.getByRole("button", { name: "Enable two-factor" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
 
   await clickNavLink(page, "Accounts");
   await expect(page.getByText("Premium Trust")).toBeVisible();
@@ -173,7 +173,7 @@ test("alice: wrong setup token is refused, then owner setup, TOTP, sign-out and 
   }
 
   await page.getByRole("link", { name: "Saldima" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
   await clickNavLink(page, "Settings");
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -181,7 +181,7 @@ test("alice: wrong setup token is refused, then owner setup, TOTP, sign-out and 
   await login(page, testInfo, "alice", email);
   await page.getByLabel("6-digit code").fill(totp(secret, 30_000));
   await page.getByRole("button", { name: "Verify" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
 
   // The session is host-only: bob's book must still ask for a login.
   await page.goto(bookUrl("bob", testInfo, "/app"));

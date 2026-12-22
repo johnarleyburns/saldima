@@ -45,6 +45,7 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
       "reconcile_state",
       "owner_id",
       "owner_type",
+      "has_doc_link",
     ]);
     for (const match of parity.matchAll(/`([a-z][a-z0-9_]+)`/g)) {
       const name = match[1] ?? "";

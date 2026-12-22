@@ -200,6 +200,16 @@ for a provisioned book.
 - Decline: `4000 0000 0000 0002`.
 - Use Stripe **test clocks** for renewal, dunning and refund timing.
 
+## Local tests never send through Zoho
+
+`pnpm e2e` starts `scripts/dummy-smtp.mjs` as a local SMTP sink and overrides
+`SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`FROM_EMAIL` on the Wrangler
+dev process via `--var` (which takes precedence over an untracked `.dev.vars`).
+Test password-reset and provisioning emails therefore hit `127.0.0.1:2525`
+and are refused by the dummy server, never delivered to a real recipient and
+never producing Zoho bounce/notification spam. The dummy server also serves
+`http://127.0.0.1:2526/health` for Playwright's readiness wait.
+
 ## Email: reuse the existing Zoho SMTP sender
 
 Use the same outbound path as `fast-insurance-portal/website-form-worker`:

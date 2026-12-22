@@ -96,10 +96,18 @@ early-stage foundation. As of this writing, the app has:
   Balance Forecast, Transaction Breakdown, Equity Statement, Reconciliation
   Report, Customer/Vendor/Employee/Job Owner Report, Future Scheduled
   Transactions Summary, A/R and A/P Aging, multicolumn and saved reports,
-  financial/loan calculators and Schedule C/E tax schedules including TXF.
+  financial/loan calculators, Transaction Linked Documents and Schedule C/E
+  tax schedules including TXF.
   Core reports accept an optional report currency. Writes support `dry_run`
   previews where applicable and are recorded in the audit log, with
   tenant-isolated token routing.
+- **One sign-in for every book**: `https://saldima.com/signin` takes the
+  account email and password, resolves the tenant from the email index,
+  verifies the password inside that tenant's `Book` DO, and hands off to the
+  tenant with a short-lived one-time token. After the normal 6-digit TOTP
+  check the owner lands directly in the active book's Accounts page -- no
+  book address to type and no Books chooser detour. Book-address and
+  email-reminder helpers remain available behind secondary disclosures.
 - **SimpleFIN bank-linking** with a chunked, month-by-month historical
   backfill.
 - A **security pass** covering login/TOTP brute-force throttling, OAuth/DCR
@@ -198,7 +206,10 @@ early-stage foundation. As of this writing, the app has:
   (`assoc_uri` linked file or URL) and description autocomplete from recent
   posted transactions; MCP `create_transaction`/`update_transaction`/
   `import_transaction` accept `doc_link`, and `get_transaction`/
-  `search_transactions` return it. The General Journal filters by text,
+  `search_transactions` return it (`search_transactions` also filters by
+  `has_doc_link`). Tools → Linked documents (`/app/tools/linked-documents`)
+  lists every transaction with a linked file or URL like desktop GnuCash's
+  Transaction Linked Documents view. The General Journal filters by text,
   account (with Include subaccounts / Open subaccounts and MCP
   `include_subaccounts`), date range, split amount range and reconcile state
   (`n`/`c`/`y`/`f`), and split account names jump to that account's register.
@@ -327,6 +338,11 @@ pnpm e2e                       # Playwright setup/login journey on isolated loca
 pnpm deploy:production -- --yes # manual owner deploy (requires confirmation)
 ```
 
+`pnpm e2e` starts a local dummy SMTP server (`scripts/dummy-smtp.mjs`, port
+2525) and overrides the Worker's `SMTP_*` variables through Wrangler, so test
+emails (password reset, provisioning) never reach a real Zoho mailbox or cause
+bounce notices, even when `.dev.vars` has real local SMTP credentials.
+
 ## Production deployment and backups
 
 ### Layout
@@ -389,6 +405,13 @@ for the current day/month.
   customers (including `test3-dev.saldima.com`) and the gateway also scans
   legacy `tenant:<id>` records if an index is missing, so current customers
   sign in on `mcp.saldima.com` with their existing email/book address.
+- The web app uses the same email index for its primary sign-in at
+  `https://saldima.com/signin`: email + password is verified inside the
+  tenant's own `Book` DO via `/internal/web-signin/authenticate`, then the
+  edge redirects to that tenant's `/app/login/handoff` (single-use token) and
+  the owner finishes TOTP on their own host and lands in the active book's
+  Accounts page. The sign-in page's book-address and email-reminder forms
+  remain as secondary recovery helpers.
 - Public docs/landing: `https://saldima.com/mcp` and `/llms.txt`; OpenAI
   domain verification token serves from
   `mcp.saldima.com/.well-known/openai-apps-challenge` when

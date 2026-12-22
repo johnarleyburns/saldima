@@ -884,6 +884,192 @@ describe("sign in to your own book's address", () => {
   });
 });
 
+describe("unified email/password sign-in", () => {
+  function bookNamespace(
+    handler: (request: Request, tenantId: string) => Response | Promise<Response>,
+  ) {
+    const calls: Array<{
+      readonly tenantId: string;
+      readonly authorization: string | null;
+      readonly path: string;
+      readonly body: unknown;
+    }> = [];
+    const namespace = {
+      idFromName: (name: string) => name,
+      get: (id: unknown) => ({
+        async fetch(request: Request): Promise<Response> {
+          const tenantId = String(id);
+          const raw = await request.text();
+          calls.push({
+            tenantId,
+            authorization: request.headers.get("authorization"),
+            path: new URL(request.url).pathname,
+            body: raw ? JSON.parse(raw) : null,
+          });
+          return handler(request, tenantId);
+        },
+      }),
+    };
+    return { namespace, calls };
+  }
+
+  it("verifies the email and password at the tenant and redirects straight to its handoff", async () => {
+    const app = createApp();
+    const kv = new InMemoryKeyValueStore();
+    await kv.put("host:acme-dev.saldima.com", "tenant-acme");
+    await indexEmailForHost(kv, "owner@example.test", "acme-dev.saldima.com");
+    const { namespace, calls } = bookNamespace((request, tenantId) => {
+      if (
+        tenantId === "tenant-acme" &&
+        new URL(request.url).pathname === "/internal/web-signin/authenticate"
+      ) {
+        return Response.json({ ok: true, token: "handoff-token" });
+      }
+      return Response.json({ error: "invalid_credentials" }, { status: 401 });
+    });
+
+    const response = await app.request(
+      "https://saldima.com/signin",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          email: "Owner@Example.test",
+          password: "correct horse battery staple",
+        }),
+      },
+      {
+        KV: kv,
+        R2: {} as never,
+        BOOK: namespace,
+        PROVISION_SECRET: "test-provision-secret",
+        APP_ORIGIN: "https://saldima.com",
+      },
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(
+      "https://acme-dev.saldima.com/app/login/handoff?token=handoff-token",
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      tenantId: "tenant-acme",
+      authorization: "Bearer test-provision-secret",
+      path: "/internal/web-signin/authenticate",
+      body: {
+        email: "owner@example.test",
+        password: "correct horse battery staple",
+      },
+    });
+  });
+
+  it("tries every book indexed for the email and stops at the one whose password matches", async () => {
+    const app = createApp();
+    const kv = new InMemoryKeyValueStore();
+    await kv.put("host:first.saldima.com", "tenant-first");
+    await kv.put("host:second.saldima.com", "tenant-second");
+    await indexEmailForHost(kv, "multi@example.test", "first.saldima.com");
+    await indexEmailForHost(kv, "multi@example.test", "second.saldima.com");
+    const { namespace, calls } = bookNamespace((_request, tenantId) =>
+      tenantId === "tenant-second"
+        ? Response.json({ ok: true, token: "second-token" })
+        : Response.json({ error: "invalid_credentials" }, { status: 401 }),
+    );
+
+    const response = await app.request(
+      "https://saldima.com/signin",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          email: "multi@example.test",
+          password: "right password",
+        }),
+      },
+      {
+        KV: kv,
+        R2: {} as never,
+        BOOK: namespace,
+        PROVISION_SECRET: "test-provision-secret",
+        APP_ORIGIN: "https://saldima.com",
+      },
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(
+      "https://second.saldima.com/app/login/handoff?token=second-token",
+    );
+    expect(calls.map((call) => call.tenantId)).toEqual([
+      "tenant-first",
+      "tenant-second",
+    ]);
+  });
+
+  it("returns the generic error and never redirects for a wrong password or unknown email", async () => {
+    const app = createApp();
+    const kv = new InMemoryKeyValueStore();
+    await kv.put("host:acme.saldima.com", "tenant-acme");
+    await indexEmailForHost(kv, "owner@example.test", "acme.saldima.com");
+    const { namespace, calls } = bookNamespace(() =>
+      Response.json({ error: "invalid_credentials" }, { status: 401 }),
+    );
+    const config = {
+      KV: kv,
+      R2: {} as never,
+      BOOK: namespace,
+      PROVISION_SECRET: "test-provision-secret",
+      APP_ORIGIN: "https://saldima.com",
+    };
+
+    const wrongPassword = await app.request(
+      "https://saldima.com/signin",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          email: "owner@example.test",
+          password: "wrong password",
+        }),
+      },
+      config,
+    );
+    expect(wrongPassword.status).toBe(200);
+    expect(await wrongPassword.text()).toContain("Email or password is incorrect.");
+
+    const unknown = await app.request(
+      "https://saldima.com/signin",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          email: "nobody@example.test",
+          password: "whatever",
+        }),
+      },
+      config,
+    );
+    expect(unknown.status).toBe(200);
+    expect(await unknown.text()).toContain("Email or password is incorrect.");
+    // Known email hits its tenant; unknown email still hits the constant
+    // empty dummy tenant so both take a real dummy PBKDF2 check.
+    expect(calls.map((call) => call.tenantId)).toEqual(["tenant-acme", "signin-dummy"]);
+  });
+
+  it("shows the email/password form as the primary sign-in action and keeps book-address fallback", async () => {
+    const app = createApp();
+    const response = await app.request("https://saldima.com/signin", {}, env());
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain('action="/signin"');
+    expect(html).toContain('name="password"');
+    expect(html).toContain('action="/signin/go"');
+    expect(html).toContain('action="/signin/email"');
+    expect(html.indexOf('action="/signin"')).toBeLessThan(
+      html.indexOf('action="/signin/go"'),
+    );
+  });
+});
+
 describe("email me my book's address", () => {
   it("emails the real book address for a known email, via the fake email port", async () => {
     const app = createApp();

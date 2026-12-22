@@ -77,7 +77,7 @@ test("billing: cancelling pauses the hosted app, keeps the data exportable, and 
   if (!secret) throw new Error("missing TOTP secret");
   await page.getByLabel("6-digit code").fill(totp(secret));
   await page.getByRole("button", { name: "Enable two-factor" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
   await addAccount(page, testInfo, "bill", "Lapse E2E Checking", "BANK");
 
   // 3. The subscription is cancelled (e.g. from the Stripe portal).
@@ -207,7 +207,7 @@ test("billing: resubscribing a fully cancelled book restores the same book via a
   if (!secret) throw new Error("missing TOTP secret");
   await page.getByLabel("6-digit code").fill(totp(secret));
   await page.getByRole("button", { name: "Enable two-factor" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
   await addAccount(page, testInfo, "resub", "Resub E2E Checking", "BANK");
 
   // 3. The subscription is fully cancelled.

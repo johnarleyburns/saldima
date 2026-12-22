@@ -61,7 +61,7 @@ async function setUpOwnerAndSignIn(
   if (!secret) throw new Error("missing TOTP secret");
   await page.getByLabel("6-digit code").fill(totp(secret));
   await page.getByRole("button", { name: "Enable two-factor" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
 }
 
 /** First of the current month, so a transaction posted today always falls in period 0. */

@@ -126,7 +126,7 @@ test("books: Delete is hidden for your only book and requires confirmation once 
   await expect(firstBookRow.getByRole("link", { name: "Delete" })).toHaveCount(0);
 });
 
-test("books: a first-run nudge after signup points to Import and Accounts, and dismisses for good", async ({
+test("accounts: a first-run nudge after signup points to Import and Accounts, and dismisses for good", async ({
   page,
 }, testInfo) => {
   // Must be unique across the whole e2e suite, not just this file -- the
@@ -139,10 +139,12 @@ test("books: a first-run nudge after signup points to Import and Accounts, and d
   const email = `nessa-${testInfo.project.name}@example.test`;
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
-  // Lands on Books right after signup, with a one-time nudge pointing a
-  // brand-new owner at the two things the homepage promises: importing a
-  // real file, and recording something themselves. Scoped to the nudge's
-  // own container since "Accounts"/"Journal" are also real nav link names.
+  // Lands directly on the active book's Accounts page right after signup
+  // (no Books chooser detour), with a one-time nudge pointing a brand-new
+  // owner at the two things the homepage promises: importing a real file,
+  // and recording something themselves. Scoped to the nudge's own container
+  // since "Accounts"/"Journal" are also real nav link names.
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
   const nudge = page.locator("#first-run-nudge");
   await expect(nudge).toBeVisible();
   await expect(
@@ -154,7 +156,7 @@ test("books: a first-run nudge after signup points to Import and Accounts, and d
   await expect(nudge.getByRole("link", { name: "Journal", exact: true })).toBeVisible();
 
   await nudge.getByRole("button", { name: "Got it, don't show this again" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
   await expect(page.locator("#first-run-nudge")).toHaveCount(0);
 
   // Stays dismissed for good, not just for this page view.

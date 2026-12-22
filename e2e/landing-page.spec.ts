@@ -23,7 +23,7 @@ test.describe("the logged-out marketing page", () => {
     ).toBeVisible();
     await expect(
       page.getByRole("heading", {
-        name: "Connect Claude or ChatGPT to your book — free",
+        name: "Connect Claude, ChatGPT or Gemini to your book — free",
       }),
     ).toBeVisible();
     await expect(
@@ -48,11 +48,14 @@ test.describe("the logged-out marketing page", () => {
     await page.goto("/");
     await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
     await expect(
-      page.getByRole("heading", { name: "Sign in to your book" }),
+      page.getByRole("heading", { name: "Sign in to Saldima" }),
     ).toBeVisible();
+    await expect(page.getByLabel("Email address")).toBeVisible();
+    await expect(page.getByLabel("Password")).toBeVisible();
 
-    // A returning user's convenience redirect to their own book's address --
-    // not a login itself (that happens on the destination book's own page).
+    // The book-address shortcut is still available (used for recovery or
+    // when an email maps to several books), behind its secondary disclosure.
+    await page.getByText("Know your book address instead?").click();
     await page.getByLabel("Book address").fill("acme");
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page).toHaveURL(/^http:\/\/acme\.localhost:8789\//);
@@ -66,11 +69,13 @@ test.describe("the logged-out marketing page", () => {
     // the exact literal subdomain given, with nothing appended to it --
     // not a 404 from a mangled host.
     await page.goto("/signin");
+    await page.getByText("Know your book address instead?").click();
     await page.getByLabel("Book address").fill("acme.localhost:8789");
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page).toHaveURL(/^http:\/\/acme\.localhost:8789\//);
 
     await page.goto("/signin");
+    await page.getByText("Know your book address instead?").click();
     await page.getByLabel("Book address").fill("http://acme.localhost:8789/app");
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page).toHaveURL(/^http:\/\/acme\.localhost:8789\//);
@@ -79,10 +84,10 @@ test.describe("the logged-out marketing page", () => {
   test("sign-in's email-lookup option responds identically for a known-shaped and an unknown email (#169)", async ({
     page,
   }) => {
-    // Local dev has no SMTP configured and alice/bob aren't provisioned
-    // through the Stripe/email-index path (see provision.ts), so this
-    // can't exercise a real "email matches a real book" send end to end --
-    // that's covered at the runtime level (app.test.ts, with
+    // Local e2e points SMTP at the dummy local sink and alice/bob aren't
+    // provisioned through the Stripe/email-index path (see provision.ts),
+    // so this can't exercise a real "email matches a real book" send end to
+    // end -- that's covered at the runtime level (app.test.ts, with
     // packages/testkit's FakeEmail) instead. What's real and checkable
     // here is the actual page: submitting an email always lands on the
     // same generic confirmation, never a different page or message for a
@@ -90,8 +95,9 @@ test.describe("the logged-out marketing page", () => {
     // contract this page promises.
     await page.goto("/signin");
     await expect(
-      page.getByRole("heading", { name: "Sign in to your book" }),
+      page.getByRole("heading", { name: "Sign in to Saldima" }),
     ).toBeVisible();
+    await page.getByText("Forgot your book address?").click();
     await page.getByLabel("Or email me my book's address").fill("nobody@example.test");
     await page.getByRole("button", { name: "Send" }).click();
     await expect(
@@ -100,6 +106,7 @@ test.describe("the logged-out marketing page", () => {
       ),
     ).toBeVisible();
 
+    await page.getByText("Forgot your book address?").click();
     await page
       .getByLabel("Or email me my book's address")
       .fill("someone-else@example.test");

@@ -255,6 +255,10 @@ import {
   updateImportBatchPayload,
 } from "./data-access/imports.ts";
 import {
+  deleteLoginHandoff,
+  insertLoginHandoff,
+} from "./data-access/login-handoffs.ts";
+import {
   deleteOauthCode,
   deleteOauthToken,
   deleteOauthTokensForClient,
@@ -2132,7 +2136,7 @@ export class Book {
       )`,
     );
     // Set once the owner dismisses the one-time "New here?" nudge on the
-    // Books page (see `dismissOnboardingNudge`/`booksPage`). Same
+    // Accounts landing page (see `dismissOnboardingNudge`/`accountsPage`). Same
     // schema-evolution shape as `gcw_sessions.last_active_at` above, for DOs
     // created before this column existed.
     addColumnIfMissing(
@@ -2224,6 +2228,17 @@ export class Book {
       `CREATE TABLE IF NOT EXISTS gcw_setup_tokens (
         token_hash TEXT PRIMARY KEY,
         email TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    // One-time apex `/signin` -> tenant `/app/login/handoff` tokens: short
+    // lived and deleted as soon as redeemed, so a copied redirect URL cannot
+    // sign another browser in later (see data-access/login-handoffs.ts).
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS gcw_login_handoffs (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
         expires_at TEXT NOT NULL,
         created_at TEXT NOT NULL
       )`,
@@ -2710,6 +2725,9 @@ export class Book {
     app.post("/internal/provision", (c) => this.internalProvision(c));
     app.post("/internal/claim-host", (c) => this.internalClaimHost(c));
     app.post("/internal/billing", (c) => this.internalBilling(c));
+    app.post("/internal/web-signin/authenticate", (c) =>
+      this.internalWebSignInAuthenticate(c),
+    );
     app.post("/internal/mcp-gateway/authenticate", (c) =>
       this.internalMcpGatewayAuthenticate(c),
     );
@@ -2739,12 +2757,13 @@ export class Book {
         runtime: "durable-object",
       }),
     );
-    app.get("/app", (c) => c.redirect("/app/books"));
+    app.get("/app", (c) => c.redirect("/app/accounts"));
     app.get("/app/login", (c) =>
       this.loginPage(c, "", "", oauthContinueTarget(c.req.query("continue"))),
     );
     app.get("/app/demo", (c) => this.demoLogin(c));
     app.post("/app/login", (c) => this.login(c));
+    app.get("/app/login/handoff", (c) => this.loginHandoff(c));
     app.get("/app/login/forgot", (c) => this.loginForgotPage(c));
     app.post("/app/login/forgot", (c) => this.loginForgotRequest(c));
     app.get("/app/login/forgot/confirm", (c) =>
@@ -3183,6 +3202,7 @@ export class Book {
     app.post("/app/tools/check-repair", (c) => this.checkRepairSubmit(c));
     app.get("/app/tools/calculator", (c) => this.financialCalculatorPage(c));
     app.get("/app/tools/loan", (c) => this.loanRepaymentPage(c));
+    app.get("/app/tools/linked-documents", (c) => this.linkedDocumentsPage(c));
     app.get("/app/tools/stock-split", (c) => this.stockSplitPage(c));
     app.post("/app/tools/stock-split", (c) => this.stockSplitSubmit(c));
     app.get("/app/tools/exchange", (c) => this.exchangePage(c));
@@ -3727,31 +3747,27 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     );
   }
 
-  private async login(c: BookContext): Promise<Response> {
-    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
-    const body = await c.req.parseBody();
-    const email = formValue(body, "email").toLowerCase();
-    const password = formValue(body, "password");
-    const continueTarget = oauthContinueTarget(formValue(body, "continue"));
-
-    const ipKey = `ip:${clientIp(c)}`;
+  /**
+   * Shared email/password check for a tenant DO's own login, the universal
+   * MCP gateway, and the apex `/signin` handoff. Always runs one real
+   * PBKDF2 computation, known email or not, so response timing cannot be
+   * used to enumerate accounts; applies the same per-IP/per-email brute
+   * force lockouts and clears them on success.
+   */
+  private async verifyOwnerPassword(
+    email: string,
+    password: string,
+    ip: string,
+  ): Promise<
+    | { readonly ok: true; readonly user: UserRow }
+    | { readonly ok: false; readonly locked: boolean }
+  > {
+    const ipKey = `ip:${ip}`;
     const emailKey = `email:${email}`;
     if (this.loginLocked(ipKey) || this.loginLocked(emailKey)) {
-      return this.loginPage(
-        c,
-        "Too many attempts. Try again later.",
-        email,
-        continueTarget,
-      );
+      return { ok: false, locked: true };
     }
-
     const user = this.userByEmail(email);
-    // Always run one real PBKDF2 computation, known email or not: a dummy
-    // hash of the same cost when the email doesn't match any account, so
-    // an unauthenticated caller can't learn whether an email has an
-    // account from how fast this request fails (see `dummyPasswordHash`
-    // in auth.ts). The dummy check's own result is discarded -- it can
-    // never be "correct", there's no real password to match.
     let passwordOk: boolean;
     if (user) {
       passwordOk = await verifyPassword(password, user.password_hash);
@@ -3762,21 +3778,109 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     if (!user || !passwordOk) {
       this.recordLoginFailure(ipKey);
       this.recordLoginFailure(emailKey);
+      return { ok: false, locked: false };
+    }
+    this.clearLoginFailures(ipKey);
+    this.clearLoginFailures(emailKey);
+    return { ok: true, user };
+  }
+
+  private async login(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const body = await c.req.parseBody();
+    const email = formValue(body, "email").toLowerCase();
+    const password = formValue(body, "password");
+    const continueTarget = oauthContinueTarget(formValue(body, "continue"));
+
+    const auth = await this.verifyOwnerPassword(email, password, clientIp(c));
+    if (!auth.ok) {
       return this.loginPage(
         c,
-        "Email or password is incorrect.",
+        auth.locked
+          ? "Too many attempts. Try again later."
+          : "Email or password is incorrect.",
         email,
         continueTarget,
       );
     }
-    this.clearLoginFailures(ipKey);
-    this.clearLoginFailures(emailKey);
-    await this.startSession(c, user.id);
+    await this.startSession(c, auth.user.id);
     return c.redirect(
       continueTarget
         ? `/app/security/totp?continue=${encodeURIComponent(continueTarget)}`
         : "/app/security/totp",
     );
+  }
+
+  /**
+   * One-time handoff from the apex `/signin` form: the apex edge has
+   * already verified this owner's password against this tenant DO (see
+   * `internalWebSignInAuthenticate`), and redirects here with a short-lived
+   * single-use token. Redeeming it starts a session at the normal
+   * two-factor step -- the visitor never has to type a book address or
+   * pick a book first.
+   */
+  private async loginHandoff(c: BookContext): Promise<Response> {
+    const rawToken = (c.req.query("token") ?? "").trim();
+    const invalid = () =>
+      c.html(
+        page(
+          "Sign-in link",
+          `<h1>Sign-in link expired</h1>
+<p class="error">This sign-in link is invalid, already used, or has expired.</p>
+<div class="card"><a class="button" href="/app/login">Sign in again</a></div>`,
+        ),
+        400,
+      );
+    if (!rawToken) return invalid();
+    const hash = await sha256Hex(rawToken);
+    const row = this.rows<{ user_id: string; expires_at: string }>(
+      "SELECT user_id, expires_at FROM gcw_login_handoffs WHERE token_hash = ? LIMIT 1",
+      hash,
+    )[0];
+    if (!row) return invalid();
+    deleteLoginHandoff(this.sql, hash);
+    if (row.expires_at <= nowIso()) return invalid();
+    const user = this.userById(row.user_id);
+    if (!user) return invalid();
+    await this.startSession(c, user.id);
+    return c.redirect("/app/security/totp");
+  }
+
+  /**
+   * Secret-gated apex `/signin` check: verifies email/password inside this
+   * tenant DO and mints a short-lived single-use handoff token. It does not
+   * ask for or consume a TOTP code; the visitor completes two-factor on
+   * this tenant's own `/app/security/totp` page after the handoff redirect.
+   */
+  private async internalWebSignInAuthenticate(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    let body: Record<string, unknown>;
+    try {
+      body = (await c.req.json()) as Record<string, unknown>;
+    } catch {
+      return c.json({ error: "invalid_json" }, 400);
+    }
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!email || !password) {
+      return c.json({ error: "invalid_credentials" }, 401);
+    }
+    const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
+    const auth = await this.verifyOwnerPassword(email, password, ip);
+    if (!auth.ok) {
+      return c.json(
+        { error: auth.locked ? "locked" : "invalid_credentials" },
+        auth.locked ? 429 : 401,
+      );
+    }
+    const token = await newSessionToken();
+    const hash = await sha256Hex(token);
+    insertLoginHandoff(this.sql, hash, auth.user.id, isoAfterSeconds(5 * 60), nowIso());
+    return c.json({ ok: true, token });
   }
 
   /**
@@ -3819,31 +3923,18 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     }
     const host = new URL(c.req.url).hostname.toLowerCase();
     const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
-    const ipKey = `ip:${ip}`;
-    const emailKey = `email:${email}`;
     const totpKey = `mcp-totp:${email}`;
-    if (
-      this.loginLocked(ipKey) ||
-      this.loginLocked(emailKey) ||
-      this.loginLocked(totpKey)
-    ) {
+    if (this.loginLocked(totpKey)) {
       return c.json({ error: "locked" }, 429);
     }
-    const user = this.userByEmail(email);
-    let passwordOk: boolean;
-    if (user) {
-      passwordOk = await verifyPassword(password, user.password_hash);
-    } else {
-      await verifyPassword(password, await this.dummyLoginHash());
-      passwordOk = false;
+    const auth = await this.verifyOwnerPassword(email, password, ip);
+    if (!auth.ok) {
+      return c.json(
+        { error: auth.locked ? "locked" : "invalid_credentials" },
+        auth.locked ? 429 : 401,
+      );
     }
-    if (!user || !passwordOk) {
-      this.recordLoginFailure(ipKey);
-      this.recordLoginFailure(emailKey);
-      return c.json({ error: "invalid_credentials" }, 401);
-    }
-    this.clearLoginFailures(ipKey);
-    this.clearLoginFailures(emailKey);
+    const user = auth.user;
     const reviewerDemo =
       typeof this.env.REVIEWER_DEMO_HOST === "string" &&
       this.env.REVIEWER_DEMO_HOST.toLowerCase() === host;
@@ -4155,7 +4246,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     return c.html(
       page(
         "Subscription inactive",
-        `<a class="brand" href="/app/books">Saldima</a>
+        `<a class="brand" href="/app/accounts">Saldima</a>
 <h1>This book's subscription isn't active</h1>
 <p>Stripe reports this book's Saldima subscription as <strong>${escapeHtml(billingStatusLabel(state.status))}</strong>, so the hosted app is paused.</p>
 <div class="card">
@@ -4453,7 +4544,8 @@ ${TEMPLATE_IDS.map((id) => `<option value="${id}">${escapeHtml(templateById(id).
           : "/app/login",
       );
     }
-    if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
+    if (session.totp_verified === 1)
+      return c.redirect(continueTarget || "/app/accounts");
     if (!isValidMasterKey(this.env.MASTER_KEY))
       return c.text("Server is not configured for TOTP.", 503);
 
@@ -4523,7 +4615,8 @@ ${
           : "/app/login",
       );
     }
-    if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
+    if (session.totp_verified === 1)
+      return c.redirect(continueTarget || "/app/accounts");
     if (!isValidMasterKey(this.env.MASTER_KEY))
       return c.text("Server is not configured for TOTP.", 503);
 
@@ -4594,7 +4687,7 @@ ${
       );
     }
     this.finishSession(session.token_hash);
-    return c.redirect(continueTarget || "/app/books");
+    return c.redirect(continueTarget || "/app/accounts");
   }
 
   /**
@@ -4773,7 +4866,8 @@ ${
           : "/app/login",
       );
     }
-    if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
+    if (session.totp_verified === 1)
+      return c.redirect(continueTarget || "/app/accounts");
     // Nothing to reset during first-time enrollment -- that flow already
     // lets the session holder mint a fresh secret without a password replay.
     if (!this.credential(session.user_id)) return c.redirect("/app/security/totp");
@@ -4808,7 +4902,8 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
           : "/app/login",
       );
     }
-    if (session.totp_verified === 1) return c.redirect(continueTarget || "/app/books");
+    if (session.totp_verified === 1)
+      return c.redirect(continueTarget || "/app/accounts");
     if (!this.credential(session.user_id)) return c.redirect("/app/security/totp");
 
     const password = formValue(body, "password");
@@ -12735,6 +12830,7 @@ ${this.statementFormFields(accounts, statement, undefined, true)}
 <div class="stat green"><div class="label">Net assets</div><div class="value">${formatMoney(totals.netAssets, 100n)}</div></div>
 <div class="stat blue"><div class="label">Profits</div><div class="value">${formatMoney(totals.profit, 100n)}</div></div>
 </div>
+${this.onboardingNudge(session.user_id)}
 <div class="actions">
 <a class="button secondary" href="/app/books">Back</a>
 <a class="button secondary" href="/app/accounts/new">Add account</a>
@@ -17983,7 +18079,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Tools, securities and investments",
-        'Tools includes <a href="/app/scheduled">Scheduled Transactions</a> (with exact arithmetic split formulas, memo/action fields and Postpone), <a href="/app/prices">Price Database</a> (exact rational precision, nearest-price conversion using either a direct or reciprocal stored pair, and Get Quotes online fetching from a fixed symbol-validated Yahoo Finance endpoint with source <code>yahoo</code>), <a href="/app/prices/convert">Convert money</a>, <a href="/app/tools/exchange">Currency / commodity exchange</a> (posts GnuCash-style Trading account splits automatically), <a href="/app/securities">Securities</a> (Security Editor), <a href="/app/import/maps">Import Map Editor</a>, <a href="/app/tools/stock-split">Stock split helper</a> and the lot-based <a href="/app/reports/capital-gains">Capital Gains report</a>, the <a href="/app/reports/advanced-portfolio">Advanced Portfolio</a>, <a href="/app/reports/investment-lots">Investment Lots</a>, <a href="/app/reports/ifrs-cost-basis">IFRS Cost Basis</a>, <a href="/app/reports/price-scatter">Price Scatter</a>, <a href="/app/reports/balance-forecast">Balance Forecast</a> and <a href="/app/reports/transaction-breakdown">Transaction Breakdown</a> reports, <a href="/app/tools/calculator">Financial calculator</a>, <a href="/app/tools/loan">Loan repayment calculator</a> and <a href="/app/tools/close-book">Close Book</a>. Scheduled formulas support decimal literals, + - * / ^ and parentheses -- not general Guile expressions. The Stock Transaction Assistant, Scrub Account automatic FIFO lot scrubbing, billable/chargeback invoice lines and bill/invoice CSV import are built in (see docs/plans/gnucash-parity.md). Accounts carry the GnuCash Income Tax Info fields and the Opening Balance helper (equity-type opening-balance account per currency). Stock/Mutual Fund accounts hold share quantities from the Journal; report market values use stored prices (use Get Quotes on Prices to refresh them).',
+        'Tools includes <a href="/app/scheduled">Scheduled Transactions</a> (with exact arithmetic split formulas, memo/action fields and Postpone), <a href="/app/prices">Price Database</a> (exact rational precision, nearest-price conversion using either a direct or reciprocal stored pair, and Get Quotes online fetching from a fixed symbol-validated Yahoo Finance endpoint with source <code>yahoo</code>), <a href="/app/prices/convert">Convert money</a>, <a href="/app/tools/exchange">Currency / commodity exchange</a> (posts GnuCash-style Trading account splits automatically), <a href="/app/securities">Securities</a> (Security Editor), <a href="/app/import/maps">Import Map Editor</a>, <a href="/app/tools/linked-documents">Transaction Linked Documents</a>, <a href="/app/tools/stock-split">Stock split helper</a> and the lot-based <a href="/app/reports/capital-gains">Capital Gains report</a>, the <a href="/app/reports/advanced-portfolio">Advanced Portfolio</a>, <a href="/app/reports/investment-lots">Investment Lots</a>, <a href="/app/reports/ifrs-cost-basis">IFRS Cost Basis</a>, <a href="/app/reports/price-scatter">Price Scatter</a>, <a href="/app/reports/balance-forecast">Balance Forecast</a> and <a href="/app/reports/transaction-breakdown">Transaction Breakdown</a> reports, <a href="/app/tools/calculator">Financial calculator</a>, <a href="/app/tools/loan">Loan repayment calculator</a> and <a href="/app/tools/close-book">Close Book</a>. Scheduled formulas support decimal literals, + - * / ^ and parentheses -- not general Guile expressions. The Stock Transaction Assistant, Scrub Account automatic FIFO lot scrubbing, billable/chargeback invoice lines and bill/invoice CSV import are built in (see docs/plans/gnucash-parity.md). Accounts carry the GnuCash Income Tax Info fields and the Opening Balance helper (equity-type opening-balance account per currency). Stock/Mutual Fund accounts hold share quantities from the Journal; report market values use stored prices (use Get Quotes on Prices to refresh them).',
       ],
       [
         "Closing the books",
@@ -22869,7 +22965,7 @@ ${renderAccountPropertyFields()}
     return page(
       title,
       `<header class="appbar">
-<a class="brand" href="/app/books">Saldima</a>
+<a class="brand" href="/app/accounts">Saldima</a>
 <input type="checkbox" id="nav-toggle" class="nav-toggle-checkbox">
 <label for="nav-toggle" class="nav-toggle-label"><span>Menu</span></label>
 <nav class="nav-panel">
@@ -22907,6 +23003,7 @@ ${renderAccountPropertyFields()}
 <a href="/app/lots">Lots &amp; prepayments</a>
 <a href="/app/tools/calculator">Financial calculator</a>
 <a href="/app/tools/loan">Loan calculator</a>
+<a href="/app/tools/linked-documents">Linked documents</a>
 <a href="/app/tools/close-book">Close Book</a>
 <a href="/app/tools/check-repair">Check &amp; Repair</a>
 </div></details>
@@ -22962,11 +23059,12 @@ ${body}
 
   /**
    * True once this owner has dismissed the one-time "New here?" nudge on
-   * the Books page (see `booksPage`/`dismissOnboardingNudge`). A brand-new
-   * book is never actually empty -- it's seeded from the owner's chosen
-   * template -- so the gap this closes isn't "no accounts to show", it's
-   * that nothing after first sign-in points a new owner at importing their
-   * real file or at the Accounts/Journal pages to start using their own.
+   * the Accounts landing page (see `accountsPage`/`dismissOnboardingNudge`).
+   * A brand-new book is never actually empty -- it's seeded from the
+   * owner's chosen template -- so the gap this closes isn't "no accounts
+   * to show", it's that nothing after first sign-in points a new owner at
+   * importing their real file or at the Accounts/Journal pages to start
+   * using their own.
    */
   private hasDismissedOnboardingNudge(userId: string): boolean {
     const row = this.rows<{ onboarding_dismissed_at: string | null }>(
@@ -22974,6 +23072,15 @@ ${body}
       userId,
     )[0];
     return Boolean(row?.onboarding_dismissed_at);
+  }
+
+  private onboardingNudge(userId: string): string {
+    if (this.hasDismissedOnboardingNudge(userId)) return "";
+    return `<div class="card" id="first-run-nudge" style="margin-bottom:1rem">
+<h2 style="margin-top:0">New here?</h2>
+<p class="muted">Each book starts with a few sample accounts from the template you picked. <a href="/app/import">Import your existing GnuCash file</a> to bring in your real data, or just start using your own in <a href="/app/accounts">Accounts</a> and recording transactions in the <a href="/app/journal">Journal</a>.</p>
+<form method="post" action="/app/onboarding/dismiss"><button type="submit" class="secondary">Got it, don't show this again</button></form>
+</div>`;
   }
 
   private async dismissOnboardingNudge(c: BookContext): Promise<Response> {
@@ -22985,7 +23092,7 @@ ${body}
       nowIso(),
       session.user_id,
     );
-    return c.redirect("/app/books");
+    return c.redirect("/app/accounts");
   }
 
   private async booksPage(c: BookContext, error = ""): Promise<Response> {
@@ -22994,13 +23101,6 @@ ${body}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const activeId = c.get("bookId");
     const books = this.bookRows();
-    const nudge = this.hasDismissedOnboardingNudge(session.user_id)
-      ? ""
-      : `<div class="card" id="first-run-nudge" style="margin-bottom:1rem">
-<h2 style="margin-top:0">New here?</h2>
-<p class="muted">Each book starts with a few sample accounts from the template you picked. <a href="/app/import">Import your existing GnuCash file</a> to bring in your real data, or just start using your own in <a href="/app/accounts">Accounts</a> and recording transactions in the <a href="/app/journal">Journal</a>.</p>
-<form method="post" action="/app/onboarding/dismiss"><button type="submit" class="secondary">Got it, don't show this again</button></form>
-</div>`;
     const rows = books
       .map((book) => {
         const active = book.id === activeId;
@@ -23024,7 +23124,6 @@ ${
         "Books",
         `<h1>Books</h1>
 <p class="muted">Each book is one company, like a GnuCash file. Importing or exporting touches only the active company.</p>
-${nudge}
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <ul style="list-style:none;padding:0">${rows}</ul>
 <div class="card form-card">
@@ -28622,6 +28721,45 @@ ${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
 </form>
 ${result}
 <p><a href="/app/help">Help</a> · <a href="/app/books">Back to books</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async linkedDocumentsPage(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const rows = (document?.transactionsWithDocLink() ?? [])
+      .sort((left, right) =>
+        left.datePosted === right.datePosted
+          ? left.guid.localeCompare(right.guid)
+          : right.datePosted.localeCompare(left.datePosted),
+      )
+      .map((tx) => {
+        const link = tx.docLink ?? "";
+        const linkHtml = tx.docLink?.startsWith("receipts/")
+          ? `<a href="/app/receipts/${escapeHtml(tx.guid)}">Receipt image</a>`
+          : /^https?:\/\//i.test(link)
+            ? `<a href="${escapeHtml(link)}" rel="noopener noreferrer">${escapeHtml(link)}</a>`
+            : `<code>${escapeHtml(link)}</code>`;
+        return `<li class="card" style="margin-bottom:0.5rem">
+<a href="/app/journal/${escapeHtml(tx.guid)}">${escapeHtml(tx.description || "Transaction")}</a>
+<span class="muted">${escapeHtml(tx.datePosted.slice(0, 10))}</span>
+<div>${linkHtml}</div>
+</li>`;
+      })
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        "Linked documents",
+        `<h1>Transaction Linked Documents</h1>
+<p class="muted">Every transaction with a GnuCash Associate File/Location (<code>assoc_uri</code>) -- the desktop Tools &rarr; Transaction Linked Documents view. Edit a transaction's link from its detail page; receipt images are captured under Receipts.</p>
+<ul style="list-style:none;padding:0">${rows || `<p class="muted">No transactions have a linked file or URL yet.</p>`}</ul>
+<p><a href="/app/journal">General Journal</a> &middot; <a href="/app/receipts">Receipts</a></p>`,
       ),
       200,
     );

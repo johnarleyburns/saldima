@@ -188,7 +188,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "search_transactions",
     description:
-      "Search the book's posted transactions by description, check number, notes, split memo, account name, date range, split amount range and/or reconcile state (like desktop GnuCash's Find Transaction). Returns each transaction's splits with account paths and signed amounts.",
+      "Search the book's posted transactions by description, check number, notes, split memo, account name, date range, split amount range, reconcile state and/or linked document (like desktop GnuCash's Find Transaction and Transaction Linked Documents view). Returns each transaction's splits with account paths and signed amounts.",
     inputSchema: schema({
       query: {
         type: "string",
@@ -221,6 +221,11 @@ const RAW_TOOL_DEFINITIONS = [
         type: "string",
         enum: ["n", "c", "y", "f"],
         description: 'Match split reconcile state: "n"/"c"/"y"/"f".',
+      },
+      has_doc_link: {
+        type: "boolean",
+        description:
+          "Only transactions with (true) or without (false) a GnuCash Associate File/Location (doc_link).",
       },
       limit: {
         type: "integer",
@@ -4880,6 +4885,7 @@ export function toolSearchTransactions(
     readonly min_amount?: string;
     readonly max_amount?: string;
     readonly reconcile_state?: string;
+    readonly has_doc_link?: boolean;
     readonly limit?: number;
   },
 ): { transactions: TransactionView[] } {
@@ -4906,6 +4912,7 @@ export function toolSearchTransactions(
     ...(minAmount !== undefined ? { minAmount } : {}),
     ...(maxAmount !== undefined ? { maxAmount } : {}),
     ...(reconcileState !== undefined ? { reconcileState } : {}),
+    ...(args.has_doc_link !== undefined ? { hasDocLink: args.has_doc_link } : {}),
     limit: args.limit ?? 50,
   });
   const transactions = matched.map((tx) => ({

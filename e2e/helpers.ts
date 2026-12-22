@@ -47,7 +47,7 @@ export function totp(secret: string): string {
   return String(binary % 1_000_000).padStart(6, "0");
 }
 
-/** Signs up a fresh owner, enrolls TOTP, and lands on the Books page. */
+/** Signs up a fresh owner, enrolls TOTP, and lands in the active book's Accounts page. */
 export async function setUpOwnerAndSignIn(
   page: Page,
   testInfo: TestInfo,
@@ -67,7 +67,7 @@ export async function setUpOwnerAndSignIn(
   if (!secret) throw new Error("missing TOTP secret");
   await page.getByLabel("6-digit code").fill(totp(secret));
   await page.getByRole("button", { name: "Enable two-factor" }).click();
-  await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
 }
 
 /**
