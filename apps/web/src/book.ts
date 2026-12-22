@@ -6069,6 +6069,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           min_amount?: string;
           max_amount?: string;
           reconcile_state?: string;
+          has_doc_link?: boolean;
           limit?: number;
         } = {};
         const query = stringArg(args, "query");
@@ -6089,6 +6090,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         if (maxAmount !== undefined) options.max_amount = maxAmount;
         const reconcileState = stringArg(args, "reconcile_state");
         if (reconcileState !== undefined) options.reconcile_state = reconcileState;
+        const hasDocLink = booleanArg(args, "has_doc_link");
+        if (hasDocLink !== undefined) options.has_doc_link = hasDocLink;
         const limit = numberArg(args, "limit");
         if (limit !== undefined) options.limit = limit;
         return toolSearchTransactions(document, options);
@@ -6814,6 +6817,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       case "update_transaction": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const transactionId = requiredStringArg(args, "transaction_id");
+        document.assertTransactionEditable(transactionId, nowIso().slice(0, 10));
         const date = stringArg(args, "date");
         const description = stringArg(args, "description");
         const currency = stringArg(args, "currency");
@@ -6860,6 +6864,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       case "duplicate_transaction": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const transactionId = requiredStringArg(args, "transaction_id");
+        document.assertTransactionEditable(transactionId, nowIso().slice(0, 10));
         const date = stringArg(args, "date");
         const num = stringArg(args, "num");
         const description = stringArg(args, "description");
@@ -6889,6 +6894,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       case "delete_transaction": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const transactionId = requiredStringArg(args, "transaction_id");
+        document.assertTransactionEditable(transactionId, nowIso().slice(0, 10));
         const description =
           document.transaction(transactionId)?.description ?? transactionId;
         return this.mcpWrite(
@@ -6967,6 +6973,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       case "void_transaction": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const transactionId = requiredStringArg(args, "transaction_id");
+        document.assertTransactionEditable(transactionId, nowIso().slice(0, 10));
         const reason = requiredStringArg(args, "reason");
         const voidTime = nowIso();
         const description =
@@ -6993,6 +7000,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       case "unvoid_transaction": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const transactionId = requiredStringArg(args, "transaction_id");
+        document.assertTransactionEditable(transactionId, nowIso().slice(0, 10));
         const description =
           document.transaction(transactionId)?.description ?? transactionId;
         return this.mcpWrite(
@@ -7013,6 +7021,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       case "reverse_transaction": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const transactionId = requiredStringArg(args, "transaction_id");
+        document.assertTransactionEditable(transactionId, nowIso().slice(0, 10));
         const date = stringArg(args, "date");
         const description = stringArg(args, "description");
         const originalDescription =
@@ -7053,6 +7062,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         if (state !== "n" && state !== "c" && state !== "y" && state !== "f") {
           throw new GncXmlError(`state must be "n", "c", "y" or "f", got "${state}"`);
         }
+        document.assertTransactionEditable(transactionId, nowIso().slice(0, 10));
         const reconcileDate = stringArg(args, "reconcile_date");
         return this.mcpWrite(
           bookId,
@@ -10537,6 +10547,14 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
               ...(stringArg(args, "currency") !== undefined
                 ? { currency: stringArg(args, "currency") }
                 : {}),
+              ...("terms_id" in args
+                ? {
+                    terms_id:
+                      args.terms_id === null
+                        ? null
+                        : (stringArg(args, "terms_id") ?? null),
+                  }
+                : {}),
               ...(stringArg(args, "ccard_account_id") !== undefined
                 ? { ccard_account_id: stringArg(args, "ccard_account_id") }
                 : {}),
@@ -10598,6 +10616,14 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
               ...(workday !== undefined ? { workday } : {}),
               ...(rate !== undefined ? { rate } : {}),
               ...(currency !== undefined ? { currency } : {}),
+              ...("terms_id" in args
+                ? {
+                    terms_id:
+                      args.terms_id === null
+                        ? null
+                        : (stringArg(args, "terms_id") ?? null),
+                  }
+                : {}),
               ...(ccard !== undefined ? { ccard_account_id: ccard } : {}),
             }),
           {
@@ -11177,6 +11203,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
   ): Promise<ReportSplit[]> {
     const document = await this.store.get(bookId);
     if (!document) return [];
+    const useSplitActionForNumber = document.bookOptions().useSplitActionForNumber;
     const { transactions } = document.transactionsMatching({
       ...(options.accountGuid !== undefined
         ? { accountGuid: options.accountGuid }
@@ -11192,7 +11219,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         date: transaction.datePosted,
         transactionGuid: transaction.guid,
         description: transaction.description,
-        transactionNum: transaction.num,
+        transactionNum: useSplitActionForNumber
+          ? split.action.trim() || transaction.num
+          : transaction.num,
         closing,
         voided: transaction.voided,
         reconcileState: split.reconcileState,
@@ -11300,9 +11329,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const bookCurrency = options.bookCurrency;
     const targetRef = { space: "CURRENCY", id: options.targetCurrency };
     const conversionDate = options.asOf ?? options.to ?? nowIso().slice(0, 10);
+    const upperBound = options.asOf ?? options.to;
     const { transactions } = document.transactionsMatching({
       ...(options.from !== undefined ? { from: options.from } : {}),
-      ...(options.to !== undefined ? { to: options.to } : {}),
+      ...(upperBound !== undefined ? { to: upperBound } : {}),
     });
     const quantities = new Map<string, Money>();
     for (const transaction of transactions) {
@@ -12432,6 +12462,21 @@ ${interestSection}
       guid,
       includeSubaccounts,
     );
+    const today = nowIso().slice(0, 10);
+    for (const row of rows) {
+      const checked = body[`cleared_${row.split.guid}`] === "on";
+      const newState = checked ? "c" : "n";
+      if (
+        (newState !== row.split.reconcileState || (action === "finish" && checked)) &&
+        document.transactionReadOnly(row.transactionGuid, today)
+      ) {
+        return this.reconcilePage(
+          c,
+          guid,
+          "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+        );
+      }
+    }
     for (const row of rows) {
       const checked = body[`cleared_${row.split.guid}`] === "on";
       if (checked) clearedTotal = addMoney(clearedTotal, row.split.value);
@@ -13610,6 +13655,8 @@ ${
     const accountTransactions = document.transactionsMatching({
       accountGuid: lot.accountGuid,
     }).transactions;
+    const displayNumber = (transaction: XmlTransaction): string =>
+      document.transactionDisplayNumber(transaction.guid, lot.accountGuid);
     const splits = accountTransactions.flatMap((tx) =>
       tx.splits
         .filter(
@@ -13633,13 +13680,13 @@ ${
     const splitRows = splits
       .map(
         ({ transaction, split }) =>
-          `<tr><td>${escapeHtml(transaction.datePosted.slice(0, 10))}</td><td>${escapeHtml(transaction.num)}</td><td>${escapeHtml(transaction.description)}</td><td>${escapeHtml(split.memo)}</td><td class="amount">${formatMoney(split.value, 100n)}</td><td><form method="post" action="/app/lots/${escapeHtml(lotId)}/splits" style="display:inline"><input type="hidden" name="action" value="clear"><input type="hidden" name="transaction_id" value="${escapeHtml(transaction.guid)}"><input type="hidden" name="split_id" value="${escapeHtml(split.guid)}"><button type="submit" class="secondary">Unlink</button></form></td></tr>`,
+          `<tr><td>${escapeHtml(transaction.datePosted.slice(0, 10))}</td><td>${escapeHtml(displayNumber(transaction))}</td><td>${escapeHtml(transaction.description)}</td><td>${escapeHtml(split.memo)}</td><td class="amount">${formatMoney(split.value, 100n)}</td><td><form method="post" action="/app/lots/${escapeHtml(lotId)}/splits" style="display:inline"><input type="hidden" name="action" value="clear"><input type="hidden" name="transaction_id" value="${escapeHtml(transaction.guid)}"><input type="hidden" name="split_id" value="${escapeHtml(split.guid)}"><button type="submit" class="secondary">Unlink</button></form></td></tr>`,
       )
       .join("");
     const freeSplitRows = freeSplits
       .map(
         ({ transaction, split }) =>
-          `<tr><td>${escapeHtml(transaction.datePosted.slice(0, 10))}</td><td>${escapeHtml(transaction.num)}</td><td>${escapeHtml(transaction.description)}</td><td>${escapeHtml(split.memo)}</td><td class="amount">${formatMoney(split.value, 100n)}</td><td class="amount">${escapeHtml(formatRational(split.quantity))}</td><td><form method="post" action="/app/lots/${escapeHtml(lotId)}/splits" style="display:inline"><input type="hidden" name="action" value="assign"><input type="hidden" name="transaction_id" value="${escapeHtml(transaction.guid)}"><input type="hidden" name="split_id" value="${escapeHtml(split.guid)}"><button type="submit" class="secondary">Link to lot</button></form></td></tr>`,
+          `<tr><td>${escapeHtml(transaction.datePosted.slice(0, 10))}</td><td>${escapeHtml(displayNumber(transaction))}</td><td>${escapeHtml(transaction.description)}</td><td>${escapeHtml(split.memo)}</td><td class="amount">${formatMoney(split.value, 100n)}</td><td class="amount">${escapeHtml(formatRational(split.quantity))}</td><td><form method="post" action="/app/lots/${escapeHtml(lotId)}/splits" style="display:inline"><input type="hidden" name="action" value="assign"><input type="hidden" name="transaction_id" value="${escapeHtml(transaction.guid)}"><input type="hidden" name="split_id" value="${escapeHtml(split.guid)}"><button type="submit" class="secondary">Link to lot</button></form></td></tr>`,
       )
       .join("");
     return c.html(
@@ -15389,9 +15436,12 @@ ${
       transactionsMatching(options: { accountGuid?: string }): {
         transactions: readonly XmlTransaction[];
       };
+      bookOptions?: () => { readonly useSplitActionForNumber: boolean };
     },
     accountGuid: string,
   ): ImportRow[] {
+    const useSplitActionForNumber =
+      document.bookOptions?.().useSplitActionForNumber ?? false;
     const names = new Map(
       document.accounts().map((account) => [account.guid, account.name]),
     );
@@ -15423,7 +15473,9 @@ ${
           amount: split.value,
           payee: transaction.description,
           memo: split.memo,
-          reference: transaction.num,
+          reference: useSplitActionForNumber
+            ? split.action.trim() || transaction.num
+            : transaction.num,
           category: singleCategory,
           splits: exportSplits,
           transactionGuid: transaction.guid,
@@ -15611,9 +15663,10 @@ ${
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     for (const [label, value] of [
@@ -15782,13 +15835,17 @@ ${body}
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     const currency = (c.req.query("currency") ?? "").trim();
-    const view = resolveReportView(c.req.query("view"));
+    const view = resolveReportView(
+      c.req.query("view") ??
+        this.preferenceRow(bookId, session.user_id).defaultReportView,
+    );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
 
     const totals = await this.periodActivityTotals(
@@ -15934,9 +15991,10 @@ ${body}
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
@@ -16014,7 +16072,10 @@ ${body}
     const today = nowIso().slice(0, 10);
     const asOf = (c.req.query("as_of") ?? today).trim() || today;
     const currency = (c.req.query("currency") ?? "").trim();
-    const view = resolveReportView(c.req.query("view"));
+    const view = resolveReportView(
+      c.req.query("view") ??
+        this.preferenceRow(bookId, session.user_id).defaultReportView,
+    );
 
     const totals = await this.accountBalanceTotals(
       bookId,
@@ -16093,9 +16154,10 @@ ${body}
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     const accountGuid = (c.req.query("account") ?? "").trim();
@@ -16216,9 +16278,10 @@ ${body}
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     const accountGuid = (c.req.query("account") ?? "").trim();
@@ -16310,9 +16373,10 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     const from = fromRaw || `${today.slice(0, 4)}-01-01`;
@@ -16391,9 +16455,10 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
@@ -16445,9 +16510,10 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
         ? kindRaw
         : "customer";
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
@@ -16504,9 +16570,10 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     for (const [label, value] of [
@@ -16535,11 +16602,24 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
       c.req.query("include_zero_lines") === "1" ||
       c.req.query("include_zero_lines") === "on";
     const showExpense = c.req.query("show_expense") !== "0";
+    const requestedList = (name: string): string[] | undefined => {
+      const values = c.req.queries(name);
+      if (!values) return undefined;
+      const cleaned = values
+        .flatMap((value) => value.split(","))
+        .map((value) => value.trim())
+        .filter(Boolean);
+      return cleaned;
+    };
+    const incomeAccountGuids = requestedList("income_account");
+    const expenseAccountGuids = requestedList("expense_account");
     const report = customerSummaryReport(document, {
       period: {
         ...(fromRaw ? { from: fromRaw } : {}),
         ...(toRaw ? { to: toRaw } : {}),
       },
+      ...(incomeAccountGuids !== undefined ? { incomeAccountGuids } : {}),
+      ...(expenseAccountGuids !== undefined ? { expenseAccountGuids } : {}),
       includeInactive,
       includeZeroLines,
       sortBy,
@@ -16629,9 +16709,10 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     for (const [label, value] of [
@@ -16962,9 +17043,10 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
@@ -17221,28 +17303,16 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     );
     const report = budgetReport(accounts, periods, cellsByAccount);
     const paths = accountRowPaths(accounts);
-    const balanceReport =
-      statement === "balance"
-        ? (() => {
-            const lastPeriod = periods.at(-1);
-            const asOf = lastPeriod
-              ? addDays(lastPeriod.end, -1)
-              : nowIso().slice(0, 10);
-            const actualByAccount = new Map(
-              accounts.map((account) => [
-                account.guid,
-                document.accountBalanceAsOf(account.guid, asOf),
-              ]),
-            );
-            return {
-              ...report,
-              rows: report.rows.map((row) => ({
-                ...row,
-                totalActual: actualByAccount.get(row.guid) ?? money(0n),
-              })),
-            };
-          })()
-        : report;
+    const lastPeriod = periods.at(-1);
+    const balanceAsOf = lastPeriod
+      ? addDays(lastPeriod.end, -1)
+      : nowIso().slice(0, 10);
+    const actualBalances = new Map(
+      accounts.map((account) => [
+        account.guid,
+        document.accountBalanceAsOf(account.guid, balanceAsOf),
+      ]),
+    );
     const tableRows = (
       rows: readonly {
         guid: string;
@@ -17271,7 +17341,7 @@ ${tableRows(income.rows) || `<tr><td colspan="4">No budgeted or actual income/ex
 <tr class="total grand-total"><td>Net income</td><td class="amount">${formatReportMoney(income.actual.netIncome)}</td><td class="amount">${formatReportMoney(income.budgeted.netIncome)}</td><td class="amount">${formatReportMoney(income.variance.netIncome)}</td></tr>
 </tbody></table>`;
     } else {
-      const balance = budgetBalanceSheet(balanceReport, accounts);
+      const balance = budgetBalanceSheet(report, accounts, { actualBalances });
       title = `Budget Balance Sheet — ${budget.name}`;
       body = `<table><thead><tr><th>Account</th><th class="amount">Actual</th><th class="amount">Budgeted</th><th class="amount">Variance</th></tr></thead><tbody>
 ${tableRows(balance.rows) || `<tr><td colspan="4">No budgeted or actual balance-sheet activity.</td></tr>`}
@@ -17343,9 +17413,10 @@ ${body}
     const accounts = await this.reportAccountRows(bookId);
     const book = this.bookById(bookId);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session.user_id,
       today,
     );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
@@ -17590,9 +17661,11 @@ ${body}
     const bookId = c.get("bookId");
     const accounts = await this.reportAccountRows(bookId);
     const today = nowIso().slice(0, 10);
-    const { from: fromRaw, to: toRaw } = resolveDateRange(
-      c.req.query("from"),
-      c.req.query("to"),
+    const session = await this.currentSession(c);
+    const { from: fromRaw, to: toRaw } = await this.reportDateRange(
+      c,
+      bookId,
+      session?.user_id ?? "",
       today,
     );
     const period = { ...(fromRaw && { from: fromRaw }), ...(toRaw && { to: toRaw }) };
@@ -18298,7 +18371,16 @@ ${
     const guid = c.req.param("guid") ?? "";
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
+    const documentDate = (value: string): string => {
+      try {
+        return document.formatFancyDate(value);
+      } catch {
+        return value.slice(0, 10);
+      }
+    };
     let documentNumber = "";
+    let documentBillingId = "";
+    let documentTermsGuid: string | null = null;
     let partyName = "Unknown";
     let partyAddress: string[] = [];
     let opened = "";
@@ -18313,6 +18395,7 @@ ${
       description: string;
       action: string;
       notes: string;
+      paymentType?: string | null;
       date: string;
       quantity: Money;
       unitPrice: Money;
@@ -18325,6 +18408,8 @@ ${
       const job = document.job(invoice.ownerGuid);
       const employee = document.employee(invoice.ownerGuid);
       documentNumber = invoice.invoiceNumber;
+      documentBillingId = invoice.billingId;
+      documentTermsGuid = invoice.termsGuid;
       partyName =
         invoice.ownerType === "gncJob"
           ? (job?.name ?? "Unknown")
@@ -18360,6 +18445,8 @@ ${
       const employee = document.employee(bill.ownerGuid);
       const job = document.job(bill.ownerGuid);
       documentNumber = bill.billNumber;
+      documentBillingId = bill.billingId;
+      documentTermsGuid = bill.termsGuid;
       partyName =
         bill.ownerType === "gncEmployee"
           ? (employee?.username ?? "Unknown")
@@ -18376,6 +18463,7 @@ ${
         description: entry.description,
         action: entry.action,
         notes: entry.notes,
+        paymentType: entry.paymentType,
         date: entry.date,
         quantity: entry.quantity,
         unitPrice: entry.unitPrice,
@@ -18399,11 +18487,12 @@ ${
         const lineDetails = [
           line.action ? `Action: ${line.action}` : "",
           line.notes ? `Notes: ${line.notes}` : "",
+          line.paymentType ? `Payment: ${line.paymentType}` : "",
         ]
           .filter(Boolean)
           .join(" · ");
         const descriptionCell = `${escapeHtml(line.description)}${lineDetails ? `<div class="muted" style="font-size:0.85em">${escapeHtml(lineDetails)}</div>` : ""}`;
-        return `<tr><td>${escapeHtml(line.date.slice(0, 10))}</td><td>${descriptionCell}</td><td class="amount">${escapeHtml(formatMoney(line.quantity, 10_000n))}</td><td class="amount">${escapeHtml(formatMoney(line.unitPrice, 100n))}</td>${pricingCells}<td class="amount">${escapeHtml(formatMoney(line.totals.total, 100n))}</td></tr>`;
+        return `<tr><td>${escapeHtml(documentDate(line.date))}</td><td>${descriptionCell}</td><td class="amount">${escapeHtml(formatMoney(line.quantity, 10_000n))}</td><td class="amount">${escapeHtml(formatMoney(line.unitPrice, 100n))}</td>${pricingCells}<td class="amount">${escapeHtml(formatMoney(line.totals.total, 100n))}</td></tr>`;
       })
       .join("");
     const columnCount = hasPricing ? 7 : 5;
@@ -18431,6 +18520,8 @@ ${
       ? (requestedStyle as InvoicePrintStyle)
       : info.invoiceStyle;
     const companyName = info.companyName || this.activeBook(c).name;
+    const taxNumber = document.bookOptions().taxNumber;
+    const terms = documentTermsGuid ? document.billTerm(documentTermsGuid) : undefined;
     const companyAddressLines = info.companyAddress
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -18445,13 +18536,14 @@ ${
     const companyBlock = `<div>
 ${companyName ? `<div style="font-size:1.3rem;font-weight:700">${escapeHtml(companyName)}</div>` : ""}
 ${info.companyId ? `<div>${escapeHtml(style === "tax" ? "Tax / Company ID" : "Company ID")}: ${escapeHtml(info.companyId)}</div>` : ""}
+${taxNumber ? `<div>Tax Number: ${escapeHtml(taxNumber)}</div>` : ""}
 ${companyAddressLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
 ${companyContact.length > 0 ? `<div class="muted">${escapeHtml(companyContact.join(" · "))}</div>` : ""}
 </div>`;
     const partyLabel =
       kind === "invoice" ? "Bill to" : isEmployeeVoucher ? "Employee" : "Vendor";
     const partyBlock = `<div><div style="font-weight:700">${escapeHtml(partyLabel)}: ${escapeHtml(partyName)}</div>${partyAddress.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}</div>`;
-    const metaBlock = `<div style="text-align:right"><div><strong>Number:</strong> ${escapeHtml(documentNumber)}</div><div><strong>Opened:</strong> ${escapeHtml(opened.slice(0, 10))}</div>${posted ? `<div><strong>Posted:</strong> ${escapeHtml(posted.slice(0, 10))}</div>` : `<div class="muted">Draft (not posted)</div>`}</div>`;
+    const metaBlock = `<div style="text-align:right"><div><strong>Number:</strong> ${escapeHtml(documentNumber)}</div>${documentBillingId ? `<div><strong>Billing ID:</strong> ${escapeHtml(documentBillingId)}</div>` : ""}${terms ? `<div><strong>Terms:</strong> ${escapeHtml(terms.name)}</div>` : ""}<div><strong>Opened:</strong> ${escapeHtml(documentDate(opened))}</div>${posted ? `<div><strong>Posted:</strong> ${escapeHtml(documentDate(posted))}</div>` : `<div class="muted">Draft (not posted)</div>`}</div>`;
     const tableBlock = `<table${style === "compact" ? ' style="font-size:0.9rem"' : ""}><thead><tr><th>Date</th><th>Description</th><th class="amount">Qty</th><th class="amount">Unit price</th>${pricingHeaders}<th class="amount">Amount</th></tr></thead><tbody>${rows || `<tr><td colspan="${columnCount}">No lines.</td></tr>`}${summaryRows}<tr class="total grand-total"><td colspan="${columnCount - 1}">Total</td><td class="amount">${escapeHtml(formatMoney(total, 100n))}</td></tr></tbody></table>`;
     const notesBlock = notes ? `<h2>Notes</h2><p>${escapeHtml(notes)}</p>` : "";
     const footerBlock = info.invoiceFooter
@@ -18547,7 +18639,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Journal and register",
-        "Post a balanced entry from the Journal, with optional check/reference number, transaction currency, linked file or URL (GnuCash Associate File/Location), notes and multi-split entries (the form starts with 12 rows and accepts more posted split rows; description autocompletes from recent transactions). Filter the Journal by text, account (optionally Include subaccounts / Open subaccounts), date range, split amount range and reconcile state; click a split's account name to jump to that account's register. Actions &rarr; Auto clear (also on an account's edit page) marks the unique subset of uncleared splits that reaches an ending balance, refusing ambiguous or unreachable balances without changing anything. Every split keeps an exact fraction, and the accounts update immediately. Open a transaction to view its full splits and metadata, edit its date, description, check number, currency, linked location, notes or splits (with memo and action) in place, duplicate it with fresh split ids, or delete it with an explicit confirmation; Void, Unvoid and Reverse remain available for audit-friendly removal, and every change is audited.",
+        "Post a balanced entry from the Journal, with optional check/reference number, transaction currency, linked file or URL (GnuCash Associate File/Location), notes and multi-split entries (the form starts with 12 rows and accepts more posted split rows; description autocompletes from recent transactions). Filter the Journal by text, account (optionally Include subaccounts / Open subaccounts), date range, split amount range and reconcile state; click a split's account name to jump to that account's register. Actions &rarr; Auto clear (also on an account's edit page) marks the unique subset of uncleared splits that reaches an ending balance, refusing ambiguous or unreachable balances without changing anything. Every split keeps an exact fraction, and the accounts update immediately. Open a transaction to view its full splits and metadata, edit its date, description, check number, currency, linked location, notes or splits (with memo and action) in place, duplicate it with fresh split ids, or delete it with an explicit confirmation; Void, Unvoid and Reverse remain available for audit-friendly removal, and every change is audited. Placeholder accounts cannot receive postings. Book Options &rarr; Day Threshold for Read-Only Transactions locks older transactions against edit/delete/void/reverse/duplicate, and Use Split Action Field for Number shows the split Action as Num in registers and reports (the transaction number is shown as T-Num).",
       ],
       [
         "Importing a bank statement",
@@ -18571,7 +18663,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Invoices, bills and receipts",
-        "Customers, vendors, employees and jobs hold their full GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, shipping address, billing terms, tax-included override/tax table, discount percentage and credit limit; employees include address, rate, workday, language, access control and credit card; jobs carry owner, reference, number, active state and GnuCash Rate. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; headers carry a document currency, active flag, GnuCash Document Link and chargeback project/amount; lines support optional Action, Notes, bill Payment type, tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal, Tax Invoice or Receipt layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact and a custom footer. Business lists carry Find-style filters, Invoices/Bills Due Reminders live at Due reminders, Business Linked Documents lists every invoice/bill with a Document Link, and the Lots page links each lot to an editor for its title, notes and linked splits. Receipts capture an expense and image together on the web.",
+        "Customers, vendors, employees and jobs hold their GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, billing terms, tax-included override/tax table and currency, with customers also carrying shipping address, discount percentage and credit limit; employees include address, rate, workday, language, access control, payment terms and credit card; jobs carry owner, reference, number, active state and GnuCash Rate. New invoices/bills and lines inherit the owner's default currency, terms, tax table, tax-included mode and (for customers) discount, and job Billing IDs flow onto new documents. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; headers carry a document currency, active flag, GnuCash Document Link and chargeback project/amount; lines support optional Action, Notes, bill Payment type, tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal, Tax Invoice or Receipt layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact, Tax Number, billing/terms details and a custom footer; Receipt is a customer sales-invoice layout (bills and credit notes use the other four). Business lists carry Find-style filters, Invoices/Bills Due Reminders live at Due reminders, Business Linked Documents lists every invoice/bill with a Document Link, and the Lots page links each lot to an editor for its title, notes and linked splits. Receipts capture an expense and image together on the web.",
       ],
       [
         "Budgets, prices and conversion",
@@ -18603,7 +18695,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Settings and security",
-        "Two-factor authentication protects the hosted book. Settings is where you rename the book, edit the Book Options company details and invoice/bill print layout and footer, change your password, see backups and version history, and manage linked banks and AI connections.",
+        "Two-factor authentication protects the hosted book. Settings is where you rename the book, edit the GnuCash Book Options (company details, trading accounts, enforced read-only day threshold, split-action numbering, default tax tables, Fancy Date Format, tax number and all document counters) and invoice/bill print layout and footer, change your password, see backups and version history, and manage linked banks and AI connections.",
       ],
     ];
     return c.html(
@@ -18914,18 +19006,27 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
       txs.map((tx) => tx.guid),
     );
     const statementImports = this.statementImportMap(bookId);
+    const journalToday = nowIso().slice(0, 10);
     const items = txs
       .map((tx) => {
+        const readOnly = document
+          ? document.transactionReadOnly(tx.guid, journalToday)
+          : false;
+        const displayNum = document
+          ? document.transactionDisplayNumber(tx.guid, accountFilter || undefined)
+          : tx.num;
         const rows = tx.splits
           .map(
             (split) =>
               `<li><span><a href="/app/journal?account=${escapeHtml(split.accountGuid)}">${escapeHtml(accounts.get(split.accountGuid) ?? "?")}</a></span><span class="amount">${formatMoney(split.value, 100n)}</span></li>`,
           )
           .join("");
-        const voidControls = tx.voided
-          ? `<p class="muted">Voided: ${escapeHtml(tx.voidReason ?? "")} (${escapeHtml(tx.voidTime?.slice(0, 10) ?? "")})</p>
+        const voidControls = readOnly
+          ? `<p class="muted">Read-only under this book's Day Threshold for Read-Only Transactions; edit, void, reverse and duplicate are disabled.</p>`
+          : tx.voided
+            ? `<p class="muted">Voided: ${escapeHtml(tx.voidReason ?? "")} (${escapeHtml(tx.voidTime?.slice(0, 10) ?? "")})</p>
 <form method="post" action="/app/journal/${escapeHtml(tx.guid)}/unvoid"><button type="submit" class="secondary">Unvoid</button></form>`
-          : `<details>
+            : `<details>
 <summary>Void</summary>
 <form method="post" action="/app/journal/${escapeHtml(tx.guid)}/void">
 <label for="void-reason-${escapeHtml(tx.guid)}">Void reason</label>
@@ -18984,7 +19085,7 @@ ${rows.length === 200 ? `<p class="muted">Showing the most recent 200 matching e
               : provenance?.source_kind === "scheduled"
                 ? ` · <a href="/app/scheduled">Scheduled transactions</a>`
                 : "";
-        return `<div class="card" style="margin-bottom:1rem"><h2 style="margin:0"><a href="/app/journal/${escapeHtml(tx.guid)}">${escapeHtml(tx.description)}</a>${tx.voided ? ` <span class="chip">VOID</span>` : ""}</h2><p class="muted">${escapeHtml(tx.datePosted.slice(0, 10))}</p>${sourceLine}<ul class="journal">${rows}</ul>${printCheckLink}<p><a href="/app/journal/${escapeHtml(tx.guid)}">View source, attachments &amp; audit history</a>${receiptLink}${statementLink}${sourceLink}</p>${voidControls}</div>`;
+        return `<div class="card" style="margin-bottom:1rem"><h2 style="margin:0"><a href="/app/journal/${escapeHtml(tx.guid)}">${escapeHtml(tx.description)}</a>${tx.voided ? ` <span class="chip">VOID</span>` : ""}${readOnly ? ` <span class="chip">Read-only</span>` : ""}</h2><p class="muted">${escapeHtml(tx.datePosted.slice(0, 10))}${displayNum ? ` · Num ${escapeHtml(displayNum)}` : ""}${displayNum !== tx.num && tx.num ? ` · T-Num ${escapeHtml(tx.num)}` : ""}</p>${sourceLine}<ul class="journal">${rows}</ul>${printCheckLink}<p><a href="/app/journal/${escapeHtml(tx.guid)}">View source, attachments &amp; audit history</a>${receiptLink}${statementLink}${sourceLink}</p>${voidControls}</div>`;
       })
       .join("");
     const reviewBanner = due.review.length
@@ -19226,6 +19327,8 @@ ${rows}
     const document = await this.store.get(bookId);
     const tx = document?.transaction(guid);
     if (!document || !tx) return c.text("Transaction not found", 404);
+    const readOnly = document.transactionReadOnly(guid, nowIso().slice(0, 10));
+    const displayNum = document.transactionDisplayNumber(guid);
     const accountRows = new Map(
       document.accounts().map((account) => [account.guid, account]),
     );
@@ -19403,11 +19506,15 @@ ${rows}
       this.appPage(
         c,
         "Transaction source",
-        `<h1>${escapeHtml(tx.description)}${tx.voided ? ` <span class="chip">VOID</span>` : ""}</h1>
-<p class="muted">${escapeHtml(tx.datePosted.slice(0, 10))}${tx.num ? ` · Num ${escapeHtml(tx.num)}` : ""}${tx.currency ? ` · Currency ${escapeHtml(tx.currency.id)}` : ""} · <a href="/app/journal">Back to General Journal</a></p>
+        `<h1>${escapeHtml(tx.description)}${tx.voided ? ` <span class="chip">VOID</span>` : ""}${readOnly ? ` <span class="chip">Read-only</span>` : ""}</h1>
+<p class="muted">${escapeHtml(tx.datePosted.slice(0, 10))}${displayNum ? ` · Num ${escapeHtml(displayNum)}` : ""}${displayNum !== tx.num && tx.num ? ` · T-Num ${escapeHtml(tx.num)}` : ""}${tx.currency ? ` · Currency ${escapeHtml(tx.currency.id)}` : ""} · <a href="/app/journal">Back to General Journal</a></p>
 <div class="actions">
-${tx.voided ? "" : `<a class="button secondary" href="/app/journal/${escapeHtml(guid)}/edit">Edit transaction</a>`}
-<a class="button secondary" href="/app/journal/${escapeHtml(guid)}/delete/confirm">Delete transaction</a>
+${
+  readOnly
+    ? `<p class="muted">This transaction is read-only under this book's Day Threshold for Read-Only Transactions.</p>`
+    : `${tx.voided ? "" : `<a class="button secondary" href="/app/journal/${escapeHtml(guid)}/edit">Edit transaction</a>`}
+<a class="button secondary" href="/app/journal/${escapeHtml(guid)}/delete/confirm">Delete transaction</a>`
+}
 </div>
 <div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Splits</h2><ul class="journal">${splitsHtml}</ul>${tx.notes ? `<h2>Notes</h2><p>${escapeHtml(tx.notes)}</p>` : ""}</div>
 <div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Source &amp; entry</h2>
@@ -19422,7 +19529,7 @@ ${attachments.length > 0 ? `<h3>Attachments &amp; related records</h3><ul>${atta
 <table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Description</th></tr></thead><tbody>${fallbackAuditRow}${auditRowsHtml || (fallbackAuditRow ? "" : `<tr><td colspan="4"><span class="muted">No audit history rows are linked to this transaction.</span></td></tr>`)}</tbody></table>
 </div>
 ${
-  tx.voided
+  tx.voided || readOnly
     ? ""
     : `<div class="card"><h2 style="margin-top:0">Duplicate transaction</h2>
 <p class="muted">Creates a new unreconciled copy with fresh split ids, keeping the same accounts, amounts, quantities, memos and actions.</p>
@@ -19462,6 +19569,18 @@ ${
     const document = await this.store.get(bookId);
     const tx = document?.transaction(guid);
     if (!document || !tx) return c.text("Transaction not found", 404);
+    if (document.transactionReadOnly(guid, nowIso().slice(0, 10))) {
+      return c.html(
+        this.appPage(
+          c,
+          "Edit transaction",
+          `<h1>Edit transaction</h1>
+<p class="error">This transaction is read-only under this book's Day Threshold for Read-Only Transactions.</p>
+<p><a href="/app/journal/${escapeHtml(guid)}">Back to transaction</a></p>`,
+        ),
+        400,
+      );
+    }
     if (tx.voided) {
       return c.html(
         this.appPage(
@@ -19581,6 +19700,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const document = await this.store.get(bookId);
     const tx = document?.transaction(guid);
     if (!document || !tx) return c.text("Transaction not found", 404);
+    if (document.transactionReadOnly(guid, nowIso().slice(0, 10))) {
+      return c.text(
+        "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+        400,
+      );
+    }
     if (tx.voided)
       return c.text("Voided transactions cannot be edited; unvoid it first.", 400);
     const body = await c.req.parseBody();
@@ -19621,7 +19746,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       );
     }
     const visibleRows = await this.visibleAccountRows(bookId);
-    const accounts = new Set(visibleRows.map((row) => row.guid));
+    const accountByGuid = new Map(visibleRows.map((row) => [row.guid, row]));
     const existingByGuid = new Map(tx.splits.map((split) => [split.guid, split]));
     const rowCount = Math.max(
       Book.SPLIT_ROWS,
@@ -19667,11 +19792,19 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "Enter an amount for every split used.",
         );
       }
-      if (!accounts.has(account)) {
+      const selectedAccount = account ? accountByGuid.get(account) : undefined;
+      if (!selectedAccount) {
         return this.editTransactionPage(
           c,
           guid,
           "Choose a valid account for every split used.",
+        );
+      }
+      if (selectedAccount.placeholder) {
+        return this.editTransactionPage(
+          c,
+          guid,
+          "Placeholder accounts group other accounts and cannot receive postings; choose a different account.",
         );
       }
       let value: Money;
@@ -19823,6 +19956,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const document = await this.store.get(bookId);
     const tx = document?.transaction(guid);
     if (!document || !tx) return c.text("Transaction not found", 404);
+    if (document.transactionReadOnly(guid, nowIso().slice(0, 10))) {
+      return c.text(
+        "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+        400,
+      );
+    }
     const total = tx.splits.reduce(
       (sum, split) => addMoney(sum, split.value),
       money(0n),
@@ -19856,6 +19995,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const document = await this.store.get(bookId);
     const tx = document?.transaction(guid);
     if (!document || !tx) return c.text("Transaction not found", 404);
+    if (document.transactionReadOnly(guid, nowIso().slice(0, 10))) {
+      return c.text(
+        "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+        400,
+      );
+    }
     const description = tx.description;
     document.deleteTransaction(guid);
     await this.store.save(bookId, document, nowIso());
@@ -19885,7 +20030,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
     const currency = currencyRaw || defaultCurrency;
     const visibleRows = await this.visibleAccountRows(bookId);
-    const accounts = new Set(visibleRows.map((row) => row.guid));
+    const accountByGuid = new Map(visibleRows.map((row) => [row.guid, row]));
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return this.newTransactionPage(c, "Enter a valid date.");
     }
@@ -19932,10 +20077,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       const memo = formValue(body, `split-memo-${index}`);
       const action = formValue(body, `split-action-${index}`);
       if (!account && !amountText) continue;
-      if (!accounts.has(account)) {
+      const selectedAccount = account ? accountByGuid.get(account) : undefined;
+      if (!selectedAccount) {
         return this.newTransactionPage(
           c,
           "Choose a valid account for every split used.",
+        );
+      }
+      if (selectedAccount.placeholder) {
+        return this.newTransactionPage(
+          c,
+          "Placeholder accounts group other accounts and cannot receive postings; choose a different account.",
         );
       }
       let value: Money;
@@ -20199,7 +20351,7 @@ ${rows}
     const start = formValue(body, "start");
     const bookId = c.get("bookId");
     const visibleRows = await this.visibleAccountRows(bookId);
-    const accounts = new Set(visibleRows.map((row) => row.guid));
+    const accountByGuid = new Map(visibleRows.map((row) => [row.guid, row]));
     const currency =
       formValue(body, "currency") || this.bookById(bookId)?.currency || "USD";
 
@@ -20267,10 +20419,17 @@ ${rows}
       const memo = formValue(body, `split-memo-${index}`);
       const action = formValue(body, `split-action-${index}`);
       if (!account && !amountText) continue;
-      if (!accounts.has(account)) {
+      const selectedAccount = account ? accountByGuid.get(account) : undefined;
+      if (!selectedAccount) {
         return this.newScheduledTransactionPage(
           c,
           "Choose a valid account for every split used.",
+        );
+      }
+      if (selectedAccount.placeholder) {
+        return this.newScheduledTransactionPage(
+          c,
+          "Placeholder accounts group other accounts and cannot receive postings; choose a different account.",
         );
       }
       let value: Money;
@@ -20517,7 +20676,7 @@ ${splitRows}
     const currency = formValue(body, "currency");
     const start = formValue(body, "start");
     const visibleRows = await this.visibleAccountRows(bookId);
-    const accounts = new Set(visibleRows.map((row) => row.guid));
+    const accountByGuid = new Map(visibleRows.map((row) => [row.guid, row]));
 
     if (!name || name.length > 200) {
       return this.editScheduledTransactionPage(c, "Enter a name.");
@@ -20597,10 +20756,17 @@ ${splitRows}
       const memo = formValue(body, `split-memo-${index}`);
       const action = formValue(body, `split-action-${index}`);
       if (!account && !amountText) continue;
-      if (!accounts.has(account)) {
+      const selectedAccount = account ? accountByGuid.get(account) : undefined;
+      if (!selectedAccount) {
         return this.editScheduledTransactionPage(
           c,
           "Choose a valid account for every split used.",
+        );
+      }
+      if (selectedAccount.placeholder) {
+        return this.editScheduledTransactionPage(
+          c,
+          "Placeholder accounts group other accounts and cannot receive postings; choose a different account.",
         );
       }
       let value: Money;
@@ -21752,6 +21918,15 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const guid = c.req.param("guid") ?? "";
     const document = await this.store.get(bookId);
     if (document) {
+      if (
+        document.transaction(guid) &&
+        document.transactionReadOnly(guid, nowIso().slice(0, 10))
+      ) {
+        return c.text(
+          "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+          400,
+        );
+      }
       const body = await c.req.parseBody();
       const reason = formValue(body, "reason");
       const description = document.transaction(guid)?.description ?? guid;
@@ -21781,6 +21956,15 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const guid = c.req.param("guid") ?? "";
     const document = await this.store.get(bookId);
     if (document) {
+      if (
+        document.transaction(guid) &&
+        document.transactionReadOnly(guid, nowIso().slice(0, 10))
+      ) {
+        return c.text(
+          "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+          400,
+        );
+      }
       const description = document.transaction(guid)?.description ?? guid;
       try {
         document.unvoidTransaction(guid);
@@ -21809,6 +21993,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const guid = c.req.param("guid") ?? "";
     const original = document?.transaction(guid);
     if (!document || !original) return c.text("Transaction not found", 404);
+    if (document.transactionReadOnly(guid, nowIso().slice(0, 10))) {
+      return c.text(
+        "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+        400,
+      );
+    }
     const body = await c.req.parseBody();
     const date = formValue(body, "date");
     const num = formValue(body, "num");
@@ -21863,6 +22053,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const guid = c.req.param("guid") ?? "";
     const original = document?.transaction(guid);
     if (!document || !original) return c.text("Transaction not found", 404);
+    if (document.transactionReadOnly(guid, nowIso().slice(0, 10))) {
+      return c.text(
+        "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+        400,
+      );
+    }
     const body = await c.req.parseBody();
     const date = formValue(body, "date");
     const description = formValue(body, "description");
@@ -22063,7 +22259,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         case "NOTES":
           return tx.notes;
         case "CHECK_NUMBER":
-          return tx.num;
+          return document.transactionDisplayNumber(guid, chosen.split.accountGuid);
         case "ACTION":
           return actions;
         case "ADDRESS":
@@ -22222,7 +22418,7 @@ ${itemsHtml}
         `<h1>Preferences</h1>
 ${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<p class="muted">Session UI and accounting-period defaults for this book and user. Stored in <code>gcw_preferences</code>; explicit report dates always override the default.</p>
+<p class="muted">Session UI and accounting-period defaults for this book and user. Stored in <code>gcw_preferences</code>; the default report range is used by report pages and exports when explicit from/to dates are omitted, the default view applies to Balance Sheet, Income Statement and Account Summary, and explicit report parameters always override.</p>
 <form method="post" action="/app/settings/preferences" class="card form-card">
 <label for="default_report_range">Accounting period / default report date range</label>
 <select id="default_report_range" name="default_report_range">${rangeOptions}</select>
@@ -25978,7 +26174,9 @@ ${this.customerFormFields(document, undefined, this.bookById(bookId)?.currency ?
     const termsOptions = this.businessTermsOptions(document, customer?.termsGuid);
     const taxTableOptions = this.businessTaxTableOptions(
       document,
-      customer?.taxTableGuid,
+      customer
+        ? customer.taxTableGuid
+        : document?.bookOptions().defaultCustomerTaxTableGuid,
     );
     return `<label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(customer?.name ?? "")}">
@@ -26109,6 +26307,10 @@ ${this.customerFormFields(document, undefined, this.bookById(bookId)?.currency ?
     if (currency.length > 12) return this.newCustomerPage(c, "Enter a valid currency.");
     const extras = this.parseBusinessAccountExtras(document, body);
     if ("error" in extras) return this.newCustomerPage(c, extras.error);
+    const createExtras =
+      "tax_table" in body
+        ? extras
+        : (({ taxTableGuid: _ignored, ...rest }) => rest)(extras);
     const amounts = this.parseCustomerAmounts(body);
     if ("error" in amounts) return this.newCustomerPage(c, amounts.error);
     const customerNumber =
@@ -26136,7 +26338,7 @@ ${this.customerFormFields(document, undefined, this.bookById(bookId)?.currency ?
         shippingEmail: formValue(body, "shipping_email"),
         notes: formValue(body, "notes"),
         active: "active_present" in body ? body.active === "on" : true,
-        ...extras,
+        ...createExtras,
         ...amounts,
         currency: { space: "CURRENCY", id: currency },
       },
@@ -26286,7 +26488,7 @@ ${this.customerFormFields(document, customer)}
     document: { accounts(): XmlAccount[] } | null,
   ): XmlAccount[] {
     return (document?.accounts() ?? []).filter(
-      (account) => isAssetAccountType(account.type) && !account.placeholder,
+      (account) => account.type === "RECEIVABLE" && !account.placeholder,
     );
   }
 
@@ -26367,6 +26569,87 @@ ${this.customerFormFields(document, customer)}
     return this.customerJobOptions(document, selected);
   }
 
+  private invoiceOwnerDefaults(
+    document: GncXmlDocument,
+    ownerType: "gncCustomer" | "gncJob",
+    ownerGuid: string,
+  ): {
+    currency?: string | undefined;
+    termsGuid: string | null;
+    billingId: string;
+    taxTableGuid: string | null;
+    taxIncluded: boolean;
+    discount: Money;
+  } {
+    const job = ownerType === "gncJob" ? document.job(ownerGuid) : undefined;
+    const customer =
+      ownerType === "gncCustomer"
+        ? document.customer(ownerGuid)
+        : job?.ownerType === "gncCustomer"
+          ? document.customer(job.ownerGuid)
+          : undefined;
+    return {
+      ...(customer?.currency?.id ? { currency: customer.currency.id } : {}),
+      termsGuid: customer?.termsGuid ?? null,
+      billingId: job?.reference.trim() ?? "",
+      taxTableGuid: customer?.taxTableGuid ?? null,
+      taxIncluded: customer?.taxIncluded === "YES",
+      discount: customer?.discount ?? money(0n, 10_000n),
+    };
+  }
+
+  private billOwnerDefaults(
+    document: GncXmlDocument,
+    ownerType: "gncVendor" | "gncEmployee" | "gncJob",
+    ownerGuid: string,
+  ): {
+    currency?: string | undefined;
+    termsGuid: string | null;
+    billingId: string;
+    taxTableGuid: string | null;
+    taxIncluded: boolean;
+  } {
+    const job = ownerType === "gncJob" ? document.job(ownerGuid) : undefined;
+    const vendor =
+      ownerType === "gncVendor"
+        ? document.vendor(ownerGuid)
+        : job?.ownerType === "gncVendor"
+          ? document.vendor(job.ownerGuid)
+          : undefined;
+    const employee =
+      ownerType === "gncEmployee" ? document.employee(ownerGuid) : undefined;
+    return {
+      ...(vendor?.currency?.id || employee?.currency?.id
+        ? { currency: vendor?.currency?.id ?? employee?.currency?.id }
+        : {}),
+      termsGuid: vendor?.termsGuid ?? employee?.termsGuid ?? null,
+      billingId: job?.reference.trim() ?? "",
+      taxTableGuid: vendor?.taxTableGuid ?? null,
+      taxIncluded: vendor?.taxIncluded === "YES",
+    };
+  }
+
+  private invoiceLineDefaults(
+    document: GncXmlDocument,
+    invoice: { readonly ownerType: string; readonly ownerGuid: string },
+  ) {
+    const ownerType = invoice.ownerType === "gncJob" ? "gncJob" : "gncCustomer";
+    return this.invoiceOwnerDefaults(document, ownerType, invoice.ownerGuid);
+  }
+
+  private billLineDefaults(
+    document: GncXmlDocument,
+    bill: { readonly ownerType: string; readonly ownerGuid: string },
+  ) {
+    const ownerType =
+      bill.ownerType === "gncEmployee"
+        ? "gncEmployee"
+        : bill.ownerType === "gncJob"
+          ? "gncJob"
+          : "gncVendor";
+    return this.billOwnerDefaults(document, ownerType, bill.ownerGuid);
+  }
+
   private businessLinePricingFields(
     document: GncXmlDocument,
     entry?: {
@@ -26377,23 +26660,34 @@ ${this.customerFormFields(document, customer)}
       readonly taxIncluded: boolean;
       readonly taxTableGuid: string | null;
     },
+    defaults?: {
+      readonly discount?: Money;
+      readonly taxIncluded?: boolean;
+      readonly taxTableGuid?: string | null;
+    },
   ): string {
+    const selectedTaxTable = entry
+      ? entry.taxTableGuid
+      : (defaults?.taxTableGuid ?? null);
     const taxTables = document
       .taxTables()
       .map(
         (table) =>
-          `<option value="${escapeHtml(table.guid)}"${table.guid === entry?.taxTableGuid ? " selected" : ""}>${escapeHtml(table.name)}</option>`,
+          `<option value="${escapeHtml(table.guid)}"${table.guid === selectedTaxTable ? " selected" : ""}>${escapeHtml(table.name)}</option>`,
       )
       .join("");
-    const discountValue = entry
-      ? formatDecimal(entry.discount, 4).replace(/0+$/, "").replace(/\.$/, "")
+    const discountSource = entry?.discount ?? defaults?.discount;
+    const discountValue = discountSource
+      ? formatDecimal(discountSource, 4).replace(/0+$/, "").replace(/\.$/, "")
       : "0";
     const discountType = entry?.discountType ?? "PERCENT";
     const discountHow = entry?.discountHow ?? "PRETAX";
+    const taxable = entry?.taxable ?? selectedTaxTable !== null;
+    const taxIncluded = entry?.taxIncluded ?? defaults?.taxIncluded ?? false;
     return `<label for="tax_table">Tax table (optional)</label>
 <select id="tax_table" name="tax_table"><option value="">None</option>${taxTables}</select>
-<label><input type="checkbox" name="taxable"${entry?.taxable ? " checked" : ""}> Taxable</label>
-<label><input type="checkbox" name="tax_included"${entry?.taxIncluded ? " checked" : ""}> Tax included in price</label>
+<label><input type="checkbox" name="taxable"${taxable ? " checked" : ""}> Taxable</label>
+<label><input type="checkbox" name="tax_included"${taxIncluded ? " checked" : ""}> Tax included in price</label>
 <label for="discount">Discount</label>
 <input id="discount" name="discount" inputmode="decimal" value="${escapeHtml(discountValue)}">
 <label for="discount_type">Discount type</label>
@@ -26405,6 +26699,11 @@ ${this.customerFormFields(document, customer)}
   private parseBusinessLinePricing(
     document: GncXmlDocument,
     body: Record<string, unknown>,
+    defaults?: {
+      readonly discount?: Money;
+      readonly taxIncluded?: boolean;
+      readonly taxTableGuid?: string | null;
+    },
   ):
     | {
         discount: Money;
@@ -26415,20 +26714,33 @@ ${this.customerFormFields(document, customer)}
         taxTableGuid: string | null;
       }
     | { error: string } {
-    const discountTypeRaw = formValue(body, "discount_type") || "PERCENT";
+    const discountTypeRaw =
+      "discount_type" in body
+        ? formValue(body, "discount_type") || "PERCENT"
+        : "PERCENT";
     if (discountTypeRaw !== "PERCENT" && discountTypeRaw !== "AMOUNT") {
       return { error: "Choose a valid discount type." };
     }
-    const discountHowRaw = formValue(body, "discount_how") || "PRETAX";
+    const discountHowRaw =
+      "discount_how" in body ? formValue(body, "discount_how") || "PRETAX" : "PRETAX";
     if (discountHowRaw !== "PRETAX" && discountHowRaw !== "POSTTAX") {
       return { error: "Choose a valid discount timing." };
     }
     let discount: Money;
     try {
-      discount =
-        discountTypeRaw === "PERCENT"
-          ? parseMoneyHalfUp(formValue(body, "discount") || "0", 10000n)
-          : parseMoneyHalfUp(formValue(body, "discount") || "0", 100n);
+      if ("discount" in body) {
+        discount =
+          discountTypeRaw === "PERCENT"
+            ? parseMoneyHalfUp(formValue(body, "discount") || "0", 10000n)
+            : parseMoneyHalfUp(formValue(body, "discount") || "0", 100n);
+      } else if (defaults?.discount) {
+        discount =
+          discountTypeRaw === "PERCENT"
+            ? parseMoneyHalfUp(formatRational(defaults.discount), 10_000n)
+            : defaults.discount;
+      } else {
+        discount = money(0n, 10_000n);
+      }
     } catch {
       return { error: "Enter a valid discount." };
     }
@@ -26436,16 +26748,25 @@ ${this.customerFormFields(document, customer)}
     if (discountTypeRaw === "PERCENT" && discount.num > discount.denom * 100n) {
       return { error: "Discount percentage cannot exceed 100." };
     }
-    const taxTableGuid = formValue(body, "tax_table") || null;
+    const taxTableGuid =
+      "tax_table" in body
+        ? formValue(body, "tax_table") || null
+        : (defaults?.taxTableGuid ?? null);
     if (taxTableGuid && !document.taxTable(taxTableGuid)) {
       return { error: "Choose a valid tax table." };
     }
+    const taxable =
+      "taxable" in body ? formValue(body, "taxable") !== "" : taxTableGuid !== null;
+    const taxIncluded =
+      "tax_included" in body
+        ? formValue(body, "tax_included") !== ""
+        : (defaults?.taxIncluded ?? false);
     return {
       discount,
       discountType: discountTypeRaw,
       discountHow: discountHowRaw,
-      taxable: formValue(body, "taxable") !== "",
-      taxIncluded: formValue(body, "tax_included") !== "",
+      taxable,
+      taxIncluded,
       taxTableGuid,
     };
   }
@@ -26603,12 +26924,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <input id="invoice_number" name="invoice_number" type="text" maxlength="40" placeholder="Blank = next GnuCash invoice number">
 <label for="date_opened">Date opened</label>
 <input id="date_opened" name="date_opened" type="date" required value="${nowIso().slice(0, 10)}">
-<label for="currency">Currency (ISO 4217)</label>
-<input id="currency" name="currency" type="text" maxlength="3" required value="${escapeHtml(this.bookById(bookId)?.currency ?? "USD")}">
-<label for="billing_id">Customer reference / PO (optional)</label>
+<label for="currency">Currency (ISO 4217; blank = client's currency or book currency)</label>
+<input id="currency" name="currency" type="text" maxlength="3" placeholder="${escapeHtml(this.bookById(bookId)?.currency ?? "USD")}">
+<label for="billing_id">Customer reference / PO (optional; blank = job Billing ID)</label>
 <input id="billing_id" name="billing_id" type="text" maxlength="80">
-<label for="terms">Billing terms (optional)</label>
-<select id="terms" name="terms"><option value="">None</option>${termsOptions}</select>
+<label for="terms">Billing terms (blank = client's default terms)</label>
+<select id="terms" name="terms"><option value="">Use client default (or none)</option>${termsOptions}</select>
 <label for="notes">Notes (optional)</label>
 <textarea id="notes" name="notes" rows="3"></textarea>
 <label for="doc_link">Linked file or URL (optional, GnuCash Document Link)</label>
@@ -26650,8 +26971,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!ownerType) {
       return this.newInvoicePage(c, "Choose a valid client or job.");
     }
+    const ownerDefaults = this.invoiceOwnerDefaults(document, ownerType, customerGuid);
     const currency = (
       formValue(body, "currency") ||
+      ownerDefaults.currency ||
       this.bookById(bookId)?.currency ||
       "USD"
     )
@@ -26660,10 +26983,11 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!/^[A-Z]{3}$/.test(currency)) {
       return this.newInvoicePage(c, "Enter a 3-letter ISO 4217 currency code.");
     }
-    const termsGuid = formValue(body, "terms") || null;
+    const termsGuid = formValue(body, "terms") || ownerDefaults.termsGuid;
     if (termsGuid && !document.billTerm(termsGuid)) {
       return this.newInvoicePage(c, "Choose a valid billing term.");
     }
+    const billingId = formValue(body, "billing_id") || ownerDefaults.billingId;
     const creditNote = formValue(body, "credit_note") !== "";
     let docLink: string | null = null;
     try {
@@ -26708,9 +27032,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         ...(ownerType === "gncJob" ? { ownerType } : {}),
         ...(creditNote ? { creditNote: true } : {}),
         ...(docLink ? { docLink } : {}),
-        ...(formValue(body, "billing_id")
-          ? { billingId: formValue(body, "billing_id") }
-          : {}),
+        ...(billingId ? { billingId } : {}),
         ...(formValue(body, "notes") ? { notes: formValue(body, "notes") } : {}),
         ...(chargebackOwner
           ? {
@@ -27222,7 +27544,7 @@ ${pullableRows ? `<ul class="journal">${pullableRows}</ul>` : `<p class="muted">
 <input id="unit_price" name="unit_price" placeholder="250.00" required>
 <label for="income_account">Income account</label>
 <select id="income_account" name="income_account">${incomeOptions}</select>
-${this.businessLinePricingFields(document)}
+${this.businessLinePricingFields(document, undefined, this.invoiceLineDefaults(document, invoice))}
 <button type="submit">Add line</button>
 </form>
 </div>
@@ -27302,7 +27624,11 @@ ${pullBillableForm}
         "Quantity and unit price must not be zero.",
       );
     }
-    const pricing = this.parseBusinessLinePricing(document, body);
+    const pricing = this.parseBusinessLinePricing(
+      document,
+      body,
+      this.invoiceLineDefaults(document, invoice),
+    );
     if ("error" in pricing) return this.invoiceDetailPage(c, guid, pricing.error);
     document.addInvoiceEntry(
       {
@@ -27399,8 +27725,9 @@ ${pullBillableForm}
     const body = await c.req.parseBody();
     const receivableAccount = formValue(body, "receivable_account");
     const postedDate = formValue(body, "posted_date");
-    if (!document.account(receivableAccount)) {
-      return this.invoiceDetailPage(c, guid, "Choose a valid account.");
+    const receivable = document.account(receivableAccount);
+    if (!receivable || receivable.placeholder || receivable.type !== "RECEIVABLE") {
+      return this.invoiceDetailPage(c, guid, "Choose a valid RECEIVABLE account.");
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(postedDate)) {
       return this.invoiceDetailPage(c, guid, "Enter a valid posted date.");
@@ -27410,6 +27737,15 @@ ${pullBillableForm}
       return this.invoiceDetailPage(c, guid, "Add at least one line before posting.");
     }
     const currency = invoice.currency?.id ?? this.bookById(bookId)?.currency ?? "USD";
+    const receivableCurrency =
+      receivable.commodity?.id ?? this.bookById(bookId)?.currency ?? "USD";
+    if (receivableCurrency !== currency) {
+      return this.invoiceDetailPage(
+        c,
+        guid,
+        `Receivable account currency ${receivableCurrency} does not match invoice currency ${currency}.`,
+      );
+    }
     const posting = businessPostingSplits(
       entries.map((entry) => {
         const totals = document.calculateEntryTotals(entry);
@@ -27591,7 +27927,7 @@ ${this.vendorFormFields(document, undefined, this.bookById(bookId)?.currency ?? 
     const termsOptions = this.businessTermsOptions(document, vendor?.termsGuid);
     const taxTableOptions = this.businessTaxTableOptions(
       document,
-      vendor?.taxTableGuid,
+      vendor ? vendor.taxTableGuid : document?.bookOptions().defaultVendorTaxTableGuid,
     );
     return `<label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(vendor?.name ?? "")}">
@@ -27645,6 +27981,10 @@ ${this.vendorFormFields(document, undefined, this.bookById(bookId)?.currency ?? 
     if (currency.length > 12) return this.newVendorPage(c, "Enter a valid currency.");
     const extras = this.parseBusinessAccountExtras(document, body);
     if ("error" in extras) return this.newVendorPage(c, extras.error);
+    const createExtras =
+      "tax_table" in body
+        ? extras
+        : (({ taxTableGuid: _ignored, ...rest }) => rest)(extras);
     const vendorNumber =
       formValue(body, "vendor_number").trim() ||
       document.nextCounterFormatted("vendor");
@@ -27662,7 +28002,7 @@ ${this.vendorFormFields(document, undefined, this.bookById(bookId)?.currency ?? 
         email: formValue(body, "email"),
         notes: formValue(body, "notes"),
         active: "active_present" in body ? body.active === "on" : true,
-        ...extras,
+        ...createExtras,
         currency: { space: "CURRENCY", id: currency },
       },
       newGuid(),
@@ -27800,9 +28140,7 @@ ${this.vendorFormFields(document, vendor)}
     document: { accounts(): XmlAccount[] } | null,
   ): XmlAccount[] {
     return (document?.accounts() ?? []).filter(
-      (account) =>
-        (isAssetAccountType(account.type) || isLiabilityAccountType(account.type)) &&
-        !account.placeholder,
+      (account) => account.type === "PAYABLE" && !account.placeholder,
     );
   }
 
@@ -27965,12 +28303,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <input id="bill_number" name="bill_number" type="text" maxlength="40" placeholder="Blank = next GnuCash bill number">
 <label for="date_opened">Date opened</label>
 <input id="date_opened" name="date_opened" type="date" required value="${nowIso().slice(0, 10)}">
-<label for="currency">Currency (ISO 4217)</label>
-<input id="currency" name="currency" type="text" maxlength="3" required value="${escapeHtml(this.bookById(bookId)?.currency ?? "USD")}">
-<label for="billing_id">Vendor reference / PO (optional)</label>
+<label for="currency">Currency (ISO 4217; blank = vendor/employee's currency or book currency)</label>
+<input id="currency" name="currency" type="text" maxlength="3" placeholder="${escapeHtml(this.bookById(bookId)?.currency ?? "USD")}">
+<label for="billing_id">Vendor reference / PO (optional; blank = job Billing ID)</label>
 <input id="billing_id" name="billing_id" type="text" maxlength="80">
-<label for="terms">Billing terms (optional)</label>
-<select id="terms" name="terms"><option value="">None</option>${termsOptions}</select>
+<label for="terms">Billing terms (blank = vendor/employee default terms)</label>
+<select id="terms" name="terms"><option value="">Use owner default (or none)</option>${termsOptions}</select>
 <label for="notes">Notes (optional)</label>
 <textarea id="notes" name="notes" rows="3"></textarea>
 <label for="doc_link">Linked file or URL (optional, GnuCash Document Link)</label>
@@ -28012,6 +28350,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!ownerType) {
       return this.newBillPage(c, "Choose a valid vendor, employee or vendor job.");
     }
+    const ownerDefaults = this.billOwnerDefaults(document, ownerType, vendorGuid);
     const billNumber =
       billNumberInput ||
       document.nextCounterFormatted(
@@ -28019,6 +28358,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       );
     const currency = (
       formValue(body, "currency") ||
+      ownerDefaults.currency ||
       this.bookById(bookId)?.currency ||
       "USD"
     )
@@ -28027,10 +28367,11 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!/^[A-Z]{3}$/.test(currency)) {
       return this.newBillPage(c, "Enter a 3-letter ISO 4217 currency code.");
     }
-    const termsGuid = formValue(body, "terms") || null;
+    const termsGuid = formValue(body, "terms") || ownerDefaults.termsGuid;
     if (termsGuid && !document.billTerm(termsGuid)) {
       return this.newBillPage(c, "Choose a valid billing term.");
     }
+    const billingId = formValue(body, "billing_id") || ownerDefaults.billingId;
     const creditNote = formValue(body, "credit_note") !== "";
     let docLink: string | null = null;
     try {
@@ -28082,9 +28423,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             }
           : {}),
         ...(chargeAmount ? { chargeAmount } : {}),
-        ...(formValue(body, "billing_id")
-          ? { billingId: formValue(body, "billing_id") }
-          : {}),
+        ...(billingId ? { billingId } : {}),
         ...(formValue(body, "notes") ? { notes: formValue(body, "notes") } : {}),
       },
       newGuid(),
@@ -28628,7 +28967,7 @@ ${this.businessLinePricingFields(document, entry)}
 <label><input type="checkbox" name="billable"> Billable to a customer or job</label>
 <label for="bill_to_owner">Bill to customer/job (optional)</label>
 <select id="bill_to_owner" name="bill_to_owner">${this.customerJobOptions(document)}</select>
-${this.businessLinePricingFields(document)}
+${this.businessLinePricingFields(document, undefined, this.billLineDefaults(document, bill))}
 <button type="submit">Add line</button>
 </form>
 </div>
@@ -28703,7 +29042,11 @@ ${actions}
     if (isZeroMoney(quantity) || isZeroMoney(unitPrice)) {
       return this.billDetailPage(c, guid, "Quantity and unit price must not be zero.");
     }
-    const pricing = this.parseBusinessLinePricing(document, body);
+    const pricing = this.parseBusinessLinePricing(
+      document,
+      body,
+      this.billLineDefaults(document, bill),
+    );
     if ("error" in pricing) return this.billDetailPage(c, guid, pricing.error);
     let billToOwner: { type: "gncCustomer" | "gncJob"; guid: string } | null;
     try {
@@ -28830,8 +29173,9 @@ ${actions}
     const body = await c.req.parseBody();
     const payableAccount = formValue(body, "payable_account");
     const postedDate = formValue(body, "posted_date");
-    if (!document.account(payableAccount)) {
-      return this.billDetailPage(c, guid, "Choose a valid account.");
+    const payable = document.account(payableAccount);
+    if (!payable || payable.placeholder || payable.type !== "PAYABLE") {
+      return this.billDetailPage(c, guid, "Choose a valid PAYABLE account.");
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(postedDate)) {
       return this.billDetailPage(c, guid, "Enter a valid posted date.");
@@ -28841,6 +29185,15 @@ ${actions}
       return this.billDetailPage(c, guid, "Add at least one line before posting.");
     }
     const currency = bill.currency?.id ?? this.bookById(bookId)?.currency ?? "USD";
+    const payableCurrency =
+      payable.commodity?.id ?? this.bookById(bookId)?.currency ?? "USD";
+    if (payableCurrency !== currency) {
+      return this.billDetailPage(
+        c,
+        guid,
+        `Payable account currency ${payableCurrency} does not match bill currency ${currency}.`,
+      );
+    }
     const posting = businessPostingSplits(
       entries.map((entry) => {
         const totals = document.calculateEntryTotals(entry);
@@ -29150,8 +29503,16 @@ ${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
     }
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
-    if (!document?.account(expenseAccount) || !document.account(paymentAccount)) {
+    const expenseRow = document?.account(expenseAccount);
+    const paymentRow = document?.account(paymentAccount);
+    if (!document || !expenseRow || !paymentRow) {
       return this.newReceiptPage(c, "Choose valid accounts.");
+    }
+    if (expenseRow.placeholder || paymentRow.placeholder) {
+      return this.newReceiptPage(
+        c,
+        "Placeholder accounts group other accounts and cannot receive postings; choose different accounts.",
+      );
     }
     const currency = this.bookById(bookId)?.currency ?? "USD";
     const extension =
@@ -30913,6 +31274,7 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
 <label for="workday">Workday hours</label><input id="workday" name="workday" value="${escapeHtml(employee ? formatDecimal(employee.workday, 2) : "8")}">
 <label for="rate">Hourly rate</label><input id="rate" name="rate" value="${escapeHtml(employee ? formatDecimal(employee.rate, 2) : "0.00")}">
 <label for="currency">Currency</label><input id="currency" name="currency" value="${escapeHtml(currency)}">
+<label for="terms">Payment terms</label><select id="terms" name="terms"><option value="">None</option>${this.businessTermsOptions(document, employee?.termsGuid)}</select>
 <label for="ccard">Credit card</label><select id="ccard" name="ccard"><option value="">None</option>${ccardOptions}</select>
 <label><input type="checkbox" name="active" ${employee?.active === false ? "" : "checked"}> Active</label>`;
   }
@@ -31007,6 +31369,12 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
         ? this.editEmployeePage(c, existingGuid, "Enter a valid currency.")
         : this.newEmployeePage(c, "Enter a valid currency.");
     }
+    const termsGuid = formValue(body, "terms") || null;
+    if (termsGuid && !document.billTerm(termsGuid)) {
+      return existingGuid
+        ? this.editEmployeePage(c, existingGuid, "Choose a valid billing term.")
+        : this.newEmployeePage(c, "Choose a valid billing term.");
+    }
     const ccardGuid = formValue(body, "ccard") || null;
     if (ccardGuid) {
       const ccardAccount = document.account(ccardGuid);
@@ -31046,6 +31414,7 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
       workday,
       rate,
       currency: { space: "CURRENCY", id: currency },
+      termsGuid,
       ccardGuid,
     };
     const employee = existingGuid
@@ -31726,7 +32095,7 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
         return this.editTaxTablePage(
           c,
           guid,
-          "This tax table is used by an invoice or bill line and cannot be deleted.",
+          "This tax table is used by a customer, vendor, book default, invoice line or bill line and cannot be deleted.",
         );
       }
       document.deleteTaxTable(guid);

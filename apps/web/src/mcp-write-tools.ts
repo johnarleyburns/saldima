@@ -600,10 +600,16 @@ function buildTransactionSplits(
   splits: readonly TransactionSplitArg[],
 ): BuiltSplit[] {
   if (splits.length < 2) throw new GncXmlError("Use at least two splits.");
-  const known = new Set(visibleRows.map((row) => row.guid));
+  const rowByGuid = new Map(visibleRows.map((row) => [row.guid, row]));
   const built = splits.map((split) => {
-    if (!known.has(split.account_id)) {
+    const row = rowByGuid.get(split.account_id);
+    if (!row) {
       throw new GncXmlError(`unknown account_id "${split.account_id}"`);
+    }
+    if (row.placeholder) {
+      throw new GncXmlError(
+        `Placeholder account "${split.account_id}" cannot receive postings; choose a non-placeholder account.`,
+      );
     }
     const value = parseAmount("a split", split.amount);
     if (equalsMoney(value, money(0n))) {
@@ -1161,6 +1167,11 @@ export function toolCompleteStatementReconciliation(
     for (const split of transaction.splits) {
       if (split.accountGuid !== statement.accountGuid) continue;
       if (split.reconcileState === "f") continue;
+      if (document.transactionReadOnly(transaction.guid, today)) {
+        throw new GncXmlError(
+          "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+        );
+      }
       document.setSplitReconcileState(transaction.guid, split.guid, "y", reconcileDate);
       splitsReconciled += 1;
       touched = true;
@@ -1532,10 +1543,16 @@ function buildTemplateSplits(
   action?: string;
 }> {
   if (splits.length < 2) throw new GncXmlError("Use at least two splits.");
-  const known = new Set(visibleRows.map((row) => row.guid));
+  const rowByGuid = new Map(visibleRows.map((row) => [row.guid, row]));
   const built = splits.map((split) => {
-    if (!known.has(split.account_id)) {
+    const row = rowByGuid.get(split.account_id);
+    if (!row) {
       throw new GncXmlError(`unknown account_id "${split.account_id}"`);
+    }
+    if (row.placeholder) {
+      throw new GncXmlError(
+        `Placeholder account "${split.account_id}" cannot receive postings; choose a non-placeholder account.`,
+      );
     }
     const rawValue = parseAmount("a split", split.amount);
     if (equalsMoney(rawValue, money(0n))) {
@@ -2990,6 +3007,65 @@ function validateInvoiceOwner(
   }
 }
 
+function invoiceOwnerDefaults(
+  document: GncXmlDocument,
+  ownerType: "gncCustomer" | "gncJob",
+  ownerId: string,
+): {
+  currency?: string | undefined;
+  termsGuid: string | null;
+  billingId: string;
+  taxTableGuid: string | null;
+  taxIncluded: boolean;
+  discount: Money;
+} {
+  const job = ownerType === "gncJob" ? document.job(ownerId) : undefined;
+  const customer =
+    ownerType === "gncCustomer"
+      ? document.customer(ownerId)
+      : job?.ownerType === "gncCustomer"
+        ? document.customer(job.ownerGuid)
+        : undefined;
+  return {
+    ...(customer?.currency?.id ? { currency: customer.currency.id } : {}),
+    termsGuid: customer?.termsGuid ?? null,
+    billingId: job?.reference.trim() ?? "",
+    taxTableGuid: customer?.taxTableGuid ?? null,
+    taxIncluded: customer?.taxIncluded === "YES",
+    discount: customer?.discount ?? money(0n, 10_000n),
+  };
+}
+
+function billOwnerDefaults(
+  document: GncXmlDocument,
+  ownerType: "gncVendor" | "gncEmployee" | "gncJob",
+  ownerId: string,
+): {
+  currency?: string | undefined;
+  termsGuid: string | null;
+  billingId: string;
+  taxTableGuid: string | null;
+  taxIncluded: boolean;
+} {
+  const job = ownerType === "gncJob" ? document.job(ownerId) : undefined;
+  const vendor =
+    ownerType === "gncVendor"
+      ? document.vendor(ownerId)
+      : job?.ownerType === "gncVendor"
+        ? document.vendor(job.ownerGuid)
+        : undefined;
+  const employee = ownerType === "gncEmployee" ? document.employee(ownerId) : undefined;
+  return {
+    ...(vendor?.currency?.id || employee?.currency?.id
+      ? { currency: vendor?.currency?.id ?? employee?.currency?.id }
+      : {}),
+    termsGuid: vendor?.termsGuid ?? employee?.termsGuid ?? null,
+    billingId: job?.reference.trim() ?? "",
+    taxTableGuid: vendor?.taxTableGuid ?? null,
+    taxIncluded: vendor?.taxIncluded === "YES",
+  };
+}
+
 export function toolCreateInvoice(
   document: GncXmlDocument,
   defaultCurrency: string,
@@ -3003,7 +3079,10 @@ export function toolCreateInvoice(
   const invoiceNumber =
     args.invoice_number?.trim() || document.nextCounterFormatted("invoice");
   requireIsoDate("date_opened", args.date_opened);
-  const currency = (args.currency ?? defaultCurrency).trim().toUpperCase();
+  const defaults = invoiceOwnerDefaults(document, ownerType, args.customer_id);
+  const currency = (args.currency ?? defaults.currency ?? defaultCurrency)
+    .trim()
+    .toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) {
     throw new GncXmlError("Enter a 3-letter ISO 4217 currency code.");
   }
@@ -3013,7 +3092,12 @@ export function toolCreateInvoice(
     }
   }
   const termsGuid =
-    args.terms_id === undefined || args.terms_id === "" ? null : args.terms_id;
+    args.terms_id === undefined
+      ? defaults.termsGuid
+      : args.terms_id === ""
+        ? null
+        : args.terms_id;
+  const billingId = args.billing_id ?? (defaults.billingId || undefined);
   let chargebackOwnerType: string | undefined;
   let chargebackOwnerGuid: string | undefined;
   if (args.chargeback_owner_id) {
@@ -3038,7 +3122,7 @@ export function toolCreateInvoice(
       dateOpened: args.date_opened,
       ...(args.notes !== undefined ? { notes: args.notes } : {}),
       ...(termsGuid !== null ? { termsGuid } : {}),
-      ...(args.billing_id !== undefined ? { billingId: args.billing_id } : {}),
+      ...(billingId !== undefined ? { billingId } : {}),
       ...(ownerType !== "gncCustomer" ? { ownerType } : {}),
       ...(args.credit_note ? { creditNote: true } : {}),
       ...(args.active !== undefined ? { active: args.active } : {}),
@@ -3096,16 +3180,23 @@ export function toolAddInvoiceLine(
   if (equalsMoney(quantity, money(0n)) || equalsMoney(unitPrice, money(0n))) {
     throw new GncXmlError("Quantity and unit price must not be zero.");
   }
+  const defaults = invoiceOwnerDefaults(
+    document,
+    invoice.ownerType === "gncJob" ? "gncJob" : "gncCustomer",
+    invoice.ownerGuid,
+  );
   const discountType = validateBusinessDiscountType(args.discount_type ?? "PERCENT");
   const discountHow = validateBusinessDiscountHow(args.discount_how ?? "PRETAX");
   const discount =
     args.discount !== undefined
       ? parseDiscountValue(args.discount, discountType)
-      : money(0n);
-  const taxTableGuid = validateTaxTableId(
-    document,
-    args.tax_table_id === undefined ? null : args.tax_table_id,
-  );
+      : parseMoneyHalfUp(formatRational(defaults.discount), 10_000n);
+  const taxTableGuid =
+    args.tax_table_id === undefined
+      ? validateTaxTableId(document, defaults.taxTableGuid)
+      : validateTaxTableId(document, args.tax_table_id);
+  const taxable = args.taxable ?? taxTableGuid !== null;
+  const taxIncluded = args.tax_included ?? defaults.taxIncluded;
   const entry = document.addInvoiceEntry(
     {
       invoiceGuid: invoice.guid,
@@ -3119,8 +3210,8 @@ export function toolAddInvoiceLine(
       discount,
       discountType,
       discountHow,
-      taxable: args.taxable ?? false,
-      taxIncluded: args.tax_included ?? false,
+      taxable,
+      taxIncluded,
       taxTableGuid,
     },
     newGuid(),
@@ -3163,8 +3254,15 @@ export function toolPostInvoice(
   if (!invoice) throw new GncXmlError(`unknown invoice_id "${args.invoice_id}"`);
   if (invoice.datePosted) throw new GncXmlError("This invoice is already posted.");
   const receivable = document.account(args.receivable_account_id);
-  if (!receivable || receivable.placeholder) {
-    throw new GncXmlError("Choose a valid receivable account.");
+  if (!receivable || receivable.placeholder || receivable.type !== "RECEIVABLE") {
+    throw new GncXmlError("Choose a valid RECEIVABLE account.");
+  }
+  const invoiceCurrency = invoice.currency?.id ?? defaultCurrency;
+  const receivableCurrency = receivable.commodity?.id ?? defaultCurrency;
+  if (receivableCurrency !== invoiceCurrency) {
+    throw new GncXmlError(
+      `Receivable account currency ${receivableCurrency} does not match invoice currency ${invoiceCurrency}.`,
+    );
   }
   requireIsoDate("posted_date", args.posted_date);
   const entries = document.invoiceEntries(invoice.guid);
@@ -3573,7 +3671,10 @@ export function toolCreateBill(
       ownerType === "gncEmployee" ? "expenseVoucher" : "bill",
     );
   requireIsoDate("date_opened", args.date_opened);
-  const currency = (args.currency ?? defaultCurrency).trim().toUpperCase();
+  const defaults = billOwnerDefaults(document, ownerType, args.vendor_id);
+  const currency = (args.currency ?? defaults.currency ?? defaultCurrency)
+    .trim()
+    .toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) {
     throw new GncXmlError("Enter a 3-letter ISO 4217 currency code.");
   }
@@ -3583,7 +3684,12 @@ export function toolCreateBill(
     }
   }
   const termsGuid =
-    args.terms_id === undefined || args.terms_id === "" ? null : args.terms_id;
+    args.terms_id === undefined
+      ? defaults.termsGuid
+      : args.terms_id === ""
+        ? null
+        : args.terms_id;
+  const billingId = args.billing_id ?? (defaults.billingId || undefined);
   let chargebackOwnerType: string | undefined;
   let chargebackOwnerGuid: string | undefined;
   if (args.chargeback_owner_id) {
@@ -3608,7 +3714,7 @@ export function toolCreateBill(
       dateOpened: args.date_opened,
       ...(args.notes !== undefined ? { notes: args.notes } : {}),
       ...(termsGuid !== null ? { termsGuid } : {}),
-      ...(args.billing_id !== undefined ? { billingId: args.billing_id } : {}),
+      ...(billingId !== undefined ? { billingId } : {}),
       ...(ownerType !== "gncVendor" ? { ownerType } : {}),
       ...(args.credit_note ? { creditNote: true } : {}),
       ...(args.active !== undefined ? { active: args.active } : {}),
@@ -3670,16 +3776,27 @@ export function toolAddBillLine(
   if (equalsMoney(quantity, money(0n)) || equalsMoney(unitPrice, money(0n))) {
     throw new GncXmlError("Quantity and unit price must not be zero.");
   }
+  const defaults = billOwnerDefaults(
+    document,
+    bill.ownerType === "gncEmployee"
+      ? "gncEmployee"
+      : bill.ownerType === "gncJob"
+        ? "gncJob"
+        : "gncVendor",
+    bill.ownerGuid,
+  );
   const discountType = validateBusinessDiscountType(args.discount_type ?? "PERCENT");
   const discountHow = validateBusinessDiscountHow(args.discount_how ?? "PRETAX");
   const discount =
     args.discount !== undefined
       ? parseDiscountValue(args.discount, discountType)
       : money(0n);
-  const taxTableGuid = validateTaxTableId(
-    document,
-    args.tax_table_id === undefined ? null : args.tax_table_id,
-  );
+  const taxTableGuid =
+    args.tax_table_id === undefined
+      ? validateTaxTableId(document, defaults.taxTableGuid)
+      : validateTaxTableId(document, args.tax_table_id);
+  const taxable = args.taxable ?? taxTableGuid !== null;
+  const taxIncluded = args.tax_included ?? defaults.taxIncluded;
   let billToOwnerType: string | undefined;
   let billToOwnerGuid: string | undefined;
   if (args.bill_to_owner_id) {
@@ -3707,8 +3824,8 @@ export function toolAddBillLine(
       discount,
       discountType,
       discountHow,
-      taxable: args.taxable ?? false,
-      taxIncluded: args.tax_included ?? false,
+      taxable,
+      taxIncluded,
       taxTableGuid: taxTableGuid,
       billable: args.billable ?? false,
       ...(args.payment_type !== undefined
@@ -3756,8 +3873,15 @@ export function toolPostBill(
   if (!bill) throw new GncXmlError(`unknown bill_id "${args.bill_id}"`);
   if (bill.datePosted) throw new GncXmlError("This bill is already posted.");
   const payable = document.account(args.payable_account_id);
-  if (!payable || payable.placeholder) {
-    throw new GncXmlError("Choose a valid payable account.");
+  if (!payable || payable.placeholder || payable.type !== "PAYABLE") {
+    throw new GncXmlError("Choose a valid PAYABLE account.");
+  }
+  const billCurrency = bill.currency?.id ?? defaultCurrency;
+  const payableCurrency = payable.commodity?.id ?? defaultCurrency;
+  if (payableCurrency !== billCurrency) {
+    throw new GncXmlError(
+      `Payable account currency ${payableCurrency} does not match bill currency ${billCurrency}.`,
+    );
   }
   requireIsoDate("posted_date", args.posted_date);
   const entries = document.billEntries(bill.guid);
@@ -4975,7 +5099,7 @@ export function toolDeleteTaxTable(
   }
   if (document.taxTableInUse(args.tax_table_id)) {
     throw new GncXmlError(
-      "This tax table is used by an invoice or bill line and cannot be deleted.",
+      "This tax table is used by a customer, vendor, book default, invoice line or bill line and cannot be deleted.",
     );
   }
   document.deleteTaxTable(args.tax_table_id);
@@ -5028,6 +5152,7 @@ export function toolCreateEmployee(
     readonly workday?: string | undefined;
     readonly rate?: string | undefined;
     readonly currency?: string | undefined;
+    readonly terms_id?: string | null | undefined;
     readonly ccard_account_id?: string | undefined;
   },
 ): { employee_id: string; username: string } {
@@ -5035,6 +5160,8 @@ export function toolCreateEmployee(
   if (args.ccard_account_id) {
     validateEmployeeCcardAccount(document, args.ccard_account_id);
   }
+  const termsGuid =
+    args.terms_id === undefined ? null : validateOptionalTerms(document, args.terms_id);
   const workday = parseOptionalDecimal("workday", args.workday);
   const rate = parseOptionalDecimal("rate", args.rate);
   const employeeId =
@@ -5057,6 +5184,7 @@ export function toolCreateEmployee(
       ...(workday !== undefined ? { workday } : {}),
       ...(rate !== undefined ? { rate } : {}),
       currency: { space: "CURRENCY", id: args.currency ?? defaultCurrency },
+      termsGuid,
       ccardGuid: args.ccard_account_id ?? null,
     },
     newGuid(),
@@ -5084,6 +5212,7 @@ export function toolUpdateEmployee(
     readonly workday?: string | undefined;
     readonly rate?: string | undefined;
     readonly currency?: string | undefined;
+    readonly terms_id?: string | null | undefined;
     readonly ccard_account_id?: string | null | undefined;
   },
 ): { employee_id: string; username: string } {
@@ -5109,6 +5238,7 @@ export function toolUpdateEmployee(
     workday?: Money;
     rate?: Money;
     currency?: { readonly space: string; readonly id: string };
+    termsGuid?: string | null;
     ccardGuid?: string | null;
   } = {};
   if (args.username !== undefined) {
@@ -5133,6 +5263,9 @@ export function toolUpdateEmployee(
   if (args.currency !== undefined) {
     const currency = normalizeCurrencyCode(args.currency);
     patch.currency = { space: "CURRENCY", id: currency };
+  }
+  if (args.terms_id !== undefined) {
+    patch.termsGuid = validateOptionalTerms(document, args.terms_id);
   }
   if (args.ccard_account_id !== undefined) {
     if (args.ccard_account_id !== null) {

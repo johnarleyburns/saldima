@@ -1054,6 +1054,14 @@ describe("MCP write tools (workerd)", () => {
     const rentGuid = await accountGuid(stub, cookie, "Expenses:Rent");
     const salaryGuid = await accountGuid(stub, cookie, "Income:Salary");
     const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+    const receivable = await callTool(stub, accessToken, "create_account", {
+      name: "Test Receivable",
+      type: "RECEIVABLE",
+    });
+    const payable = await callTool(stub, accessToken, "create_account", {
+      name: "Test Payable",
+      type: "PAYABLE",
+    });
 
     const bank = await callTool(stub, accessToken, "account_summary", {});
     expect(
@@ -1160,7 +1168,7 @@ describe("MCP write tools (workerd)", () => {
     });
     const postedInvoice = await callTool(stub, accessToken, "post_invoice", {
       invoice_id: invoice.invoice_id,
-      receivable_account_id: checkingGuid,
+      receivable_account_id: receivable.account_id,
       posted_date: "2026-03-05",
     });
     expect(postedInvoice).toMatchObject({ total: "100.00" });
@@ -1221,7 +1229,7 @@ describe("MCP write tools (workerd)", () => {
     });
     const postedBill = await callTool(stub, accessToken, "post_bill", {
       bill_id: bill.bill_id,
-      payable_account_id: checkingGuid,
+      payable_account_id: payable.account_id,
       posted_date: "2026-03-03",
     });
     expect(postedBill).toMatchObject({ total: "20.00" });
@@ -1243,7 +1251,7 @@ describe("MCP write tools (workerd)", () => {
     const ledger = await callTool(stub, accessToken, "transaction_report", {
       from: "2026-03-01",
       to: "2026-03-31",
-      account_id: checkingGuid,
+      account_id: receivable.account_id,
     });
     expect(
       ledger.rows.some(
@@ -1723,6 +1731,11 @@ describe("MCP write tools (workerd)", () => {
     const checkingGuid = await accountGuid(stub, cookie, "Assets:Bank:Checking");
     const salaryGuid = await accountGuid(stub, cookie, "Income:Salary");
     const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+    const eurReceivable = await callTool(stub, accessToken, "create_account", {
+      name: "EUR Receivable",
+      type: "RECEIVABLE",
+      currency: "EUR",
+    });
 
     const taxAccount = await callTool(stub, accessToken, "create_account", {
       name: "Sales Tax Payable",
@@ -1854,7 +1867,7 @@ describe("MCP write tools (workerd)", () => {
     expect(detail).toMatchObject({ total: "96.30", currency: "EUR" });
     const posted = await callTool(stub, accessToken, "post_invoice", {
       invoice_id: invoice.invoice_id,
-      receivable_account_id: checkingGuid,
+      receivable_account_id: eurReceivable.account_id,
       posted_date: "2026-03-05",
     });
     expect(posted).toMatchObject({ total: "96.30", posted_date: "2026-03-05" });
@@ -1869,7 +1882,10 @@ describe("MCP write tools (workerd)", () => {
           accountGuid: taxAccount.account_id,
           amount: "-6.30",
         }),
-        expect.objectContaining({ accountGuid: checkingGuid, amount: "96.30" }),
+        expect.objectContaining({
+          accountGuid: eurReceivable.account_id,
+          amount: "96.30",
+        }),
       ]),
     );
 
@@ -1877,7 +1893,7 @@ describe("MCP write tools (workerd)", () => {
       await callToolExpectingError(stub, accessToken, "delete_tax_table", {
         tax_table_id: table.tax_table_id,
       }),
-    ).toMatch(/used by an invoice or bill line/);
+    ).toMatch(/cannot be deleted/);
     const blockedWebDelete = await request(
       stub,
       `/app/tax-tables/${table.tax_table_id}/delete`,
@@ -1888,7 +1904,7 @@ describe("MCP write tools (workerd)", () => {
       },
     );
     expect(blockedWebDelete.status).toBe(200);
-    expect(await blockedWebDelete.text()).toContain("used by an invoice or bill line");
+    expect(await blockedWebDelete.text()).toContain("cannot be deleted");
 
     expect(
       await callToolExpectingError(stub, accessToken, "create_employee", {

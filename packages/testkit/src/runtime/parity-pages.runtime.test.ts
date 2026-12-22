@@ -181,7 +181,7 @@ describe("GnuCash parity pages and MCP dispatch (workerd)", () => {
       date: "2026-03-10",
       allow_overpayment: true,
     });
-    expect(overpaid).toMatchObject({ amount: "120.00", overpayment: "20.00" });
+    expect(overpaid).toMatchObject({ amount: "120.00", overpayment: "25.00" });
     const plentyLot = overpaid.overpayment_lot_id as string;
     const lotsPage = await request(stub, "/app/lots", { headers: { cookie } });
     expect(lotsPage.status).toBe(200);
@@ -222,7 +222,7 @@ describe("GnuCash parity pages and MCP dispatch (workerd)", () => {
       await callTool(stub, accessToken, "get_invoice", {
         invoice_id: secondInvoice.invoice_id,
       }),
-    ).toMatchObject({ outstanding: "30.00" });
+    ).toMatchObject({ outstanding: "22.50" });
 
     const vendor = await callTool(stub, accessToken, "create_vendor", {
       name: "Parity Vendor",

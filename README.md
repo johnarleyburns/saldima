@@ -75,9 +75,10 @@ early-stage foundation. As of this writing, the app has:
   reverse, scheduled transactions (including arithmetic formulas and
   Postpone), budget editing, budget notes, default budget and budget reports,
   Close Book, prices/currency conversion, securities, statements,
-  customers/vendors with full GnuCash contact/terms/tax/discount/credit-limit/
-  shipping fields plus employees and jobs with their full GnuCash fields
-  (including Job Rate),
+  customers with GnuCash contact/terms/tax/shipping/discount/credit-limit
+  fields, vendors with contact/terms/tax/currency fields, and employees and
+  jobs with their GnuCash fields (including Employee payment terms and Job
+  Rate),
   billing terms (including Proximo
   discounts), tax tables, draft/post/unpost invoices, bills, job invoices,
   vendor job bills, employee expense vouchers and credit notes with draft
@@ -162,7 +163,8 @@ early-stage foundation. As of this writing, the app has:
   `docs/plans/gnucash-parity.md` is shipped (including automatic FIFO Scrub
   Account/capital-gain postings, per-payee Import Map rules with local
   token-frequency history suggestions, Book Options counters/trading/tax-table/
-  Fancy Date Format, Reconcile Include Sub-accounts, custom `.chk` and 3-part
+  Fancy Date Format, enforced read-only day threshold and split-action
+  numbering, Reconcile Include Sub-accounts, custom `.chk` and 3-part
   check formats, Security Editor CUSIP/quote/display fields, session
   preference/accounting-period defaults, Stock Transaction Assistant,
   billable/chargeback entries, Bills & Invoices CSV import, printable General
@@ -252,7 +254,10 @@ early-stage foundation. As of this writing, the app has:
   Sheet, Income Statement, Trial Balance, Account Summary and Transaction
   Report) accept an optional Report currency to convert each account's
   commodity using nearest stored prices; Multicolumn reports accept a report
-  currency over MCP. Custom Scheme/Guile reports and online banking beyond
+  currency over MCP. The saved default report range applies to report pages and
+  exports when explicit from/to dates are omitted, and the default
+  detailed/summary view applies to Balance Sheet, Income Statement and Account
+  Summary. Custom Scheme/Guile reports and online banking beyond
   SimpleFIN are not supported (see
   `docs/research/scheme-custom-reports.md` for the Scheme feasibility/impact
   investigation).
@@ -262,13 +267,17 @@ early-stage foundation. As of this writing, the app has:
   balances like GnuCash.
 - **Business features:** customers, vendors, employees, jobs, billing terms
   and tax tables have CRUD pages and MCP tools. Customers and vendors store
-  and edit full GnuCash fields — currency, active flag, contact and address
-  lines 1-4, phone/fax/email, shipping address, terms, tax-included/tax-table
-  overrides, discount percentage and credit limit; employees and jobs carry
-  their GnuCash fields including Job Rate; billing terms cover
+  and edit GnuCash fields — currency, active flag, contact and address
+  lines 1-4, phone/fax/email, terms, tax-included/tax-table overrides; customers
+  add shipping address, discount percentage and credit limit, while employees
+  add payment terms and jobs carry owner/reference and Job Rate; billing terms cover
   day-based and Proximo due dates with optional early-payment discount fields;
-  tax tables validate accounting entries and cannot be deleted while used by a
-  line. Invoices, customer job invoices, bills, vendor job bills, employee
+  tax tables validate accounting entries and cannot be deleted while used by
+  a customer, vendor, book default or invoice/bill line. New invoices, bills
+  and lines inherit the owner's default currency, terms, tax table,
+  tax-included mode and (for customers) discount; a job's Billing ID flows onto
+  new documents; posting requires the matching RECEIVABLE/PAYABLE account in
+  the document currency. Invoices, customer job invoices, bills, vendor job bills, employee
   expense vouchers and credit notes support draft creation, draft header and
   line editing, active flag, GnuCash Document Link, invoice chargeback
   project/amount, line Action/Notes and bill Payment type, line items with
@@ -281,9 +290,12 @@ early-stage foundation. As of this writing, the app has:
   browser Print / Save as PDF pages. Posted documents are immutable ledger
   history until explicitly unposted. Settings → Company & invoice details stores
   GnuCash Book Options → Business company name/ID/address/phone/fax/website/
-  email/contact and offers five built-in print layouts — Classic, Compact,
-  Formal, Tax Invoice and Receipt — with a custom footer; each document prints through
-  the browser's Print / Save as PDF.
+  email/contact, Tax Number and billing/terms details, and offers five built-in
+  print layouts — Classic, Compact, Formal, Tax Invoice and Receipt — with a
+  custom footer. Receipt is a customer sales-invoice layout; bills and credit
+  notes use the other four. Each document prints through the browser's Print /
+  Save as PDF; Fancy Date Format applies to printed invoices/bills and checks
+  (registers and report pages use ISO dates).
 - **Investments and tools:** the Security Editor manages commodities,
   accounts can post split quantities (shares/FX), the Portfolio Report values
   Stock/Mutual Fund accounts from stored prices, the lot-based Capital Gains
@@ -302,7 +314,11 @@ early-stage foundation. As of this writing, the app has:
   Prices keep exact rational precision and convert using nearest stored prices
   in either direction; Price Database → Get Quotes (MCP `fetch_quotes`) fetches
   current security prices from a fixed symbol-validated Yahoo Finance endpoint
-  with source `yahoo`, while manual prices remain `user:price-editor`. Budgets
+  with source `yahoo`, while manual prices remain `user:price-editor`.
+  Security Editor Get Quotes / quote source / quote timezone / display symbol
+  are stored and round-tripped as GnuCash metadata; batch quote fetching uses
+  the fixed Yahoo provider and does not dispatch per-security quote-source
+  plugins or timezones. Budgets
   support create/edit/delete/copy, per-period amounts, recurrence editing,
   Estimate Budget Values from past transactions (per-period or average),
   All Periods set/add/multiply/unset, notes, a default budget, a Budget

@@ -1123,6 +1123,7 @@ export interface XmlEmployee {
   readonly workday: Money;
   readonly rate: Money;
   readonly currency: CommodityRef | null;
+  readonly termsGuid: string | null;
   readonly ccardGuid: string | null;
 }
 
@@ -1143,6 +1144,7 @@ export interface CreateEmployeeInput {
   readonly workday?: Money;
   readonly rate?: Money;
   readonly currency: CommodityRef;
+  readonly termsGuid?: string | null;
   readonly ccardGuid?: string | null;
 }
 
@@ -1163,6 +1165,7 @@ export interface UpdateEmployeeInput {
   readonly workday?: Money;
   readonly rate?: Money;
   readonly currency?: CommodityRef;
+  readonly termsGuid?: string | null;
   readonly ccardGuid?: string | null;
 }
 
@@ -4251,6 +4254,28 @@ export class GncXmlDocument {
     };
   }
 
+  /**
+   * Refuses a posting split on a GnuCash placeholder account (which only
+   * groups children and can never receive postings). `allowedPlaceholderAccounts`
+   * is used only when an existing imported transaction that already carried
+   * a placeholder split is being rewritten in place, so merely editing its
+   * description does not strand or discard that historical split.
+   */
+  private assertNonPlaceholderSplitAccounts(
+    splits: readonly { readonly accountGuid: string }[],
+    allowedPlaceholderAccounts?: ReadonlySet<string>,
+  ): void {
+    const byGuid = new Map(this.accounts().map((account) => [account.guid, account]));
+    for (const split of splits) {
+      const account = byGuid.get(split.accountGuid);
+      if (account?.placeholder && !allowedPlaceholderAccounts?.has(account.guid)) {
+        throw new GncXmlError(
+          `Placeholder account "${account.name}" cannot receive postings; choose a non-placeholder account.`,
+        );
+      }
+    }
+  }
+
   /** Splits must have at least two entries and sum to exactly zero. */
   postTransaction(
     input: PostTransactionInput,
@@ -4258,6 +4283,7 @@ export class GncXmlDocument {
     options: {
       readonly allowSingleZeroValueSplit?: boolean;
       readonly skipTradingAccounts?: boolean;
+      readonly allowedPlaceholderAccounts?: ReadonlySet<string>;
     } = {},
   ): XmlTransaction {
     if (this.transactionTable.indexOf(ids.transaction) !== undefined) {
@@ -4278,6 +4304,10 @@ export class GncXmlDocument {
     if (input.splits.length !== ids.splits.length) {
       throw new GncXmlError("one split id is required per split");
     }
+    this.assertNonPlaceholderSplitAccounts(
+      input.splits,
+      options.allowedPlaceholderAccounts,
+    );
     let total: Money = { num: 0n, denom: 1n };
     for (const split of input.splits) total = addMoney(total, split.value);
     if (!equalsMoney(total, { num: 0n, denom: 1n })) {
@@ -4483,6 +4513,13 @@ export class GncXmlDocument {
       };
     });
 
+    const oldPlaceholderAccounts = new Set<string>();
+    for (const oldSplit of existing.splits) {
+      if (this.account(oldSplit.accountGuid)?.placeholder) {
+        oldPlaceholderAccounts.add(oldSplit.accountGuid);
+      }
+    }
+    this.assertNonPlaceholderSplitAccounts(prepared, oldPlaceholderAccounts);
     this.deleteTransaction(transactionGuid);
     this.postTransaction(
       {
@@ -4506,6 +4543,7 @@ export class GncXmlDocument {
         transaction: transactionGuid as Guid,
         splits: prepared.map((split) => split.splitGuid),
       },
+      { allowedPlaceholderAccounts: oldPlaceholderAccounts },
     );
     const newIndex = this.transactionTable.indexOf(transactionGuid) as number;
     if (oldNode) this.transactionNode[newIndex] = oldNode;
@@ -4712,6 +4750,54 @@ export class GncXmlDocument {
     );
     if (!slot) return false;
     return decoded(first(slot, "value")).trim() === "1";
+  }
+
+  /**
+   * GnuCash Book Options -> Accounts -> Day Threshold for Read-Only
+   * Transactions: transactions posted strictly before `today - threshold`
+   * days are read-only and cannot be edited. A threshold of 0 disables it.
+   */
+  transactionReadOnly(transactionGuid: string, today: string): boolean {
+    const transaction = this.transaction(transactionGuid);
+    if (!transaction) {
+      throw new GncXmlError(`unknown transaction ${transactionGuid}`);
+    }
+    const days = this.bookOptions().autoReadOnlyDays;
+    if (days <= 0) return false;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+      throw new GncXmlError("today must be YYYY-MM-DD");
+    }
+    return transaction.datePosted.slice(0, 10) < addDays(today, -days);
+  }
+
+  /** Throws the same read-only refusal every web route and MCP mutation uses. */
+  assertTransactionEditable(transactionGuid: string, today: string): void {
+    if (this.transactionReadOnly(transactionGuid, today)) {
+      throw new GncXmlError(
+        `Transaction ${transactionGuid} is read-only under this book's Day Threshold for Read-Only Transactions.`,
+      );
+    }
+  }
+
+  /**
+   * The number shown in GnuCash's Num column. With Book Options -> Use
+   * Split Action Field for Number, the anchor split's Action is used (the
+   * split on `accountGuid` when a register is scoped to one account,
+   * otherwise the first split), falling back to the transaction number
+   * when that Action is blank; otherwise the transaction number itself.
+   */
+  transactionDisplayNumber(transactionGuid: string, accountGuid?: string): string {
+    const transaction = this.transaction(transactionGuid);
+    if (!transaction) {
+      throw new GncXmlError(`unknown transaction ${transactionGuid}`);
+    }
+    if (!this.bookOptions().useSplitActionForNumber) return transaction.num;
+    const anchor =
+      accountGuid !== undefined
+        ? transaction.splits.find((split) => split.accountGuid === accountGuid)
+        : transaction.splits[0];
+    const action = anchor?.action.trim() ?? "";
+    return action || transaction.num;
   }
 
   /** The retained-extras node for `transactionGuid`. Throws a `GncXmlError` for an unknown guid. */
@@ -6866,7 +6952,12 @@ export class GncXmlDocument {
   }
 
   taxTableInUse(guid: string): boolean {
+    const options = this.bookOptions();
     return (
+      options.defaultCustomerTaxTableGuid === guid ||
+      options.defaultVendorTaxTableGuid === guid ||
+      this.customers().some((customer) => customer.taxTableGuid === guid) ||
+      this.vendors().some((vendor) => vendor.taxTableGuid === guid) ||
       this.invoices().some((invoice) =>
         this.invoiceEntries(invoice.guid).some((entry) => entry.taxTableGuid === guid),
       ) ||
@@ -6918,6 +7009,7 @@ export class GncXmlDocument {
       workday: workdayText ? rational(workdayText) : { num: 8n, denom: 1n },
       rate: rateText ? rational(rateText) : { num: 0n, denom: 1n },
       currency: readCommodityRef(node_, "currency"),
+      termsGuid: optionalGuidValue(node_, "terms"),
       ccardGuid: ccard ? ccard.attributes.guid || decoded(ccard) || null : null,
     };
   }
@@ -6949,6 +7041,7 @@ export class GncXmlDocument {
       leaf("employee:workday", rationalText(input.workday ?? { num: 8n, denom: 1n })),
       leaf("employee:rate", rationalText(input.rate ?? { num: 0n, denom: 1n })),
       commodityNode("employee:currency", input.currency),
+      ...(input.termsGuid ? [guidNode("employee:terms", input.termsGuid)] : []),
       ...(input.ccardGuid ? [guidNode("employee:ccard", input.ccardGuid)] : []),
     ]);
     this.book.children.push(node_);
@@ -6989,6 +7082,9 @@ export class GncXmlDocument {
       } else {
         node_.children.push(commodityNode("employee:currency", patch.currency));
       }
+    }
+    if (patch.termsGuid !== undefined) {
+      setOptionalGuidChild(node_, "terms", patch.termsGuid);
     }
     if (patch.ccardGuid !== undefined) {
       const existing = first(node_, "ccard");

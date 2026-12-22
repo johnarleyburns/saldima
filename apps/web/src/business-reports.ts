@@ -260,7 +260,10 @@ export function ownerReport(
             type: "Payment",
             documentGuid: entry.guid,
             transactionGuid: transaction.guid,
-            number: transaction.num,
+            number: document.transactionDisplayNumber(
+              transaction.guid,
+              ledgerAccountGuid,
+            ),
             description: transaction.description,
             amount,
             runningBalance: ZERO,
@@ -273,7 +276,33 @@ export function ownerReport(
       }
     }
 
-    const terms = entry.termsGuid ? document.billTerm(entry.termsGuid) : undefined;
+    const fallbackTermsGuid = (() => {
+      if (entry.ownerType === "gncCustomer") {
+        return document.customer(entry.ownerGuid)?.termsGuid ?? null;
+      }
+      if (entry.ownerType === "gncVendor") {
+        return document.vendor(entry.ownerGuid)?.termsGuid ?? null;
+      }
+      if (entry.ownerType === "gncEmployee") {
+        return document.employee(entry.ownerGuid)?.termsGuid ?? null;
+      }
+      if (entry.ownerType === "gncJob") {
+        const ownerJob = document.job(entry.ownerGuid);
+        if (!ownerJob) return null;
+        if (ownerJob.ownerType === "gncCustomer") {
+          return document.customer(ownerJob.ownerGuid)?.termsGuid ?? null;
+        }
+        if (ownerJob.ownerType === "gncVendor") {
+          return document.vendor(ownerJob.ownerGuid)?.termsGuid ?? null;
+        }
+        if (ownerJob.ownerType === "gncEmployee") {
+          return document.employee(ownerJob.ownerGuid)?.termsGuid ?? null;
+        }
+      }
+      return null;
+    })();
+    const termsGuid = entry.termsGuid ?? fallbackTermsGuid;
+    const terms = termsGuid ? document.billTerm(termsGuid) : undefined;
     const dueDate = businessDueDate(terms, day);
     const outstanding = outstandingByDocument.get(entry.guid) ?? ZERO;
     if (!isCredit) {

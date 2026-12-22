@@ -87,6 +87,8 @@ const ACCOUNT_TYPES = [
 interface Fixture {
   readonly document: GncXmlDocument;
   readonly bankGuid: string;
+  readonly receivableGuid: string;
+  readonly payableGuid: string;
   readonly salesGuid: string;
   readonly rentGuid: string;
 }
@@ -105,6 +107,24 @@ function buildFixture(): Fixture {
   if (!root) throw new Error("bootstrap document has no root account");
   const bank = document.createAccount(
     { name: "Checking", type: "BANK", parentGuid: root.guid, commodity: USD },
+    newGuid(),
+  );
+  const receivable = document.createAccount(
+    {
+      name: "Accounts Receivable",
+      type: "RECEIVABLE",
+      parentGuid: root.guid,
+      commodity: USD,
+    },
+    newGuid(),
+  );
+  const payable = document.createAccount(
+    {
+      name: "Accounts Payable",
+      type: "PAYABLE",
+      parentGuid: root.guid,
+      commodity: USD,
+    },
     newGuid(),
   );
   const sales = document.createAccount(
@@ -141,7 +161,14 @@ function buildFixture(): Fixture {
     },
     { transaction: newGuid(), splits: [newGuid(), newGuid()] },
   );
-  return { document, bankGuid: bank.guid, salesGuid: sales.guid, rentGuid: rent.guid };
+  return {
+    document,
+    bankGuid: bank.guid,
+    receivableGuid: receivable.guid,
+    payableGuid: payable.guid,
+    salesGuid: sales.guid,
+    rentGuid: rent.guid,
+  };
 }
 
 function visibleRows(document: GncXmlDocument) {
@@ -1543,7 +1570,8 @@ describe("toolReverseTransaction", () => {
 
 describe("business objects and CRUD update/delete tools", () => {
   it("creates, updates, posts and guards customer invoices and vendor bills", () => {
-    const { document, bankGuid, salesGuid, rentGuid } = buildFixture();
+    const { document, receivableGuid, payableGuid, salesGuid, rentGuid } =
+      buildFixture();
     const customer = toolCreateCustomer(document, "USD", {
       name: "Acme",
       email: "billing@acme.test",
@@ -1602,7 +1630,7 @@ describe("business objects and CRUD update/delete tools", () => {
       document,
       {
         invoice_id: invoice.invoice_id,
-        receivable_account_id: bankGuid,
+        receivable_account_id: receivableGuid,
         posted_date: "2026-03-05",
       },
       "USD",
@@ -1666,7 +1694,7 @@ describe("business objects and CRUD update/delete tools", () => {
       document,
       {
         bill_id: bill.bill_id,
-        payable_account_id: bankGuid,
+        payable_account_id: payableGuid,
         posted_date: "2026-03-03",
       },
       "USD",
@@ -2251,7 +2279,7 @@ describe("deep GnuCash parity write tools", () => {
     expect(line.tax).toBe("5.00");
     expect(() =>
       toolDeleteTaxTable(document, { tax_table_id: table.tax_table_id }),
-    ).toThrow(/used by an invoice or bill line/);
+    ).toThrow(/cannot be deleted/);
     toolDeleteInvoiceLine(document, {
       invoice_id: invoice.invoice_id,
       line_id: line.line_id,
