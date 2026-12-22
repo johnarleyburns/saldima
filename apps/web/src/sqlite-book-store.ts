@@ -1489,6 +1489,11 @@ export class SqliteBookDocument extends GncXmlDocument {
       id: row.id,
       name: row.name === null ? null : row.name,
       fraction: row.fraction === null ? null : Number(row.fraction),
+      cusip: null,
+      getQuotes: false,
+      quoteSource: null,
+      quoteTimezone: null,
+      displaySymbol: null,
     }));
   }
 

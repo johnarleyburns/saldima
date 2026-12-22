@@ -160,8 +160,18 @@ describe("GnuCash SQLite books read as the XML GnuCash itself writes", () => {
 
     expect(document.commodities()).toEqual(
       expect.arrayContaining([
-        { space: "NASDAQ", id: "ACME", name: "Acme & Sons <Ltd>", fraction: 10000 },
-        { space: "CURRENCY", id: "EUR", name: null, fraction: null },
+        expect.objectContaining({
+          space: "NASDAQ",
+          id: "ACME",
+          name: "Acme & Sons <Ltd>",
+          fraction: 10000,
+        }),
+        expect.objectContaining({
+          space: "CURRENCY",
+          id: "EUR",
+          name: null,
+          fraction: null,
+        }),
       ]),
     );
     expect(document.account(ACCOUNTS.checking)).toMatchObject({

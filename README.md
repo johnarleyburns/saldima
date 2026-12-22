@@ -55,14 +55,15 @@ early-stage foundation. As of this writing, the app has:
   Portfolio Report, Advanced Portfolio, Investment Lots, IFRS weighted-average
   cost basis, Price Scatter, Balance Forecast, A/R and A/P aging,
   income/expense/assets/liabilities/net-worth/cash-flow and Income/Expenses
-  vs. Day of Week charts, budget reports (including Budget Flow, Budget Chart,
+  vs. Day of Week charts plus pie charts, printable General Journal,
+  Income and GST Statement, Dashboard and Custom Multicolumn reports, budget reports (including Budget Flow, Budget Chart,
   Budget Income Statement and Budget Balance Sheet) and Schedule C/E
   tax schedules — with GAAP-informed formatting, year-to-date defaults, and
   drill-down from a report line straight into the account register.
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 161
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 170
   annotated tools covering accounts, transactions/splits (including full
   transaction detail, editing and deletion, check/reference numbers,
   transaction currency, linked file/URL `doc_link`, optional split quantities
@@ -142,28 +143,26 @@ early-stage foundation. As of this writing, the app has:
 
 ### Known limitations and import caps
 
-- **Partial desktop workflows (honest scope):** automatic FIFO lot
-  scrubbing/capital-gain posting; GnuCash income-tax codes outside the
-  Schedule C/E mapping table (existing codes in imported books are preserved);
-  the full Bayesian/online-ID Import Map Editor auto-matching (named
-  category/default maps can be saved, reloaded, edited and deleted at
-  `/app/import/maps`); custom check formats and multi-check sheets; Book
-  Options beyond Business company details (Counters/automatic document
-  numbering, Use Trading Accounts, default customer/vendor tax tables, Fancy
-  Date Format); Reconcile Include Sub-accounts; session UI
-  preferences/accounting-period book options; Stock Transaction Assistant;
-  billable bill entries and chargeback projects; Import Bills & Invoices from
-  CSV; a separate printable General Journal report; pie/line charts; Custom
-  Multicolumn/Dashboard; Income and GST Statement; and GnuCash's Scheme/eguile/
-  sample report variants. Bank-statement import handles cash/credit card
-  statement transactions (QIF, CSV, OFX/QFX, MT940); investment QIF and
-  investment OFX/QFX records are rejected with a clear error instead of being
-  misread (import a `.gnucash` file for securities and investment history).
-  MT942, DTAUS, CAMT and AqBanking/direct-connect bank feeds remain out of
-  scope. The Security Editor covers namespace, symbol, name and fraction (not
-  GnuCash's quote-source/CUSIP/display-symbol/notes fields). Book rename and
-  version history/restore are web-only. See `docs/plans/gnucash-parity.md` for
-  the per-feature matrix.
+- **Scope and deliberate non-goals:** every in-scope feature in
+  `docs/plans/gnucash-parity.md` is shipped (including automatic FIFO Scrub
+  Account/capital-gain postings, per-payee Import Map rules with local
+  token-frequency history suggestions, Book Options counters/trading/tax-table/
+  Fancy Date Format, Reconcile Include Sub-accounts, custom `.chk` and 3-part
+  check formats, Security Editor CUSIP/quote/display fields, session
+  preference/accounting-period defaults, Stock Transaction Assistant,
+  billable/chargeback entries, Bills & Invoices CSV import, printable General
+  Journal, pie/line charts, Dashboard, Custom Multicolumn and Income/GST
+  Statement). Custom Scheme/Guile reports and online banking beyond SimpleFIN
+  are out of scope and were not recreated. Arbitrary GnuCash-shaped tax codes
+  are accepted and preserved, not validated against a full desktop US tax
+  catalogue. Bank-statement import handles cash/credit card statement
+  transactions (QIF, CSV, OFX/QFX, MT940); investment QIF and investment
+  OFX/QFX records are rejected with a clear error instead of being misread
+  (import a `.gnucash` file for securities and investment history). MT942,
+  DTAUS, CAMT and AqBanking/direct-connect bank feeds remain out of scope.
+  Book rename, version history/restore, whole-book imports/exports, statement
+  import flows, Import Map Editor UI, receipts and printing remain web-only.
+  See `docs/plans/gnucash-parity.md` for the per-feature matrix.
 
 - **Whole-book GnuCash import** accepts GnuCash XML up to 120 MB decompressed
   (gzip uploads up to 16 MB), which covers the 102,429-transaction Gronewald
@@ -390,7 +389,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 161 MCP tools include `title` and explicit `annotations`
+- All 170 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 

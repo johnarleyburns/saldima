@@ -86,6 +86,14 @@ import {
   reconciliationReport,
 } from "./report-extras.ts";
 import {
+  customMulticolumnReport,
+  dashboardReport,
+  generalJournalReport,
+  incomeGstStatementReport,
+  type PieChartKind,
+  pieChartReport,
+} from "./report-suite.ts";
+import {
   accountSummaryFromTotals,
   balanceSheetFromTotals,
   cashFlowStatement,
@@ -788,6 +796,31 @@ const RAW_TOOL_DEFINITIONS = [
         enum: ["classic", "compact", "formal", "tax", null],
       },
       invoice_footer: { type: ["string", "null"] },
+      use_trading_accounts: { type: "boolean" },
+      auto_read_only_days: { type: "integer", minimum: 0, maximum: 3650 },
+      use_split_action_for_number: { type: "boolean" },
+      default_customer_tax_table_id: { type: ["string", "null"] },
+      default_vendor_tax_table_id: { type: ["string", "null"] },
+      fancy_date_format: {
+        type: "string",
+        enum: ["us", "uk", "ce", "iso", "locale", "utc", "custom"],
+      },
+      fancy_date_months: { type: "string", enum: ["number", "abbrev", "name"] },
+      fancy_date_years: { type: "boolean" },
+      fancy_date_custom: { type: "string" },
+      tax_number: { type: ["string", "null"] },
+      counters: {
+        type: "object",
+        description:
+          "Per-document counter value and printf-style format by kind (customer, vendor, employee, invoice, bill, expenseVoucher, job, order).",
+        additionalProperties: {
+          type: "object",
+          properties: {
+            value: { type: "integer", minimum: 0, maximum: 999999999 },
+            format: { type: "string" },
+          },
+        },
+      },
       dry_run: {
         type: "boolean",
         description: "If true, validate and preview without saving. Default false.",
@@ -2110,7 +2143,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "chart_report",
     description:
-      "Desktop GnuCash's built-in charts: monthly income, expense, assets, liabilities, net-worth, income-expense or cash-flow series over a date range, or income/expenses by day of week.",
+      "Desktop GnuCash's built-in charts: monthly line series (income, expense, assets, liabilities, net-worth, income-expense, cash-flow), income/expenses by day of week, and pie charts (assets, liabilities, security, income, expense).",
     inputSchema: schema(
       {
         kind: {
@@ -2125,10 +2158,19 @@ const RAW_TOOL_DEFINITIONS = [
             "cash-flow",
             "income-by-weekday",
             "expense-by-weekday",
+            "assets-pie",
+            "liabilities-pie",
+            "security-pie",
+            "income-pie",
+            "expense-pie",
           ],
         },
         from: { type: "string", description: "Inclusive start date, YYYY-MM-DD." },
         to: { type: "string", description: "Inclusive end date, YYYY-MM-DD." },
+        as_of: {
+          type: "string",
+          description: "As-of date for point-in-time pie charts.",
+        },
       },
       ["kind", "from", "to"],
     ),
@@ -2270,7 +2312,8 @@ const RAW_TOOL_DEFINITIONS = [
         },
         tax_us_code: {
           type: ["string", "null"],
-          description: "GnuCash tax-US code for Schedule C/E, or null to clear.",
+          description:
+            "GnuCash tax-US code (e.g. N293 or any N#### catalogue code) for Schedule C/E, or null to clear.",
         },
         tax_us_payer_name_source: {
           type: ["string", "null"],
@@ -2718,7 +2761,7 @@ const RAW_TOOL_DEFINITIONS = [
           description: "Preview without saving. Default false.",
         },
       },
-      ["customer_id", "invoice_number", "date_opened"],
+      ["customer_id", "date_opened"],
     ),
   },
   {
@@ -2962,12 +3005,18 @@ const RAW_TOOL_DEFINITIONS = [
           type: "string",
           description: "ISO 4217 code; defaults to book currency.",
         },
+        chargeback_owner_type: { type: "string", enum: ["gncCustomer", "gncJob"] },
+        chargeback_owner_id: {
+          type: ["string", "null"],
+          description: "Customer or job guid this bill is a chargeback project for.",
+        },
+        charge_amount: { type: ["string", "null"] },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
         },
       },
-      ["vendor_id", "bill_number", "date_opened"],
+      ["vendor_id", "date_opened"],
     ),
   },
   {
@@ -2995,6 +3044,12 @@ const RAW_TOOL_DEFINITIONS = [
           type: "string",
           description: "ISO 4217 document currency, e.g. USD or EUR.",
         },
+        chargeback_owner_type: {
+          type: ["string", "null"],
+          enum: ["gncCustomer", "gncJob", null],
+        },
+        chargeback_owner_id: { type: ["string", "null"] },
+        charge_amount: { type: ["string", "null"] },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -3015,6 +3070,12 @@ const RAW_TOOL_DEFINITIONS = [
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         expense_account_id: { type: "string", description: "Expense account guid." },
+        billable: {
+          type: "boolean",
+          description: "Mark this line billable to a customer/job.",
+        },
+        bill_to_owner_type: { type: "string", enum: ["gncCustomer", "gncJob"] },
+        bill_to_owner_id: { type: ["string", "null"] },
         tax_table_id: {
           type: ["string", "null"],
           description:
@@ -3073,6 +3134,12 @@ const RAW_TOOL_DEFINITIONS = [
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         expense_account_id: { type: "string", description: "Expense account guid." },
+        billable: { type: "boolean" },
+        bill_to_owner_type: {
+          type: ["string", "null"],
+          enum: ["gncCustomer", "gncJob", null],
+        },
+        bill_to_owner_id: { type: ["string", "null"] },
         tax_table_id: {
           type: ["string", "null"],
           description:
@@ -3650,6 +3717,20 @@ const RAW_TOOL_DEFINITIONS = [
         id: { type: "string", description: "Symbol, e.g. ACME or EUR." },
         name: { type: "string" },
         fraction: { type: "integer", minimum: 1 },
+        cusip: { type: ["string", "null"], description: "CUSIP/ISIN identifier." },
+        get_quotes: { type: "boolean", description: "Whether quotes may be fetched." },
+        quote_source: {
+          type: ["string", "null"],
+          description: "GnuCash quote source name.",
+        },
+        quote_timezone: {
+          type: ["string", "null"],
+          description: "GnuCash quote timezone.",
+        },
+        display_symbol: {
+          type: ["string", "null"],
+          description: "Online display symbol.",
+        },
         dry_run: { type: "boolean" },
       },
       ["space", "id"],
@@ -3664,6 +3745,20 @@ const RAW_TOOL_DEFINITIONS = [
         id: { type: "string" },
         name: { type: "string" },
         fraction: { type: "integer", minimum: 1 },
+        cusip: { type: ["string", "null"], description: "CUSIP/ISIN identifier." },
+        get_quotes: { type: "boolean", description: "Whether quotes may be fetched." },
+        quote_source: {
+          type: ["string", "null"],
+          description: "GnuCash quote source name.",
+        },
+        quote_timezone: {
+          type: ["string", "null"],
+          description: "GnuCash quote timezone.",
+        },
+        display_symbol: {
+          type: ["string", "null"],
+          description: "Online display symbol.",
+        },
         dry_run: { type: "boolean" },
       },
       ["space", "id"],
@@ -3935,6 +4030,138 @@ const RAW_TOOL_DEFINITIONS = [
     inputSchema: schema({ job_id: { type: "string" }, dry_run: { type: "boolean" } }, [
       "job_id",
     ]),
+  },
+  {
+    name: "scrub_account",
+    description:
+      "GnuCash Scrub Account for a STOCK/MUTUAL account: creates lots per unlinked buy, links sales FIFO (splitting across lots when needed) and posts capital gain/loss transactions without deleting data. Idempotent; dry_run previews.",
+    inputSchema: schema(
+      {
+        account_id: { type: "string" },
+        gain_account_id: { type: ["string", "null"] },
+        dry_run: { type: "boolean" },
+      },
+      ["account_id"],
+    ),
+  },
+  {
+    name: "stock_transaction_assistant",
+    description:
+      "GnuCash Stock Transaction Assistant: buy/sell stock or mutual fund shares, dividend, return of capital, notional distribution, stock split or reverse split, with optional fee capitalization/expense and separate sale capital gain transaction.",
+    inputSchema: schema(
+      {
+        account_id: { type: "string" },
+        type: {
+          type: "string",
+          enum: [
+            "buy",
+            "sell",
+            "dividend",
+            "return-of-capital",
+            "notional-distribution",
+            "stock-split",
+            "reverse-split",
+          ],
+        },
+        date: { type: "string" },
+        description: { type: "string" },
+        shares: { type: "string" },
+        price: { type: "string" },
+        amount: { type: "string" },
+        cash_account_id: { type: "string" },
+        fee_account_id: { type: "string" },
+        fee_amount: { type: "string" },
+        capitalize_fees: { type: "boolean" },
+        income_account_id: { type: "string" },
+        capital_gain_account_id: { type: "string" },
+        capital_gain: { type: "string" },
+        memo: { type: "string" },
+        ratio: { type: "string" },
+        dry_run: { type: "boolean" },
+      },
+      ["account_id", "type", "date"],
+    ),
+  },
+  {
+    name: "list_billable_entries",
+    description:
+      "List billable bill lines available to pull onto draft customer invoices, optionally filtered by chargeback customer/job or including already-pulled lines.",
+    inputSchema: schema({
+      owner_type: { type: "string" },
+      owner_id: { type: "string" },
+      include_pulled: { type: "boolean" },
+    }),
+  },
+  {
+    name: "pull_billable_entries",
+    description:
+      "Pull selected billable bill/expense lines onto a draft invoice, copying account, quantity, price and tax/discount fields and marking them pulled so they cannot duplicate.",
+    inputSchema: schema(
+      {
+        invoice_id: { type: "string" },
+        entry_ids: { type: "array", items: { type: "string" } },
+        income_account_id: { type: ["string", "null"] },
+        dry_run: { type: "boolean" },
+      },
+      ["invoice_id", "entry_ids"],
+    ),
+  },
+  {
+    name: "import_bills_invoices",
+    description:
+      "Import GnuCash Bills & Invoices from CSV into draft documents grouped by Type/Number. Additive only: duplicate existing numbers are skipped and per-row errors reported; dry_run previews.",
+    inputSchema: schema(
+      {
+        csv: { type: "string" },
+        dry_run: { type: "boolean" },
+      },
+      ["csv"],
+    ),
+  },
+  {
+    name: "general_journal",
+    description:
+      "Printable General Journal report: every posted split in date order with transaction number, description, account, memo, debit and credit, plus balanced totals.",
+    inputSchema: schema({
+      from: { type: "string" },
+      to: { type: "string" },
+    }),
+  },
+  {
+    name: "income_gst_statement",
+    description:
+      "GnuCash Income and GST Statement per transaction: total/net sales, tax on sales, total/net purchases and tax on purchases with totals.",
+    inputSchema: schema({
+      from: { type: "string" },
+      to: { type: "string" },
+      tax_account_ids: { type: "array", items: { type: "string" } },
+    }),
+  },
+  {
+    name: "dashboard_report",
+    description:
+      "GnuCash-style financial dashboard: net worth, assets, liabilities, income, expenses, net income, cash, top expenses and recent transactions as of a date and range.",
+    inputSchema: schema(
+      {
+        as_of: { type: "string" },
+        from: { type: "string" },
+        to: { type: "string" },
+      },
+      ["as_of", "from", "to"],
+    ),
+  },
+  {
+    name: "custom_multicolumn_report",
+    description:
+      "Compose multiple reports side by side (balance sheet, income statement, trial balance, cash flow, account summary, net-worth or income/expense chart series) for a period.",
+    inputSchema: schema(
+      {
+        reports: { type: "array", items: { type: "string" } },
+        from: { type: "string" },
+        to: { type: "string" },
+      },
+      ["reports", "from", "to"],
+    ),
   },
 ] as const satisfies readonly RawMcpToolDefinition[];
 
@@ -4386,6 +4613,43 @@ const TOOL_METADATA = {
   record_interest_payment: {
     title: "Record interest payment",
     readOnly: false,
+    destructive: false,
+  },
+  scrub_account: { title: "Scrub account lots", readOnly: false, destructive: true },
+  stock_transaction_assistant: {
+    title: "Stock transaction assistant",
+    readOnly: false,
+    destructive: false,
+  },
+  list_billable_entries: {
+    title: "List billable entries",
+    readOnly: true,
+    destructive: false,
+  },
+  pull_billable_entries: {
+    title: "Pull billable entries",
+    readOnly: false,
+    destructive: false,
+  },
+  import_bills_invoices: {
+    title: "Import bills and invoices from CSV",
+    readOnly: false,
+    destructive: false,
+  },
+  general_journal: {
+    title: "General Journal report",
+    readOnly: true,
+    destructive: false,
+  },
+  income_gst_statement: {
+    title: "Income and GST Statement report",
+    readOnly: true,
+    destructive: false,
+  },
+  dashboard_report: { title: "Dashboard", readOnly: true, destructive: false },
+  custom_multicolumn_report: {
+    title: "Custom multicolumn report",
+    readOnly: true,
     destructive: false,
   },
 } as const satisfies Record<
@@ -5606,6 +5870,41 @@ export function toolCapitalGains(
   };
 }
 
+export interface ChartSeriesToolResult {
+  readonly kind: ChartKind;
+  readonly from: string;
+  readonly to: string;
+  readonly points: Array<{
+    period: string;
+    start: string;
+    end: string;
+    value: string;
+  }>;
+  readonly total: string;
+}
+
+export interface PieChartToolResult {
+  readonly kind: PieChartKind;
+  readonly from: string;
+  readonly to: string;
+  readonly slices: Array<{
+    label: string;
+    account_id: string;
+    value: string;
+  }>;
+  readonly total: string;
+}
+
+export function toolChartReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly kind: PieChartKind;
+    readonly from: string;
+    readonly to: string;
+    readonly as_of?: string;
+  },
+): PieChartToolResult;
 export function toolChartReport(
   accounts: readonly ReportAccount[],
   splits: readonly ReportSplit[],
@@ -5613,8 +5912,63 @@ export function toolChartReport(
     readonly kind: ChartKind;
     readonly from: string;
     readonly to: string;
+    readonly as_of?: string;
   },
-) {
+): ChartSeriesToolResult;
+export function toolChartReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly kind: ChartKind | PieChartKind;
+    readonly from: string;
+    readonly to: string;
+    readonly as_of?: string;
+  },
+): ChartSeriesToolResult | PieChartToolResult;
+export function toolChartReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly kind: ChartKind | PieChartKind;
+    readonly from: string;
+    readonly to: string;
+    readonly as_of?: string;
+  },
+): ChartSeriesToolResult | PieChartToolResult {
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  const pieKinds: readonly PieChartKind[] = [
+    "assets-pie",
+    "liabilities-pie",
+    "security-pie",
+    "income-pie",
+    "expense-pie",
+  ];
+  if ((pieKinds as readonly string[]).includes(args.kind)) {
+    const kind = args.kind as PieChartKind;
+    const asOf =
+      args.as_of ??
+      (kind === "income-pie" || kind === "expense-pie" ? args.to : args.to);
+    const report = pieChartReport(accounts, splits, {
+      kind,
+      ...(kind === "income-pie" || kind === "expense-pie"
+        ? {
+            from: requiredDateArg("from", args.from),
+            to: requiredDateArg("to", args.to),
+          }
+        : { asOf: requiredDateArg("to", asOf) }),
+    });
+    return {
+      kind: report.kind,
+      from: args.from,
+      to: args.to,
+      slices: report.slices.map((slice) => ({
+        label: slice.label,
+        account_id: slice.accountGuid,
+        value: format(slice.value),
+      })),
+      total: format(report.total),
+    };
+  }
   const kinds: readonly ChartKind[] = [
     "income",
     "expense",
@@ -5626,17 +5980,16 @@ export function toolChartReport(
     "income-by-weekday",
     "expense-by-weekday",
   ];
-  if (!kinds.includes(args.kind)) {
+  if (!kinds.includes(args.kind as ChartKind)) {
     throw new GncXmlError(
-      'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "income-by-weekday" or "expense-by-weekday"',
+      'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "income-by-weekday", "expense-by-weekday", "assets-pie", "liabilities-pie", "security-pie", "income-pie" or "expense-pie"',
     );
   }
   const report = chartReport(accounts, splits, {
-    kind: args.kind,
+    kind: args.kind as ChartKind,
     from: requiredDateArg("from", args.from),
     to: requiredDateArg("to", args.to),
   });
-  const format = (value: Money): string => formatMoney(value, FRACTION);
   return {
     kind: report.kind,
     from: report.from,
@@ -6110,6 +6463,9 @@ export interface InvoiceSummaryView {
   readonly terms_id: string | null;
   readonly billing_id: string;
   readonly post_lot_id: string | null;
+  readonly chargeback_owner_type: string | null;
+  readonly chargeback_owner_id: string | null;
+  readonly charge_amount: string;
   readonly total: string;
   readonly outstanding: string;
 }
@@ -6171,6 +6527,9 @@ function invoiceSummaryView(
     terms_id: invoice.termsGuid,
     billing_id: invoice.billingId,
     post_lot_id: invoice.postLotGuid,
+    chargeback_owner_type: invoice.chargebackOwnerType,
+    chargeback_owner_id: invoice.chargebackOwnerGuid,
+    charge_amount: formatMoney(invoice.chargeAmount ?? money(0n), FRACTION),
     total: formatMoney(invoiceTotal(document, invoice), FRACTION),
     outstanding: formatMoney(invoiceOutstandingBalance(document, invoice), FRACTION),
   };
@@ -6234,6 +6593,10 @@ export interface BillLineView {
   readonly tax_table_id: string | null;
   readonly expense_account_id: string;
   readonly expense_account_path: string;
+  readonly billable: boolean;
+  readonly bill_to_owner_type: string | null;
+  readonly bill_to_owner_id: string | null;
+  readonly pulled_invoice_id: string | null;
 }
 
 export interface BillSummaryView {
@@ -6254,6 +6617,9 @@ export interface BillSummaryView {
   readonly terms_id: string | null;
   readonly billing_id: string;
   readonly post_lot_id: string | null;
+  readonly chargeback_owner_type: string | null;
+  readonly chargeback_owner_id: string | null;
+  readonly charge_amount: string;
   readonly total: string;
   readonly outstanding: string;
 }
@@ -6290,6 +6656,9 @@ function billSummaryView(document: GncXmlDocument, bill: XmlBill): BillSummaryVi
     terms_id: bill.termsGuid,
     billing_id: bill.billingId,
     post_lot_id: bill.postLotGuid,
+    chargeback_owner_type: bill.chargebackOwnerType,
+    chargeback_owner_id: bill.chargebackOwnerGuid,
+    charge_amount: formatMoney(bill.chargeAmount ?? money(0n), FRACTION),
     total: formatMoney(billTotal(document, bill), FRACTION),
     outstanding: formatMoney(billOutstandingBalance(document, bill), FRACTION),
   };
@@ -6319,6 +6688,10 @@ export function billLineView(
     tax_table_id: entry.taxTableGuid,
     expense_account_id: entry.expenseAccountGuid,
     expense_account_path: accountPathOrGuid(document, entry.expenseAccountGuid),
+    billable: entry.billable,
+    bill_to_owner_type: entry.billToOwnerType,
+    bill_to_owner_id: entry.billToOwnerGuid,
+    pulled_invoice_id: entry.pulledInvoiceGuid,
   };
 }
 
@@ -7323,8 +7696,20 @@ export function toolGetBookOptions(document: GncXmlDocument): {
   company_contact_person: string;
   invoice_style: string;
   invoice_footer: string;
+  use_trading_accounts: boolean;
+  auto_read_only_days: number;
+  use_split_action_for_number: boolean;
+  default_customer_tax_table_id: string | null;
+  default_vendor_tax_table_id: string | null;
+  fancy_date_format: string;
+  fancy_date_months: string;
+  fancy_date_years: boolean;
+  fancy_date_custom: string;
+  tax_number: string;
+  counters: Record<string, { value: number; format: string }>;
 } {
   const info = document.bookBusinessInfo();
+  const options = document.bookOptions();
   return {
     company_name: info.companyName,
     company_address: info.companyAddress,
@@ -7336,6 +7721,22 @@ export function toolGetBookOptions(document: GncXmlDocument): {
     company_contact_person: info.companyContactPerson,
     invoice_style: info.invoiceStyle,
     invoice_footer: info.invoiceFooter,
+    use_trading_accounts: options.useTradingAccounts,
+    auto_read_only_days: options.autoReadOnlyDays,
+    use_split_action_for_number: options.useSplitActionForNumber,
+    default_customer_tax_table_id: options.defaultCustomerTaxTableGuid,
+    default_vendor_tax_table_id: options.defaultVendorTaxTableGuid,
+    fancy_date_format: options.fancyDateFormat.format,
+    fancy_date_months: options.fancyDateFormat.months,
+    fancy_date_years: options.fancyDateFormat.years,
+    fancy_date_custom: options.fancyDateFormat.custom,
+    tax_number: options.taxNumber,
+    counters: Object.fromEntries(
+      Object.entries(options.counters).map(([kind, state]) => [
+        kind,
+        { value: state.value, format: state.format },
+      ]),
+    ),
   };
 }
 
@@ -7999,6 +8400,11 @@ export function toolListSecurities(document: GncXmlDocument): {
     id: string;
     name: string | null;
     fraction: number | null;
+    cusip: string | null;
+    get_quotes: boolean;
+    quote_source: string | null;
+    quote_timezone: string | null;
+    display_symbol: string | null;
     in_use: boolean;
   }>;
 } {
@@ -8011,7 +8417,233 @@ export function toolListSecurities(document: GncXmlDocument): {
         id: commodity.id,
         name: commodity.name,
         fraction: commodity.fraction,
+        cusip: commodity.cusip,
+        get_quotes: commodity.getQuotes,
+        quote_source: commodity.quoteSource,
+        quote_timezone: commodity.quoteTimezone,
+        display_symbol: commodity.displaySymbol,
         in_use: document.commodityInUse(commodity.space, commodity.id),
       })),
+  };
+}
+
+// MARK: - General Journal, Income & GST, Dashboard, Custom Multicolumn, Billable entries
+
+export function toolListBillableEntries(
+  document: GncXmlDocument,
+  args: {
+    readonly owner_type?: string;
+    readonly owner_id?: string;
+    readonly include_pulled?: boolean;
+  } = {},
+): {
+  entries: Array<{
+    entry_id: string;
+    bill_id: string;
+    bill_number: string;
+    vendor_id: string;
+    vendor_name: string | null;
+    date: string;
+    description: string;
+    quantity: string;
+    unit_price: string;
+    expense_account_id: string;
+    expense_account_path: string;
+    billable: boolean;
+    bill_to_owner_type: string | null;
+    bill_to_owner_id: string | null;
+    pulled_invoice_id: string | null;
+  }>;
+} {
+  return {
+    entries: document
+      .billableBillEntries({
+        ...(args.owner_type !== undefined ? { ownerType: args.owner_type } : {}),
+        ...(args.owner_id !== undefined ? { ownerGuid: args.owner_id } : {}),
+        ...(args.include_pulled !== undefined
+          ? { includePulled: args.include_pulled }
+          : {}),
+      })
+      .map((entry) => {
+        const bill = document.bill(entry.billGuid);
+        return {
+          entry_id: entry.guid,
+          bill_id: entry.billGuid,
+          bill_number: bill?.billNumber ?? "",
+          vendor_id: bill?.vendorGuid ?? "",
+          vendor_name: bill ? (document.vendor(bill.vendorGuid)?.name ?? null) : null,
+          date: entry.date,
+          description: entry.description,
+          quantity: formatQuantityValue(entry.quantity),
+          unit_price: formatMoney(entry.unitPrice, FRACTION),
+          expense_account_id: entry.expenseAccountGuid,
+          expense_account_path: accountPathOrGuid(document, entry.expenseAccountGuid),
+          billable: entry.billable,
+          bill_to_owner_type: entry.billToOwnerType,
+          bill_to_owner_id: entry.billToOwnerGuid,
+          pulled_invoice_id: entry.pulledInvoiceGuid,
+        };
+      }),
+  };
+}
+
+export function toolGeneralJournal(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: { readonly from?: string; readonly to?: string } = {},
+) {
+  const from = args.from === undefined ? undefined : requiredDateArg("from", args.from);
+  const to = args.to === undefined ? undefined : requiredDateArg("to", args.to);
+  const report = generalJournalReport(accounts, splits, {
+    period: {
+      ...(from !== undefined ? { from } : {}),
+      ...(to !== undefined ? { to } : {}),
+    },
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    from: from ?? null,
+    to: to ?? null,
+    rows: report.rows.map((row) => ({
+      transaction_id: row.transactionGuid ?? null,
+      date: row.date,
+      num: row.num,
+      description: row.description,
+      account_id: row.accountGuid,
+      account: row.accountName,
+      memo: row.memo,
+      debit: moneyText(row.debit),
+      credit: moneyText(row.credit),
+    })),
+    totals: {
+      debit: moneyText(report.totals.debit),
+      credit: moneyText(report.totals.credit),
+      balanced: report.totals.balanced,
+    },
+  };
+}
+
+export function toolIncomeGstStatement(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly from?: string;
+    readonly to?: string;
+    readonly tax_account_ids?: readonly string[];
+  } = {},
+) {
+  const from = args.from === undefined ? undefined : requiredDateArg("from", args.from);
+  const to = args.to === undefined ? undefined : requiredDateArg("to", args.to);
+  const report = incomeGstStatementReport(accounts, splits, {
+    period: {
+      ...(from !== undefined ? { from } : {}),
+      ...(to !== undefined ? { to } : {}),
+    },
+    ...(args.tax_account_ids !== undefined
+      ? { taxAccountGuids: args.tax_account_ids }
+      : {}),
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    from: from ?? null,
+    to: to ?? null,
+    rows: report.rows.map((row) => ({
+      transaction_id: row.transactionGuid ?? null,
+      date: row.date,
+      description: row.description,
+      total_sales: moneyText(row.totalSales),
+      net_sales: moneyText(row.netSales),
+      tax_on_sales: moneyText(row.taxOnSales),
+      total_purchases: moneyText(row.totalPurchases),
+      net_purchases: moneyText(row.netPurchases),
+      tax_on_purchases: moneyText(row.taxOnPurchases),
+    })),
+    totals: {
+      total_sales: moneyText(report.totals.totalSales),
+      net_sales: moneyText(report.totals.netSales),
+      tax_on_sales: moneyText(report.totals.taxOnSales),
+      total_purchases: moneyText(report.totals.totalPurchases),
+      net_purchases: moneyText(report.totals.netPurchases),
+      tax_on_purchases: moneyText(report.totals.taxOnPurchases),
+    },
+  };
+}
+
+export function toolDashboard(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: { readonly as_of: string; readonly from: string; readonly to: string },
+) {
+  const report = dashboardReport(accounts, splits, {
+    asOf: requiredDateArg("as_of", args.as_of),
+    from: requiredDateArg("from", args.from),
+    to: requiredDateArg("to", args.to),
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    as_of: report.asOf,
+    from: report.from,
+    to: report.to,
+    metrics: report.metrics.map((metric) => ({
+      key: metric.key,
+      label: metric.label,
+      value: moneyText(metric.value),
+    })),
+    top_expenses: report.topExpenses.map((row) => ({
+      account_id: row.accountGuid,
+      label: row.label,
+      value: moneyText(row.value),
+    })),
+    recent_transactions: report.recentTransactions.map((tx) => ({
+      transaction_id: tx.transactionGuid ?? null,
+      date: tx.date,
+      description: tx.description,
+      num: tx.num,
+      amount: moneyText(tx.amount),
+    })),
+  };
+}
+
+export function toolCustomMulticolumnReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
+    readonly reports: readonly string[];
+    readonly from: string;
+    readonly to: string;
+  },
+) {
+  const report = customMulticolumnReport(accounts, splits, {
+    reports: args.reports,
+    from: requiredDateArg("from", args.from),
+    to: requiredDateArg("to", args.to),
+  });
+  const moneyText = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    from: report.from,
+    to: report.to,
+    reports: [...report.reports],
+    sections: report.sections.map((section) => ({
+      key: section.key,
+      title: section.title,
+      ...(section.rows
+        ? {
+            rows: section.rows.map((row) => ({
+              label: row.label,
+              value: moneyText(row.value),
+            })),
+          }
+        : {}),
+      ...(section.series
+        ? {
+            series: section.series.map((point) => ({
+              period: point.period,
+              start: point.start,
+              end: point.end,
+              value: moneyText(point.value),
+            })),
+          }
+        : {}),
+    })),
   };
 }

@@ -154,9 +154,8 @@ describe("editing an account never wipes a desktop GnuCash tax code", () => {
     const charityPage = await (
       await request(stub, `/app/accounts/${CHARITY}/edit`, { headers: { cookie } })
     ).text();
-    expect(charityPage).toMatch(
-      /<option value="N280" selected>[^<]*N280[^<]*<\/option>/,
-    );
+    expect(charityPage).toContain('name="tax_line"');
+    expect(charityPage).toContain('value="N280"');
 
     // Saving an unrelated change (a rename) with the form exactly as
     // rendered keeps that code.
@@ -194,7 +193,7 @@ describe("editing an account never wipes a desktop GnuCash tax code", () => {
     });
   });
 
-  it("still lets the owner explicitly clear or change a mapping, and still rejects an invented code", async () => {
+  it("lets the owner enter a new GnuCash-shaped code, change or clear a mapping, and rejects malformed codes", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-tax-slots-change"));
     const cookie = await setupTenantWithDesktopTaxCodes(stub);
     const base = { type: "INCOME", parent: "", code: "", description: "" };
@@ -204,8 +203,18 @@ describe("editing an account never wipes a desktop GnuCash tax code", () => {
       name: "Consulting",
       tax_line: "N999",
     });
-    expect(invented.status).toBe(200);
-    expect(await invented.text()).toContain("Choose a valid tax line");
+    expect(invented.status).toBe(302);
+    expect((await exportedDocument(stub, cookie)).account(CONSULTING)?.taxUsCode).toBe(
+      "N999",
+    );
+
+    const malformed = await form(stub, `/app/accounts/${CONSULTING}`, cookie, {
+      ...base,
+      name: "Consulting",
+      tax_line: "BOGUS",
+    });
+    expect(malformed.status).toBe(200);
+    expect(await malformed.text()).toContain("Enter a valid GnuCash tax code");
 
     const changed = await form(stub, `/app/accounts/${CONSULTING}`, cookie, {
       ...base,

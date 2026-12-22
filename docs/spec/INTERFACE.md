@@ -13,20 +13,20 @@
 > Balance Forecast, Transaction Breakdown, stock splits, trading-account
 > exchanges, online quote fetching, account Income Tax Info fields, GnuCash 5
 > balance limits/Auto interest transfer and the Opening Balance helper, Book
-> Options company details, the 161-tool universal MCP connector and built-in
+> Options company details, the 170-tool universal MCP connector and built-in
 > invoice/bill print layouts are shipped. Statement import covers QIF, CSV,
 > OFX/QFX and MT940 bank transactions.
 > Custom Scheme/Guile reports and online banking beyond SimpleFIN are out of
-> scope; automatic FIFO lot scrubbing, the full income-tax code catalogue,
-> custom check formats, the full Bayesian/online-ID Import Map Editor
-> auto-matching, Book Options beyond company details, reconcile Include
-> Sub-accounts, session UI preferences/accounting-period options, narrow
-> Security Editor fields (namespace/symbol/name/fraction only), Stock
-> Transaction Assistant, billable/chargeback entries, bill/invoice CSV import,
-> separate printable General Journal report, pie/line charts, Custom
-> Multicolumn/Dashboard and Income and GST Statement remain partial or not
-> built (see `docs/plans/gnucash-parity.md`). Investment QIF and investment
-> OFX/QFX records are rejected with a clear error by bank-statement import.
+scope. All in-scope parity items are shipped, including automatic FIFO lot
+scrubbing/capital-gain posting, arbitrary GnuCash-shaped tax codes, custom
+`.chk` and multi-check formats, per-payee Import Map rules with local history
+suggestions, all Book Options/counters, Reconcile Include Sub-accounts,
+session/accounting-period preferences, full Security Editor fields, Stock
+Transaction Assistant, billable/chargeback entries, Bills & Invoices CSV
+import, printable General Journal, pie/line charts, Dashboard, Custom
+Multicolumn and Income and GST Statement (see `docs/plans/gnucash-parity.md`).
+Investment QIF and investment OFX/QFX records are rejected with a clear error
+by bank-statement import.
 
 Goal: a GnuCash desktop user can move to Saldima with **no retraining**. Same
 vocabulary, same task order, same tree and register behaviours, in-app help that
@@ -51,7 +51,7 @@ labels such as *File*, *Reports*, *Help*, and accounting terms.
 | Register's Actions → Reconcile… | `Reconcile` screen opened from an account. | Reconcile from the register. |
 | Reports menu (Assets & Liabilities, Income & Expense, Business, …) | `Reports` menu grouped identically for the groups that exist. | `Reports` tab with the same groups. |
 | Tools: General Journal, Price Database, Security Editor, Loan Repayment Calculator, Close Book, Import Map Editor | `Tools` menu (same names where the feature exists). | Tools inside `⋯` / Settings. |
-| Edit → Preferences | Settings covers Book Options company/invoice details, book rename, backups/version history, security and MCP connections; GnuCash's Accounting Period/Register/Warnings preference groups are not built (see `docs/plans/gnucash-parity.md`). | Settings tab with the shipped groups. |
+| Edit → Preferences | Settings covers all Book Options (company/invoice details, counters, trading accounts, default tax tables, Fancy Date Format, tax number), session/accounting-period report defaults, check formats, book rename, backups/version history, security and MCP connections (see `docs/plans/gnucash-parity.md`). | Settings tab with the shipped groups. |
 | Help: Contents, Tutorial & Concepts Guide, About | Help overlay with the same chapter structure, search, and per-screen context help. | Help inside Settings plus `?` on every screen. |
 | Window menu / open windows | Browser tabs and in-app tab strip. | Recent screens and register tabs. |
 
