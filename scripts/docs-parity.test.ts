@@ -55,6 +55,7 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
       "job_number",
       "line_id",
       "rate",
+      "use_split_action_for_number",
     ]);
     for (const match of parity.matchAll(/`([a-z][a-z0-9_]+)`/g)) {
       const name = match[1] ?? "";

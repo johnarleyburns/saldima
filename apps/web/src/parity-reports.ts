@@ -12,6 +12,7 @@ import {
   addDays,
   addMoney,
   divideMoney,
+  equalsMoney,
   type GncXmlDocument,
   GncXmlError,
   isAssetAccountType,
@@ -1353,8 +1354,10 @@ export function budgetIncomeStatement(
 export function budgetBalanceSheet(
   report: BudgetReport,
   accounts: readonly ReportAccount[],
+  options: { readonly actualBalances?: ReadonlyMap<string, Money> } = {},
 ): BudgetBalanceSheetReport {
   const byGuid = new Map(accounts.map((account) => [account.guid, account]));
+  const reportRowsByGuid = new Map(report.rows.map((row) => [row.guid, row]));
   const rows: BudgetStatementRow[] = [];
   let actualAssets = ZERO;
   let actualLiabilities = ZERO;
@@ -1364,14 +1367,32 @@ export function budgetBalanceSheet(
   let budgetEquity = ZERO;
   let actualRetained = ZERO;
   let budgetRetained = ZERO;
-  for (const row of report.rows) {
-    const account = byGuid.get(row.guid);
-    if (!account) continue;
+  const actualBalances = options.actualBalances;
+  const entries = actualBalances
+    ? accounts
+        .filter((account) => !account.placeholder && account.account_type !== "ROOT")
+        .map((account) => ({
+          account,
+          actual: actualBalances.get(account.guid) ?? ZERO,
+          budgeted: reportRowsByGuid.get(account.guid)?.totalBudgeted ?? ZERO,
+        }))
+        .filter(
+          (entry) =>
+            !equalsMoney(entry.actual, ZERO) || !equalsMoney(entry.budgeted, ZERO),
+        )
+    : report.rows.flatMap((row) => {
+        const account = byGuid.get(row.guid);
+        return account
+          ? [{ account, actual: row.totalActual, budgeted: row.totalBudgeted }]
+          : [];
+      });
+  for (const entry of entries) {
+    const account = entry.account;
     if (account.account_type === "INCOME" || account.account_type === "EXPENSE") {
       // Retained earnings in a balance sheet is -(income + expense) with
       // GnuCash's raw signed balances (income credit-negative).
-      actualRetained = subtractMoney(actualRetained, row.totalActual);
-      budgetRetained = subtractMoney(budgetRetained, row.totalBudgeted);
+      actualRetained = subtractMoney(actualRetained, entry.actual);
+      budgetRetained = subtractMoney(budgetRetained, entry.budgeted);
       continue;
     }
     let sign: 1 | -1;
@@ -1387,8 +1408,8 @@ export function budgetBalanceSheet(
     }
     const statementRow = budgetStatementRow(
       account,
-      row.totalActual,
-      row.totalBudgeted,
+      entry.actual,
+      entry.budgeted,
       sign,
     );
     rows.push(statementRow);

@@ -512,11 +512,22 @@ describe("invoice/bill tax tables, discounts and foreign-currency posting", () =
       ]),
     );
 
+    const root = data.document.accounts().find((account) => account.type === "ROOT");
+    if (!root) throw new Error("missing root");
+    const eurReceivable = data.document.createAccount(
+      {
+        name: "Accounts Receivable EUR",
+        type: "RECEIVABLE",
+        parentGuid: root.guid,
+        commodity: { space: "CURRENCY", id: "EUR" },
+      },
+      newGuid(),
+    );
     const postedInvoice = toolPostInvoice(
       data.document,
       {
         invoice_id: foreignInvoice.invoice_id,
-        receivable_account_id: data.receivableGuid,
+        receivable_account_id: eurReceivable.guid,
         posted_date: "2026-03-02",
       },
       "USD",
@@ -534,7 +545,7 @@ describe("invoice/bill tax tables, discounts and foreign-currency posting", () =
         { accountGuid: data.salesGuid, value: { num: -90n, denom: 1n } },
         { accountGuid: data.salesGuid, value: { num: -100n, denom: 1n } },
         { accountGuid: data.taxGuid, value: { num: -19n, denom: 1n } },
-        { accountGuid: data.receivableGuid, value: { num: 209n, denom: 1n } },
+        { accountGuid: eurReceivable.guid, value: { num: 209n, denom: 1n } },
       ]),
     );
 
@@ -567,11 +578,20 @@ describe("invoice/bill tax tables, discounts and foreign-currency posting", () =
       currency: "GBP",
       total: "104.50",
     });
+    const gbpPayable = data.document.createAccount(
+      {
+        name: "Accounts Payable GBP",
+        type: "PAYABLE",
+        parentGuid: root.guid,
+        commodity: { space: "CURRENCY", id: "GBP" },
+      },
+      newGuid(),
+    );
     const postedBill = toolPostBill(
       data.document,
       {
         bill_id: foreignBill.bill_id,
-        payable_account_id: data.payableGuid,
+        payable_account_id: gbpPayable.guid,
         posted_date: "2026-03-04",
       },
       "USD",
@@ -587,7 +607,7 @@ describe("invoice/bill tax tables, discounts and foreign-currency posting", () =
     ).toEqual([
       { accountGuid: data.rentGuid, value: { num: 95n, denom: 1n } },
       { accountGuid: data.taxGuid, value: { num: 19n, denom: 2n } },
-      { accountGuid: data.payableGuid, value: { num: -209n, denom: 2n } },
+      { accountGuid: gbpPayable.guid, value: { num: -209n, denom: 2n } },
     ]);
 
     // Payments use the document's own currency, not the book currency.

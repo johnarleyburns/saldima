@@ -547,19 +547,21 @@ describe("gcw_audit_log (workerd)", () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-audit-log-web-routes-2"));
     const now = Date.now();
     const cookie = await setUpVerifiedOwner(stub, "web-routes-2@example.test", now);
-    const accountsHtml = await (
-      await request(stub, "/app/accounts", { headers: { cookie } })
-    ).text();
-    const checkingGuid = accountGuid(accountsHtml, "Checking");
     await form(stub, "/app/accounts", cookie, {
       name: "Consulting Income",
       type: "INCOME",
+      parent: "",
+    });
+    await form(stub, "/app/accounts", cookie, {
+      name: "Audit Receivable",
+      type: "RECEIVABLE",
       parent: "",
     });
     const withIncome = await (
       await request(stub, "/app/accounts", { headers: { cookie } })
     ).text();
     const incomeGuid = accountGuid(withIncome, "Consulting Income");
+    const receivableGuid = accountGuid(withIncome, "Audit Receivable");
 
     const customerCreated = await form(stub, "/app/customers", cookie, {
       name: "Audit Test Client",
@@ -592,7 +594,7 @@ describe("gcw_audit_log (workerd)", () => {
     expect(lineAdded.status).toBe(302);
 
     const posted = await form(stub, `/app/invoices/${invoiceGuid}/post`, cookie, {
-      receivable_account: checkingGuid,
+      receivable_account: receivableGuid,
       posted_date: "2026-01-11",
     });
     expect(posted.status).toBe(302);

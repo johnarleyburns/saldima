@@ -119,6 +119,8 @@ const FRACTION = 100n;
 export interface AccountRowLike {
   readonly guid: string;
   readonly account_type: string;
+  /** GnuCash placeholder accounts only group children and cannot receive postings. */
+  readonly placeholder?: boolean;
 }
 
 /** The subset of `Book`'s own `BookRow` (one row of `gcw_books`) `toolListBooks` needs. */
@@ -176,7 +178,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "find_account",
     description:
-      "Find accounts whose name, path or code contains a substring, returning every match (for example checking or groceries).",
+      "Find accounts whose name, path, code, description or notes contains a substring, returning every match (for example checking or groceries).",
     inputSchema: schema(
       {
         query: {
@@ -513,7 +515,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "get_book_options",
     description:
-      "Read this book's GnuCash Book Options -> Business company details plus Saldima's invoice print style and footer.",
+      "Read GnuCash Book Options: Business company details, Saldima invoice print style/footer, trading accounts, read-only day threshold, split-action numbering, default customer/vendor tax tables, Fancy Date Format, tax number and per-kind document counters.",
     inputSchema: schema({}),
   },
   {
@@ -794,7 +796,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_book_options",
     description:
-      "Update GnuCash Book Options -> Business (company name, ID, address, phone, fax, website, email, contact) plus Saldima's invoice print style (classic, compact, formal, tax, receipt) and footer. Omitted fields stay unchanged; null clears an entry. Use dry_run to preview.",
+      "Update GnuCash Book Options: Business company details and Saldima invoice print style/footer, Accounts trading accounts, enforced read-only day threshold and split-action numbering, default customer/vendor tax tables, Fancy Date Format, tax number and per-kind document counters. Omitted fields stay unchanged; null clears an entry. Use dry_run to preview.",
     inputSchema: schema({
       company_name: { type: ["string", "null"] },
       company_address: { type: ["string", "null"] },
@@ -1246,7 +1248,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "complete_statement_reconciliation",
     description:
-      "Reconciles a recorded statement (see create_statement): if the account's live balance as of the statement's period_end matches the statement's ending_balance exactly, marks every split of every transaction imported under it (see import_transaction) reconciled and marks the statement itself reconciled. If the balances don't match, returns the difference and reconciles nothing -- never a partial reconciliation.",
+      "Reconciles a recorded statement (see create_statement): if the account's live balance as of the statement's period_end matches the statement's ending_balance exactly, marks the statement account's uncleared splits (frozen f splits are left untouched) reconciled with today's reconcile date and marks the statement reconciled. Falls back to the account's transactions through period_end when no transaction is tagged to the statement. If the balances don't match, returns the difference and reconciles nothing -- never a partial reconciliation.",
     inputSchema: schema(
       {
         statement_id: {
@@ -2327,7 +2329,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "chart_report",
     description:
-      "Desktop GnuCash's built-in charts: monthly line series (income, expense, assets, liabilities, net-worth, income-expense, cash-flow), income/expenses by day of week, and pie charts (assets, liabilities, security, income, expense).",
+      "Desktop GnuCash's built-in charts: monthly series (income, expense, assets, liabilities, net-worth, income-expense, cash-flow; rendered as line or bar charts on web), income/expenses by day of week, and pie charts (assets, liabilities, security, income, expense).",
     inputSchema: schema(
       {
         kind: {
@@ -2438,7 +2440,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_account",
     description:
-      "Updates an existing account in place: name, type, parent, code, description, notes, color, hidden/placeholder flags, GnuCash 5 balance limits, auto-interest flag, or tax_line code for Schedule C/E mapping. Use dry_run to preview without saving.",
+      "Updates an existing account in place: name, type, parent, code, description, notes, color, hidden/placeholder flags, equity-type, GnuCash 5 balance limits (with include-subaccounts), auto-interest flag, and GnuCash Income Tax Info fields (tax-related flag, tax-US code, payer-name-source and copy-number). Use dry_run to preview without saving.",
     inputSchema: schema(
       {
         account_id: { type: "string", description: "From list_accounts/find_account." },
@@ -3160,7 +3162,7 @@ const RAW_TOOL_DEFINITIONS = [
         invoice_id: { type: "string" },
         receivable_account_id: {
           type: "string",
-          description: "Asset/bank/cash/receivable account to debit.",
+          description: "RECEIVABLE account in the invoice currency to debit.",
         },
         posted_date: { type: "string", description: "YYYY-MM-DD; defaults to today." },
         dry_run: {
@@ -3466,7 +3468,7 @@ const RAW_TOOL_DEFINITIONS = [
         bill_id: { type: "string" },
         payable_account_id: {
           type: "string",
-          description: "Liability/payable/bank/cash account to credit.",
+          description: "PAYABLE account in the bill currency to credit.",
         },
         posted_date: { type: "string", description: "YYYY-MM-DD; defaults to today." },
         dry_run: {
@@ -4150,7 +4152,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "delete_tax_table",
     description:
-      "Delete an unused tax table; refused while any invoice or bill line uses it.",
+      "Delete an unused tax table; refused while a customer, vendor, book-options default, invoice line or bill line references it.",
     inputSchema: schema(
       { tax_table_id: { type: "string" }, dry_run: { type: "boolean" } },
       ["tax_table_id"],
@@ -4196,6 +4198,10 @@ const RAW_TOOL_DEFINITIONS = [
         workday: { type: "string" },
         rate: { type: "string" },
         currency: { type: "string" },
+        terms_id: {
+          type: ["string", "null"],
+          description: "Default billing-terms guid for this employee's vouchers.",
+        },
         ccard_account_id: { type: "string" },
         dry_run: { type: "boolean" },
       },
@@ -4232,6 +4238,10 @@ const RAW_TOOL_DEFINITIONS = [
         workday: { type: "string" },
         rate: { type: "string" },
         currency: { type: "string" },
+        terms_id: {
+          type: ["string", "null"],
+          description: "Default billing-terms guid, or null to clear.",
+        },
         ccard_account_id: { type: ["string", "null"] },
         dry_run: { type: "boolean" },
       },
@@ -5095,7 +5105,7 @@ export function toolSearchTransactions(
     guid: tx.guid,
     date: tx.datePosted.slice(0, 10),
     description: tx.description,
-    num: tx.num,
+    num: document.transactionDisplayNumber(tx.guid, args.account_id),
     notes: tx.notes,
     currency: tx.currency?.id ?? null,
     docLink: tx.docLink,
@@ -5118,6 +5128,7 @@ export function toolGetTransaction(
 ): {
   transaction: TransactionView & {
     readonly dateEntered: string;
+    readonly transaction_num?: string;
     readonly docLink: string | null;
     readonly statementId: string | null;
     readonly simplefinId: string | null;
@@ -5136,13 +5147,15 @@ export function toolGetTransaction(
 } {
   const tx = document.transaction(args.transaction_id);
   if (!tx) throw new GncXmlError(`unknown transaction_id "${args.transaction_id}"`);
+  const displayNum = document.transactionDisplayNumber(tx.guid);
   return {
     transaction: {
       guid: tx.guid,
       date: tx.datePosted.slice(0, 10),
       dateEntered: tx.dateEntered,
       description: tx.description,
-      num: tx.num,
+      num: displayNum,
+      ...(displayNum !== tx.num ? { transaction_num: tx.num } : {}),
       notes: tx.notes,
       currency: tx.currency?.id ?? null,
       docLink: tx.docLink,
@@ -6049,7 +6062,10 @@ export function toolRegisterReport(
       date: transaction.datePosted,
       transactionGuid: transaction.guid,
       description: transaction.description,
-      transactionNum: transaction.num,
+      transactionNum: document.transactionDisplayNumber(
+        transaction.guid,
+        args.account_id,
+      ),
       ...(split.memo ? { memo: split.memo } : {}),
       closing,
       voided: transaction.voided,
@@ -6313,8 +6329,16 @@ export function toolBudgetBalanceSheet(
   accounts: readonly ReportAccount[],
   args: { readonly budget_id: string },
 ) {
-  const { report } = budgetCellsForMCP(document, accounts, args.budget_id);
-  const statement = budgetBalanceSheet(report, accounts);
+  const { report, periods } = budgetCellsForMCP(document, accounts, args.budget_id);
+  const lastPeriod = periods.at(-1);
+  const asOf = lastPeriod ? addDays(lastPeriod.end, -1) : undefined;
+  const actualBalances = new Map(
+    accounts.map((account) => [
+      account.guid,
+      document.accountBalanceAsOf(account.guid, asOf),
+    ]),
+  );
+  const statement = budgetBalanceSheet(report, accounts, { actualBalances });
   const format = (value: Money): string => formatMoney(value, FRACTION);
   return {
     budget_id: args.budget_id,
@@ -8867,6 +8891,7 @@ export function toolListEmployees(
     workday: string;
     rate: string;
     currency: string | null;
+    terms_id: string | null;
     ccard_account_id: string | null;
   }>;
 } {
@@ -8899,6 +8924,7 @@ export function toolListEmployees(
         workday: formatDecimal(employee.workday, 4),
         rate: formatDecimal(employee.rate, 4),
         currency: employee.currency?.id ?? null,
+        terms_id: employee.termsGuid,
         ccard_account_id: employee.ccardGuid,
       })),
   };
