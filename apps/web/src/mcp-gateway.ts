@@ -318,7 +318,7 @@ export class McpGateway {
         resource: `${url.origin}/mcp`,
         authorization_servers: [url.origin],
         bearer_methods_supported: ["header"],
-        scopes_supported: ["mcp", "openid", "email"],
+        scopes_supported: [...GATEWAY_SCOPES_SUPPORTED],
       });
     }
     if (path === "/.well-known/oauth-authorization-server") {

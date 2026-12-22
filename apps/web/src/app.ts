@@ -426,7 +426,7 @@ const LANDING_STRUCTURED_DATA = {
       creator: { "@id": "https://parso.guru/#organization" },
       publisher: { "@id": "https://parso.guru/#organization" },
       featureList:
-        "Chart of accounts, general journal, financial reports, invoicing, bank-statement import, receipt capture, lossless GnuCash XML import/export, free AI connector for Claude and ChatGPT",
+        "Chart of accounts, general journal, financial reports, invoicing, bank-statement import, receipt capture, lossless GnuCash XML import/export, free AI connector for Claude, ChatGPT and Gemini",
     },
   ],
 } as const;
@@ -651,8 +651,8 @@ ${mobileShotFigures()}
 </section>
 
 <section class="marketing">
-<h2>Connect Claude or ChatGPT to your book — free</h2>
-<p class="section-lede">Every Saldima book includes a built-in AI connector at no extra charge. Once you're signed in, open <strong>Connect AI</strong> in the menu, add Saldima as a custom connector in Claude or ChatGPT (or any other MCP-compatible assistant), and ask questions about your real numbers over a secure, sign-in-protected connection you approve and control. Help has a step-by-step setup guide for each.</p>
+<h2>Connect Claude, ChatGPT or Gemini to your book — free</h2>
+<p class="section-lede">Every Saldima book includes a built-in AI connector at no extra charge. Once you're signed in, open <strong>Connect AI</strong> in the menu, add Saldima as a custom connector in Claude, ChatGPT or Gemini (or any other MCP-compatible assistant), and ask questions about your real numbers over a secure, sign-in-protected connection you approve and control. Help has a step-by-step setup guide for each.</p>
 </section>
 
 ${faqSection()}

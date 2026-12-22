@@ -1698,6 +1698,10 @@ export class SqliteBookDocument extends GncXmlDocument {
       taxUsPayerNameSource: asNullableString(row.tax_us_payer_name_source),
       taxUsCopyNumber: asNullableString(row.tax_us_copy_number),
       equityType: asNullableString(row.equity_type),
+      higherBalanceLimit: null,
+      lowerBalanceLimit: null,
+      balanceLimitIncludesSubaccounts: false,
+      autoInterestTransfer: false,
     };
   }
 

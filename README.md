@@ -19,9 +19,10 @@ early-stage foundation. As of this writing, the app has:
 - **Real double-entry accounting**: every creatable GnuCash account type
   (Assets, Bank, Cash, Checking, Savings, Money Market, Credit, Credit Line,
   Liability, A/Receivable, A/Payable, Stock, Mutual Fund, Currency, Equity,
-  Income, Expense and Trading) with account notes/color, GnuCash's full
-  Income Tax Info (tax-related flag, tax-US code, payer-name-source,
-  copy-number), equity-type/Opening Balance helper, Book Options company
+  Income, Expense and Trading) with account notes/color, GnuCash Income Tax Info KVP fields (tax-related flag, tax-US Schedule C/E
+  code mapping, payer-name-source, copy-number), GnuCash 5 higher/lower
+  balance limits with include-subaccounts warnings and Auto interest
+  transfer, equity-type/Opening Balance helper, Book Options company
   details, transactions and splits (including check/reference numbers,
   transaction currency, linked file/URL — GnuCash's Associate File/Location —
   notes, split memo/action, recent-description autocomplete, Journal
@@ -29,8 +30,8 @@ early-stage foundation. As of this writing, the app has:
   jumps, full transaction editing, duplication and deletion from web and MCP,
   and GnuCash account-tree CSV export), Check & Repair into Imbalance-<CUR>,
   Renumber Subaccounts, Cascade Account Values, CSV imports for accounts,
-  prices and customers/vendors, due reminders, lots-editor title/notes edits
-  and Find-style business list filters, plus manual reconciliation (GnuCash's
+  prices and customers/vendors, due reminders, the manual Lots editor (create/delete empty lots, link/unlink splits,
+  title/notes edits), active/owner business-list filters, plus manual reconciliation (GnuCash's
   Reconcile window with Enter Interest Payment), void/unvoid, scheduled
   transactions, Close Book closing entries and a multi-currency price database
   with currency conversion and online quote fetching.
@@ -40,7 +41,7 @@ early-stage foundation. As of this writing, the app has:
   invoices, vendor job bills, employee expense vouchers and credit notes;
   editable draft invoice/bill headers and line items; tax tables with
   taxable/tax-included pricing and percent/amount discounts (before or after
-  tax); tax-aware posting splits; invoice/bill currencies; Proximo terms with
+  tax); tax-aware posting splits; editable document currencies on web and MCP; Proximo terms with
   discount fields; overpayments/prepayments, credit application, refunds and
   explicit unposting back to drafts — plus receipts and printable invoice/bill
   pages.
@@ -60,7 +61,7 @@ early-stage foundation. As of this writing, the app has:
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 158
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 161
   annotated tools covering accounts, transactions/splits (including full
   transaction detail, editing and deletion, check/reference numbers,
   transaction currency, linked file/URL `doc_link`, optional split quantities
@@ -77,12 +78,12 @@ early-stage foundation. As of this writing, the app has:
   header/line editing, line tax/discount/tax-included pricing and
   invoice/bill currencies, invoice/bill payments (including overpayment
   prepayment lots) applied through GnuCash lots, prepayments, credit
-  application and prepayment refunds, lot listing/editing, stock splits and
-  trading-account exchanges, Check & Repair, Renumber Subaccounts, Cascade
+  application and prepayment refunds, Lots editor (create/delete empty lots, link/unlink splits, update lot),
+  stock splits and trading-account exchanges, Check & Repair, Renumber Subaccounts, Cascade
   Account Values, CSV imports (accounts, prices, customers/vendors), Due
   Reminders, Reconcile interest payment and business-list Find filters, book management
-  (`list_books`/`create_book`/`switch_book`), full account Income Tax Info and
-  `create_opening_balance`, `get_book_options`/`update_book_options`, online
+  (`list_books`/`create_book`/`switch_book`), asset-owner account properties including GnuCash 5 balance limits and Auto
+  interest transfer and `create_opening_balance`, `get_book_options`/`update_book_options`, online
   quote fetching (`fetch_quotes`), the core reports plus General Ledger,
   Average Balance, Sales Tax Summary, Customer/Vendor/Employee/Job Summary,
   Budget Flow/Budget Chart, Budget Income Statement/Balance Sheet, charts
@@ -139,6 +140,14 @@ early-stage foundation. As of this writing, the app has:
   time.
 
 ### Known limitations and import caps
+
+- **Partial desktop workflows (honest scope):** automatic FIFO lot
+  scrubbing/capital-gain posting, GnuCash income-tax codes outside the
+  Schedule C/E mapping table (existing codes in imported books are preserved),
+  the full Bayesian/online-ID Import Map Editor (only named category/default
+  statement maps can be saved/reloaded), custom check formats/multi-check
+  sheets, and session UI preferences/accounting-period book options are not
+  built. See `docs/plans/gnucash-parity.md` for the per-feature matrix.
 
 - **Whole-book GnuCash import** accepts GnuCash XML up to 120 MB decompressed
   (gzip uploads up to 16 MB), which covers the 102,429-transaction Gronewald
@@ -235,9 +244,10 @@ early-stage foundation. As of this writing, the app has:
   available on web as well as MCP. Scheduled transactions support recurrence,
   full in-place editing, split arithmetic formulas (decimal literals,
   plus, minus, times, divide, exponent and parentheses), split memo/action, postpone,
-  enable/disable/delete and due approve/skip. Accounts carry GnuCash's full
-  Income Tax Info (tax-related flag, tax-US code, payer-name-source,
-  copy-number) and an equity-type/Opening Balance helper from web and MCP.
+  enable/disable/delete and due approve/skip. Accounts carry GnuCash Income Tax Info fields (tax-related flag, tax-US
+  Schedule C/E code mapping, payer-name-source, copy-number), GnuCash 5
+  higher/lower balance limits and Auto interest transfer, and an
+  equity-type/Opening Balance helper from web and MCP.
   Prices keep exact rational precision and convert using nearest stored prices
   in either direction; Price Database → Get Quotes (MCP `fetch_quotes`) fetches
   current security prices from a fixed symbol-validated Yahoo Finance endpoint
@@ -265,7 +275,7 @@ universal `mcp.saldima.com/mcp` gateway, not that project.
   localisation), and [`MCP-GTM.md`](docs/plans/MCP-GTM.md) for the MCP
   marketplace go-to-market research, generic-connector architecture and
   recommendation. `docs/plans/STATUS.md` is the current cross-repo snapshot
-  (updated 2026-12-21).
+  (updated 2026-12-22).
 - Contributions: [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CLA.md`](CLA.md)
 
 ## Development
@@ -364,7 +374,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 158 MCP tools include `title` and explicit `annotations`
+- All 161 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 
@@ -388,7 +398,10 @@ for the current day/month.
 4. Verify with `gh run list --repo johnarleyburns/saldima` and
    `curl -fsS https://www.saldima.com/health`.
 5. Optional release tags: `git tag vX.Y.Z && git push origin vX.Y.Z` runs
-   `release.yml` (also build client, deploy, smoke, GitHub Release).
+   `release.yml` (build client, deploy, smoke, GitHub Release); it requires
+   the triggering actor to be `johnarleyburns`, repository variable
+   `DEPLOY_PRODUCTION=true`, and checks that the tagged commit is a PR
+   authored and merged by `johnarleyburns` (`johnarleyburns@gmail.com`).
 
 One-time GitHub/Cloudflare wiring (already configured for this repo): the
 GitHub `production` Environment has secrets `CLOUDFLARE_API_TOKEN` and

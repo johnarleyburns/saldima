@@ -5,16 +5,20 @@
 > parity track. Shipped development is web + MCP only (the iPhone track was
 > deprecated 2026-12-05), and the live app uses a grouped navigation menu and
 > responsive pages rather than the menu bar/tabs described here. Most desktop features named below are built, including Business/aging
-> reports, Security Editor, Loan Repayment Calculator, Home/import map saving,
+> reports, Security Editor, Loan Repayment Calculator, import map saving,
 > Close Book, Price Database/currency conversion, budgets and reconciliation
 > print/report views; capital-gains and the full investment report suite
 > (Advanced Portfolio, Investment Lots, IFRS cost basis, Price Scatter),
 > Balance Forecast, Transaction Breakdown, stock splits, trading-account
-> exchanges, online quote fetching, full account Income Tax Info and the
-> Opening Balance helper, Book Options company details and built-in invoice/bill
-> print layouts are shipped. Custom Scheme/Guile reports and online banking
-> beyond SimpleFIN are the only features still unbuilt. See `README.md` and
-> `docs/plans/gnucash-parity.md` for current features and known limitations.
+> exchanges, online quote fetching, account Income Tax Info fields, GnuCash 5
+> balance limits/Auto interest transfer and the Opening Balance helper, Book
+> Options company details, the 161-tool universal MCP connector and built-in
+> invoice/bill print layouts are shipped.
+> Custom Scheme/Guile reports and online banking beyond SimpleFIN are out of
+> scope; automatic FIFO lot scrubbing, the full income-tax code catalogue,
+> custom check formats, the full Bayesian Import Map Editor and session UI
+> preferences/accounting-period options remain partial (see
+> `docs/plans/gnucash-parity.md`).
 
 Goal: a GnuCash desktop user can move to Saldima with **no retraining**. Same
 vocabulary, same task order, same tree and register behaviours, in-app help that

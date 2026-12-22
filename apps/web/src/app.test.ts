@@ -272,7 +272,7 @@ describe("the logged-out marketing page", () => {
     expect(html).toContain("encrypted at rest");
     expect(html).toContain("https://www.gnucash.org");
     expect(html).toContain("https://parso.guru");
-    expect(html).toContain("Connect Claude or ChatGPT");
+    expect(html).toContain("Connect Claude, ChatGPT or Gemini");
     expect(html).toContain("Automatic backups — and more than one copy");
     expect(html).toContain("a separate rotating backup bucket kept for 30 days");
     expect(html).toContain(

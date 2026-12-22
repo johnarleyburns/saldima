@@ -46,6 +46,7 @@ import {
   evaluateScheduledFormula,
   formatDecimal,
   formatMoney,
+  formatRational,
   type GncXmlDocument,
   GncXmlError,
   type Guid,
@@ -101,6 +102,26 @@ function parseAmount(label: string, text: string): Money {
   } catch {
     throw new GncXmlError(`"${text}" is not a valid decimal amount for ${label}`);
   }
+}
+
+function parseExactAmount(label: string, text: string): Money {
+  try {
+    return parseDecimal(text.trim());
+  } catch {
+    throw new GncXmlError(`"${text}" is not a valid decimal amount for ${label}`);
+  }
+}
+
+/**
+ * Formats an exact rational without losing precision: values that fit in
+ * 2 decimal places keep the usual 2-place display, while higher-precision
+ * results (e.g. reciprocal prices) keep every exact decimal digit.
+ */
+function formatMoneyExact(value: Money): string {
+  const precise = formatRational(value);
+  const decimalIndex = precise.indexOf(".");
+  const places = decimalIndex === -1 ? 0 : precise.length - decimalIndex - 1;
+  return places <= 2 ? formatMoney(value, FRACTION) : precise;
 }
 
 function requireIsoDate(label: string, value: string): string {
@@ -175,10 +196,29 @@ export interface CreateAccountArgs {
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
   readonly equity_type?: string | null;
+  readonly higher_balance_limit?: string | null;
+  readonly lower_balance_limit?: string | null;
+  readonly balance_limit_includes_subaccounts?: boolean;
+  readonly auto_interest_transfer?: boolean;
   readonly tax_related?: boolean;
   readonly tax_us_code?: string | null;
   readonly tax_us_payer_name_source?: string | null;
   readonly tax_us_copy_number?: string | null;
+}
+
+function parseBalanceLimit(
+  label: string,
+  value: string | null | undefined,
+): Money | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value.trim() === "") return null;
+  try {
+    return parseDecimal(value.trim());
+  } catch {
+    throw new GncXmlError(
+      `${label} must be a decimal number like 1000.00, or null to clear.`,
+    );
+  }
 }
 
 function validateTaxUsCopyNumber(
@@ -238,6 +278,14 @@ export function toolCreateAccount(
     throw new GncXmlError('Choose a valid tax line, or null for "Not tax-related".');
   }
   const copyNumber = validateTaxUsCopyNumber(args.tax_us_copy_number);
+  const higherBalanceLimit = parseBalanceLimit(
+    "higher_balance_limit",
+    args.higher_balance_limit,
+  );
+  const lowerBalanceLimit = parseBalanceLimit(
+    "lower_balance_limit",
+    args.lower_balance_limit,
+  );
   const equityType =
     args.equity_type === undefined
       ? undefined
@@ -257,6 +305,20 @@ export function toolCreateAccount(
       ...(args.hidden !== undefined ? { hidden: args.hidden } : {}),
       ...(args.placeholder !== undefined ? { placeholder: args.placeholder } : {}),
       ...(equityType !== undefined ? { equityType } : {}),
+      ...(higherBalanceLimit !== undefined
+        ? { higherBalanceLimit: higherBalanceLimit }
+        : {}),
+      ...(lowerBalanceLimit !== undefined
+        ? { lowerBalanceLimit: lowerBalanceLimit }
+        : {}),
+      ...(args.balance_limit_includes_subaccounts !== undefined
+        ? {
+            balanceLimitIncludesSubaccounts: args.balance_limit_includes_subaccounts,
+          }
+        : {}),
+      ...(args.auto_interest_transfer !== undefined
+        ? { autoInterestTransfer: args.auto_interest_transfer }
+        : {}),
       ...(args.tax_related !== undefined ? { taxRelated: args.tax_related } : {}),
       ...(args.tax_us_code !== undefined
         ? { taxUsCode: args.tax_us_code === "" ? null : args.tax_us_code }
@@ -945,10 +1007,31 @@ export function toolCompleteStatementReconciliation(
   // retained-extras node for its statement guid -- never materializing
   // every transaction's splits (what `document.transactions()` would cost
   // here) just to find the ones tagged under this one statement.
-  const taggedTransactions = document.transactionsForStatement(args.statement_id);
+  let targetTransactions = document.transactionsForStatement(args.statement_id);
+  if (targetTransactions.length === 0) {
+    // Manual/web-posted transactions are not tagged with a statement guid
+    // unless a web import matched a recorded statement; reconcile the
+    // account's unreconciled splits through the period end as a fallback.
+    targetTransactions = document
+      .transactionsMatching({
+        accountGuid: statement.accountGuid,
+        to: statement.periodEnd,
+      })
+      .transactions.filter(
+        (transaction) =>
+          !transaction.voided &&
+          transaction.splits.some(
+            (split) =>
+              split.accountGuid === statement.accountGuid &&
+              split.reconcileState !== "y" &&
+              split.reconcileState !== "f",
+          ),
+      );
+  }
   let splitsReconciled = 0;
-  for (const transaction of taggedTransactions) {
+  for (const transaction of targetTransactions) {
     for (const split of transaction.splits) {
+      if (split.reconcileState === "f") continue;
       document.setSplitReconcileState(transaction.guid, split.guid, "y", today);
       splitsReconciled += 1;
     }
@@ -958,7 +1041,7 @@ export function toolCompleteStatementReconciliation(
   return {
     reconciled: true,
     statement_id: args.statement_id,
-    transactions_reconciled: taggedTransactions.length,
+    transactions_reconciled: targetTransactions.length,
     splits_reconciled: splitsReconciled,
   };
 }
@@ -1089,7 +1172,7 @@ export function toolCreatePrice(
   if (!args.currency_space || !args.currency_id) {
     throw new GncXmlError("Enter the currency.");
   }
-  const value = parseAmount("value", args.value);
+  const value = parseExactAmount("value", args.value);
   const time = /^\d{4}-\d{2}-\d{2}$/.test(args.time)
     ? gncTimestamp(args.time)
     : args.time;
@@ -1120,7 +1203,7 @@ export function toolConvertMoney(
   document: GncXmlDocument,
   args: ConvertMoneyArgs,
 ): { amount: string; commodity: string } {
-  const amount = parseAmount("amount", args.amount);
+  const amount = parseExactAmount("amount", args.amount);
   const from = { space: args.from_space, id: args.from_id };
   const to = { space: args.to_space, id: args.to_id };
   const converted = document.convertMoney(amount, from, to, args.as_of);
@@ -1130,7 +1213,7 @@ export function toolConvertMoney(
     );
   }
   return {
-    amount: formatMoney(converted, FRACTION),
+    amount: formatMoneyExact(converted),
     commodity: `${to.space}:${to.id}`,
   };
 }
@@ -1682,6 +1765,10 @@ export interface UpdateAccountArgs {
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
   readonly equity_type?: string | null;
+  readonly higher_balance_limit?: string | null;
+  readonly lower_balance_limit?: string | null;
+  readonly balance_limit_includes_subaccounts?: boolean;
+  readonly auto_interest_transfer?: boolean;
   readonly tax_related?: boolean;
   readonly tax_us_code?: string | null;
   readonly tax_us_payer_name_source?: string | null;
@@ -1710,6 +1797,10 @@ export function toolUpdateAccount(
     hidden?: boolean;
     placeholder?: boolean;
     equityType?: string | null;
+    higherBalanceLimit?: Money | null;
+    lowerBalanceLimit?: Money | null;
+    balanceLimitIncludesSubaccounts?: boolean;
+    autoInterestTransfer?: boolean;
     taxRelated?: boolean;
     taxUsCode?: string | null;
     taxUsPayerNameSource?: string | null;
@@ -1782,6 +1873,22 @@ export function toolUpdateAccount(
       args.equity_type === null || args.equity_type.trim() === ""
         ? null
         : args.equity_type.trim();
+  }
+  const higherBalanceLimit = parseBalanceLimit(
+    "higher_balance_limit",
+    args.higher_balance_limit,
+  );
+  if (higherBalanceLimit !== undefined) patch.higherBalanceLimit = higherBalanceLimit;
+  const lowerBalanceLimit = parseBalanceLimit(
+    "lower_balance_limit",
+    args.lower_balance_limit,
+  );
+  if (lowerBalanceLimit !== undefined) patch.lowerBalanceLimit = lowerBalanceLimit;
+  if (args.balance_limit_includes_subaccounts !== undefined) {
+    patch.balanceLimitIncludesSubaccounts = args.balance_limit_includes_subaccounts;
+  }
+  if (args.auto_interest_transfer !== undefined) {
+    patch.autoInterestTransfer = args.auto_interest_transfer;
   }
   if (args.tax_related !== undefined) patch.taxRelated = args.tax_related;
   if (args.tax_us_code !== undefined) {
@@ -1969,7 +2076,7 @@ function priceResult(price: {
     time: price.time,
     source: price.source,
     type: price.type,
-    value: formatMoney(price.value, FRACTION),
+    value: formatRational(price.value),
   };
 }
 
@@ -1993,7 +2100,7 @@ export function toolUpdatePrice(
     patch.time = /^\d{4}-\d{2}-\d{2}$/.test(time) ? gncTimestamp(time) : time;
   }
   if (args.type !== undefined) patch.type = args.type;
-  if (args.value !== undefined) patch.value = parseAmount("value", args.value);
+  if (args.value !== undefined) patch.value = parseExactAmount("value", args.value);
   if (Object.keys(patch).length === 0) {
     throw new GncXmlError("Provide at least one field to update.");
   }
@@ -2142,6 +2249,7 @@ export interface CreateCustomerArgs extends CustomerFieldsArgs {
   readonly phone?: string;
   readonly email?: string;
   readonly notes?: string;
+  readonly active?: boolean;
   readonly currency?: string;
 }
 
@@ -2191,6 +2299,7 @@ export function toolCreateCustomer(
         ? { shippingEmail: args.shipping_email }
         : {}),
       ...(args.notes !== undefined ? { notes: args.notes } : {}),
+      ...(args.active !== undefined ? { active: args.active } : {}),
       ...(args.terms_id !== undefined
         ? { termsGuid: validateOptionalTerms(document, args.terms_id) }
         : {}),
@@ -2365,6 +2474,7 @@ export interface CreateVendorArgs extends VendorFieldsArgs {
   readonly phone?: string;
   readonly email?: string;
   readonly notes?: string;
+  readonly active?: boolean;
   readonly currency?: string;
 }
 
@@ -2390,6 +2500,7 @@ export function toolCreateVendor(
       ...(args.fax !== undefined ? { fax: args.fax } : {}),
       ...(args.email !== undefined ? { email: args.email } : {}),
       ...(args.notes !== undefined ? { notes: args.notes } : {}),
+      ...(args.active !== undefined ? { active: args.active } : {}),
       ...(args.terms_id !== undefined
         ? { termsGuid: validateOptionalTerms(document, args.terms_id) }
         : {}),
@@ -2744,6 +2855,7 @@ export interface UpdateInvoiceArgs {
   readonly notes?: string;
   readonly terms_id?: string | null;
   readonly billing_id?: string;
+  readonly currency?: string;
   readonly owner_type?: "gncCustomer" | "gncJob";
   readonly credit_note?: boolean;
 }
@@ -2762,6 +2874,7 @@ export function toolUpdateInvoice(
     args.notes !== undefined ||
     args.terms_id !== undefined ||
     args.billing_id !== undefined ||
+    args.currency !== undefined ||
     args.owner_type !== undefined ||
     args.credit_note !== undefined;
   if (!hasField) throw new GncXmlError("Provide at least one field to update.");
@@ -2774,6 +2887,7 @@ export function toolUpdateInvoice(
     billingId?: string;
     ownerType?: "gncCustomer" | "gncJob";
     creditNote?: boolean;
+    currency?: { space: string; id: string };
   } = {};
   if (args.owner_type !== undefined) {
     if (args.owner_type !== "gncCustomer" && args.owner_type !== "gncJob") {
@@ -2816,6 +2930,13 @@ export function toolUpdateInvoice(
     patch.termsGuid = args.terms_id === "" ? null : args.terms_id;
   }
   if (args.billing_id !== undefined) patch.billingId = args.billing_id;
+  if (args.currency !== undefined) {
+    const currency = args.currency.trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      throw new GncXmlError("Enter a 3-letter ISO 4217 currency code.");
+    }
+    patch.currency = { space: "CURRENCY", id: currency };
+  }
   return invoiceDetailView(document, document.updateInvoice(args.invoice_id, patch));
 }
 
@@ -3187,6 +3308,7 @@ export interface UpdateBillArgs {
   readonly notes?: string;
   readonly terms_id?: string | null;
   readonly billing_id?: string;
+  readonly currency?: string;
   readonly owner_type?: "gncVendor" | "gncEmployee" | "gncJob";
   readonly credit_note?: boolean;
 }
@@ -3205,6 +3327,7 @@ export function toolUpdateBill(
     args.notes !== undefined ||
     args.terms_id !== undefined ||
     args.billing_id !== undefined ||
+    args.currency !== undefined ||
     args.owner_type !== undefined ||
     args.credit_note !== undefined;
   if (!hasField) throw new GncXmlError("Provide at least one field to update.");
@@ -3217,6 +3340,7 @@ export function toolUpdateBill(
     billingId?: string;
     ownerType?: "gncVendor" | "gncEmployee" | "gncJob";
     creditNote?: boolean;
+    currency?: { space: string; id: string };
   } = {};
   if (args.owner_type !== undefined) {
     if (
@@ -3270,6 +3394,13 @@ export function toolUpdateBill(
     patch.termsGuid = args.terms_id === "" ? null : args.terms_id;
   }
   if (args.billing_id !== undefined) patch.billingId = args.billing_id;
+  if (args.currency !== undefined) {
+    const currency = args.currency.trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      throw new GncXmlError("Enter a 3-letter ISO 4217 currency code.");
+    }
+    patch.currency = { space: "CURRENCY", id: currency };
+  }
   return billDetailView(document, document.updateBill(args.bill_id, patch));
 }
 
@@ -4240,7 +4371,10 @@ export function toolCreateEmployee(
     readonly address_name?: string | undefined;
     readonly address_line1?: string | undefined;
     readonly address_line2?: string | undefined;
+    readonly address_line3?: string | undefined;
+    readonly address_line4?: string | undefined;
     readonly phone?: string | undefined;
+    readonly fax?: string | undefined;
     readonly email?: string | undefined;
     readonly language?: string | undefined;
     readonly acl?: string | undefined;
@@ -4264,7 +4398,10 @@ export function toolCreateEmployee(
       ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
       ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
       ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
+      ...(args.address_line3 !== undefined ? { addressLine3: args.address_line3 } : {}),
+      ...(args.address_line4 !== undefined ? { addressLine4: args.address_line4 } : {}),
       ...(args.phone !== undefined ? { phone: args.phone } : {}),
+      ...(args.fax !== undefined ? { fax: args.fax } : {}),
       ...(args.email !== undefined ? { email: args.email } : {}),
       ...(args.language !== undefined ? { language: args.language } : {}),
       ...(args.acl !== undefined ? { acl: args.acl } : {}),
@@ -4288,7 +4425,10 @@ export function toolUpdateEmployee(
     readonly address_name?: string | undefined;
     readonly address_line1?: string | undefined;
     readonly address_line2?: string | undefined;
+    readonly address_line3?: string | undefined;
+    readonly address_line4?: string | undefined;
     readonly phone?: string | undefined;
+    readonly fax?: string | undefined;
     readonly email?: string | undefined;
     readonly language?: string | undefined;
     readonly acl?: string | undefined;
@@ -4310,7 +4450,10 @@ export function toolUpdateEmployee(
     addressName?: string;
     addressLine1?: string;
     addressLine2?: string;
+    addressLine3?: string;
+    addressLine4?: string;
     phone?: string;
+    fax?: string;
     email?: string;
     language?: string;
     acl?: string;
@@ -4325,7 +4468,10 @@ export function toolUpdateEmployee(
   if (args.address_name !== undefined) patch.addressName = args.address_name;
   if (args.address_line1 !== undefined) patch.addressLine1 = args.address_line1;
   if (args.address_line2 !== undefined) patch.addressLine2 = args.address_line2;
+  if (args.address_line3 !== undefined) patch.addressLine3 = args.address_line3;
+  if (args.address_line4 !== undefined) patch.addressLine4 = args.address_line4;
   if (args.phone !== undefined) patch.phone = args.phone;
+  if (args.fax !== undefined) patch.fax = args.fax;
   if (args.email !== undefined) patch.email = args.email;
   if (args.language !== undefined) patch.language = args.language;
   if (args.acl !== undefined) patch.acl = args.acl;
@@ -4917,6 +5063,111 @@ export function toolUpdateLot(
     title: lot.title,
     notes: lot.notes,
     invoice_id: lot.invoiceGuid,
+  };
+}
+
+export interface CreateLotArgs {
+  readonly account_id: string;
+  readonly title?: string;
+  readonly notes?: string;
+}
+
+export function toolCreateLot(
+  document: GncXmlDocument,
+  visibleRows: readonly AccountRowLike[],
+  args: CreateLotArgs,
+): {
+  lot_id: string;
+  account_id: string;
+  title: string;
+  notes: string;
+  invoice_id: string | null;
+} {
+  const account = document.account(args.account_id);
+  if (!account) throw new GncXmlError(`unknown account_id "${args.account_id}"`);
+  if (!visibleRows.some((row) => row.guid === args.account_id)) {
+    throw new GncXmlError(`account "${args.account_id}" is not editable`);
+  }
+  if (account.type === "ROOT" || account.placeholder) {
+    throw new GncXmlError("Choose a valid non-placeholder account for this lot.");
+  }
+  const title = args.title?.trim() ?? "";
+  const notes = args.notes ?? "";
+  if (title.length > 200)
+    throw new GncXmlError("Lot title must be 200 characters or fewer.");
+  if (notes.length > 2000)
+    throw new GncXmlError("Lot notes must be 2000 characters or fewer.");
+  const lot = document.createLot(account.guid, newGuid(), { title, notes });
+  return {
+    lot_id: lot.guid,
+    account_id: lot.accountGuid,
+    title: lot.title,
+    notes: lot.notes,
+    invoice_id: lot.invoiceGuid,
+  };
+}
+
+export function toolDeleteLot(
+  document: GncXmlDocument,
+  args: { readonly lot_id: string },
+): { lot_id: string; account_id: string; title: string } {
+  if (!document.lot(args.lot_id)) {
+    throw new GncXmlError(`unknown lot_id "${args.lot_id}"`);
+  }
+  const deleted = document.deleteLot(args.lot_id);
+  return {
+    lot_id: deleted.guid,
+    account_id: deleted.accountGuid,
+    title: deleted.title,
+  };
+}
+
+export interface AssignSplitLotArgs {
+  readonly transaction_id: string;
+  readonly split_id: string;
+  readonly lot_id: string | null;
+}
+
+export function toolAssignSplitLot(
+  document: GncXmlDocument,
+  args: AssignSplitLotArgs,
+): {
+  transaction_id: string;
+  split_id: string;
+  account_id: string;
+  lot_id: string | null;
+  lot_title: string | null;
+} {
+  const transaction = document.transaction(args.transaction_id);
+  if (!transaction) {
+    throw new GncXmlError(`unknown transaction_id "${args.transaction_id}"`);
+  }
+  if (transaction.voided) {
+    throw new GncXmlError("Voided transactions cannot have lot assignments changed.");
+  }
+  const split = transaction.splits.find(
+    (candidate) => candidate.guid === args.split_id,
+  );
+  if (!split) {
+    throw new GncXmlError(
+      `split "${args.split_id}" does not belong to transaction "${args.transaction_id}"`,
+    );
+  }
+  if (args.lot_id !== null) {
+    const lot = document.lot(args.lot_id);
+    if (!lot) throw new GncXmlError(`unknown lot_id "${args.lot_id}"`);
+    if (lot.accountGuid !== split.accountGuid) {
+      throw new GncXmlError("That lot belongs to a different account than this split.");
+    }
+  }
+  document.setSplitLot(transaction.guid, split.guid, args.lot_id);
+  const lot = args.lot_id === null ? undefined : document.lot(args.lot_id);
+  return {
+    transaction_id: transaction.guid,
+    split_id: split.guid,
+    account_id: split.accountGuid,
+    lot_id: args.lot_id,
+    lot_title: lot?.title ?? null,
   };
 }
 

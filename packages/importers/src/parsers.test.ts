@@ -120,6 +120,53 @@ $9.00
     expect(amounts(roundTripped.rows)).toEqual(amounts(rows));
   });
 
+  it("writes and reads QIF split lines for multi-split transactions", () => {
+    const rows = [
+      {
+        date: "2026-03-01",
+        amount: { num: -6000n, denom: 100n },
+        payee: "Store",
+        memo: "",
+        reference: "",
+        category: "",
+        splits: [
+          { category: "Food:Groceries", amount: { num: -4000n, denom: 100n } },
+          { category: "Household", amount: { num: -2000n, denom: 100n } },
+        ],
+      },
+    ];
+    const serialized = serializeQif(rows);
+    expect(serialized).toContain("SFood:Groceries\n$-40.00");
+    expect(serialized).toContain("SHousehold\n$-20.00");
+    const roundTripped = parseQif(serialized);
+    expect(roundTripped.rows[0]?.splits.map((split) => split.category)).toEqual([
+      "Food:Groceries",
+      "Household",
+    ]);
+  });
+
+  it("serializes split breakdowns in CSV Category cells and round-trips them", () => {
+    const rows = [
+      {
+        date: "2026-03-01",
+        amount: { num: -6000n, denom: 100n },
+        payee: "Store",
+        memo: "",
+        reference: "",
+        category: "",
+        splits: [
+          { category: "Food:Groceries", amount: { num: -4000n, denom: 100n } },
+          { category: "Household", amount: { num: -2000n, denom: 100n } },
+        ],
+      },
+    ];
+    const serialized = serializeCsv(rows);
+    expect(serialized).toContain("Food:Groceries=-40.00; Household=-20.00");
+    expect(parseCsv(serialized).rows[0]?.category).toBe(
+      "Food:Groceries=-40.00; Household=-20.00",
+    );
+  });
+
   it("omits blank optional fields when serializing", () => {
     const serialized = serializeQif([
       {

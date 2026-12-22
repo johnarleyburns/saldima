@@ -37,6 +37,59 @@ export interface OwnerReportEvent {
 
 export type OwnerReportKind = "customer" | "vendor" | "employee" | "job";
 
+/**
+ * Book-wide A/R or A/P aging as of `asOf`: merges each owner's as-of Owner
+ * Report aging so future-dated documents and payments received after the
+ * as-of date are excluded consistently with Owner Report.
+ */
+export function documentAgingReport(
+  document: GncXmlDocument,
+  kind: "receivable" | "payable",
+  asOf: string,
+): AgingReport {
+  requireIsoDate(asOf, "as_of");
+  const calls: Array<[OwnerReportKind, string]> =
+    kind === "receivable"
+      ? [
+          ...document
+            .customers()
+            .map((customer): [OwnerReportKind, string] => ["customer", customer.guid]),
+          ...document
+            .jobs()
+            .filter((job) => job.ownerType !== "gncVendor")
+            .map((job): [OwnerReportKind, string] => ["job", job.guid]),
+        ]
+      : [
+          ...document
+            .vendors()
+            .map((vendor): [OwnerReportKind, string] => ["vendor", vendor.guid]),
+          ...document
+            .employees()
+            .map((employee): [OwnerReportKind, string] => ["employee", employee.guid]),
+          ...document
+            .jobs()
+            .filter((job) => job.ownerType === "gncVendor")
+            .map((job): [OwnerReportKind, string] => ["job", job.guid]),
+        ];
+  const items: AgingItemInput[] = [];
+  for (const [ownerKind, ownerGuid] of calls) {
+    const report = ownerReport(document, ownerKind, ownerGuid, asOf);
+    for (const row of report.aging.rows) {
+      items.push({
+        guid: row.guid,
+        kind: row.kind,
+        number: row.number,
+        party: row.party,
+        date: row.date,
+        dueDate: row.dueDate,
+        total: row.total,
+        outstanding: row.outstanding,
+      });
+    }
+  }
+  return agingReport(items, kind, asOf);
+}
+
 export interface OwnerReport {
   readonly kind: OwnerReportKind;
   readonly asOf: string;

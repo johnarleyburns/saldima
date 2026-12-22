@@ -126,6 +126,10 @@ describe("toAccountView", () => {
       taxUsCode: null,
       taxUsPayerNameSource: null,
       taxUsCopyNumber: null,
+      higherBalanceLimit: null,
+      lowerBalanceLimit: null,
+      balanceLimitIncludesSubaccounts: false,
+      autoInterestTransfer: false,
     });
   });
 });

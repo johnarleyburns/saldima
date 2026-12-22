@@ -11,7 +11,7 @@ export function mcpLandingPage(mcpUrl: string, demoUrl?: string | null): string 
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connect Saldima to Claude or ChatGPT</title>
+<title>Connect Saldima to Claude, ChatGPT or Gemini</title>
 <style>
 body{margin:0;min-height:100vh;background:#f6f6fb;color:#17171d;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;line-height:1.55}
 main{width:min(44rem,calc(100% - 2rem));margin:2rem auto;background:#fff;border:1px solid rgba(23,23,29,.10);border-radius:16px;padding:1.75rem;box-shadow:0 10px 30px rgba(24,24,40,.08)}
@@ -21,7 +21,7 @@ code{background:#f1f1f8;padding:.15rem .35rem;border-radius:6px}
 .cta.secondary{background:#eef0ff;color:#17171d}
 </style></head><body><main>
 <p class="muted"><a href="https://saldima.com/">Saldima</a></p>
-<h1>Connect Saldima to Claude, ChatGPT or another MCP assistant</h1>
+<h1>Connect Saldima to Claude, ChatGPT, Gemini or another MCP assistant</h1>
 <p>Ask your AI assistant about your Saldima books: account balances, reports, transactions, budgets, customers, invoices, bills, prices, schedules and reconciliation — and, when you ask, have it preview or record bookkeeping entries. Write tools support dry-run previews where available and every change is recorded in Saldima's audit log; whether each tool call needs your approval depends on your AI assistant's own settings. Your books stay yours: export a <code>.gnucash</code> file any time.</p>
 <p><strong>One connector address for every Saldima book:</strong> <code>${url}</code></p>
 <a class="cta" href="https://saldima.com/signup">Start a Saldima book</a>
@@ -38,6 +38,12 @@ ${demoUrl ? `<p class="muted">Just trying it out? <a href="${escapeHtml(demoUrl)
 <ol>
 <li>Open ChatGPT's Settings → Apps &amp; Connectors (Developer mode may be needed to add a custom connector).</li>
 <li>Create a connector named Saldima with MCP server URL <code>${url}</code> and authentication OAuth.</li>
+<li>Sign in on Saldima with your email, password and 6-digit code, pick your book, and approve the connection.</li>
+</ol>
+<h2>Gemini</h2>
+<ol>
+<li>Open Gemini's Settings → Connected apps.</li>
+<li>Connect a custom third-party MCP server named Saldima with the URL <code>${url}</code> and confirm that you trust it.</li>
 <li>Sign in on Saldima with your email, password and 6-digit code, pick your book, and approve the connection.</li>
 </ol>
 <h2>Things to ask</h2>
@@ -58,7 +64,7 @@ Saldima is a hosted, GnuCash-compatible accounting app. Canonical book files are
 
 ## Connect an AI assistant (MCP)
 - Universal MCP endpoint: https://mcp.saldima.com/mcp
-- Connect as a custom remote MCP connector in Claude or ChatGPT using OAuth.
+- Connect as a custom remote MCP connector in Claude, ChatGPT or Gemini using OAuth.
 - Sign in with your Saldima email, password and 6-digit code; if your email has more than one book, enter the book address. Approve access for your chosen book.
 - Documentation: https://saldima.com/mcp
 - Sign up: https://saldima.com/signup

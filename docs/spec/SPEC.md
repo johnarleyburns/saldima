@@ -12,9 +12,13 @@ Nov 20, 2026 · @j
 > Development is web + MCP only; the iPhone track was deprecated 2026-12-05.
 > Import caps and known feature limitations are listed in `README.md`.
 >
-> **Current product/GTM deltas (2026-12-21):** live production is the existing
+> **Also superseded (billing/lifecycle):** refunds are not offered (all
+> payments final), passkeys are not built (password + TOTP only), and inactive
+> data retention is seven years rather than seven-day deletion.
+>
+> **Current product/GTM deltas (2026-12-22):** live production is the existing
 > `saldima-dev` Worker at `https://saldima.com` with auto-deploy after owner
-> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 158
+> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 161
 > annotated tools, public demo at `https://demo.saldima.com`, reviewer demo at
 > `https://reviewer-demo.saldima.com`, and automatic encrypted backups
 > (30 recent versions + 30-day rotating daily copies + write-only monthly
@@ -209,11 +213,11 @@ A small `gcw` CLI using a per-user API token: `gcw pull` checks out and opens th
 
 ## Feature parity matrix
 
-Everything except custom Scheme/Guile reports and online banking beyond SimpleFIN is in scope, phased so the personal-books core ships first and business features come last. Phases are defined in the Roadmap. "Out" means a deliberate non-goal; the book still keeps that data intact on round-trip.
+Scope was everything except custom Scheme/Guile reports and online banking beyond SimpleFIN, phased so the personal-books core ships first and business features come last; `docs/plans/gnucash-parity.md` records what shipped and the remaining partial areas. Phases are defined in the Roadmap. "Out" means a deliberate non-goal; the book still keeps that data intact on round-trip.
 
 | Area | Desktop feature | gnucash-web today | Target | Phase |
 | --- | --- | --- | --- | --- |
-| Accounts | Create, edit, move, hide, delete; all account types; placeholder, hidden, tax-related, notes, color, code/description | Browse only | Full | P1 — **shipped** (accounts, notes/color, full GnuCash Income Tax Info, equity-type, all 18 creatable types; account-tree CSV export shipped) |
+| Accounts | Create, edit, move, hide, delete; all account types; placeholder, hidden, tax-related, notes, color, code/description | Browse only | Full | P1 — **shipped** (accounts, notes/color, GnuCash Income Tax Info fields with Schedule C/E codes, GnuCash 5 balance limits/Auto interest transfer, equity-type, all 18 creatable types; account-tree CSV export shipped) |
 | Accounts | New book from template (personal, small business, insurance agency), opening balances | None | Full | P1 — **shipped** (templates plus GnuCash-style Opening Balance helper and equity-type account slots) |
 | Register | Multi-split transactions; basic ledger, auto-split and journal views | Two-split add/edit | Full | P2 — **shipped** (multi-split journal/register, running balances, split quantities, check number and transaction currency on new/edit) |
 | Register | Autocomplete from past transactions, num/action, notes, memo | Partial | Full | P2 — **shipped** (num, split memo/action, split quantity, transaction notes and search filters on web + MCP; recent-description datalist autocomplete on the web new/edit forms) |
@@ -231,7 +235,7 @@ Everything except custom Scheme/Guile reports and online banking beyond SimpleFI
 | Currencies | Multiple currencies, exchange rates, trading accounts | None | Full | P6 — **price database, manual-rate conversion, multi-currency report conversion, Trading account type and trading-account exchange workflow shipped** |
 | Investments | Securities, price database, online quotes, lots, capital gains, stock splits, portfolio reports | CLI price update | Full | P6 — **security editor, price database, online quote fetching, lot support, split quantities, capital-gains report, stock-split helper, portfolio report, Advanced Portfolio, Investment Lots, IFRS cost basis, Price Scatter, Balance Forecast and Transaction Breakdown shipped** |
 | Tools | Loan and mortgage assistant, financial calculator, close book | None | Full | P6 — **all three shipped** (web + MCP) |
-| Business | Customers, vendors, employees, jobs; invoices, bills, vouchers, credit notes, payments, PDF invoices | None | Full | P7 — **customers, vendors, employees, jobs, job invoices, vendor job bills, employee vouchers, credit notes, unposting, payments/prepayments/overpayments, credit application/refunds, full customer/vendor fields, Book Options company details and Classic/Compact/Formal/Tax Invoice print layouts shipped** |
+| Business | Customers, vendors, employees, jobs; invoices, bills, vouchers, credit notes, payments, PDF invoices | None | Full | P7 — **customers, vendors, employees, jobs, job invoices, vendor job bills, employee vouchers, credit notes, unposting, payments/prepayments/overpayments, credit application/refunds, full customer/vendor fields, Book Options company details, and web-only Classic/Compact/Formal/Tax Invoice print layouts shipped** |
 | Business | Billing terms, tax tables, A/R and A/P aging, sales tax report | None | Full | P7 — **billing terms (including Proximo discounts), tax tables, A/R/A/P aging and Sales Tax Summary (GST/VAT) shipped** |
 | Out | Custom Scheme reports, Guile scripting | — | Out; offer a read-only SQL/CSV export instead | — |
 | Out | HBCI/AqBanking and other non-SimpleFIN online banking | — | Out; SimpleFIN linked accounts shipped | — |

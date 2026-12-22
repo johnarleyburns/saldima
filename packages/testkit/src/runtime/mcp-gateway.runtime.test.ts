@@ -111,7 +111,7 @@ describe("universal MCP gateway (workerd)", () => {
       resource: `${GATEWAY_ORIGIN}/mcp`,
       authorization_servers: [GATEWAY_ORIGIN],
       bearer_methods_supported: ["header"],
-      scopes_supported: ["mcp", "openid", "email"],
+      scopes_supported: ["mcp", "openid", "email", "offline_access"],
     });
     const as = (await (
       await gatewayRequest(gateway, "/.well-known/oauth-authorization-server")

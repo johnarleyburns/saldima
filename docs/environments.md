@@ -27,8 +27,8 @@ disturbs local data.
 
 Local `wrangler dev` plus the full local Playwright e2e suite (`pnpm e2e`) is
 the real pre-production gate. `ci.yml` runs the automated guards (typecheck,
-Biome/AST gates, SPDX, licence scan, actionlint, unit + coverage, workerd
-runtime) plus the owner-only PR author guard on every PR and push.
+Biome/AST gates, SPDX, licence scan, actionlint, docs check, unit + coverage,
+workerd runtime) plus the owner-only PR author guard on every PR and push.
 
 ## Production
 
@@ -78,7 +78,7 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
   `MCP_PUBLIC_URL=https://mcp.saldima.com/mcp`,
   `REVIEWER_DEMO_HOST=reviewer-demo.saldima.com` and
   `DEMO_HOST=demo.saldima.com`; optional `OPENAI_APPS_CHALLENGE_TOKEN`.
-  All 158 MCP tools carry `title` and explicit annotations.
+  All 161 MCP tools carry `title` and explicit annotations.
 - Legal/email: Terms and Privacy are served at `/terms` and `/privacy` for
   John Arley Burns, a sole proprietor, 5606 Hazen St, Houston, TX 77081, USA,
   with Zoho Mail confirmed as the production SMTP provider; generated legal
@@ -113,7 +113,10 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
    `wrangler deploy --env production`, then `scripts/smoke.sh`. Failed deploy
    or smoke rolls back with `wrangler rollback --env production`.
 5. Tag pushes `v*` use `release.yml` for the same deploy plus a GitHub
-   Release.
+   Release; it also requires the triggering actor to be `johnarleyburns`,
+   repository variable `DEPLOY_PRODUCTION=true`, and checks that the tagged
+   commit is the merged PR authored and merged by `johnarleyburns`
+   (`johnarleyburns@gmail.com`).
 
 The `main` branch ruleset requires PRs, blocks force pushes/deletions, disallows
 bypass, and only `johnarleyburns` is a repository collaborator; the

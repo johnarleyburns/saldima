@@ -11,6 +11,7 @@ import {
   addDays,
   addMoney,
   type CommodityRef,
+  effectiveScheduledSplitValue,
   type GncXmlDocument,
   GncXmlError,
   type Money,
@@ -112,7 +113,10 @@ function expandSchedule(
     if (next >= from) {
       const splits = schedule.templateSplits
         .filter((split) => accountGuids.has(split.accountGuid))
-        .map((split) => ({ accountGuid: split.accountGuid, value: split.value }));
+        .map((split) => ({
+          accountGuid: split.accountGuid,
+          value: effectiveScheduledSplitValue(split),
+        }));
       if (splits.length > 0) {
         occurrences.push({
           date: next,

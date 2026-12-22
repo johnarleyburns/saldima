@@ -11,6 +11,7 @@
 import {
   addMoney,
   daysBetween,
+  effectiveScheduledSplitValue,
   equalsMoney,
   GncXmlError,
   type Money,
@@ -598,14 +599,15 @@ export function futureScheduledTransactionsSummary(
       if (next >= options.from) {
         const splits = sx.templateSplits.map((split) => {
           const label = accountLabel(split.accountGuid);
+          const amount = effectiveScheduledSplitValue(split);
           totalsByAccount.set(
             split.accountGuid,
-            addMoney(totalsByAccount.get(split.accountGuid) ?? money(0n), split.value),
+            addMoney(totalsByAccount.get(split.accountGuid) ?? money(0n), amount),
           );
           return {
             accountGuid: split.accountGuid,
             account: label,
-            amount: split.value,
+            amount,
           };
         });
         occurrences.push({

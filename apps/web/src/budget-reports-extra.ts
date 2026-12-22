@@ -132,11 +132,34 @@ export function budgetChartReport(
     readonly accountGuid?: string;
   },
 ): BudgetChartReport {
+  const byGuid = new Map(accounts.map((account) => [account.guid, account]));
+  const selectedDescendants =
+    options.accountGuid === undefined
+      ? null
+      : (() => {
+          const result = new Set<string>();
+          for (const account of accounts) {
+            let current: ReportAccount | undefined = account;
+            const seen = new Set<string>();
+            while (current && !seen.has(current.guid)) {
+              seen.add(current.guid);
+              if (current.guid === options.accountGuid) {
+                result.add(account.guid);
+                break;
+              }
+              current = current.parent_guid
+                ? byGuid.get(current.parent_guid)
+                : undefined;
+            }
+          }
+          return result;
+        })();
   const leaves = leafAccounts(accounts)
     .filter((account) => account.account_type !== "ROOT")
     .filter(
       (account) =>
-        options.accountGuid === undefined || account.guid === options.accountGuid,
+        options.accountGuid === undefined ||
+        selectedDescendants?.has(account.guid) === true,
     )
     .sort(compareTypeThenName);
   const result: BudgetChartAccount[] = [];

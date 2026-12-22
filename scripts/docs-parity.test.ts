@@ -18,6 +18,7 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
       "docs/architecture/TECHNICAL-DESIGN.md",
       "docs/spec/SPEC.md",
       "docs/spec/DESIGN.md",
+      "docs/spec/INTERFACE.md",
       "docs/environments.md",
       "marketplace/openai/README.md",
       "marketplace/openai/saldima/plugin.json",
@@ -41,6 +42,8 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
       "min_amount",
       "max_amount",
       "reconcile_state",
+      "owner_id",
+      "owner_type",
     ]);
     for (const match of parity.matchAll(/`([a-z][a-z0-9_]+)`/g)) {
       const name = match[1] ?? "";
@@ -71,5 +74,23 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(documented.has(tool.name), tool.name).toBe(true);
     }
+    const readCount = MCP_TOOL_DEFINITIONS.filter(
+      (tool) => tool.annotations.readOnlyHint,
+    ).length;
+    expect(text).toContain(`read/query (${readCount})`);
+    expect(text).toContain(`write/action (${MCP_TOOL_DEFINITIONS.length - readCount})`);
+  });
+
+  it("names Gemini alongside Claude and ChatGPT in the public guide/landing copy", () => {
+    const guide = read("apps/web/src/guide.ts");
+    const landing = read("apps/web/src/mcp-landing.ts");
+    for (const [path, text] of [
+      ["apps/web/src/guide.ts", guide],
+      ["apps/web/src/mcp-landing.ts", landing],
+    ] as const) {
+      expect(text, path).toContain("Gemini");
+    }
+    expect(guide).not.toContain("Claude or ChatGPT");
+    expect(landing).not.toContain("Connect Saldima to Claude or ChatGPT");
   });
 });

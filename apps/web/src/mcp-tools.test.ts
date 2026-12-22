@@ -390,6 +390,7 @@ describe("toolListBudgets / toolGetBudget", () => {
         period_count: 2,
         recurrence: budget.recurrence,
         is_default: false,
+        notes: [],
       },
     ]);
 
@@ -590,7 +591,7 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(158);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(161);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);
