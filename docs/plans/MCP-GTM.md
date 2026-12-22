@@ -718,7 +718,7 @@ for the vertical plan.
   `delete_lot`, `assign_split_lot` (174 total), GnuCash 5 higher/lower balance
   limit warnings with include-subaccounts and Auto interest transfer on web/MCP,
   fixed `chart_report` and `owner_report` dispatch for all advertised kinds,
-  completed `save_report` for all 28 report types with the 2000-character
+  completed `save_report` for all report types at the time with the 2000-character
   params cap, preserved exact rational price/convert precision over MCP,
   guarded web account deletion, fixed second/subsequent reconciliation windows
   and frozen splits, tagged web statement imports for statement completion,
@@ -780,6 +780,19 @@ for the vertical plan.
   account, memo, check number and reconcile state), and the Receipt invoice
   print layout. Added `customer-summary` and `register` to saved report
   configurations and updated tests/docs/marketplace metadata to 176 tools.
+- Thirteenth release parity audit/pass (2026-12-22): kept the 176-tool MCP
+  surface unchanged and closed the remaining business-document field and
+  saved-report gaps found against desktop GnuCash 5.14 forms: added
+  Invoice/Bill Document Link (`assoc_uri` slot), editable Active flag and
+  invoice default chargeback project/amount; added invoice/bill line Action
+  and Notes, bill line Payment type (CASH/CARD), and Job Rate (`job-rate`
+  KVP); added the Business Linked Documents view
+  (`/app/tools/business-linked-documents`) mirroring desktop Business Linked
+  Documents; and made saved report configurations accept every report page
+  (now 34 report types, adding Dashboard, General Journal, Income and GST
+  Statement and Custom Multicolumn). Updated web forms/routes, MCP tool
+  inputs/outputs, tests (unit/workerd), README, parity matrix, status, help
+  copy and marketplace metadata.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.

@@ -76,12 +76,15 @@ early-stage foundation. As of this writing, the app has:
   Postpone), budget editing, budget notes, default budget and budget reports,
   Close Book, prices/currency conversion, securities, statements,
   customers/vendors with full GnuCash contact/terms/tax/discount/credit-limit/
-  shipping fields plus employees and jobs with their full GnuCash fields,
+  shipping fields plus employees and jobs with their full GnuCash fields
+  (including Job Rate),
   billing terms (including Proximo
   discounts), tax tables, draft/post/unpost invoices, bills, job invoices,
   vendor job bills, employee expense vouchers and credit notes with draft
-  header/line editing, line tax/discount/tax-included pricing and
-  invoice/bill currencies, invoice/bill payments (including overpayment
+  header/line editing, active flag, GnuCash Document Link, chargeback
+  project/amount, line Action/Notes and bill Payment type, line
+  tax/discount/tax-included pricing and invoice/bill currencies,
+  invoice/bill payments (including overpayment
   prepayment lots) applied through GnuCash lots, prepayments, credit
   application and prepayment refunds, Lots editor (create/delete empty lots, link/unlink splits, update lot),
   stock splits and trading-account exchanges, Check & Repair, Renumber Subaccounts, Cascade
@@ -213,7 +216,9 @@ early-stage foundation. As of this writing, the app has:
   `search_transactions` return it (`search_transactions` also filters by
   `has_doc_link`). Tools → Linked documents (`/app/tools/linked-documents`)
   lists every transaction with a linked file or URL like desktop GnuCash's
-  Transaction Linked Documents view. The General Journal filters by text,
+  Transaction Linked Documents view, and Business Linked Documents
+  (`/app/tools/business-linked-documents`) lists every invoice/bill with a
+  GnuCash Document Link. The General Journal filters by text,
   account (with Include subaccounts / Open subaccounts and MCP
   `include_subaccounts`), date range, split amount range and reconcile state
   (`n`/`c`/`y`/`f`), and split account names jump to that account's register.
@@ -239,7 +244,9 @@ early-stage foundation. As of this writing, the app has:
   Advanced Portfolio, Investment Lots, IFRS weighted-average cost basis,
   Price Scatter, Balance Forecast, Transaction Breakdown,
   A/R and A/P Aging with aging buckets, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts,
-  monthly Multicolumn reports, Saved report configurations, per-budget Budget
+  monthly Multicolumn reports, Saved report configurations (all 34 report
+  pages, including Dashboard, General Journal, Income and GST Statement and
+  Custom Multicolumn), per-budget Budget
   Reports plus Budget Income Statement and Budget Balance Sheet, and Schedule
   C/E tax schedules (CSV/Excel/TXF) are built. The five core reports (Balance
   Sheet, Income Statement, Trial Balance, Account Summary and Transaction
@@ -257,12 +264,15 @@ early-stage foundation. As of this writing, the app has:
   and tax tables have CRUD pages and MCP tools. Customers and vendors store
   and edit full GnuCash fields — currency, active flag, contact and address
   lines 1-4, phone/fax/email, shipping address, terms, tax-included/tax-table
-  overrides, discount percentage and credit limit; billing terms cover
+  overrides, discount percentage and credit limit; employees and jobs carry
+  their GnuCash fields including Job Rate; billing terms cover
   day-based and Proximo due dates with optional early-payment discount fields;
   tax tables validate accounting entries and cannot be deleted while used by a
   line. Invoices, customer job invoices, bills, vendor job bills, employee
   expense vouchers and credit notes support draft creation, draft header and
-  line editing, line items with optional tax table, taxable/tax-included flags
+  line editing, active flag, GnuCash Document Link, invoice chargeback
+  project/amount, line Action/Notes and bill Payment type, line items with
+  optional tax table, taxable/tax-included flags
   and percent/amount pre/post-tax discounts, document currency, posting to the
   ledger with exact tax-account splits and real GnuCash lots, full or partial
   payments applied to a specific invoice/bill, overpayments and prepayments,

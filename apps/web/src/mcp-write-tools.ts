@@ -2962,7 +2962,7 @@ export function toolDeleteVendor(
 
 // MARK: - invoices and bills
 
-export interface CreateInvoiceArgs {
+export interface CreateInvoiceArgs extends ChargebackFields {
   readonly customer_id: string;
   readonly invoice_number?: string;
   readonly date_opened: string;
@@ -2972,6 +2972,8 @@ export interface CreateInvoiceArgs {
   readonly currency?: string;
   readonly owner_type?: "gncCustomer" | "gncJob";
   readonly credit_note?: boolean;
+  readonly active?: boolean;
+  readonly doc_link?: string | null;
 }
 
 function validateInvoiceOwner(
@@ -3012,6 +3014,23 @@ export function toolCreateInvoice(
   }
   const termsGuid =
     args.terms_id === undefined || args.terms_id === "" ? null : args.terms_id;
+  let chargebackOwnerType: string | undefined;
+  let chargebackOwnerGuid: string | undefined;
+  if (args.chargeback_owner_id) {
+    const owner = validateChargebackOwner(
+      document,
+      args.chargeback_owner_type,
+      args.chargeback_owner_id,
+    );
+    chargebackOwnerType = owner.type;
+    chargebackOwnerGuid = owner.guid;
+  }
+  const chargeAmount =
+    args.charge_amount === undefined ||
+    args.charge_amount === null ||
+    args.charge_amount === ""
+      ? undefined
+      : parseAmount("charge_amount", args.charge_amount);
   const invoice = document.createInvoice(
     {
       customerGuid: args.customer_id,
@@ -3022,6 +3041,17 @@ export function toolCreateInvoice(
       ...(args.billing_id !== undefined ? { billingId: args.billing_id } : {}),
       ...(ownerType !== "gncCustomer" ? { ownerType } : {}),
       ...(args.credit_note ? { creditNote: true } : {}),
+      ...(args.active !== undefined ? { active: args.active } : {}),
+      ...(args.doc_link !== undefined
+        ? { docLink: normalizeDocLink(args.doc_link) }
+        : {}),
+      ...(chargebackOwnerGuid
+        ? {
+            chargebackOwnerType: chargebackOwnerType ?? "gncCustomer",
+            chargebackOwnerGuid,
+          }
+        : {}),
+      ...(chargeAmount ? { chargeAmount } : {}),
       currency: { space: "CURRENCY", id: currency },
     },
     newGuid(),
@@ -3036,6 +3066,8 @@ export interface AddInvoiceLineArgs extends BusinessLinePricingArgs {
   readonly quantity: string;
   readonly unit_price: string;
   readonly income_account_id: string;
+  readonly action?: string;
+  readonly notes?: string;
 }
 
 export function toolAddInvoiceLine(
@@ -3079,6 +3111,8 @@ export function toolAddInvoiceLine(
       invoiceGuid: invoice.guid,
       date: args.date,
       description,
+      ...(args.action !== undefined ? { action: args.action } : {}),
+      ...(args.notes !== undefined ? { notes: args.notes } : {}),
       quantity,
       unitPrice,
       incomeAccountGuid: account.guid,
@@ -3201,7 +3235,7 @@ export function toolUnpostInvoice(
   return { ...invoiceDetailView(document, invoice), unposted: true };
 }
 
-export interface UpdateInvoiceArgs {
+export interface UpdateInvoiceArgs extends ChargebackFields {
   readonly invoice_id: string;
   readonly invoice_number?: string;
   readonly customer_id?: string;
@@ -3212,6 +3246,8 @@ export interface UpdateInvoiceArgs {
   readonly currency?: string;
   readonly owner_type?: "gncCustomer" | "gncJob";
   readonly credit_note?: boolean;
+  readonly active?: boolean;
+  readonly doc_link?: string | null;
 }
 
 export function toolUpdateInvoice(
@@ -3230,7 +3266,12 @@ export function toolUpdateInvoice(
     args.billing_id !== undefined ||
     args.currency !== undefined ||
     args.owner_type !== undefined ||
-    args.credit_note !== undefined;
+    args.credit_note !== undefined ||
+    args.active !== undefined ||
+    args.doc_link !== undefined ||
+    args.chargeback_owner_type !== undefined ||
+    args.chargeback_owner_id !== undefined ||
+    args.charge_amount !== undefined;
   if (!hasField) throw new GncXmlError("Provide at least one field to update.");
   const patch: {
     invoiceNumber?: string;
@@ -3241,7 +3282,12 @@ export function toolUpdateInvoice(
     billingId?: string;
     ownerType?: "gncCustomer" | "gncJob";
     creditNote?: boolean;
+    active?: boolean;
+    docLink?: string | null;
     currency?: { space: string; id: string };
+    chargebackOwnerType?: string | null;
+    chargebackOwnerGuid?: string | null;
+    chargeAmount?: Money | null;
   } = {};
   if (args.owner_type !== undefined) {
     if (args.owner_type !== "gncCustomer" && args.owner_type !== "gncJob") {
@@ -3257,6 +3303,8 @@ export function toolUpdateInvoice(
     validateInvoiceOwner(document, effectiveOwnerType, invoice.ownerGuid);
   }
   if (args.credit_note !== undefined) patch.creditNote = args.credit_note;
+  if (args.active !== undefined) patch.active = args.active;
+  if (args.doc_link !== undefined) patch.docLink = normalizeDocLink(args.doc_link);
   if (args.invoice_number !== undefined) {
     const invoiceNumber = args.invoice_number.trim();
     if (!invoiceNumber) throw new GncXmlError("Enter an invoice number.");
@@ -3288,6 +3336,38 @@ export function toolUpdateInvoice(
     }
     patch.currency = { space: "CURRENCY", id: currency };
   }
+  if (args.chargeback_owner_id !== undefined) {
+    if (args.chargeback_owner_id === null || args.chargeback_owner_id === "") {
+      patch.chargebackOwnerType = null;
+      patch.chargebackOwnerGuid = null;
+    } else {
+      const owner = validateChargebackOwner(
+        document,
+        args.chargeback_owner_type,
+        args.chargeback_owner_id,
+      );
+      patch.chargebackOwnerType = owner.type;
+      patch.chargebackOwnerGuid = owner.guid;
+    }
+  } else if (args.chargeback_owner_type !== undefined) {
+    if (!args.chargeback_owner_type) {
+      patch.chargebackOwnerType = null;
+      patch.chargebackOwnerGuid = null;
+    } else if (
+      args.chargeback_owner_type !== "gncCustomer" &&
+      args.chargeback_owner_type !== "gncJob"
+    ) {
+      throw new GncXmlError('chargeback_owner_type must be "gncCustomer" or "gncJob".');
+    } else {
+      patch.chargebackOwnerType = args.chargeback_owner_type;
+    }
+  }
+  if (args.charge_amount !== undefined) {
+    patch.chargeAmount =
+      args.charge_amount === null || args.charge_amount === ""
+        ? null
+        : parseAmount("charge_amount", args.charge_amount);
+  }
   return invoiceDetailView(document, document.updateInvoice(args.invoice_id, patch));
 }
 
@@ -3296,6 +3376,8 @@ export interface UpdateInvoiceLineArgs extends BusinessLinePricingArgs {
   readonly line_id: string;
   readonly date?: string;
   readonly description?: string;
+  readonly action?: string;
+  readonly notes?: string;
   readonly quantity?: string;
   readonly unit_price?: string;
   readonly income_account_id?: string;
@@ -3317,6 +3399,8 @@ export function toolUpdateInvoiceLine(
   const hasField =
     args.date !== undefined ||
     args.description !== undefined ||
+    args.action !== undefined ||
+    args.notes !== undefined ||
     args.quantity !== undefined ||
     args.unit_price !== undefined ||
     args.income_account_id !== undefined ||
@@ -3330,6 +3414,8 @@ export function toolUpdateInvoiceLine(
   const patch: {
     date?: string;
     description?: string;
+    action?: string;
+    notes?: string;
     quantity?: Money;
     unitPrice?: Money;
     incomeAccountGuid?: string;
@@ -3349,6 +3435,8 @@ export function toolUpdateInvoiceLine(
     if (!description) throw new GncXmlError("Enter a description.");
     patch.description = description;
   }
+  if (args.action !== undefined) patch.action = args.action;
+  if (args.notes !== undefined) patch.notes = args.notes;
   if (args.quantity !== undefined) {
     let quantity: Money;
     try {
@@ -3439,6 +3527,8 @@ export interface CreateBillArgs extends ChargebackFields {
   readonly currency?: string;
   readonly owner_type?: "gncVendor" | "gncEmployee" | "gncJob";
   readonly credit_note?: boolean;
+  readonly active?: boolean;
+  readonly doc_link?: string | null;
 }
 
 function validateBillOwner(
@@ -3521,6 +3611,10 @@ export function toolCreateBill(
       ...(args.billing_id !== undefined ? { billingId: args.billing_id } : {}),
       ...(ownerType !== "gncVendor" ? { ownerType } : {}),
       ...(args.credit_note ? { creditNote: true } : {}),
+      ...(args.active !== undefined ? { active: args.active } : {}),
+      ...(args.doc_link !== undefined
+        ? { docLink: normalizeDocLink(args.doc_link) }
+        : {}),
       ...(chargebackOwnerGuid
         ? {
             chargebackOwnerType: chargebackOwnerType ?? "gncCustomer",
@@ -3545,6 +3639,9 @@ export interface AddBillLineArgs extends BusinessLinePricingArgs {
   readonly billable?: boolean;
   readonly bill_to_owner_type?: "gncCustomer" | "gncJob";
   readonly bill_to_owner_id?: string | null;
+  readonly action?: string;
+  readonly notes?: string;
+  readonly payment_type?: "CASH" | "CARD" | null;
 }
 
 export function toolAddBillLine(
@@ -3602,6 +3699,8 @@ export function toolAddBillLine(
       billGuid: bill.guid,
       date: args.date,
       description,
+      ...(args.action !== undefined ? { action: args.action } : {}),
+      ...(args.notes !== undefined ? { notes: args.notes } : {}),
       quantity,
       unitPrice,
       expenseAccountGuid: account.guid,
@@ -3612,6 +3711,9 @@ export function toolAddBillLine(
       taxIncluded: args.tax_included ?? false,
       taxTableGuid: taxTableGuid,
       billable: args.billable ?? false,
+      ...(args.payment_type !== undefined
+        ? { paymentType: validateBillPaymentType(args.payment_type) }
+        : {}),
       ...(billToOwnerGuid
         ? { billToOwnerType: billToOwnerType ?? "gncCustomer", billToOwnerGuid }
         : {}),
@@ -3738,6 +3840,8 @@ export interface UpdateBillArgs extends ChargebackFields {
   readonly currency?: string;
   readonly owner_type?: "gncVendor" | "gncEmployee" | "gncJob";
   readonly credit_note?: boolean;
+  readonly active?: boolean;
+  readonly doc_link?: string | null;
 }
 
 export function toolUpdateBill(
@@ -3757,6 +3861,8 @@ export function toolUpdateBill(
     args.currency !== undefined ||
     args.owner_type !== undefined ||
     args.credit_note !== undefined ||
+    args.active !== undefined ||
+    args.doc_link !== undefined ||
     args.chargeback_owner_type !== undefined ||
     args.chargeback_owner_id !== undefined ||
     args.charge_amount !== undefined;
@@ -3770,6 +3876,8 @@ export function toolUpdateBill(
     billingId?: string;
     ownerType?: "gncVendor" | "gncEmployee" | "gncJob";
     creditNote?: boolean;
+    active?: boolean;
+    docLink?: string | null;
     currency?: { space: string; id: string };
     chargebackOwnerType?: string | null;
     chargebackOwnerGuid?: string | null;
@@ -3800,6 +3908,8 @@ export function toolUpdateBill(
     validateBillOwner(document, effectiveOwnerType, bill.ownerGuid);
   }
   if (args.credit_note !== undefined) patch.creditNote = args.credit_note;
+  if (args.active !== undefined) patch.active = args.active;
+  if (args.doc_link !== undefined) patch.docLink = normalizeDocLink(args.doc_link);
   if (args.bill_number !== undefined) {
     const billNumber = args.bill_number.trim();
     if (!billNumber) throw new GncXmlError("Enter a bill number.");
@@ -3870,12 +3980,15 @@ export interface UpdateBillLineArgs extends BusinessLinePricingArgs {
   readonly line_id: string;
   readonly date?: string;
   readonly description?: string;
+  readonly action?: string;
+  readonly notes?: string;
   readonly quantity?: string;
   readonly unit_price?: string;
   readonly expense_account_id?: string;
   readonly billable?: boolean;
   readonly bill_to_owner_type?: "gncCustomer" | "gncJob" | null;
   readonly bill_to_owner_id?: string | null;
+  readonly payment_type?: "CASH" | "CARD" | null;
 }
 
 export function toolUpdateBillLine(
@@ -3894,6 +4007,8 @@ export function toolUpdateBillLine(
   const hasField =
     args.date !== undefined ||
     args.description !== undefined ||
+    args.action !== undefined ||
+    args.notes !== undefined ||
     args.quantity !== undefined ||
     args.unit_price !== undefined ||
     args.expense_account_id !== undefined ||
@@ -3905,11 +4020,14 @@ export function toolUpdateBillLine(
     args.tax_table_id !== undefined ||
     args.billable !== undefined ||
     args.bill_to_owner_type !== undefined ||
-    args.bill_to_owner_id !== undefined;
+    args.bill_to_owner_id !== undefined ||
+    args.payment_type !== undefined;
   if (!hasField) throw new GncXmlError("Provide at least one field to update.");
   const patch: {
     date?: string;
     description?: string;
+    action?: string;
+    notes?: string;
     quantity?: Money;
     unitPrice?: Money;
     expenseAccountGuid?: string;
@@ -3922,6 +4040,7 @@ export function toolUpdateBillLine(
     billable?: boolean;
     billToOwnerType?: string | null;
     billToOwnerGuid?: string | null;
+    paymentType?: "CASH" | "CARD" | null;
   } = {};
   if (args.date !== undefined) {
     requireIsoDate("date", args.date);
@@ -3932,6 +4051,8 @@ export function toolUpdateBillLine(
     if (!description) throw new GncXmlError("Enter a description.");
     patch.description = description;
   }
+  if (args.action !== undefined) patch.action = args.action;
+  if (args.notes !== undefined) patch.notes = args.notes;
   if (args.quantity !== undefined) {
     let quantity: Money;
     try {
@@ -4005,7 +4126,20 @@ export function toolUpdateBillLine(
       patch.billToOwnerType = args.bill_to_owner_type;
     }
   }
+  if (args.payment_type !== undefined) {
+    patch.paymentType = validateBillPaymentType(args.payment_type);
+  }
   return billLineView(document, document.updateBillEntry(args.line_id, patch));
+}
+
+function validateBillPaymentType(
+  value: "CASH" | "CARD" | null | undefined,
+): "CASH" | "CARD" | null {
+  if (value === undefined || value === null) return null;
+  if (value !== "CASH" && value !== "CARD") {
+    throw new GncXmlError('payment_type must be "CASH", "CARD" or null.');
+  }
+  return value;
 }
 
 // MARK: - close_book
@@ -5029,6 +5163,18 @@ export function toolDeleteEmployee(
   return { employee_id: args.employee_id, deleted: true };
 }
 
+function parseJobRate(raw: string | undefined): Money | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  let rate: Money;
+  try {
+    rate = parseDecimal(raw.trim());
+  } catch {
+    throw new GncXmlError("Enter a valid decimal job rate.");
+  }
+  if (rate.num < 0n) throw new GncXmlError("Job rate cannot be negative.");
+  return rate;
+}
+
 export function toolCreateJob(
   document: GncXmlDocument,
   args: {
@@ -5038,8 +5184,9 @@ export function toolCreateJob(
     readonly owner_id?: string | undefined;
     readonly owner_type?: "gncCustomer" | "gncVendor" | undefined;
     readonly active?: boolean | undefined;
+    readonly rate?: string | undefined;
   },
-): { job_id: string; name: string } {
+): { job_id: string; name: string; rate: string } {
   if (!args.name.trim()) throw new GncXmlError("Enter a job name.");
   if (args.owner_id) {
     const type =
@@ -5052,6 +5199,7 @@ export function toolCreateJob(
     if (!type) throw new GncXmlError(`unknown job owner "${args.owner_id}"`);
   }
   const jobNumber = args.job_number?.trim() || document.nextCounterFormatted("job");
+  const rate = parseJobRate(args.rate);
   const job = document.createJob(
     {
       jobNumber,
@@ -5060,10 +5208,11 @@ export function toolCreateJob(
       ...(args.owner_id ? { ownerGuid: args.owner_id } : {}),
       ...(args.owner_type ? { ownerType: args.owner_type } : {}),
       ...(args.active !== undefined ? { active: args.active } : {}),
+      ...(rate !== undefined ? { rate } : {}),
     },
     newGuid(),
   );
-  return { job_id: job.guid, name: job.name };
+  return { job_id: job.guid, name: job.name, rate: formatMoney(job.rate, FRACTION) };
 }
 
 export function toolUpdateJob(
@@ -5076,8 +5225,9 @@ export function toolUpdateJob(
     readonly owner_id?: string | undefined;
     readonly owner_type?: "gncCustomer" | "gncVendor" | undefined;
     readonly active?: boolean | undefined;
+    readonly rate?: string | undefined;
   },
-): { job_id: string; name: string } {
+): { job_id: string; name: string; rate: string } {
   if (!document.job(args.job_id))
     throw new GncXmlError(`unknown job_id "${args.job_id}"`);
   const patch: {
@@ -5087,6 +5237,7 @@ export function toolUpdateJob(
     ownerGuid?: string;
     ownerType?: string;
     active?: boolean;
+    rate?: Money;
   } = {};
   if (args.job_number !== undefined) patch.jobNumber = args.job_number;
   if (args.name !== undefined) {
@@ -5116,11 +5267,13 @@ export function toolUpdateJob(
     patch.ownerType = args.owner_type;
   }
   if (args.active !== undefined) patch.active = args.active;
+  const rate = parseJobRate(args.rate);
+  if (rate !== undefined) patch.rate = rate;
   if (Object.keys(patch).length === 0) {
     throw new GncXmlError("Provide at least one field to update.");
   }
   const job = document.updateJob(args.job_id, patch);
-  return { job_id: job.guid, name: job.name };
+  return { job_id: job.guid, name: job.name, rate: formatMoney(job.rate, FRACTION) };
 }
 
 export function toolDeleteJob(

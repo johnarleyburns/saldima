@@ -46,6 +46,15 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
       "owner_id",
       "owner_type",
       "has_doc_link",
+      "payment_type",
+      "chargeback_owner_type",
+      "chargeback_owner_id",
+      "charge_amount",
+      "invoice_number",
+      "bill_number",
+      "job_number",
+      "line_id",
+      "rate",
     ]);
     for (const match of parity.matchAll(/`([a-z][a-z0-9_]+)`/g)) {
       const name = match[1] ?? "";

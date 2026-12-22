@@ -2912,7 +2912,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "create_invoice",
     description:
-      "Creates a draft customer invoice or customer credit note (GnuCash Invoice) for a customer or customer job.",
+      "Creates a draft customer invoice or customer credit note (GnuCash Invoice) for a customer or customer job, with optional active flag, GnuCash Document Link (`assoc_uri`) and default chargeback project/amount.",
     inputSchema: schema(
       {
         customer_id: {
@@ -2940,6 +2940,28 @@ const RAW_TOOL_DEFINITIONS = [
           type: "string",
           description: "ISO 4217 code; defaults to book currency.",
         },
+        active: {
+          type: "boolean",
+          description: "Active invoice flag (GnuCash invoice header). Default true.",
+        },
+        doc_link: {
+          type: ["string", "null"],
+          description:
+            "GnuCash Associate File/Location (`assoc_uri`) linked document for this invoice, or null for none.",
+        },
+        chargeback_owner_type: {
+          type: "string",
+          enum: ["gncCustomer", "gncJob"],
+          description: "Default chargeback project owner type.",
+        },
+        chargeback_owner_id: {
+          type: ["string", "null"],
+          description: "Customer or job guid for the default chargeback project.",
+        },
+        charge_amount: {
+          type: ["string", "null"],
+          description: "Additional amount to charge (GnuCash charge-amt), e.g. 12.50.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -2951,7 +2973,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_invoice",
     description:
-      "Updates a draft invoice's header fields (number, owner, opened date, notes, billing terms, reference/PO, credit-note flag). Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
+      "Updates a draft invoice's header fields (number, owner, opened date, notes, billing terms, reference/PO, credit-note flag, active flag, document link, default chargeback project/amount). Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
     inputSchema: schema(
       {
         invoice_id: { type: "string", description: "From list_invoices." },
@@ -2976,6 +2998,18 @@ const RAW_TOOL_DEFINITIONS = [
           type: "string",
           description: "ISO 4217 document currency, e.g. USD or EUR.",
         },
+        active: { type: "boolean", description: "Active invoice flag." },
+        doc_link: {
+          type: ["string", "null"],
+          description:
+            "GnuCash Associate File/Location (`assoc_uri`) linked document, or null to clear.",
+        },
+        chargeback_owner_type: {
+          type: ["string", "null"],
+          enum: ["gncCustomer", "gncJob", null],
+        },
+        chargeback_owner_id: { type: ["string", "null"] },
+        charge_amount: { type: ["string", "null"] },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -2987,12 +3021,20 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "add_invoice_line",
     description:
-      "Adds a line item to a draft invoice (quantity × unit_price credited to an income account), with optional tax table/taxable/tax-included pricing and percent/amount discount. Posted invoices cannot be edited.",
+      "Adds a line item to a draft invoice (quantity × unit_price credited to an income account), with optional GnuCash line action/notes, tax table/taxable/tax-included pricing and percent/amount discount. Posted invoices cannot be edited.",
     inputSchema: schema(
       {
         invoice_id: { type: "string", description: "From list_invoices." },
         date: { type: "string", description: "YYYY-MM-DD." },
         description: { type: "string" },
+        action: {
+          type: "string",
+          description: "GnuCash invoice line Action (optional).",
+        },
+        notes: {
+          type: "string",
+          description: "GnuCash invoice line Notes (optional).",
+        },
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         income_account_id: { type: "string", description: "Income account guid." },
@@ -3044,13 +3086,15 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_invoice_line",
     description:
-      "Updates a draft invoice line's description, date, quantity, unit price, income account, tax table/taxable/tax-included pricing or discount. Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
+      "Updates a draft invoice line's description, action, notes, date, quantity, unit price, income account, tax table/taxable/tax-included pricing or discount. Omitted fields keep their current values; posted invoices are immutable. Use dry_run to preview.",
     inputSchema: schema(
       {
         invoice_id: { type: "string", description: "From list_invoices." },
         line_id: { type: "string", description: "From get_invoice." },
         date: { type: "string", description: "YYYY-MM-DD." },
         description: { type: "string" },
+        action: { type: "string", description: "GnuCash invoice line Action." },
+        notes: { type: "string", description: "GnuCash invoice line Notes." },
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         income_account_id: { type: "string", description: "Income account guid." },
@@ -3160,7 +3204,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "create_bill",
     description:
-      "Creates a draft vendor bill, employee expense voucher or vendor job bill, or a vendor credit note.",
+      "Creates a draft vendor bill, employee expense voucher or vendor job bill, or a vendor credit note, with optional active flag, GnuCash Document Link and chargeback project/amount.",
     inputSchema: schema(
       {
         vendor_id: {
@@ -3195,6 +3239,15 @@ const RAW_TOOL_DEFINITIONS = [
           description: "Customer or job guid this bill is a chargeback project for.",
         },
         charge_amount: { type: ["string", "null"] },
+        active: {
+          type: "boolean",
+          description: "Active bill flag (GnuCash invoice header). Default true.",
+        },
+        doc_link: {
+          type: ["string", "null"],
+          description:
+            "GnuCash Associate File/Location (`assoc_uri`) linked document for this bill, or null for none.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -3206,7 +3259,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_bill",
     description:
-      "Updates a draft bill's header fields (number, owner, opened date, notes, billing terms, reference/PO, credit-note flag). Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
+      "Updates a draft bill's header fields (number, owner, opened date, notes, billing terms, reference/PO, credit-note flag, active flag, document link). Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
     inputSchema: schema(
       {
         bill_id: { type: "string", description: "From list_bills." },
@@ -3234,6 +3287,12 @@ const RAW_TOOL_DEFINITIONS = [
         },
         chargeback_owner_id: { type: ["string", "null"] },
         charge_amount: { type: ["string", "null"] },
+        active: { type: "boolean", description: "Active bill flag." },
+        doc_link: {
+          type: ["string", "null"],
+          description:
+            "GnuCash Associate File/Location (`assoc_uri`) linked document, or null to clear.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -3245,12 +3304,25 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "add_bill_line",
     description:
-      "Adds a line item to a draft bill (quantity × unit_price debited to an expense account), with optional tax table/taxable/tax-included pricing and percent/amount discount. Posted bills cannot be edited.",
+      "Adds a line item to a draft bill (quantity × unit_price debited to an expense account), with optional GnuCash line action/notes/payment type, tax table/taxable/tax-included pricing and percent/amount discount. Posted bills cannot be edited.",
     inputSchema: schema(
       {
         bill_id: { type: "string", description: "From list_bills." },
         date: { type: "string", description: "YYYY-MM-DD." },
         description: { type: "string" },
+        action: {
+          type: "string",
+          description: "GnuCash bill line Action (optional).",
+        },
+        notes: {
+          type: "string",
+          description: "GnuCash bill line Notes (optional).",
+        },
+        payment_type: {
+          type: ["string", "null"],
+          enum: ["CASH", "CARD", null],
+          description: "GnuCash bill line Payment type (CASH or CARD), or null.",
+        },
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         expense_account_id: { type: "string", description: "Expense account guid." },
@@ -3308,13 +3380,21 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_bill_line",
     description:
-      "Updates a draft bill line's description, date, quantity, unit price, expense account, tax table/taxable/tax-included pricing or discount. Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
+      "Updates a draft bill line's description, action, notes, payment type, date, quantity, unit price, expense account, tax table/taxable/tax-included pricing or discount. Omitted fields keep their current values; posted bills are immutable. Use dry_run to preview.",
     inputSchema: schema(
       {
         bill_id: { type: "string", description: "From list_bills." },
         line_id: { type: "string", description: "From get_bill." },
         date: { type: "string", description: "YYYY-MM-DD." },
         description: { type: "string" },
+        action: { type: "string", description: "GnuCash bill line Action." },
+        notes: { type: "string", description: "GnuCash bill line Notes." },
+        payment_type: {
+          type: ["string", "null"],
+          enum: ["CASH", "CARD", null],
+          description:
+            "GnuCash bill line Payment type (CASH or CARD), or null to clear.",
+        },
         quantity: { type: "string", description: "Decimal quantity, e.g. 1 or 1.5." },
         unit_price: { type: "string", description: "Decimal unit price, e.g. 250.00." },
         expense_account_id: { type: "string", description: "Expense account guid." },
@@ -3853,6 +3933,10 @@ const RAW_TOOL_DEFINITIONS = [
             "register",
             "charts",
             "capital-gains",
+            "general-journal",
+            "income-gst",
+            "dashboard",
+            "custom-multicolumn",
           ],
         },
         params: {
@@ -4164,7 +4248,8 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "list_jobs",
-    description: "List jobs in the book, with optional text/active/owner filters.",
+    description:
+      "List jobs in the book, with optional text/active/owner filters and each job's GnuCash rate.",
     inputSchema: schema({
       query: {
         type: "string",
@@ -4179,7 +4264,8 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "create_job",
-    description: "Create a job owned by a customer or vendor.",
+    description:
+      "Create a job owned by a customer or vendor, including GnuCash's job rate.",
     inputSchema: schema(
       {
         job_number: { type: "string" },
@@ -4188,6 +4274,10 @@ const RAW_TOOL_DEFINITIONS = [
         owner_id: { type: "string" },
         owner_type: { type: "string", enum: ["gncCustomer", "gncVendor"] },
         active: { type: "boolean" },
+        rate: {
+          type: "string",
+          description: "GnuCash job Rate (decimal, e.g. 125.50), optional.",
+        },
         dry_run: { type: "boolean" },
       },
       ["job_number", "name"],
@@ -4195,7 +4285,8 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "update_job",
-    description: "Update a job in place.",
+    description:
+      "Update a job in place, including owner, reference, active flag and GnuCash job rate.",
     inputSchema: schema(
       {
         job_id: { type: "string" },
@@ -4205,6 +4296,10 @@ const RAW_TOOL_DEFINITIONS = [
         owner_id: { type: "string" },
         owner_type: { type: "string", enum: ["gncCustomer", "gncVendor"] },
         active: { type: "boolean" },
+        rate: {
+          type: "string",
+          description: "GnuCash job Rate (decimal), or empty/0 to clear.",
+        },
         dry_run: { type: "boolean" },
       },
       ["job_id"],
@@ -6870,6 +6965,8 @@ export interface InvoiceLineView {
   readonly invoice_id: string;
   readonly date: string;
   readonly description: string;
+  readonly action: string;
+  readonly notes: string;
   readonly quantity: string;
   readonly unit_price: string;
   readonly amount: string;
@@ -6907,6 +7004,7 @@ export interface InvoiceSummaryView {
   readonly chargeback_owner_type: string | null;
   readonly chargeback_owner_id: string | null;
   readonly charge_amount: string;
+  readonly doc_link: string | null;
   readonly total: string;
   readonly outstanding: string;
 }
@@ -6971,6 +7069,7 @@ function invoiceSummaryView(
     chargeback_owner_type: invoice.chargebackOwnerType,
     chargeback_owner_id: invoice.chargebackOwnerGuid,
     charge_amount: formatMoney(invoice.chargeAmount ?? money(0n), FRACTION),
+    doc_link: invoice.docLink,
     total: formatMoney(invoiceTotal(document, invoice), FRACTION),
     outstanding: formatMoney(invoiceOutstandingBalance(document, invoice), FRACTION),
   };
@@ -6986,6 +7085,8 @@ export function invoiceLineView(
     invoice_id: entry.invoiceGuid,
     date: entry.date,
     description: entry.description,
+    action: entry.action,
+    notes: entry.notes,
     quantity: formatQuantityValue(entry.quantity),
     unit_price: formatMoney(entry.unitPrice, FRACTION),
     amount: formatMoney(totals.total, FRACTION),
@@ -7020,6 +7121,9 @@ export interface BillLineView {
   readonly bill_id: string;
   readonly date: string;
   readonly description: string;
+  readonly action: string;
+  readonly notes: string;
+  readonly payment_type: string | null;
   readonly quantity: string;
   readonly unit_price: string;
   readonly amount: string;
@@ -7061,6 +7165,7 @@ export interface BillSummaryView {
   readonly chargeback_owner_type: string | null;
   readonly chargeback_owner_id: string | null;
   readonly charge_amount: string;
+  readonly doc_link: string | null;
   readonly total: string;
   readonly outstanding: string;
 }
@@ -7100,6 +7205,7 @@ function billSummaryView(document: GncXmlDocument, bill: XmlBill): BillSummaryVi
     chargeback_owner_type: bill.chargebackOwnerType,
     chargeback_owner_id: bill.chargebackOwnerGuid,
     charge_amount: formatMoney(bill.chargeAmount ?? money(0n), FRACTION),
+    doc_link: bill.docLink,
     total: formatMoney(billTotal(document, bill), FRACTION),
     outstanding: formatMoney(billOutstandingBalance(document, bill), FRACTION),
   };
@@ -7115,6 +7221,9 @@ export function billLineView(
     bill_id: entry.billGuid,
     date: entry.date,
     description: entry.description,
+    action: entry.action,
+    notes: entry.notes,
+    payment_type: entry.paymentType,
     quantity: formatQuantityValue(entry.quantity),
     unit_price: formatMoney(entry.unitPrice, FRACTION),
     amount: formatMoney(totals.total, FRACTION),
@@ -8807,6 +8916,7 @@ export function toolListJobs(
     owner_type: string;
     owner_id: string;
     active: boolean;
+    rate: string;
   }>;
 } {
   return {
@@ -8831,6 +8941,7 @@ export function toolListJobs(
         owner_type: job.ownerType,
         owner_id: job.ownerGuid,
         active: job.active,
+        rate: formatMoney(job.rate, FRACTION),
       })),
   };
 }
@@ -8886,6 +8997,9 @@ export function toolListBillableEntries(
     vendor_name: string | null;
     date: string;
     description: string;
+    action: string;
+    notes: string;
+    payment_type: string | null;
     quantity: string;
     unit_price: string;
     expense_account_id: string;
@@ -8915,6 +9029,9 @@ export function toolListBillableEntries(
           vendor_name: bill ? (document.vendor(bill.vendorGuid)?.name ?? null) : null,
           date: entry.date,
           description: entry.description,
+          action: entry.action,
+          notes: entry.notes,
+          payment_type: entry.paymentType,
           quantity: formatQuantityValue(entry.quantity),
           unit_price: formatMoney(entry.unitPrice, FRACTION),
           expense_account_id: entry.expenseAccountGuid,
