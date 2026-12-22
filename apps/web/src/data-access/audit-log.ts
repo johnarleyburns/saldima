@@ -110,6 +110,8 @@ export const AUDIT_ACTIONS = [
   "import_accounts",
   "import_prices",
   "import_customers_vendors",
+  "update_import_map",
+  "delete_import_map",
   "create_iif_import",
   "commit_iif_import",
   "cancel_iif_import",

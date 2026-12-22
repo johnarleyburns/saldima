@@ -22,6 +22,7 @@ import {
   toolCreateCustomer,
   toolCreateEmployee,
   toolCreateInvoice,
+  toolCreateJob,
   toolCreatePrice,
   toolCreateScheduledTransaction,
   toolCreateStatement,
@@ -37,6 +38,7 @@ import {
   toolDeleteInvoiceLine,
   toolDeletePrice,
   toolDeleteScheduledTransaction,
+  toolDeleteSecurity,
   toolDeleteStatement,
   toolDeleteTaxTable,
   toolDeleteVendor,
@@ -46,8 +48,10 @@ import {
   toolPostBill,
   toolPostInvoice,
   toolReconcileSplit,
+  toolRecordInterestPayment,
   toolReverseTransaction,
   toolSetBudgetAmount,
+  toolSetBudgetNote,
   toolSkipScheduledInstance,
   toolUnvoidTransaction,
   toolUpdateAccount,
@@ -55,8 +59,11 @@ import {
   toolUpdateBudget,
   toolUpdateCustomer,
   toolUpdateEmployee,
+  toolUpdateJob,
+  toolUpdateLot,
   toolUpdatePrice,
   toolUpdateScheduledTransaction,
+  toolUpdateSecurity,
   toolUpdateStatement,
   toolUpdateTransaction,
   toolUpdateVendor,
@@ -150,6 +157,26 @@ function cloneOf(document: GncXmlDocument): GncXmlDocument {
 }
 
 describe("toolCreateAccount", () => {
+  it("derives a stock account's commodity-scu from the security's fraction", () => {
+    const { document } = buildFixture();
+    document.ensureCommodity({ space: "NASDAQ", id: "FRAC" }, 10_000);
+    const created = toolCreateAccount(
+      document,
+      visibleRows(document),
+      [...ACCOUNT_TYPES, "STOCK"],
+      "USD",
+      {
+        name: "Fractional Brokerage",
+        type: "STOCK",
+        commodity_space: "NASDAQ",
+        commodity_id: "FRAC",
+      },
+    );
+    expect(document.account(created.account_id)?.commodityScu).toBe(10_000);
+    const reparsed = GncXmlDocument.parse(document.serialize());
+    expect(reparsed.account(created.account_id)?.commodityScu).toBe(10_000);
+  });
+
   it("creates a top-level account and returns its id and path", () => {
     const { document } = buildFixture();
     const result = toolCreateAccount(
@@ -659,12 +686,20 @@ describe("toolCompleteStatementReconciliation", () => {
       reconciled: true,
       statement_id: statementId,
       transactions_reconciled: 1,
-      splits_reconciled: 2,
+      splits_reconciled: 1,
     });
     const transaction = document.transaction(posted.transaction_id);
-    expect(transaction?.splits.every((split) => split.reconcileState === "y")).toBe(
-      true,
+    const bankSplit = transaction?.splits.find(
+      (split) => split.accountGuid === bankGuid,
     );
+    const rentSplit = transaction?.splits.find(
+      (split) => split.accountGuid === rentGuid,
+    );
+    expect(bankSplit?.reconcileState).toBe("y");
+    expect(bankSplit?.reconcileDate).toBe("2026-02-11 10:59:00 +0000");
+    // Counter-splits on other accounts must not be marked reconciled.
+    expect(rentSplit?.reconcileState).toBe("n");
+    expect(rentSplit?.reconcileDate).toBeNull();
     expect(document.statement(statementId)?.reconciledAt).toBe(
       "2026-02-11T00:00:00.000Z",
     );
@@ -1659,6 +1694,237 @@ describe("business objects and CRUD update/delete tools", () => {
     expect(() => toolDeleteVendor(document, { vendor_id: "f".repeat(32) })).toThrow(
       /unknown vendor_id/,
     );
+  });
+
+  it("enforces lot, security, budget, schedule and business-field validation bounds", () => {
+    const { document, bankGuid, salesGuid, rentGuid } = buildFixture();
+    const lot = document.createLot(bankGuid, newGuid(), { title: "Bounds lot" });
+    expect(() =>
+      toolUpdateLot(document, { lot_id: lot.guid, title: "x".repeat(201) }),
+    ).toThrow(/Lot title/);
+    expect(() =>
+      toolUpdateSecurity(document, { space: "CURRENCY", id: "USD" }),
+    ).toThrow(/at least one field/);
+    expect(() => toolDeleteSecurity(document, { space: "NASDAQ", id: "NOPE" })).toThrow(
+      /unknown security/,
+    );
+    expect(() =>
+      toolCreateBudget(document, {
+        name: "Bad weekend",
+        start: "2026-01-01",
+        period_type: "month",
+        weekend_adjust: "bogus" as never,
+        period_count: 2,
+      }),
+    ).toThrow(/weekend_adjust/);
+    const budget = toolCreateBudget(document, {
+      name: "Bounds budget",
+      start: "2026-01-01",
+      period_type: "month",
+      period_count: 2,
+    });
+    expect(() =>
+      toolSetBudgetAmount(document, {
+        budget_id: budget.budget_id,
+        account_id: rentGuid,
+        period_index: 2,
+        amount: "10.00",
+      }),
+    ).toThrow(/period_index/);
+    expect(() =>
+      toolSetBudgetNote(document, {
+        budget_id: budget.budget_id,
+        account_id: "f".repeat(32),
+        period_index: 0,
+        note: "x",
+      }),
+    ).toThrow(/unknown account_id/);
+    expect(() =>
+      toolSetBudgetNote(document, {
+        budget_id: budget.budget_id,
+        account_id: rentGuid,
+        period_index: 5,
+        note: "x",
+      }),
+    ).toThrow(/period_index/);
+    expect(() =>
+      toolCreateInvoice(document, "USD", {
+        customer_id: toolCreateCustomer(document, "USD", { name: "C" }).customer_id,
+        invoice_number: "BAD-CUR",
+        date_opened: "2026-01-01",
+        currency: "US",
+      }),
+    ).toThrow(/3-letter/);
+    const employee = toolCreateEmployee(document, "USD", { username: "validator" });
+    expect(() =>
+      toolUpdateEmployee(document, {
+        employee_id: employee.employee_id,
+        username: " ",
+      }),
+    ).toThrow(/username/);
+    const job = toolCreateJob(document, { job_number: "J-V", name: "Job" });
+    expect(() => toolUpdateJob(document, { job_id: job.job_id, name: " " })).toThrow(
+      /job name/,
+    );
+    void salesGuid;
+  });
+
+  it("validates bank/credit and income/expense account types for interest payments", () => {
+    const { document, bankGuid, salesGuid } = buildFixture();
+    expect(() =>
+      toolRecordInterestPayment(document, "USD", {
+        account_id: salesGuid,
+        other_account_id: bankGuid,
+        amount: "1.00",
+        date: "2026-01-31",
+      }),
+    ).toThrow(/bank\/credit/i);
+    expect(() =>
+      toolRecordInterestPayment(document, "USD", {
+        account_id: bankGuid,
+        other_account_id: bankGuid,
+        amount: "1.00",
+        date: "2026-01-31",
+      }),
+    ).toThrow(/income\/expense/i);
+  });
+
+  it("refuses to delete an account still referenced by statements, lots, schedules, documents, budgets or tax tables", () => {
+    const { document } = buildFixture();
+    const make = (name: string, type: string) =>
+      toolCreateAccount(document, visibleRows(document), ACCOUNT_TYPES, "USD", {
+        name,
+        type,
+      }).account_id;
+
+    // Recorded statement
+    const statementAccount = make("Statement Account", "BANK");
+    toolCreateStatement(document, "2026-02-11T00:00:00.000Z", {
+      account_id: statementAccount,
+      period_start: "2026-01-01",
+      period_end: "2026-01-31",
+      beginning_balance: "0.00",
+      ending_balance: "0.00",
+    });
+    expect(() =>
+      toolDeleteAccount(document, visibleRows(document), {
+        account_id: statementAccount,
+      }),
+    ).toThrow(/statement/i);
+
+    // Lot
+    const lotAccount = make("Lot Account", "RECEIVABLE");
+    document.createLot(lotAccount, newGuid(), { title: "Open lot" });
+    expect(() =>
+      toolDeleteAccount(document, visibleRows(document), {
+        account_id: lotAccount,
+      }),
+    ).toThrow(/lot/i);
+
+    // Scheduled transaction template split
+    const sxAccount = make("Schedule Account", "BANK");
+    const sxOther = make("Schedule Other", "EXPENSE");
+    toolCreateScheduledTransaction(document, visibleRows(document), "USD", {
+      name: "Monthly",
+      description: "Scheduled",
+      start: "2026-01-01",
+      period_type: "month",
+      splits: [
+        { account_id: sxAccount, amount: "10.00" },
+        { account_id: sxOther, amount: "-10.00" },
+      ],
+    });
+    expect(() =>
+      toolDeleteAccount(document, visibleRows(document), { account_id: sxAccount }),
+    ).toThrow(/scheduled/i);
+
+    // Draft invoice line income account
+    const incomeAccount = make("Invoice Income", "INCOME");
+    const customer = toolCreateCustomer(document, "USD", { name: "Delete Client" });
+    const invoice = toolCreateInvoice(document, "USD", {
+      customer_id: customer.customer_id,
+      invoice_number: "INV-DEL",
+      date_opened: "2026-02-01",
+    });
+    toolAddInvoiceLine(document, {
+      invoice_id: invoice.invoice_id,
+      date: "2026-02-01",
+      description: "Work",
+      quantity: "1",
+      unit_price: "10.00",
+      income_account_id: incomeAccount,
+    });
+    expect(() =>
+      toolDeleteAccount(document, visibleRows(document), {
+        account_id: incomeAccount,
+      }),
+    ).toThrow(/invoice/i);
+
+    // Draft bill line expense account
+    const expenseAccount = make("Bill Expense", "EXPENSE");
+    const vendor = toolCreateVendor(document, "USD", { name: "Delete Vendor" });
+    const bill = toolCreateBill(document, "USD", {
+      vendor_id: vendor.vendor_id,
+      bill_number: "BILL-DEL",
+      date_opened: "2026-02-01",
+    });
+    toolAddBillLine(document, {
+      bill_id: bill.bill_id,
+      date: "2026-02-01",
+      description: "Rent",
+      quantity: "1",
+      unit_price: "10.00",
+      expense_account_id: expenseAccount,
+    });
+    expect(() =>
+      toolDeleteAccount(document, visibleRows(document), {
+        account_id: expenseAccount,
+      }),
+    ).toThrow(/bill/i);
+
+    // Tax table entry
+    const taxAccount = make("Tax Account", "LIABILITY");
+    toolCreateTaxTable(document, {
+      name: "Tax",
+      entries: [{ account_id: taxAccount, type: "PERCENT", amount: "5" }],
+    });
+    expect(() =>
+      toolDeleteAccount(document, visibleRows(document), {
+        account_id: taxAccount,
+      }),
+    ).toThrow(/tax table/i);
+
+    // Employee credit-card account
+    const cardAccount = make("Company Card", "CREDIT");
+    toolCreateEmployee(document, "USD", {
+      username: "cardholder",
+      ccard_account_id: cardAccount,
+    });
+    expect(() =>
+      toolDeleteAccount(document, visibleRows(document), {
+        account_id: cardAccount,
+      }),
+    ).toThrow(/employee/i);
+
+    // Budget amount/note
+    const budgetAccount = make("Budget Account", "EXPENSE");
+    const budget = toolCreateBudget(document, {
+      name: "Budget refs",
+      start: "2026-01-01",
+      period_type: "month",
+      period_count: 2,
+    });
+    toolSetBudgetAmount(document, {
+      budget_id: budget.budget_id,
+      account_id: budgetAccount,
+      period_index: 0,
+      amount: "50.00",
+    });
+    expect(() =>
+      toolDeleteAccount(document, visibleRows(document), {
+        account_id: budgetAccount,
+      }),
+    ).toThrow(/budget/i);
   });
 
   it("updates and deletes accounts, budgets, prices and statements with validation", () => {

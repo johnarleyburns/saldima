@@ -635,7 +635,7 @@ for the vertical plan.
 - Second parity pass (2026-12-19): added 4 tools (77 total then) for
   `budget_report`, `reconciliation_report`,
   `future_scheduled_transactions_summary` and `close_book`; added budget
-  recurrence editing (web + MCP), all 18 creatable GnuCash account types, web
+  recurrence editing (web + MCP), all 14 standard GnuCash account types plus four legacy aliases, web
   currency conversion, printable invoice/bill pages, Transaction Report
   closing/voided include options, and an explicit parity/limitations matrix in
   `docs/plans/gnucash-parity.md`.
@@ -723,6 +723,34 @@ for the vertical plan.
   savings accounts, multi-split QIF/CSV export, budget notes on list_budgets,
   inclusive budget period labels, parent-account budget charts, web business
   active/owner filters, and full documentation/marketplace alignment.
+- Tenth release parity audit/pass (2026-12-22): kept the 161-tool MCP surface
+  unchanged and closed remaining web import/accounting gaps: added MT940
+  statement parsing and upload support alongside QIF/CSV/OFX/QFX, added the
+  Import Map Editor (`/app/import/maps`) to list, rename/edit, reload and
+  delete saved statement maps, fixed CSV multi-split Category round-trip
+  parsing, rejected investment QIF and investment OFX/QFX statements with a
+  clear message instead of misreading them, and made the account Auto interest
+  transfer flag show the Reconcile Interest Payment form on non-bank accounts.
+  Fixed statement completion to reconcile only the statement account's splits
+  with a real GnuCash reconcile timestamp, document-currency payments through
+  MCP and credit notes/prepayments/refunds, job/employee owner edits on
+  MCP `update_invoice`/`update_bill`, atomic budget-grid validation (no
+  partial in-memory mutation), CSV Memo round-trip parsing, account deletion
+  referential guards (statements, lots, schedules, documents, budgets, tax
+  tables, employees, bank links), stock/mutual-fund account SCU from the
+  commodity fraction, interest-payment account-type validation, locked
+  statement-account editing with reconciled-at clearing, and Report currency
+  controls/links on the web Transaction Report, Multicolumn and Portfolio
+  reports. The Import Map Editor now updates same-name maps in place, prevents
+  duplicate names, adds/removes category mappings and confirms deletes, and
+  remaining tool validation bounds were hardened. Documentation now
+  distinguishes the 14 standard GnuCash account types from the four legacy
+  aliases, records the remaining partial/not-built desktop workflows (Stock
+  Transaction Assistant, billable/chargeback entries, bill/invoice CSV import,
+  missing Book Options fields, reconcile Include Sub-accounts, narrow Security
+  Editor fields, missing report-menu variants and investment statement
+  import), and corrects the spec's Balance Sheet/Income Statement CSV/Excel
+  overclaim.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.

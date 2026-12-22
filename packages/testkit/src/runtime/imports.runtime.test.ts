@@ -573,3 +573,174 @@ N1002
     expect(accountGuid(finalAccountsHtml, "Imbalance")).toBe(legacyImportsGuid);
   });
 });
+
+describe("Import Map Editor management", () => {
+  it("lists, edits, reloads and deletes saved statement maps within the active book", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-import-maps"));
+    const { cookie, checking, sales, rent } = await setupTenant(stub);
+
+    // Save a named map from the statement commit screen.
+    const uploaded = await upload(stub, cookie, checking, "bank.qif", QIF);
+    expect(uploaded.status).toBe(302);
+    const batchId = importId(uploaded);
+    const committed = await form(stub, `/app/import/transactions/${batchId}`, cookie, {
+      default_account: sales,
+      category_0: sales,
+      save_map_name: "Household map",
+    });
+    expect(committed.status).toBe(302);
+
+    // The Import Map Editor lists the saved map with an edit link.
+    const mapsPage = await request(stub, "/app/import/maps", {
+      headers: { cookie },
+    });
+    expect(mapsPage.status).toBe(200);
+    const mapsHtml = await mapsPage.text();
+    expect(mapsHtml).toContain("Household map");
+    expect(mapsHtml).toContain("Sales");
+    const mapId = /\/app\/import\/maps\/([0-9a-f]{32})\/edit/.exec(mapsHtml)?.[1];
+    expect(mapId).toBeTruthy();
+
+    // Edit the name, default account and category mapping.
+    const editPage = await request(stub, `/app/import/maps/${mapId}/edit`, {
+      headers: { cookie },
+    });
+    expect(editPage.status).toBe(200);
+    const editHtml = await editPage.text();
+    expect(editHtml).toContain('value="Household map"');
+    expect(editHtml).toContain(`value="${sales}" selected`);
+
+    const updated = await form(stub, `/app/import/maps/${mapId}`, cookie, {
+      name: "Renamed map",
+      default_account: rent,
+      category_0: rent,
+    });
+    expect(updated.status).toBe(302);
+    expect(updated.headers.get("location")).toBe("/app/import/maps");
+
+    const afterEdit = await request(stub, "/app/import/maps", {
+      headers: { cookie },
+    });
+    const afterEditHtml = await afterEdit.text();
+    expect(afterEditHtml).toContain("Renamed map");
+    expect(afterEditHtml).not.toContain("Household map");
+
+    // Reloading the edited map on a later statement uses the new defaults.
+    const laterUpload = await upload(
+      stub,
+      cookie,
+      checking,
+      "later.qif",
+      QIF.replace("Client payment", "Later payment"),
+    );
+    const laterId = importId(laterUpload);
+    const mapping = await request(
+      stub,
+      `/app/import/transactions/${laterId}?map=${mapId}`,
+      { headers: { cookie } },
+    );
+    expect(mapping.status).toBe(200);
+    const mappingHtml = await mapping.text();
+    expect(mappingHtml).toContain("Renamed map");
+    expect(mappingHtml).toContain(`value="${rent}" selected`);
+
+    // Saving another statement under the same map name updates the existing
+    // map in place instead of creating a duplicate row.
+    const upsertUpload = await upload(
+      stub,
+      cookie,
+      checking,
+      "upsert.qif",
+      QIF.replace("Client payment", "Upsert payment"),
+    );
+    const upsertCommit = await form(
+      stub,
+      `/app/import/transactions/${importId(upsertUpload)}`,
+      cookie,
+      {
+        default_account: sales,
+        category_0: sales,
+        save_map_name: "Renamed map",
+        include_duplicates: "on",
+      },
+    );
+    expect(upsertCommit.status).toBe(302);
+    const afterUpsert = await (
+      await request(stub, "/app/import/maps", { headers: { cookie } })
+    ).text();
+    expect(afterUpsert.match(/<tr><td><a href="\/app\/import\/maps\//g)).toHaveLength(
+      1,
+    );
+
+    // Categories can be removed and added from the editor.
+    const categoryEdit = await form(stub, `/app/import/maps/${mapId}`, cookie, {
+      name: "Renamed map",
+      default_account: rent,
+      remove_category_0: "on",
+      new_category: "Utilities",
+      new_category_account: rent,
+    });
+    expect(categoryEdit.status).toBe(302);
+    const afterCategoryEdit = await (
+      await request(stub, `/app/import/maps/${mapId}/edit`, {
+        headers: { cookie },
+      })
+    ).text();
+    expect(afterCategoryEdit).toContain("<td>Utilities</td>");
+    expect(afterCategoryEdit).not.toContain("<td>Sales</td>");
+
+    // Delete goes through a confirmation page in the UI.
+    const deleteConfirm = await request(
+      stub,
+      `/app/import/maps/${mapId}/delete/confirm`,
+      { headers: { cookie } },
+    );
+    expect(deleteConfirm.status).toBe(200);
+    expect(await deleteConfirm.text()).toContain("Delete saved import map?");
+
+    // Delete the map from the editor; it disappears and its edit page is 404.
+    const deleted = await form(stub, `/app/import/maps/${mapId}/delete`, cookie, {});
+    expect(deleted.status).toBe(302);
+    expect(deleted.headers.get("location")).toBe("/app/import/maps");
+    const afterDelete = await (
+      await request(stub, "/app/import/maps", { headers: { cookie } })
+    ).text();
+    expect(afterDelete).not.toContain("Renamed map");
+    const goneEdit = await request(stub, `/app/import/maps/${mapId}/edit`, {
+      headers: { cookie },
+    });
+    expect(goneEdit.status).toBe(404);
+  });
+});
+
+describe("MT940 statement import", () => {
+  it("uploads, maps and posts an MT940 statement through the web flow", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-imports-mt940"));
+    const { cookie, checking, sales } = await setupTenant(stub);
+    const mt940 = `:20:STMT20260101
+:25:DE89370400440532013000
+:60F:C251231USD100,00
+:61:260101D50,00NTRFREF1//BANK1
+:86:Card purchase
+:62F:C260101USD50,00
+-`;
+    const uploaded = await upload(stub, cookie, checking, "statement.sta", mt940);
+    expect(uploaded.status).toBe(302);
+    const batchId = importId(uploaded);
+    const mapping = await request(stub, `/app/import/transactions/${batchId}`, {
+      headers: { cookie },
+    });
+    expect(mapping.status).toBe(200);
+    const mappingHtml = await mapping.text();
+    expect(mappingHtml).toContain("MT940 statement");
+    expect(mappingHtml).toContain("Card purchase");
+    const committed = await form(stub, `/app/import/transactions/${batchId}`, cookie, {
+      default_account: sales,
+    });
+    expect(committed.status).toBe(302);
+    const journalHtml = await (
+      await request(stub, "/app/journal", { headers: { cookie } })
+    ).text();
+    expect(journalHtml).toContain("Card purchase");
+  });
+});

@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# Web bank statement import (QIF, CSV, OFX)
+# Web bank statement import (QIF, CSV, OFX/QFX, MT940)
 
-Status: **implemented** (2026-11-24). Issue #52 covers the wider import/export
-menu; this migration adds statement import with account mapping and duplicate
+Status: **implemented** (2026-11-24; extended 2026-12-22 with MT940 and the
+Import Map Editor). Issue #52 covers the wider import/export menu; this flow
+adds statement import with account mapping, saved import maps and duplicate
 detection. `.gnucash` import/export already existed.
 
 ## Formats
@@ -19,9 +20,15 @@ detection. `.gnucash` import/export already existed.
 - **QIF** reads date, amount, payee, memo, number, category, transfer categories
   (`[Savings]`) and split lines (`S`/`$`).
 - **OFX** reads both SGML (unclosed tags) and XML, using `DTPOSTED`, `TRNAMT`,
-  `NAME`/`PAYEE`, `MEMO`, `FITID`/`CHECKNUM`.
+  `NAME`/`PAYEE`, `MEMO`, `FITID`/`CHECKNUM`. Investment QIF and investment
+  OFX/QFX records are rejected with a clear error instead of being imported as
+  bank rows.
+- **MT940** reads `:61:` statement lines (C/D and RC/RD reversal markers,
+  optional entry date, exact comma-decimal amounts, references) with following
+  `:86:` information fields as payee/memo.
 - **CSV** detects date, description, amount-or-debit/credit, category and
-  reference columns from common bank headers.
+  reference columns from common bank headers. Multi-split `Category=amount; ...`
+  cells written by the CSV register export parse back into splits.
 
 ## Mapping and posting
 
@@ -31,7 +38,9 @@ detection. `.gnucash` import/export already existed.
 3. The mapping screen lists the statement categories. Each maps to an existing
    account, pre-selected by name when possible. The default account, a visible
    top-level EQUITY account named **Imports**, receives unmatched rows and is
-   created on first use.
+   created on first use. A named map can be saved on commit; the Import Map
+   Editor at `/app/import/maps` lists saved maps and lets the owner reload,
+   rename/edit (name, default account, category accounts) and delete them.
 4. Each row posts one split on the statement account and one split on the mapped
    category account (or the QIF splits). A QIF split remainder posts to the
    default account so the transaction balances. The description is payee, then
@@ -50,12 +59,13 @@ active `book_id`.
 
 ## Tests
 
-- `packages/importers/src/*.test.ts`: date/amount formats, QIF/CSV/OFX parsing,
-  format sniffing, duplicate matcher, double-entry planning and staged-row
-  encoding.
+- `packages/importers/src/*.test.ts`: date/amount formats, QIF/CSV/OFX/MT940
+  parsing, investment QIF/OFX rejection, CSV split round-trip, format sniffing,
+  duplicate matcher, double-entry planning and staged-row encoding.
 - `packages/testkit/src/runtime/imports.runtime.test.ts`: a QIF upload maps and
   posts, a repeat upload is flagged and skipped, the override imports it, CSV
-  works, a second company imports independently, and cancel removes the batch.
+  works, a second company imports independently, cancel removes the batch, and
+  the Import Map Editor lists, edits, reloads and deletes saved maps.
 - `e2e/auth.setup.spec.ts`: browser journey for upload, mapping, posting and the
   duplicate warning.
 
@@ -66,6 +76,10 @@ active `book_id`.
   uploading. A remap screen is the natural follow-up if bank layouts demand it.
 - Slash dates are US-first unless the first component is above 12. A bank that
   writes `03/04/2024` for 3 April cannot be disambiguated from the file alone.
-- QIF/CSV export is not part of this step; issue #52 still tracks it.
+- QIF/CSV export lives in the account register and is not part of this upload
+  flow; issue #52 still tracks the wider menu.
+- Bank-statement import covers cash/credit-card/asset/liability statement
+  rows; investment QIF and investment OFX/QFX files are rejected with a clear
+  error (import a `.gnucash` file for securities and investment history).
 - Hidden accounts are excluded from mapping pickers; a hidden account named
   `Imports` is made visible when it is reused as the default.

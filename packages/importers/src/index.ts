@@ -7,6 +7,7 @@ export * from "./date-range.ts";
 export * from "./detect.ts";
 export * from "./duplicates.ts";
 export * from "./encode.ts";
+export * from "./mt940.ts";
 export * from "./ofx.ts";
 export * from "./plan.ts";
 export * from "./qif.ts";

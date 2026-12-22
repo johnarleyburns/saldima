@@ -191,7 +191,7 @@ saldima/                      AGPL-3.0-only; LICENSE, CLA.md, CONTRIBUTING.md, N
 │  ├─ sync/                    lease state machine, three-way merge by GUID
 │  ├─ api-contract/            zod schemas for /api/v1; emits OpenAPI and recorded fixtures for saldima-ios
 │  ├─ testkit/                 Ports interface, fakes, manual clock and scheduler, contract suites
-│  ├─ importers/               CSV, OFX/QFX, QIF parsers and the matcher
+│  ├─ importers/               CSV, OFX/QFX, QIF, MT940 parsers and the matcher
 │  ├─ billing/                 Stripe Checkout, Billing and refund helpers; plan rules
 │  └─ ui/                      shared JSX components and CSS tokens
 ├─ containers/converter/      Debian + python3-gnucash: convert and validate endpoints (separate program)

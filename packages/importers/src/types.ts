@@ -2,7 +2,7 @@
 
 import type { Money } from "@saldima/gnucash";
 
-export type ImportSource = "qif" | "csv" | "ofx";
+export type ImportSource = "qif" | "csv" | "ofx" | "mt940";
 
 export interface ImportSplit {
   readonly category: string;

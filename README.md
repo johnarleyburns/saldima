@@ -16,10 +16,11 @@ early-stage foundation. As of this writing, the app has:
 - **Lossless GnuCash XML import/export**, round-trip verified by opening a
   real Saldima export in actual desktop GnuCash (not just a unit test) — that
   check is what caught and fixed a real date-off-by-one bug (`#193`).
-- **Real double-entry accounting**: every creatable GnuCash account type
-  (Assets, Bank, Cash, Checking, Savings, Money Market, Credit, Credit Line,
-  Liability, A/Receivable, A/Payable, Stock, Mutual Fund, Currency, Equity,
-  Income, Expense and Trading) with account notes/color, GnuCash Income Tax Info KVP fields (tax-related flag, tax-US Schedule C/E
+- **Real double-entry accounting**: all 14 standard GnuCash account types
+  (Assets, Bank, Cash, Credit, Liability, A/Receivable, A/Payable, Stock,
+  Mutual Fund, Currency, Equity, Income, Expense and Trading) plus the four
+  legacy alias types (Checking, Savings, Money Market, Credit Line) preserved
+  on import, with account notes/color, GnuCash Income Tax Info KVP fields (tax-related flag, tax-US Schedule C/E
   code mapping, payer-name-source, copy-number), GnuCash 5 higher/lower
   balance limits with include-subaccounts warnings and Auto interest
   transfer, equity-type/Opening Balance helper, Book Options company
@@ -142,12 +143,27 @@ early-stage foundation. As of this writing, the app has:
 ### Known limitations and import caps
 
 - **Partial desktop workflows (honest scope):** automatic FIFO lot
-  scrubbing/capital-gain posting, GnuCash income-tax codes outside the
-  Schedule C/E mapping table (existing codes in imported books are preserved),
-  the full Bayesian/online-ID Import Map Editor (only named category/default
-  statement maps can be saved/reloaded), custom check formats/multi-check
-  sheets, and session UI preferences/accounting-period book options are not
-  built. See `docs/plans/gnucash-parity.md` for the per-feature matrix.
+  scrubbing/capital-gain posting; GnuCash income-tax codes outside the
+  Schedule C/E mapping table (existing codes in imported books are preserved);
+  the full Bayesian/online-ID Import Map Editor auto-matching (named
+  category/default maps can be saved, reloaded, edited and deleted at
+  `/app/import/maps`); custom check formats and multi-check sheets; Book
+  Options beyond Business company details (Counters/automatic document
+  numbering, Use Trading Accounts, default customer/vendor tax tables, Fancy
+  Date Format); Reconcile Include Sub-accounts; session UI
+  preferences/accounting-period book options; Stock Transaction Assistant;
+  billable bill entries and chargeback projects; Import Bills & Invoices from
+  CSV; a separate printable General Journal report; pie/line charts; Custom
+  Multicolumn/Dashboard; Income and GST Statement; and GnuCash's Scheme/eguile/
+  sample report variants. Bank-statement import handles cash/credit card
+  statement transactions (QIF, CSV, OFX/QFX, MT940); investment QIF and
+  investment OFX/QFX records are rejected with a clear error instead of being
+  misread (import a `.gnucash` file for securities and investment history).
+  MT942, DTAUS, CAMT and AqBanking/direct-connect bank feeds remain out of
+  scope. The Security Editor covers namespace, symbol, name and fraction (not
+  GnuCash's quote-source/CUSIP/display-symbol/notes fields). Book rename and
+  version history/restore are web-only. See `docs/plans/gnucash-parity.md` for
+  the per-feature matrix.
 
 - **Whole-book GnuCash import** accepts GnuCash XML up to 120 MB decompressed
   (gzip uploads up to 16 MB), which covers the 102,429-transaction Gronewald
@@ -161,7 +177,7 @@ early-stage foundation. As of this writing, the app has:
   conversion path and remain capped at 4 MB upload / 4 MB converted XML for
   now. Larger books are refused without changing the current book; export a
   shorter date range from desktop GnuCash to import in parts. Bank-statement
-  (QIF/CSV/OFX) and QuickBooks IIF imports are capped at 1 MB / 2,000 rows.
+  (QIF/CSV/OFX/QFX/MT940) and QuickBooks IIF imports are capped at 1 MB / 2,000 rows.
   Importing replaces the active book's accounts and transactions, so create a
   fresh empty book first if you want to keep existing hand-entered data
   separate.

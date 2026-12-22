@@ -265,6 +265,34 @@ describe("MCP read-only tools (workerd)", () => {
     );
     expect(amountsSet.status).toBe(302);
 
+    // An invalid cell later in the grid must reject the whole update without
+    // leaving earlier cells mutated in the live cached document.
+    const invalidAmounts = await request(
+      stub,
+      `/app/budgets/${budgetGuid}`,
+      {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          [`amount-${rentGuid}-0`]: "777.77",
+          [`amount-${rentGuid}-1`]: "not-a-number",
+        }),
+      },
+      "carol.localhost",
+    );
+    expect(invalidAmounts.status).toBe(200);
+    expect(await invalidAmounts.text()).toContain("valid amount");
+    const gridAfterInvalid = await (
+      await request(
+        stub,
+        `/app/budgets/${budgetGuid}`,
+        { headers: { cookie } },
+        "carol.localhost",
+      )
+    ).text();
+    expect(gridAfterInvalid).not.toContain("777.77");
+    expect(gridAfterInvalid).toContain("25.00");
+
     const priceCreated = await request(
       stub,
       "/app/prices",
@@ -633,7 +661,7 @@ describe("MCP write tools (workerd)", () => {
       reconciled: true,
       statement_id: statementId,
       transactions_reconciled: 1,
-      splits_reconciled: 2,
+      splits_reconciled: 1,
     });
 
     const afterReconciliation = await callTool(stub, accessToken, "get_statement", {
@@ -644,11 +672,17 @@ describe("MCP write tools (workerd)", () => {
     const search = await callTool(stub, accessToken, "search_transactions", {
       query: "May rent",
     });
+    const reconciledSplits = search.transactions[0].splits as Array<{
+      accountGuid: string;
+      reconcileState: string;
+    }>;
     expect(
-      search.transactions[0].splits.every(
-        (split: { reconcileState: string }) => split.reconcileState === "y",
-      ),
-    ).toBe(true);
+      reconciledSplits.find((split) => split.accountGuid === checkingGuid)
+        ?.reconcileState,
+    ).toBe("y");
+    expect(
+      reconciledSplits.find((split) => split.accountGuid === rentGuid)?.reconcileState,
+    ).toBe("n");
   });
 
   it("updates/enables/disables/deletes schedules and voids/unvoids/reverses transactions with dry_run support over MCP", async () => {
