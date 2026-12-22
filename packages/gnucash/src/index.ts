@@ -3,6 +3,7 @@
 export * from "./account-export.ts";
 export * from "./account-types.ts";
 export * from "./book-file.ts";
+export * from "./book-maintenance.ts";
 export * from "./business-entry.ts";
 export * from "./finance.ts";
 export * from "./formula.ts";
