@@ -140,7 +140,7 @@ describe("terminology matches real desktop GnuCash, not a paraphrase", () => {
     expect(help.status).toBe(200);
     const helpHtml = await help.text();
     expect(helpHtml).toContain(
-      "Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Equity Statement, General Ledger, Average Balance, Sales Tax Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation Report, Customer/Vendor/Employee/Job Owner Report, Customer/Vendor/Employee/Job Summary, Future Scheduled Transactions Summary",
+      "Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Equity Statement, General Ledger, Account Report (Register report for any account), Average Balance, Sales Tax Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation Report, Customer/Vendor/Employee/Job Owner Report, Customer Summary (profit by customer), Customer/Vendor/Employee/Job Document Summary, Future Scheduled Transactions Summary",
     );
     expect(helpHtml).not.toContain("profit and loss");
   });

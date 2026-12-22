@@ -725,6 +725,500 @@ export function businessSummaryReport(
   };
 }
 
+// MARK: - Customer Summary (profit by customer) and Register (account report)
+
+export interface ReportCurrency {
+  readonly space: string;
+  readonly id: string;
+}
+
+export type CustomerSummarySort =
+  | "customer"
+  | "profit"
+  | "markup"
+  | "sales"
+  | "expense";
+
+export interface CustomerSummaryRow {
+  readonly ownerGuid: string | null;
+  readonly name: string;
+  readonly currency: ReportCurrency;
+  readonly sales: Money;
+  readonly expense: Money;
+  readonly profit: Money;
+  /** Percent profit/sales*100 as an exact rational (0 when sales is zero). */
+  readonly markup: Money;
+}
+
+export interface CustomerSummaryTotal {
+  readonly currency: ReportCurrency;
+  readonly sales: Money;
+  readonly expense: Money;
+  readonly profit: Money;
+  readonly markup: Money;
+}
+
+export interface CustomerSummaryReport {
+  readonly from?: string;
+  readonly to?: string;
+  readonly rows: readonly CustomerSummaryRow[];
+  readonly totals: readonly CustomerSummaryTotal[];
+}
+
+export interface CustomerSummaryOptions {
+  readonly period?: ReportPeriod;
+  readonly incomeAccountGuids?: readonly string[];
+  readonly expenseAccountGuids?: readonly string[];
+  readonly includeInactive?: boolean;
+  readonly includeZeroLines?: boolean;
+  readonly sortBy?: CustomerSummarySort;
+  readonly sortDescending?: boolean;
+  readonly bookCurrency?: string;
+}
+
+function currencyLabel(currency: ReportCurrency): string {
+  return `${currency.space}:${currency.id}`;
+}
+
+function defaultReportCurrency(
+  document: GncXmlDocument,
+  code?: string,
+): ReportCurrency {
+  if (code) return { space: "CURRENCY", id: code };
+  const root = document.accounts().find((account) => account.type === "ROOT");
+  if (root?.commodity) return root.commodity;
+  const accountWithCommodity = document
+    .accounts()
+    .find((account) => account.type !== "ROOT" && account.commodity);
+  if (accountWithCommodity?.commodity) return accountWithCommodity.commodity;
+  return { space: "CURRENCY", id: "USD" };
+}
+
+function markupPercent(profit: Money, sales: Money): Money {
+  if (sales.num === 0n) return ZERO;
+  return multiplyMoney(divideMoney(profit, sales), money(100n));
+}
+
+function resolveCustomerOwner(
+  document: GncXmlDocument,
+  ownerType: string | null | undefined,
+  ownerGuid: string | null | undefined,
+  seen: Set<string> = new Set(),
+): string | null {
+  if (!ownerGuid) return null;
+  if (ownerType === "gncCustomer") {
+    return document.customer(ownerGuid) ? ownerGuid : null;
+  }
+  if (ownerType === "gncJob") {
+    if (seen.has(ownerGuid)) return null;
+    seen.add(ownerGuid);
+    const job = document.job(ownerGuid);
+    if (!job) return null;
+    if (job.ownerType === "gncJob") {
+      return resolveCustomerOwner(document, "gncJob", job.ownerGuid, seen);
+    }
+    return resolveCustomerOwner(document, job.ownerType, job.ownerGuid, seen);
+  }
+  return null;
+}
+
+/**
+ * Desktop GnuCash's Customer Summary report: profit per customer over
+ * selected income/expense accounts. Posted customer invoices, invoices for
+ * a customer's jobs, and bills/invoices chargeback-billed to a customer are
+ * attributed through their real posted ledger transactions (so credit notes
+ * and all account splits are included); unassigned income/expense activity
+ * appears on the "No Customer" rows. Closing entries are excluded.
+ */
+export function customerSummaryReport(
+  document: GncXmlDocument,
+  options: CustomerSummaryOptions = {},
+): CustomerSummaryReport {
+  const allAccounts = document.accounts().filter((account) => account.type !== "ROOT");
+  const accountByGuid = new Map(allAccounts.map((account) => [account.guid, account]));
+  const selectAccounts = (
+    requested: readonly string[] | undefined,
+    type: "INCOME" | "EXPENSE",
+    label: string,
+  ): Set<string> => {
+    if (requested === undefined) {
+      return new Set(
+        allAccounts
+          .filter((account) => account.type === type)
+          .map((account) => account.guid),
+      );
+    }
+    const selected = new Set<string>();
+    for (const guid of requested) {
+      const account = accountByGuid.get(guid);
+      if (!account || account.type !== type) {
+        throw new GncXmlError(`unknown ${label} account "${guid}"`);
+      }
+      selected.add(guid);
+    }
+    return selected;
+  };
+  const incomeAccounts = selectAccounts(options.incomeAccountGuids, "INCOME", "income");
+  const expenseAccounts = selectAccounts(
+    options.expenseAccountGuids,
+    "EXPENSE",
+    "expense",
+  );
+  const defaultCurrency = defaultReportCurrency(document, options.bookCurrency);
+  const customerByGuid = new Map(
+    document.customers().map((customer) => [customer.guid, customer]),
+  );
+  const currencyByKey = new Map<string, ReportCurrency>();
+  const rememberCurrency = (currency: ReportCurrency): string => {
+    const key = currencyLabel(currency);
+    if (!currencyByKey.has(key)) currencyByKey.set(key, currency);
+    return key;
+  };
+  rememberCurrency(defaultCurrency);
+  for (const account of allAccounts) {
+    if (
+      account.commodity &&
+      (incomeAccounts.has(account.guid) || expenseAccounts.has(account.guid))
+    ) {
+      rememberCurrency(account.commodity);
+    }
+  }
+
+  const customersByTransaction = new Map<string, Set<string>>();
+  const addOwnerToTransaction = (
+    transactionGuid: string | null,
+    ownerType: string | null | undefined,
+    ownerGuid: string | null | undefined,
+  ): void => {
+    if (!transactionGuid) return;
+    const customerGuid = resolveCustomerOwner(document, ownerType, ownerGuid);
+    if (!customerGuid) return;
+    const owners = customersByTransaction.get(transactionGuid) ?? new Set<string>();
+    owners.add(customerGuid);
+    customersByTransaction.set(transactionGuid, owners);
+  };
+  for (const invoice of document.invoices()) {
+    if (!invoice.datePosted || !invoice.postedTransactionGuid) continue;
+    addOwnerToTransaction(
+      invoice.postedTransactionGuid,
+      invoice.ownerType,
+      invoice.ownerGuid,
+    );
+    addOwnerToTransaction(
+      invoice.postedTransactionGuid,
+      invoice.chargebackOwnerType,
+      invoice.chargebackOwnerGuid,
+    );
+  }
+  for (const bill of document.bills()) {
+    if (!bill.datePosted || !bill.postedTransactionGuid) continue;
+    addOwnerToTransaction(bill.postedTransactionGuid, bill.ownerType, bill.ownerGuid);
+    addOwnerToTransaction(
+      bill.postedTransactionGuid,
+      bill.chargebackOwnerType,
+      bill.chargebackOwnerGuid,
+    );
+  }
+
+  const buckets = new Map<
+    string,
+    { currency: ReportCurrency; sales: Money; expense: Money }
+  >();
+  const addBucket = (
+    ownerKey: string,
+    currency: ReportCurrency,
+    field: "sales" | "expense",
+    amount: Money,
+  ): void => {
+    const currencyKey = rememberCurrency(currency);
+    const key = `${ownerKey}|${currencyKey}`;
+    const current = buckets.get(key) ?? {
+      currency,
+      sales: ZERO,
+      expense: ZERO,
+    };
+    buckets.set(key, {
+      ...current,
+      [field]: addMoney(current[field], amount),
+    });
+  };
+  const NO_CUSTOMER = "__no_customer__";
+  for (const transaction of document.transactions()) {
+    if (transaction.voided) continue;
+    if (document.transactionIsClosing(transaction.guid)) continue;
+    if (!inPeriod(transaction.datePosted, options.period)) continue;
+    const linkedOwners = [
+      ...(customersByTransaction.get(transaction.guid) ?? []),
+    ].filter((guid) => customerByGuid.has(guid));
+    const ownerKeys = linkedOwners.length > 0 ? linkedOwners : [NO_CUSTOMER];
+    for (const split of transaction.splits) {
+      const account = accountByGuid.get(split.accountGuid);
+      if (!account) continue;
+      const isIncome = account.type === "INCOME" && incomeAccounts.has(account.guid);
+      const isExpense = account.type === "EXPENSE" && expenseAccounts.has(account.guid);
+      if (!isIncome && !isExpense) continue;
+      const currency = transaction.currency ?? account.commodity ?? defaultCurrency;
+      const amount = isIncome ? negateMoney(split.value) : split.value;
+      for (const ownerKey of ownerKeys) {
+        addBucket(ownerKey, currency, isIncome ? "sales" : "expense", amount);
+      }
+    }
+  }
+
+  const currencyKeys = [...currencyByKey.keys()].sort(compareText);
+  const rows: CustomerSummaryRow[] = [];
+  const customers = document
+    .customers()
+    .filter((customer) => options.includeInactive || customer.active);
+  for (const customer of customers) {
+    for (const currencyKey of currencyKeys) {
+      const currency = currencyByKey.get(currencyKey) as ReportCurrency;
+      const bucket = buckets.get(`${customer.guid}|${currencyKey}`);
+      const sales = bucket?.sales ?? ZERO;
+      const expense = bucket?.expense ?? ZERO;
+      if (!options.includeZeroLines && sales.num === 0n && expense.num === 0n) {
+        continue;
+      }
+      const profit = subtractMoney(sales, expense);
+      rows.push({
+        ownerGuid: customer.guid,
+        name: customer.name,
+        currency,
+        sales,
+        expense,
+        profit,
+        markup: markupPercent(profit, sales),
+      });
+    }
+  }
+  for (const currencyKey of currencyKeys) {
+    const currency = currencyByKey.get(currencyKey) as ReportCurrency;
+    const bucket = buckets.get(`${NO_CUSTOMER}|${currencyKey}`);
+    const sales = bucket?.sales ?? ZERO;
+    const expense = bucket?.expense ?? ZERO;
+    if (sales.num === 0n && expense.num === 0n) continue;
+    const profit = subtractMoney(sales, expense);
+    rows.push({
+      ownerGuid: null,
+      name: "No Customer",
+      currency,
+      sales,
+      expense,
+      profit,
+      markup: markupPercent(profit, sales),
+    });
+  }
+  const sortBy = options.sortBy ?? "customer";
+  const compareRows = (left: CustomerSummaryRow, right: CustomerSummaryRow): number => {
+    if (sortBy === "customer") {
+      if (left.ownerGuid === null && right.ownerGuid !== null) return 1;
+      if (right.ownerGuid === null && left.ownerGuid !== null) return -1;
+      const byName = compareText(left.name, right.name);
+      return byName !== 0
+        ? byName
+        : compareText(currencyLabel(left.currency), currencyLabel(right.currency));
+    }
+    const field = (row: CustomerSummaryRow): Money =>
+      sortBy === "profit"
+        ? row.profit
+        : sortBy === "markup"
+          ? row.markup
+          : sortBy === "sales"
+            ? row.sales
+            : row.expense;
+    const leftValue = field(left);
+    const rightValue = field(right);
+    const leftScaled = leftValue.num * rightValue.denom;
+    const rightScaled = rightValue.num * leftValue.denom;
+    const comparison =
+      leftScaled === rightScaled ? 0 : leftScaled < rightScaled ? -1 : 1;
+    const ordered = options.sortDescending ? -comparison : comparison;
+    if (ordered !== 0) return ordered;
+    const byName = compareText(left.name, right.name);
+    return byName !== 0
+      ? byName
+      : compareText(currencyLabel(left.currency), currencyLabel(right.currency));
+  };
+  rows.sort(compareRows);
+  const totalsByCurrency = new Map<string, CustomerSummaryTotal>();
+  for (const row of rows) {
+    const key = currencyLabel(row.currency);
+    const current = totalsByCurrency.get(key) ?? {
+      currency: row.currency,
+      sales: ZERO,
+      expense: ZERO,
+      profit: ZERO,
+      markup: ZERO,
+    };
+    const sales = addMoney(current.sales, row.sales);
+    const expense = addMoney(current.expense, row.expense);
+    const profit = subtractMoney(sales, expense);
+    totalsByCurrency.set(key, {
+      currency: row.currency,
+      sales,
+      expense,
+      profit,
+      markup: markupPercent(profit, sales),
+    });
+  }
+  const totals = [...totalsByCurrency.entries()]
+    .sort(([left], [right]) => compareText(left, right))
+    .map(([, total]) => total);
+  return {
+    ...(options.period?.from ? { from: options.period.from } : {}),
+    ...(options.period?.to ? { to: options.period.to } : {}),
+    rows,
+    totals,
+  };
+}
+
+export interface RegisterReportAccount {
+  readonly guid: string;
+  readonly name: string;
+  readonly accountType: string;
+  readonly placeholder: boolean;
+}
+
+export interface RegisterReportRow {
+  readonly transactionGuid?: string | undefined;
+  readonly date: string;
+  readonly num: string;
+  readonly description: string;
+  readonly memo: string;
+  readonly transferAccount: string;
+  readonly reconcileState?: string | undefined;
+  readonly amount: Money;
+  readonly debit: Money;
+  readonly credit: Money;
+  readonly balance: Money;
+}
+
+export interface RegisterReport {
+  readonly account: RegisterReportAccount;
+  readonly from?: string;
+  readonly to?: string;
+  readonly openingBalance: Money;
+  readonly endingBalance: Money;
+  readonly totalDebits: Money;
+  readonly totalCredits: Money;
+  readonly rows: readonly RegisterReportRow[];
+}
+
+export interface RegisterReportOptions {
+  readonly accountGuid: string;
+  readonly period?: ReportPeriod;
+  readonly includeClosing?: boolean;
+  readonly includeVoided?: boolean;
+  readonly openingBalance?: Money;
+}
+
+/**
+ * Desktop GnuCash's Register report (its Account Report): one account's
+ * splits in date order with check number, description, memo, transfer
+ * account, reconcile state, signed amount and cumulative running balance
+ * (including activity before the period as the opening balance).
+ */
+export function registerReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  options: RegisterReportOptions,
+): RegisterReport {
+  const account = accounts.find((entry) => entry.guid === options.accountGuid);
+  if (!account) {
+    throw new GncXmlError(`unknown account_id "${options.accountGuid}"`);
+  }
+  const byGuid = new Map(accounts.map((entry) => [entry.guid, entry]));
+  const byTransaction = new Map<string, ReportSplit[]>();
+  let fallbackIndex = 0;
+  for (const split of splits) {
+    const key = split.transactionGuid ?? `__split_${fallbackIndex++}`;
+    const list = byTransaction.get(key) ?? [];
+    list.push(split);
+    byTransaction.set(key, list);
+  }
+  const includeClosing = options.includeClosing ?? true;
+  const includeVoided = options.includeVoided ?? false;
+  const filtered = splits.filter(
+    (split) =>
+      split.accountGuid === account.guid &&
+      inPeriod(split.date, options.period) &&
+      (includeClosing || !split.closing) &&
+      (includeVoided || !split.voided),
+  );
+  const from = options.period?.from;
+  const openingBalance =
+    options.openingBalance ??
+    (from
+      ? splits
+          .filter(
+            (split) =>
+              split.accountGuid === account.guid &&
+              split.date.slice(0, 10) < from &&
+              (includeClosing || !split.closing) &&
+              (includeVoided || !split.voided),
+          )
+          .reduce((sum, split) => addMoney(sum, split.value), ZERO)
+      : ZERO);
+  const own = filtered.sort((left, right) => {
+    if (left.date !== right.date) return left.date < right.date ? -1 : 1;
+    const leftTx = left.transactionGuid ?? "";
+    const rightTx = right.transactionGuid ?? "";
+    return compareText(leftTx, rightTx);
+  });
+  let running = openingBalance;
+  let totalDebits = ZERO;
+  let totalCredits = ZERO;
+  const rows: RegisterReportRow[] = [];
+  for (const split of own) {
+    const debit = split.value.num > 0n ? split.value : ZERO;
+    const credit = split.value.num < 0n ? negateMoney(split.value) : ZERO;
+    totalDebits = addMoney(totalDebits, debit);
+    totalCredits = addMoney(totalCredits, credit);
+    running = addMoney(running, split.value);
+    const siblings = (
+      split.transactionGuid ? (byTransaction.get(split.transactionGuid) ?? []) : []
+    )
+      .filter(
+        (candidate) => candidate !== split && candidate.accountGuid !== account.guid,
+      )
+      .map(
+        (candidate) => byGuid.get(candidate.accountGuid)?.name ?? candidate.accountGuid,
+      );
+    const transferAccount =
+      siblings.length === 0
+        ? "None"
+        : [...new Set(siblings)].sort(compareText).join(", ");
+    rows.push({
+      ...(split.transactionGuid ? { transactionGuid: split.transactionGuid } : {}),
+      date: split.date,
+      num: split.transactionNum ?? "",
+      description: split.description ?? "",
+      memo: split.memo ?? "",
+      transferAccount,
+      ...(split.reconcileState ? { reconcileState: split.reconcileState } : {}),
+      amount: split.value,
+      debit,
+      credit,
+      balance: running,
+    });
+  }
+  return {
+    account: {
+      guid: account.guid,
+      name: account.name,
+      accountType: account.account_type,
+      placeholder: Boolean(account.placeholder),
+    },
+    ...(options.period?.from ? { from: options.period.from } : {}),
+    ...(options.period?.to ? { to: options.period.to } : {}),
+    openingBalance,
+    endingBalance: running,
+    totalDebits,
+    totalCredits,
+    rows,
+  };
+}
+
 // MARK: - Budget Income Statement / Budget Balance Sheet
 
 export interface BudgetStatementRow {

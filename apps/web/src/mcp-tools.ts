@@ -71,9 +71,12 @@ import {
   budgetIncomeStatement,
   businessSummaryReport,
   type ChartKind,
+  type CustomerSummarySort,
   capitalGainsReport,
   chartReport,
+  customerSummaryReport,
   generalLedgerReport,
+  registerReport,
   salesTaxSummaryReport,
 } from "./parity-reports.ts";
 import {
@@ -791,7 +794,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_book_options",
     description:
-      "Update GnuCash Book Options -> Business (company name, ID, address, phone, fax, website, email, contact) plus Saldima's invoice print style (classic, compact, formal, tax) and footer. Omitted fields stay unchanged; null clears an entry. Use dry_run to preview.",
+      "Update GnuCash Book Options -> Business (company name, ID, address, phone, fax, website, email, contact) plus Saldima's invoice print style (classic, compact, formal, tax, receipt) and footer. Omitted fields stay unchanged; null clears an entry. Use dry_run to preview.",
     inputSchema: schema({
       company_name: { type: ["string", "null"] },
       company_address: { type: ["string", "null"] },
@@ -803,7 +806,7 @@ const RAW_TOOL_DEFINITIONS = [
       company_contact_person: { type: ["string", "null"] },
       invoice_style: {
         type: ["string", "null"],
-        enum: ["classic", "compact", "formal", "tax", null],
+        enum: ["classic", "compact", "formal", "tax", "receipt", null],
       },
       invoice_footer: { type: ["string", "null"] },
       use_trading_accounts: { type: "boolean" },
@@ -2155,7 +2158,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "business_summary",
     description:
-      "Desktop GnuCash's Customer / Vendor / Employee / Job Summary reports: per-owner posted documents, totals, paid and outstanding amounts (from GnuCash lots) over an optional date range.",
+      "Saldima's per-owner document summary report: posted documents, totals, paid and outstanding amounts per customer, vendor, employee or job (from real GnuCash lots) over an optional date range.",
     inputSchema: schema(
       {
         kind: {
@@ -2166,6 +2169,72 @@ const RAW_TOOL_DEFINITIONS = [
         to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
       },
       ["kind"],
+    ),
+  },
+  {
+    name: "customer_summary",
+    description:
+      "Desktop GnuCash's Customer Summary report: profit, markup percentage, sales and expense per customer (and No Customer) over selected income/expense accounts, attributed through posted invoices and their jobs/chargeback owners. Closing entries excluded.",
+    inputSchema: schema({
+      from: { type: "string", description: "Inclusive lower bound, YYYY-MM-DD." },
+      to: { type: "string", description: "Inclusive upper bound, YYYY-MM-DD." },
+      income_account_ids: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Optional INCOME account guids to include; defaults every INCOME account.",
+      },
+      expense_account_ids: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Optional EXPENSE account guids to include; defaults every EXPENSE account.",
+      },
+      include_inactive: {
+        type: "boolean",
+        description: "Include customers marked inactive. Default false.",
+      },
+      include_zero_lines: {
+        type: "boolean",
+        description: "Include customers with zero activity. Default false.",
+      },
+      sort_by: {
+        type: "string",
+        enum: ["customer", "profit", "markup", "sales", "expense"],
+        description: "Sort column; default customer name.",
+      },
+      sort_descending: {
+        type: "boolean",
+        description: "Sort descending. Default false.",
+      },
+      show_expense: {
+        type: "boolean",
+        description: "Return the expense column. Default true.",
+      },
+    }),
+  },
+  {
+    name: "register_report",
+    description:
+      "Desktop GnuCash's Register (Account Report) report: one account's postings for a date range with check number, description, memo, transfer account, reconcile state, signed amount and cumulative running balance including prior activity as opening balance.",
+    inputSchema: schema(
+      {
+        account_id: {
+          type: "string",
+          description: "Account guid (see list_accounts or find_account).",
+        },
+        from: { type: "string", description: "Inclusive start date, YYYY-MM-DD." },
+        to: { type: "string", description: "Inclusive end date, YYYY-MM-DD." },
+        include_closing: {
+          type: "boolean",
+          description: "Include Close Book closing entries. Default true.",
+        },
+        include_voided: {
+          type: "boolean",
+          description: "Include voided transactions. Default false.",
+        },
+      },
+      ["account_id"],
     ),
   },
   {
@@ -3780,6 +3849,8 @@ const RAW_TOOL_DEFINITIONS = [
             "average-balance",
             "sales-tax",
             "business-summary",
+            "customer-summary",
+            "register",
             "charts",
             "capital-gains",
           ],
@@ -4505,6 +4576,16 @@ const TOOL_METADATA = {
   },
   business_summary: {
     title: "Business summary report",
+    readOnly: true,
+    destructive: false,
+  },
+  customer_summary: {
+    title: "Customer Summary report",
+    readOnly: true,
+    destructive: false,
+  },
+  register_report: {
+    title: "Register account report",
     readOnly: true,
     destructive: false,
   },
@@ -5700,6 +5781,227 @@ export function toolBusinessSummary(
       paid: format(report.totals.paid),
       outstanding: format(report.totals.outstanding),
     },
+  };
+}
+
+export function toolCustomerSummary(
+  document: GncXmlDocument,
+  args: {
+    readonly from?: string;
+    readonly to?: string;
+    readonly income_account_ids?: readonly string[];
+    readonly expense_account_ids?: readonly string[];
+    readonly include_inactive?: boolean;
+    readonly include_zero_lines?: boolean;
+    readonly sort_by?: CustomerSummarySort;
+    readonly sort_descending?: boolean;
+    readonly show_expense?: boolean;
+  },
+): {
+  from: string | null;
+  to: string | null;
+  rows: Array<{
+    owner_id: string | null;
+    name: string;
+    currency: string;
+    sales: string;
+    expense?: string;
+    profit: string;
+    markup_percent: string;
+  }>;
+  totals: Array<{
+    currency: string;
+    sales: string;
+    expense?: string;
+    profit: string;
+    markup_percent: string;
+  }>;
+} {
+  if (args.from !== undefined) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(args.from)) {
+      throw new GncXmlError("from must be YYYY-MM-DD");
+    }
+  }
+  if (args.to !== undefined) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(args.to)) {
+      throw new GncXmlError("to must be YYYY-MM-DD");
+    }
+  }
+  if (args.from && args.to && args.to < args.from) {
+    throw new GncXmlError("to cannot be before from");
+  }
+  const sortBy = args.sort_by ?? "customer";
+  if (
+    sortBy !== "customer" &&
+    sortBy !== "profit" &&
+    sortBy !== "markup" &&
+    sortBy !== "sales" &&
+    sortBy !== "expense"
+  ) {
+    throw new GncXmlError(
+      'sort_by must be "customer", "profit", "markup", "sales" or "expense"',
+    );
+  }
+  const report = customerSummaryReport(document, {
+    period: {
+      ...(args.from !== undefined ? { from: args.from } : {}),
+      ...(args.to !== undefined ? { to: args.to } : {}),
+    },
+    ...(args.income_account_ids !== undefined
+      ? { incomeAccountGuids: args.income_account_ids }
+      : {}),
+    ...(args.expense_account_ids !== undefined
+      ? { expenseAccountGuids: args.expense_account_ids }
+      : {}),
+    ...(args.include_inactive !== undefined
+      ? { includeInactive: args.include_inactive }
+      : {}),
+    ...(args.include_zero_lines !== undefined
+      ? { includeZeroLines: args.include_zero_lines }
+      : {}),
+    sortBy,
+    ...(args.sort_descending !== undefined
+      ? { sortDescending: args.sort_descending }
+      : {}),
+  });
+  const showExpense = args.show_expense ?? true;
+  const currencyText = (currency: { space: string; id: string }): string =>
+    currency.space === "CURRENCY" ? currency.id : `${currency.space}:${currency.id}`;
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    from: report.from ?? null,
+    to: report.to ?? null,
+    rows: report.rows.map((row) => ({
+      owner_id: row.ownerGuid,
+      name: row.name,
+      currency: currencyText(row.currency),
+      sales: format(row.sales),
+      ...(showExpense ? { expense: format(row.expense) } : {}),
+      profit: format(row.profit),
+      markup_percent: formatRational(row.markup, 2),
+    })),
+    totals: report.totals.map((total) => ({
+      currency: currencyText(total.currency),
+      sales: format(total.sales),
+      ...(showExpense ? { expense: format(total.expense) } : {}),
+      profit: format(total.profit),
+      markup_percent: formatRational(total.markup, 2),
+    })),
+  };
+}
+
+export function toolRegisterReport(
+  document: GncXmlDocument,
+  args: {
+    readonly account_id: string;
+    readonly from?: string;
+    readonly to?: string;
+    readonly include_closing?: boolean;
+    readonly include_voided?: boolean;
+  },
+): {
+  account: { account_id: string; name: string; account_type: string };
+  from: string | null;
+  to: string | null;
+  opening_balance: string;
+  ending_balance: string;
+  total_debits: string;
+  total_credits: string;
+  rows: Array<{
+    transaction_id: string | null;
+    date: string;
+    num: string;
+    description: string;
+    memo: string;
+    transfer_account: string;
+    reconcile_state: string | null;
+    amount: string;
+    debit: string;
+    credit: string;
+    balance: string;
+  }>;
+} {
+  if (!args.account_id) throw new GncXmlError("account_id is required");
+  if (args.from !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(args.from)) {
+    throw new GncXmlError("from must be YYYY-MM-DD");
+  }
+  if (args.to !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(args.to)) {
+    throw new GncXmlError("to must be YYYY-MM-DD");
+  }
+  if (args.from && args.to && args.to < args.from) {
+    throw new GncXmlError("to cannot be before from");
+  }
+  const accounts = document
+    .accounts()
+    .filter((account) => account.type !== "ROOT")
+    .map((account) => ({
+      guid: account.guid,
+      name: account.name,
+      account_type: account.type,
+      placeholder: account.placeholder,
+    }));
+  if (!accounts.some((account) => account.guid === args.account_id)) {
+    throw new GncXmlError(`unknown account_id "${args.account_id}"`);
+  }
+  const { transactions } = document.transactionsMatching({
+    accountGuid: args.account_id,
+  });
+  const splits: ReportSplit[] = transactions.flatMap((transaction) => {
+    const closing = document.transactionIsClosing(transaction.guid);
+    return transaction.splits.map((split) => ({
+      accountGuid: split.accountGuid,
+      value: split.value,
+      date: transaction.datePosted,
+      transactionGuid: transaction.guid,
+      description: transaction.description,
+      transactionNum: transaction.num,
+      ...(split.memo ? { memo: split.memo } : {}),
+      closing,
+      voided: transaction.voided,
+      reconcileState: split.reconcileState,
+      reconcileDate: split.reconcileDate,
+      currency: transaction.currency,
+    }));
+  });
+  const report = registerReport(accounts, splits, {
+    accountGuid: args.account_id,
+    period: {
+      ...(args.from !== undefined ? { from: args.from } : {}),
+      ...(args.to !== undefined ? { to: args.to } : {}),
+    },
+    ...(args.include_closing !== undefined
+      ? { includeClosing: args.include_closing }
+      : {}),
+    ...(args.include_voided !== undefined
+      ? { includeVoided: args.include_voided }
+      : {}),
+  });
+  const format = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    account: {
+      account_id: report.account.guid,
+      name: report.account.name,
+      account_type: report.account.accountType,
+    },
+    from: report.from ?? null,
+    to: report.to ?? null,
+    opening_balance: format(report.openingBalance),
+    ending_balance: format(report.endingBalance),
+    total_debits: format(report.totalDebits),
+    total_credits: format(report.totalCredits),
+    rows: report.rows.map((row) => ({
+      transaction_id: row.transactionGuid ?? null,
+      date: row.date,
+      num: row.num,
+      description: row.description,
+      memo: row.memo,
+      transfer_account: row.transferAccount,
+      reconcile_state: row.reconcileState ?? null,
+      amount: format(row.amount),
+      debit: format(row.debit),
+      credit: format(row.credit),
+      balance: format(row.balance),
+    })),
   };
 }
 

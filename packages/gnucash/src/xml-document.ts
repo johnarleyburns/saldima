@@ -126,7 +126,13 @@ export interface XmlLot {
   readonly invoiceGuid: string | null;
 }
 
-export const INVOICE_PRINT_STYLES = ["classic", "compact", "formal", "tax"] as const;
+export const INVOICE_PRINT_STYLES = [
+  "classic",
+  "compact",
+  "formal",
+  "tax",
+  "receipt",
+] as const;
 export type InvoicePrintStyle = (typeof INVOICE_PRINT_STYLES)[number];
 
 /** GnuCash Book Options -> Business (plus Saldima's invoice print settings). */
