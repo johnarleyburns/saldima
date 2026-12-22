@@ -5140,6 +5140,35 @@ export class GncXmlDocument {
     return this.readLot(lotNode, accountGuid);
   }
 
+  /**
+   * Desktop GnuCash's Lots editor: edits a lot's title and/or notes in
+   * place, preserving every other slot on the lot untouched. Returns the
+   * updated lot; throws for an unknown guid.
+   */
+  updateLot(
+    guid: string,
+    patch: { readonly title?: string; readonly notes?: string },
+  ): XmlLot {
+    this.assertRichFeature("lots");
+    for (const [accountGuid, accountNode] of this.accountNodes) {
+      const lotsNode = first(accountNode, "lots");
+      if (!lotsNode) continue;
+      const lotNode = children(lotsNode, "lot").find(
+        (candidate) => decoded(first(candidate, "id")) === guid,
+      );
+      if (!lotNode) continue;
+      const slots = setOrCreateChild(lotNode, "slots", () => node("lot:slots", {}, []));
+      if (patch.title !== undefined) {
+        setStringSlot(slots, "title", patch.title);
+      }
+      if (patch.notes !== undefined) {
+        setStringSlot(slots, "notes", patch.notes);
+      }
+      return this.readLot(lotNode, accountGuid);
+    }
+    throw new GncXmlError(`unknown lot ${guid}`);
+  }
+
   /** Assigns (or with `null`, clears) one split's `<split:lot>` assignment. */
   setSplitLot(
     transactionGuid: string,

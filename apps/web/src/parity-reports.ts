@@ -954,7 +954,9 @@ export type ChartKind =
   | "assets"
   | "liabilities"
   | "income-expense"
-  | "cash-flow";
+  | "cash-flow"
+  | "income-by-weekday"
+  | "expense-by-weekday";
 
 export interface ChartReport {
   readonly kind: ChartKind;
@@ -1015,10 +1017,43 @@ export function chartReport(
     throw new GncXmlError("from and to must be YYYY-MM-DD");
   }
   if (options.to < options.from) throw new GncXmlError("to cannot be before from");
-  const monthList = monthRanges(options.from, options.to);
   const typeByGuid = new Map(
     accounts.map((account) => [account.guid, account.account_type]),
   );
+  if (options.kind === "income-by-weekday" || options.kind === "expense-by-weekday") {
+    const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const totals = weekdayNames.map(() => money(0n));
+    for (const split of splits) {
+      if (split.voided || split.closing) continue;
+      const day = split.date.slice(0, 10);
+      if (day < options.from || day > options.to) continue;
+      const type = typeByGuid.get(split.accountGuid);
+      const wanted = options.kind === "income-by-weekday" ? "INCOME" : "EXPENSE";
+      if (type !== wanted) continue;
+      const [y, m, d] = day.split("-").map(Number);
+      const days = Math.floor(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1) / 86_400_000);
+      const weekday = (((days + 4) % 7) + 7) % 7;
+      const current = totals[weekday] ?? money(0n);
+      totals[weekday] =
+        options.kind === "income-by-weekday"
+          ? subtractMoney(current, split.value)
+          : addMoney(current, split.value);
+    }
+    const total = totals.reduce((sum, value) => addMoney(sum, value), money(0n));
+    return {
+      kind: options.kind,
+      from: options.from,
+      to: options.to,
+      points: weekdayNames.map((name, index) => ({
+        period: name,
+        start: options.from,
+        end: options.to,
+        value: totals[index] ?? money(0n),
+      })),
+      total,
+    };
+  }
+  const monthList = monthRanges(options.from, options.to);
   const isAsset = (type: string | undefined): boolean =>
     type !== undefined && isAssetAccountType(type);
   const isLiability = (type: string | undefined): boolean =>

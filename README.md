@@ -27,10 +27,13 @@ early-stage foundation. As of this writing, the app has:
   notes, split memo/action, recent-description autocomplete, Journal
   text/account/date/amount/reconcile-state filters with split-account register
   jumps, full transaction editing, duplication and deletion from web and MCP,
-  and GnuCash account-tree CSV export), plus manual reconciliation (GnuCash's
-  Reconcile window), void/unvoid, scheduled transactions, Close Book closing
-  entries and a multi-currency price database with currency conversion and
-  online quote fetching.
+  and GnuCash account-tree CSV export), Check & Repair into Imbalance-<CUR>,
+  Renumber Subaccounts, Cascade Account Values, CSV imports for accounts,
+  prices and customers/vendors, due reminders, lots-editor title/notes edits
+  and Find-style business list filters, plus manual reconciliation (GnuCash's
+  Reconcile window with Enter Interest Payment), void/unvoid, scheduled
+  transactions, Close Book closing entries and a multi-currency price database
+  with currency conversion and online quote fetching.
 - **Invoicing, bills, customers and vendors** as real GnuCash business
   objects — full customer/vendor contact, address, shipping, terms,
   tax-included/tax-table override, discount and credit-limit fields; job
@@ -49,14 +52,15 @@ early-stage foundation. As of this writing, the app has:
   Summary reports, future scheduled transactions summary, Capital Gains,
   Portfolio Report, Advanced Portfolio, Investment Lots, IFRS weighted-average
   cost basis, Price Scatter, Balance Forecast, A/R and A/P aging,
-  income/expense/assets/liabilities/net-worth/cash-flow charts, budget reports
-  (including Budget Income Statement and Budget Balance Sheet) and Schedule C/E
+  income/expense/assets/liabilities/net-worth/cash-flow and Income/Expenses
+  vs. Day of Week charts, budget reports (including Budget Flow, Budget Chart,
+  Budget Income Statement and Budget Balance Sheet) and Schedule C/E
   tax schedules — with GAAP-informed formatting, year-to-date defaults, and
   drill-down from a report line straight into the account register.
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 147
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 158
   annotated tools covering accounts, transactions/splits (including full
   transaction detail, editing and deletion, check/reference numbers,
   transaction currency, linked file/URL `doc_link`, optional split quantities
@@ -73,13 +77,16 @@ early-stage foundation. As of this writing, the app has:
   header/line editing, line tax/discount/tax-included pricing and
   invoice/bill currencies, invoice/bill payments (including overpayment
   prepayment lots) applied through GnuCash lots, prepayments, credit
-  application and prepayment refunds, lot listing, stock splits and
-  trading-account exchanges, book management
+  application and prepayment refunds, lot listing/editing, stock splits and
+  trading-account exchanges, Check & Repair, Renumber Subaccounts, Cascade
+  Account Values, CSV imports (accounts, prices, customers/vendors), Due
+  Reminders, Reconcile interest payment and business-list Find filters, book management
   (`list_books`/`create_book`/`switch_book`), full account Income Tax Info and
   `create_opening_balance`, `get_book_options`/`update_book_options`, online
   quote fetching (`fetch_quotes`), the core reports plus General Ledger,
   Average Balance, Sales Tax Summary, Customer/Vendor/Employee/Job Summary,
-  Budget Income Statement/Balance Sheet, charts, Capital Gains, Portfolio
+  Budget Flow/Budget Chart, Budget Income Statement/Balance Sheet, charts
+  (including Income/Expenses vs. Day of Week), Capital Gains, Portfolio
   Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter,
   Balance Forecast, Transaction Breakdown, Equity Statement, Reconciliation
   Report, Customer/Vendor/Employee/Job Owner Report, Future Scheduled
@@ -357,7 +364,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 147 MCP tools include `title` and explicit `annotations`
+- All 158 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 

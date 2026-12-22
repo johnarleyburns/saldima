@@ -176,6 +176,7 @@ import {
   signInBookName,
   validateBookInput,
 } from "./books.ts";
+import { budgetChartReport, budgetFlowReport } from "./budget-reports-extra.ts";
 import { ownerReport } from "./business-reports.ts";
 import { connectAiGuideBody } from "./connect-ai-guide.ts";
 import {
@@ -284,6 +285,8 @@ import {
 } from "./investment-reports.ts";
 import { isAllowedOauthRedirectUri } from "./mcp-gateway-shared.ts";
 import {
+  billOutstandingBalance,
+  invoiceOutstandingBalance,
   MCP_TOOL_DEFINITIONS,
   toolAccountSummary,
   toolAdvancedPortfolioReport,
@@ -292,12 +295,15 @@ import {
   toolBalanceForecastReport,
   toolBalanceSheet,
   toolBudgetBalanceSheet,
+  toolBudgetChart,
+  toolBudgetFlow,
   toolBudgetIncomeStatement,
   toolBudgetReport,
   toolBusinessSummary,
   toolCapitalGains,
   toolCashFlowStatement,
   toolChartReport,
+  toolDueReminders,
   toolEquityStatement,
   toolFinancialCalculator,
   toolFindAccount,
@@ -349,6 +355,8 @@ import {
   toolAddInvoiceLine,
   toolApplyCredit,
   toolApproveScheduledInstance,
+  toolCascadeAccountProperties,
+  toolCheckAndRepair,
   toolCloseBook,
   toolCompleteStatementReconciliation,
   toolConvertMoney,
@@ -388,6 +396,9 @@ import {
   toolDisableScheduledTransaction,
   toolDuplicateTransaction,
   toolEnableScheduledTransaction,
+  toolImportAccounts,
+  toolImportCustomersVendors,
+  toolImportPrices,
   toolImportTransaction,
   toolPayBill,
   toolPayInvoice,
@@ -395,8 +406,10 @@ import {
   toolPostInvoice,
   toolReconcileSplit,
   toolRecordExchange,
+  toolRecordInterestPayment,
   toolRecordPrepayment,
   toolRefundPrepayment,
+  toolRenumberSubaccounts,
   toolReverseTransaction,
   toolSetBudgetAmount,
   toolSetBudgetNote,
@@ -417,6 +430,7 @@ import {
   toolUpdateInvoice,
   toolUpdateInvoiceLine,
   toolUpdateJob,
+  toolUpdateLot,
   toolUpdatePrice,
   toolUpdateScheduledTransaction,
   toolUpdateSecurity,
@@ -2660,6 +2674,10 @@ export class Book {
     app.get("/app/books/:id/delete/confirm", (c) => this.confirmDeleteBookPage(c));
     app.post("/app/books/:id/delete", (c) => this.deleteBook(c));
     app.get("/app/lots", (c) => this.lotsPage(c));
+    app.get("/app/lots/:lotId/edit", (c) =>
+      this.editLotPage(c, c.req.param("lotId") ?? ""),
+    );
+    app.post("/app/lots/:lotId", (c) => this.updateLotRoute(c));
     app.post("/app/lots/prepayment", (c) => this.recordPrepaymentRoute(c));
     app.post("/app/lots/refund", (c) => this.refundPrepaymentRoute(c));
     app.post("/app/lots/:lotId/refund", (c) => this.refundPrepaymentRoute(c));
@@ -2685,6 +2703,13 @@ export class Book {
       this.reconcilePage(c, c.req.param("guid") ?? ""),
     );
     app.post("/app/accounts/:guid/reconcile", (c) => this.reconcileUpdate(c));
+    app.post("/app/accounts/:guid/reconcile/interest", (c) =>
+      this.recordInterestPaymentRoute(c),
+    );
+    app.post("/app/accounts/:guid/renumber", (c) => this.renumberSubaccountsRoute(c));
+    app.post("/app/accounts/:guid/cascade", (c) =>
+      this.cascadeAccountPropertiesRoute(c),
+    );
     app.get("/app/customers", (c) => this.customersPage(c));
     app.get("/app/customers/new", (c) => this.newCustomerPage(c));
     app.post("/app/customers", (c) => this.createCustomer(c));
@@ -2818,6 +2843,13 @@ export class Book {
     );
     app.get("/app/import", (c) => this.importPage(c));
     app.post("/app/import", (c) => this.importBook(c));
+    app.get("/app/import/accounts", (c) => this.importAccountsCsvPage(c));
+    app.post("/app/import/accounts", (c) => this.importAccountsCsvRoute(c));
+    app.get("/app/import/prices", (c) => this.importPricesCsvPage(c));
+    app.post("/app/import/prices", (c) => this.importPricesCsvRoute(c));
+    app.get("/app/import/customers-vendors", (c) => this.importBusinessCsvPage(c));
+    app.post("/app/import/customers-vendors", (c) => this.importBusinessCsvRoute(c));
+    app.get("/app/due", (c) => this.dueRemindersPage(c));
     app.get("/app/import/transactions", (c) => this.importTransactionsPage(c));
     app.post("/app/import/transactions", (c) => this.uploadTransactions(c));
     app.get("/app/import/transactions/:id", (c) =>
@@ -2977,6 +3009,8 @@ export class Book {
     app.get("/app/statements/:importId/file", (c) => this.statementFile(c));
     app.get("/app/tools/close-book", (c) => this.closeBookPage(c));
     app.post("/app/tools/close-book", (c) => this.closeBookSubmit(c));
+    app.get("/app/tools/check-repair", (c) => this.checkRepairPage(c));
+    app.post("/app/tools/check-repair", (c) => this.checkRepairSubmit(c));
     app.get("/app/tools/calculator", (c) => this.financialCalculatorPage(c));
     app.get("/app/tools/loan", (c) => this.loanRepaymentPage(c));
     app.get("/app/tools/stock-split", (c) => this.stockSplitPage(c));
@@ -3028,6 +3062,10 @@ export class Book {
     app.get("/app/budgets/:guid/income-statement/print", (c) =>
       this.budgetStatementPage(c, "income", true),
     );
+    app.get("/app/budgets/:guid/flow", (c) => this.budgetFlowPage(c));
+    app.get("/app/budgets/:guid/flow/print", (c) => this.budgetFlowPage(c, true));
+    app.get("/app/budgets/:guid/chart", (c) => this.budgetChartPage(c));
+    app.get("/app/budgets/:guid/chart/print", (c) => this.budgetChartPage(c, true));
     app.get("/app/budgets/:guid/balance-sheet", (c) =>
       this.budgetStatementPage(c, "balance"),
     );
@@ -3038,6 +3076,7 @@ export class Book {
     app.post("/app/budgets/:guid", (c) => this.updateBudgetAmountsRoute(c));
     app.get("/app/prices", (c) => this.pricesPage(c));
     app.get("/app/prices/convert", (c) => this.convertMoneyPage(c));
+    app.get("/app/prices/import", (c) => this.importPricesCsvPage(c));
     app.get("/app/prices/new", (c) => this.newPricePage(c));
     app.post("/app/prices", (c) => this.createPriceRoute(c));
     app.post("/app/prices/fetch-quotes", (c) => this.fetchQuotesRoute(c));
@@ -5811,6 +5850,31 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           ...(openOnly !== undefined ? { open_only: openOnly } : {}),
         });
       }
+      case "update_lot": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const lotId = requiredStringArg(args, "lot_id");
+        const title = stringArg(args, "title");
+        const notes = stringArg(args, "notes");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolUpdateLot(doc, {
+              lot_id: lotId,
+              ...(title !== undefined ? { title } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+            }),
+          {
+            actor,
+            action: "update_lot",
+            describe: (result) => ({
+              description: `Updated lot "${result.title}"`,
+              refGuid: result.lot_id,
+            }),
+          },
+        );
+      }
       case "list_statements": {
         const options: { account_id?: string } = {};
         const accountId = stringArg(args, "account_id");
@@ -5839,6 +5903,26 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const budgetId = requiredStringArg(args, "budget_id");
         const accounts = await this.reportAccountRows(bookId);
         return toolBudgetReport(document, accounts, { budget_id: budgetId });
+      }
+      case "budget_flow": {
+        const budgetId = requiredStringArg(args, "budget_id");
+        const periodIndex = requiredNumberArg(args, "period_index");
+        const accounts = await this.reportAccountRows(bookId);
+        return toolBudgetFlow(document, accounts, {
+          budget_id: budgetId,
+          period_index: periodIndex,
+        });
+      }
+      case "budget_chart": {
+        const budgetId = requiredStringArg(args, "budget_id");
+        const accountId = stringArg(args, "account_id");
+        const runningSum = booleanArg(args, "running_sum");
+        const accounts = await this.reportAccountRows(bookId);
+        return toolBudgetChart(document, accounts, {
+          budget_id: budgetId,
+          ...(accountId !== undefined ? { account_id: accountId } : {}),
+          ...(runningSum !== undefined ? { running_sum: runningSum } : {}),
+        });
       }
       case "list_prices":
         return toolListPrices(document);
@@ -6073,6 +6157,196 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             action: "create_opening_balance",
             describe: (result) => ({
               description: `Created opening balance of ${result.amount} on ${result.date}`,
+              refGuid: result.transaction_id,
+            }),
+          },
+        );
+      }
+      case "check_and_repair": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const accountId = stringArg(args, "account_id");
+        const includeSubaccounts = booleanArg(args, "include_subaccounts");
+        const baseArgs = {
+          ...(accountId !== undefined ? { account_id: accountId } : {}),
+          ...(includeSubaccounts !== undefined
+            ? { include_subaccounts: includeSubaccounts }
+            : {}),
+        };
+        if (dryRun) {
+          return {
+            ...toolCheckAndRepair(document, { ...baseArgs, repair: false }),
+            dry_run: true,
+          };
+        }
+        const preview = toolCheckAndRepair(document, { ...baseArgs, repair: false });
+        if (preview.findings.length === 0) {
+          return { ...preview, dry_run: false };
+        }
+        return this.mcpWrite(
+          bookId,
+          document,
+          false,
+          (doc) => toolCheckAndRepair(doc, { ...baseArgs, repair: true }),
+          {
+            actor,
+            action: "check_and_repair",
+            describe: (result) => ({
+              description: `Checked & repaired ${result.findings.length} transaction(s)`,
+              refGuid: result.findings[0]?.transaction_id ?? null,
+            }),
+          },
+        );
+      }
+      case "renumber_subaccounts": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const accountId = requiredStringArg(args, "account_id");
+        const prefix = stringArg(args, "prefix");
+        const interval = numberArg(args, "interval");
+        const digits = numberArg(args, "digits");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolRenumberSubaccounts(doc, {
+              account_id: accountId,
+              ...(prefix !== undefined ? { prefix } : {}),
+              ...(interval !== undefined ? { interval } : {}),
+              ...(digits !== undefined ? { digits } : {}),
+            }),
+          {
+            actor,
+            action: "renumber_subaccounts",
+            describe: (result) => ({
+              description: `Renumbered ${result.changes.length} sub-account(s) of ${result.parent_id}`,
+              refGuid: result.parent_id,
+            }),
+          },
+        );
+      }
+      case "cascade_account_properties": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const accountId = requiredStringArg(args, "account_id");
+        const properties = Array.isArray(args.properties)
+          ? args.properties.filter((item): item is string => typeof item === "string")
+          : undefined;
+        const replaceExistingColor = booleanArg(args, "replace_existing_color");
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolCascadeAccountProperties(doc, {
+              account_id: accountId,
+              ...(properties !== undefined
+                ? {
+                    properties: properties as Array<"color" | "placeholder" | "hidden">,
+                  }
+                : {}),
+              ...(replaceExistingColor !== undefined
+                ? { replace_existing_color: replaceExistingColor }
+                : {}),
+            }),
+          {
+            actor,
+            action: "cascade_account_properties",
+            describe: (result) => ({
+              description: `Cascaded ${result.properties.join(", ")} to ${result.updated_accounts.length} descendant account(s)`,
+              refGuid: result.source_account_id,
+            }),
+          },
+        );
+      }
+      case "import_accounts": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const csv = requiredStringArg(args, "csv");
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolImportAccounts(doc, defaultCurrency, { csv }),
+          {
+            actor,
+            action: "import_accounts",
+            describe: (result) => ({
+              description: `Imported ${result.created.length} account(s) from CSV`,
+              refGuid: null,
+            }),
+          },
+        );
+      }
+      case "import_prices": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const csv = requiredStringArg(args, "csv");
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolImportPrices(doc, defaultCurrency, { csv }),
+          {
+            actor,
+            action: "import_prices",
+            describe: (result) => ({
+              description: `Imported ${result.created.length} price(s) from CSV`,
+              refGuid: null,
+            }),
+          },
+        );
+      }
+      case "import_customers_vendors": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const kind = requiredStringArg(args, "kind");
+        if (kind !== "customer" && kind !== "vendor") {
+          throw new GncXmlError('kind must be "customer" or "vendor"');
+        }
+        const csv = requiredStringArg(args, "csv");
+        const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) => toolImportCustomersVendors(doc, defaultCurrency, { kind, csv }),
+          {
+            actor,
+            action: "import_customers_vendors",
+            describe: (result) => ({
+              description: `Imported ${result.created.length} ${kind}(s) from CSV`,
+              refGuid: null,
+            }),
+          },
+        );
+      }
+      case "record_interest_payment": {
+        const dryRun = booleanArg(args, "dry_run") ?? false;
+        const accountId = requiredStringArg(args, "account_id");
+        const otherAccountId = requiredStringArg(args, "other_account_id");
+        const amount = requiredStringArg(args, "amount");
+        const date = requiredStringArg(args, "date");
+        const num = stringArg(args, "num");
+        const description = stringArg(args, "description");
+        const memo = stringArg(args, "memo");
+        const bookCurrency = this.bookById(bookId)?.currency ?? "USD";
+        return this.mcpWrite(
+          bookId,
+          document,
+          dryRun,
+          (doc) =>
+            toolRecordInterestPayment(doc, bookCurrency, {
+              account_id: accountId,
+              other_account_id: otherAccountId,
+              amount,
+              date,
+              ...(num !== undefined ? { num } : {}),
+              ...(description !== undefined ? { description } : {}),
+              ...(memo !== undefined ? { memo } : {}),
+            }),
+          {
+            actor,
+            action: "record_interest_payment",
+            describe: (result) => ({
+              description: `Recorded interest payment of ${result.amount} on ${result.date}`,
               refGuid: result.transaction_id,
             }),
           },
@@ -7036,30 +7310,109 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           },
         );
       }
-      case "list_customers":
-        return toolListCustomers(document);
+      case "list_customers": {
+        const query = stringArg(args, "query");
+        const active = booleanArg(args, "active");
+        return toolListCustomers(document, {
+          ...(query !== undefined ? { query } : {}),
+          ...(active !== undefined ? { active } : {}),
+        });
+      }
       case "get_customer":
         return toolGetCustomer(document, {
           customer_id: requiredStringArg(args, "customer_id"),
         });
-      case "list_vendors":
-        return toolListVendors(document);
+      case "list_vendors": {
+        const query = stringArg(args, "query");
+        const active = booleanArg(args, "active");
+        return toolListVendors(document, {
+          ...(query !== undefined ? { query } : {}),
+          ...(active !== undefined ? { active } : {}),
+        });
+      }
       case "get_vendor":
         return toolGetVendor(document, {
           vendor_id: requiredStringArg(args, "vendor_id"),
         });
-      case "list_invoices":
-        return toolListInvoices(document);
+      case "list_invoices": {
+        const query = stringArg(args, "query");
+        const customerId = stringArg(args, "customer_id");
+        const ownerType = stringArg(args, "owner_type");
+        const status = stringArg(args, "status");
+        const from = stringArg(args, "from");
+        const to = stringArg(args, "to");
+        if (
+          status !== undefined &&
+          status !== "draft" &&
+          status !== "posted" &&
+          status !== "paid" &&
+          status !== "unpaid"
+        ) {
+          throw new GncXmlError(
+            'status must be one of "draft", "posted", "paid" or "unpaid"',
+          );
+        }
+        return toolListInvoices(document, {
+          ...(query !== undefined ? { query } : {}),
+          ...(customerId !== undefined ? { customer_id: customerId } : {}),
+          ...(ownerType !== undefined ? { owner_type: ownerType } : {}),
+          ...(status !== undefined
+            ? { status: status as "draft" | "posted" | "paid" | "unpaid" }
+            : {}),
+          ...(from !== undefined ? { from } : {}),
+          ...(to !== undefined ? { to } : {}),
+        });
+      }
       case "get_invoice":
         return toolGetInvoice(document, {
           invoice_id: requiredStringArg(args, "invoice_id"),
         });
-      case "list_bills":
-        return toolListBills(document);
+      case "list_bills": {
+        const query = stringArg(args, "query");
+        const vendorId = stringArg(args, "vendor_id");
+        const ownerType = stringArg(args, "owner_type");
+        const status = stringArg(args, "status");
+        const from = stringArg(args, "from");
+        const to = stringArg(args, "to");
+        if (
+          status !== undefined &&
+          status !== "draft" &&
+          status !== "posted" &&
+          status !== "paid" &&
+          status !== "unpaid"
+        ) {
+          throw new GncXmlError(
+            'status must be one of "draft", "posted", "paid" or "unpaid"',
+          );
+        }
+        return toolListBills(document, {
+          ...(query !== undefined ? { query } : {}),
+          ...(vendorId !== undefined ? { vendor_id: vendorId } : {}),
+          ...(ownerType !== undefined ? { owner_type: ownerType } : {}),
+          ...(status !== undefined
+            ? { status: status as "draft" | "posted" | "paid" | "unpaid" }
+            : {}),
+          ...(from !== undefined ? { from } : {}),
+          ...(to !== undefined ? { to } : {}),
+        });
+      }
       case "get_bill":
         return toolGetBill(document, {
           bill_id: requiredStringArg(args, "bill_id"),
         });
+      case "due_reminders": {
+        const kind = stringArg(args, "kind");
+        if (kind !== undefined && kind !== "invoice" && kind !== "bill") {
+          throw new GncXmlError('kind must be "invoice" or "bill"');
+        }
+        const asOf = stringArg(args, "as_of") ?? nowIso().slice(0, 10);
+        const daysAhead = numberArg(args, "days_ahead");
+        return toolDueReminders(document, {
+          ...(kind !== undefined ? { kind } : {}),
+          as_of: asOf,
+          ...(daysAhead !== undefined ? { days_ahead: daysAhead } : {}),
+        });
+      }
       case "cash_flow_statement": {
         const from = stringArg(args, "from");
         const to = stringArg(args, "to");
@@ -9224,8 +9577,14 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           },
         );
       }
-      case "list_employees":
-        return toolListEmployees(document);
+      case "list_employees": {
+        const query = stringArg(args, "query");
+        const active = booleanArg(args, "active");
+        return toolListEmployees(document, {
+          ...(query !== undefined ? { query } : {}),
+          ...(active !== undefined ? { active } : {}),
+        });
+      }
       case "create_employee": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const username = requiredStringArg(args, "username");
@@ -9363,8 +9722,16 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           },
         );
       }
-      case "list_jobs":
-        return toolListJobs(document);
+      case "list_jobs": {
+        const query = stringArg(args, "query");
+        const active = booleanArg(args, "active");
+        const ownerId = stringArg(args, "owner_id");
+        return toolListJobs(document, {
+          ...(query !== undefined ? { query } : {}),
+          ...(active !== undefined ? { active } : {}),
+          ...(ownerId !== undefined ? { owner_id: ownerId } : {}),
+        });
+      }
       case "create_job": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const jobNumber = requiredStringArg(args, "job_number");
@@ -10317,6 +10684,27 @@ ${this.renderAccountTree(node.children, depth + 1, balances)}
     const bookId = c.get("bookId");
     const account = await this.editableAccount(guid, bookId);
     if (!account) return c.text("Account not found", 404);
+    const childCount = await this.childCount(guid, bookId);
+    const subaccountTools =
+      childCount > 0
+        ? `<div class="card" style="margin-bottom:1rem"><h2 style="margin-top:0">Renumber subaccounts</h2>
+<p class="muted">Desktop GnuCash's Edit &rarr; Renumber Subaccounts: rewrites the code of each immediate sub-account as prefix-number in current code/name order.</p>
+<form method="post" action="/app/accounts/${escapeHtml(guid)}/renumber" class="form-card">
+<label for="renumber_prefix">Prefix</label><input id="renumber_prefix" name="prefix" type="text" maxlength="40" value="${escapeHtml(account.code || account.name)}">
+<label for="renumber_interval">Interval</label><input id="renumber_interval" name="interval" type="number" min="1" max="10000" value="10">
+<label for="renumber_digits">Number of digits</label><input id="renumber_digits" name="digits" type="number" min="1" max="100" value="3">
+<button type="submit">Renumber subaccounts</button>
+</form>
+<h2 style="margin-top:1rem">Cascade account values</h2>
+<p class="muted">Desktop GnuCash's Edit &rarr; Cascade Account Values: copies this account's chosen properties to all descendants.</p>
+<form method="post" action="/app/accounts/${escapeHtml(guid)}/cascade" class="form-card">
+<label><input type="checkbox" name="cascade_color" checked> Color (${escapeHtml(account.color ?? "none")})</label>
+<label><input type="checkbox" name="cascade_placeholder" checked> Placeholder (${account.placeholder ? "on" : "off"})</label>
+<label><input type="checkbox" name="cascade_hidden" checked> Hidden (${account.hidden ? "on" : "off"})</label>
+<label><input type="checkbox" name="replace_existing_color"> Replace existing descendant colors</label>
+<button type="submit">Cascade values</button>
+</form></div>`
+        : "";
     const excluded = await this.descendantGuids(guid, bookId);
     const parentOptions = await this.accountOptions(
       bookId,
@@ -10392,6 +10780,7 @@ ${foreignTaxCode}${this.taxLineSelectOptions(selectedTaxCode)}
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${bankLinkSection}
 ${openingBalanceSection}
+${subaccountTools}
 <form method="post" action="/app/accounts/${escapeHtml(guid)}" class="form-card">
 <label for="name">Name</label>
 <input id="name" name="name" type="text" required maxlength="200" value="${escapeHtml(account.name)}">
@@ -10689,13 +11078,42 @@ ${taxLineSection}
     // one (e.g. two "Checking" accounts in different top-level categories),
     // and this heading is the only thing on the page naming which one is
     // being reconciled.
-    const accountTitle =
-      accountRowPaths(await this.visibleAccountRows(bookId)).get(account.guid) ??
-      account.name;
+    const reconcileVisibleRows = await this.visibleAccountRows(bookId);
+    const reconcilePaths = accountRowPaths(reconcileVisibleRows);
+    const accountTitle = reconcilePaths.get(account.guid) ?? account.name;
     const rows = await this.unreconciledSplits(bookId, guid);
     const clearedTotal = rows
       .filter((row) => row.split.reconcileState === "c")
       .reduce((sum, row) => addMoney(sum, row.split.value), money(0n));
+    const documentForInterest = await this.store.get(bookId);
+    const interestAccounts =
+      documentForInterest
+        ?.accounts()
+        .filter(
+          (other) =>
+            (other.type === "INCOME" || other.type === "EXPENSE") && !other.placeholder,
+        ) ?? [];
+    const interestAccountOptions = interestAccounts
+      .map(
+        (other) =>
+          `<option value="${escapeHtml(other.guid)}">${escapeHtml(reconcilePaths.get(other.guid) ?? other.name)} (${escapeHtml(accountTypeLabel(other.type))})</option>`,
+      )
+      .join("");
+    const interestSection = ["BANK", "CHECKING", "SAVINGS"].includes(
+      account.account_type,
+    )
+      ? `<div class="card form-card"><h2 style="margin-top:0">Enter interest payment</h2>
+<p class="muted">Desktop GnuCash's Reconcile &rarr; Interest Payment. Positive amounts increase this bank account (interest earned, counter-split to income); negative amounts decrease it (interest charged, counter-split to expense).</p>
+<form method="post" action="/app/accounts/${escapeHtml(guid)}/reconcile/interest">
+<label for="interest_other">Income or expense account</label><select id="interest_other" name="other_account_id" required>${interestAccountOptions}</select>
+<label for="interest_amount">Signed amount</label><input id="interest_amount" name="amount" inputmode="decimal" required placeholder="12.34">
+<label for="interest_date">Date</label><input id="interest_date" name="date" type="date" required value="${nowIso().slice(0, 10)}">
+<label for="interest_num">Number (optional)</label><input id="interest_num" name="num" type="text" maxlength="40">
+<label for="interest_description">Description</label><input id="interest_description" name="description" type="text" maxlength="200" value="Interest Payment">
+<label for="interest_memo">Memo (optional)</label><input id="interest_memo" name="memo" type="text" maxlength="200">
+<button type="submit">Record interest payment</button>
+</form></div>`
+      : "";
     const itemRows = rows
       .map(
         (row) =>
@@ -10723,6 +11141,7 @@ ${notice ? `<p class="error">${escapeHtml(notice)}</p>` : ""}
 <button type="submit" name="action" value="finish">Finish reconciling</button>
 </div>
 </form>
+${interestSection}
 <p><a href="/app/statements">Recorded statements</a> · <a href="/app/accounts/${escapeHtml(guid)}/edit">Back to account</a></p>`,
       ),
       200,
@@ -11197,6 +11616,641 @@ ${this.renderAccountTree(tree, 0, rolledUpTotals(rows, balances))}`,
     );
   }
 
+  private async csvFormText(
+    body: Record<string, unknown>,
+  ): Promise<{ csv: string } | { error: string }> {
+    const file = body.file;
+    if (file instanceof File) {
+      if (file.size > MAX_STATEMENT_IMPORT_BYTES) {
+        return {
+          error: `That CSV file is larger than ${megabytes(MAX_STATEMENT_IMPORT_BYTES)}.`,
+        };
+      }
+      const text = await file.text();
+      return text.trim() ? { csv: text } : { error: "That CSV file is empty." };
+    }
+    const raw = formValue(body, "csv");
+    return raw.trim()
+      ? { csv: raw }
+      : { error: "Choose a CSV file or paste CSV text." };
+  }
+
+  private csvUploadForm(
+    action: string,
+    extraFields = "",
+    textareaLabel = "CSV text",
+  ): string {
+    return `<form method="post" action="${action}" enctype="multipart/form-data" class="form-card">
+${extraFields}
+<label for="file">CSV file</label>
+<input id="file" name="file" type="file" accept=".csv,text/csv">
+<label for="csv">${escapeHtml(textareaLabel)} (or paste it here)</label>
+<textarea id="csv" name="csv" rows="6" placeholder="Header,row..."></textarea>
+<button type="submit">Import</button>
+</form>`;
+  }
+
+  private csvImportResultHtml(
+    title: string,
+    createdLabel: string,
+    createdCount: number,
+    skippedExisting: readonly string[],
+    skippedRows: readonly { line: number; reason: string }[],
+    warnings: [],
+  ): string {
+    void warnings;
+    return `<div class="card"><h2 style="margin-top:0">${escapeHtml(title)}</h2>
+<p>Created ${createdCount} ${escapeHtml(createdLabel)}. Skipped ${skippedExisting.length} existing row(s) and ${skippedRows.length} invalid row(s).</p>
+${skippedExisting.length ? `<p class="muted">Already present: ${skippedExisting.map((item) => escapeHtml(item)).join(", ")}</p>` : ""}
+${skippedRows.length ? `<ul class="muted">${skippedRows.map((row) => `<li>Line ${row.line}: ${escapeHtml(row.reason)}</li>`).join("")}</ul>` : ""}</div>`;
+  }
+
+  private async importAccountsCsvPage(
+    c: BookContext,
+    error = "",
+    resultHtml = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    return c.html(
+      this.appPage(
+        c,
+        "Import accounts from CSV",
+        `<h1>Import accounts from CSV</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${resultHtml}
+<p class="muted">Desktop GnuCash's File &rarr; Import &rarr; Import Accounts from CSV: accepts the same columns as Export Account Tree to CSV (Type, Full Account Name, Account Name, Code, Description, Account Color, Notes, Symbol, Namespace, Hidden, Tax Info, Placeholder). Existing account paths are skipped; nothing is overwritten or deleted.</p>
+${this.csvUploadForm("/app/import/accounts")}
+<p><a href="/app/import">Back to Import</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async importAccountsCsvRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const body = await c.req.parseBody();
+    const text = await this.csvFormText(body);
+    if ("error" in text) return this.importAccountsCsvPage(c, text.error);
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    try {
+      const result = toolImportAccounts(
+        document,
+        this.bookById(bookId)?.currency ?? "USD",
+        { csv: text.csv },
+      );
+      if (result.created.length > 0) {
+        await this.store.save(bookId, document, nowIso());
+        this.logAudit(
+          bookId,
+          this.actorForSession(session),
+          "import_accounts",
+          `Imported ${result.created.length} account(s) from CSV`,
+          null,
+        );
+      }
+      return this.importAccountsCsvPage(
+        c,
+        "",
+        this.csvImportResultHtml(
+          "Account import summary",
+          "account(s)",
+          result.created.length,
+          result.skipped_existing,
+          result.skipped_rows,
+          [],
+        ),
+      );
+    } catch (error) {
+      return this.importAccountsCsvPage(
+        c,
+        error instanceof Error ? error.message : "Could not import accounts.",
+      );
+    }
+  }
+
+  private async importPricesCsvPage(
+    c: BookContext,
+    error = "",
+    resultHtml = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    return c.html(
+      this.appPage(
+        c,
+        "Import prices from CSV",
+        `<h1>Import prices from CSV</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${resultHtml}
+<p class="muted">Desktop GnuCash's File &rarr; Import &rarr; Import Prices from CSV: columns Date, Namespace (optional, default CURRENCY), Symbol, Currency (optional, default book currency), Price, Type (optional, default last) and Source (optional, default user:price-editor). Missing commodities are created; exact duplicates are skipped.</p>
+${this.csvUploadForm("/app/import/prices")}
+<p><a href="/app/prices">Price Database</a> &middot; <a href="/app/import">Back to Import</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async importPricesCsvRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const body = await c.req.parseBody();
+    const text = await this.csvFormText(body);
+    if ("error" in text) return this.importPricesCsvPage(c, text.error);
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    try {
+      const result = toolImportPrices(
+        document,
+        this.bookById(bookId)?.currency ?? "USD",
+        { csv: text.csv },
+      );
+      if (result.created.length > 0) {
+        await this.store.save(bookId, document, nowIso());
+        this.logAudit(
+          bookId,
+          this.actorForSession(session),
+          "import_prices",
+          `Imported ${result.created.length} price(s) from CSV`,
+          null,
+        );
+      }
+      return this.importPricesCsvPage(
+        c,
+        "",
+        `<div class="card"><h2 style="margin-top:0">Price import summary</h2><p>Created ${result.created.length} price(s); skipped ${result.skipped_duplicates} duplicate(s) and ${result.skipped_rows.length} invalid row(s).</p>${
+          result.skipped_rows.length
+            ? `<ul class="muted">${result.skipped_rows.map((row) => `<li>Line ${row.line}: ${escapeHtml(row.reason)}</li>`).join("")}</ul>`
+            : ""
+        }</div>`,
+      );
+    } catch (error) {
+      return this.importPricesCsvPage(
+        c,
+        error instanceof Error ? error.message : "Could not import prices.",
+      );
+    }
+  }
+
+  private async importBusinessCsvPage(
+    c: BookContext,
+    error = "",
+    resultHtml = "",
+    kindOverride?: string,
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const kind =
+      kindOverride ?? (c.req.query("kind") === "vendor" ? "vendor" : "customer");
+    const kindField = `<label for="kind">Import as</label>
+<select id="kind" name="kind"><option value="customer"${kind === "customer" ? " selected" : ""}>Customers</option><option value="vendor"${kind === "vendor" ? " selected" : ""}>Vendors</option></select>`;
+    return c.html(
+      this.appPage(
+        c,
+        "Import customers and vendors from CSV",
+        `<h1>Import customers and vendors from CSV</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${resultHtml}
+<p class="muted">Desktop GnuCash's File &rarr; Import &rarr; Import Customers and Vendors from CSV. Columns: Name, Id/Number, Currency, Active, Email, Phone, Fax, Address Name/Line 1-4, Terms, Tax Included, Tax Table, Tax Override, Discount, Credit Limit, Notes, plus Shipping fields for customers. Existing ids/names are skipped.</p>
+${this.csvUploadForm("/app/import/customers-vendors", kindField)}
+<p><a href="/app/customers">Customers</a> &middot; <a href="/app/vendors">Vendors</a> &middot; <a href="/app/import">Back to Import</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async importBusinessCsvRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const body = await c.req.parseBody();
+    const kindRaw = formValue(body, "kind");
+    if (kindRaw !== "customer" && kindRaw !== "vendor") {
+      return this.importBusinessCsvPage(c, "Choose Customers or Vendors.");
+    }
+    const text = await this.csvFormText(body);
+    if ("error" in text) return this.importBusinessCsvPage(c, text.error, "", kindRaw);
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    try {
+      const result = toolImportCustomersVendors(
+        document,
+        this.bookById(bookId)?.currency ?? "USD",
+        { kind: kindRaw, csv: text.csv },
+      );
+      if (result.created.length > 0) {
+        await this.store.save(bookId, document, nowIso());
+        this.logAudit(
+          bookId,
+          this.actorForSession(session),
+          "import_customers_vendors",
+          `Imported ${result.created.length} ${kindRaw}(s) from CSV`,
+          null,
+        );
+      }
+      return this.importBusinessCsvPage(
+        c,
+        "",
+        this.csvImportResultHtml(
+          "Customer/vendor import summary",
+          `${kindRaw}(s)`,
+          result.created.length,
+          result.skipped_existing,
+          result.skipped_rows,
+          [],
+        ),
+        kindRaw,
+      );
+    } catch (error) {
+      return this.importBusinessCsvPage(
+        c,
+        error instanceof Error ? error.message : "Could not import customers/vendors.",
+        "",
+        kindRaw,
+      );
+    }
+  }
+
+  private async dueRemindersPage(c: BookContext): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const asOfRaw = (c.req.query("as_of") ?? "").trim();
+    const asOf = asOfRaw || nowIso().slice(0, 10);
+    const kindRaw = (c.req.query("kind") ?? "").trim();
+    const kind = kindRaw === "invoice" || kindRaw === "bill" ? kindRaw : undefined;
+    const daysRaw = Number(c.req.query("days_ahead") ?? "0");
+    const daysAhead =
+      Number.isInteger(daysRaw) && daysRaw >= 0 && daysRaw <= 3650 ? daysRaw : 0;
+    let report: ReturnType<typeof toolDueReminders>;
+    try {
+      report = toolDueReminders(document, {
+        as_of: asOf,
+        ...(kind !== undefined ? { kind } : {}),
+        days_ahead: daysAhead,
+      });
+    } catch (error) {
+      return c.text(error instanceof Error ? error.message : "Invalid due filter", 400);
+    }
+    const rows = report.due
+      .map((item) => {
+        const href =
+          item.kind === "invoice"
+            ? `/app/invoices/${encodeURIComponent(item.document_id)}`
+            : `/app/bills/${encodeURIComponent(item.document_id)}`;
+        const dueLabel =
+          item.days_overdue > 0
+            ? `${item.days_overdue} day(s) overdue`
+            : item.days_overdue === 0
+              ? "Due today"
+              : `Due in ${Math.abs(item.days_overdue)} day(s)`;
+        return `<tr><td><span class="chip">${item.kind === "invoice" ? "Invoice" : "Bill"}</span> <a href="${href}">${escapeHtml(item.document_number || item.kind)}</a></td><td>${escapeHtml(item.owner_name ?? item.owner_id)}</td><td>${escapeHtml(item.date_opened)}</td><td>${escapeHtml(item.due_date)}</td><td>${escapeHtml(dueLabel)}</td><td class="amount">${escapeHtml(item.outstanding)}</td><td class="amount">${escapeHtml(item.total)}</td></tr>`;
+      })
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        "Due reminders",
+        `<h1>Invoices &amp; bills due reminders</h1>
+<p class="muted">Desktop GnuCash's Business &rarr; Customer/Vendor &rarr; Invoices/Bills Due Reminder: posted open invoices and bills whose terms due date is on or before the look-ahead date. Credit notes and drafts are excluded.</p>
+<form method="get" action="/app/due" class="card filter-bar"><div class="filter-fields">
+<div class="filter-field"><label for="kind">Type</label><select id="kind" name="kind"><option value=""${kind === undefined ? " selected" : ""}>Invoices and bills</option><option value="invoice"${kind === "invoice" ? " selected" : ""}>Invoices</option><option value="bill"${kind === "bill" ? " selected" : ""}>Bills</option></select></div>
+<div class="filter-field"><label for="as_of">As of</label><input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}"></div>
+<div class="filter-field"><label for="days_ahead">Due within (days)</label><input id="days_ahead" name="days_ahead" type="number" min="0" max="3650" value="${daysAhead}"></div>
+<button type="submit">Apply</button></div></form>
+<table><thead><tr><th>Document</th><th>Owner</th><th>Opened</th><th>Due</th><th>Status</th><th class="amount">Outstanding</th><th class="amount">Total</th></tr></thead><tbody>${rows || `<tr><td colspan="7">Nothing due in this window.</td></tr>`}</tbody></table>
+<p><a href="/app/invoices">Invoices</a> &middot; <a href="/app/bills">Bills</a> &middot; <a href="/app/reports/ar-aging">A/R Aging</a> &middot; <a href="/app/reports/ap-aging">A/P Aging</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async checkRepairPage(
+    c: BookContext,
+    error = "",
+    notice = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const accounts = await this.visibleAccountRows(bookId);
+    const paths = accountRowPaths(accounts);
+    const accountId = (c.req.query("account") ?? "").trim() || undefined;
+    const includeSubaccounts = c.req.query("subaccounts") === "1";
+    let result: ReturnType<typeof toolCheckAndRepair>;
+    try {
+      result = toolCheckAndRepair(document, {
+        ...(accountId !== undefined ? { account_id: accountId } : {}),
+        include_subaccounts: includeSubaccounts,
+        repair: false,
+      });
+    } catch (error) {
+      return c.text(
+        error instanceof Error ? error.message : "Could not check accounts",
+        400,
+      );
+    }
+    const accountOptions = accounts
+      .map(
+        (account) =>
+          `<option value="${escapeHtml(account.guid)}"${account.guid === accountId ? " selected" : ""}>${escapeHtml(paths.get(account.guid) ?? account.name)} (${escapeHtml(accountTypeLabel(account.account_type))})</option>`,
+      )
+      .join("");
+    const findings = result.findings
+      .map(
+        (item) =>
+          `<tr><td><a href="/app/journal/${escapeHtml(item.transaction_id)}">${escapeHtml(item.date)}</a></td><td>${escapeHtml(item.description)}</td><td>${escapeHtml(item.currency)}</td><td class="amount">${escapeHtml(item.imbalance)}</td><td>${item.added_imbalance_split ? "Add Imbalance split" : ""}${item.reassigned_orphan_splits.length ? ` Reassign ${item.reassigned_orphan_splits.length} orphan split(s)` : ""}</td></tr>`,
+      )
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        "Check & Repair",
+        `<h1>Check &amp; Repair</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
+<p class="muted">Desktop GnuCash's Actions &rarr; Check &amp; Repair: finds unbalanced non-void transactions and splits whose account is missing. Repair adds a balancing split to <code>Imbalance-&lt;CUR&gt;</code> (creating that top-level bank account if needed) or moves missing-account splits there. Nothing is deleted.</p>
+<form method="get" action="/app/tools/check-repair" class="card filter-bar"><div class="filter-fields">
+<div class="filter-field"><label for="account">Account</label><select id="account" name="account"><option value=""${accountId === undefined ? " selected" : ""}>All accounts</option>${accountOptions}</select></div>
+<div class="filter-field"><label><input type="checkbox" name="subaccounts" value="1"${includeSubaccounts ? " checked" : ""}> Include subaccounts</label></div>
+<button type="submit">Check</button></div></form>
+<div class="card"><h2 style="margin-top:0">${result.balanced ? "No problems found" : `${result.findings.length} transaction(s) need repair`}</h2>
+<p class="muted">Checked ${result.checked_transactions} transaction(s).${result.created_accounts.length ? ` Imbalance account(s) to create: ${result.created_accounts.map((item) => escapeHtml(item.name)).join(", ")}.` : ""}</p>
+${
+  result.findings.length
+    ? `<table><thead><tr><th>Date</th><th>Description</th><th>Currency</th><th class="amount">Adjustment</th><th>Repair</th></tr></thead><tbody>${findings}</tbody></table>
+<form method="post" action="/app/tools/check-repair" class="form-card"><input type="hidden" name="account" value="${escapeHtml(accountId ?? "")}">${includeSubaccounts ? `<input type="hidden" name="subaccounts" value="1">` : ""}<button type="submit">Repair ${result.findings.length} transaction(s)</button></form>`
+    : ""
+}</div>
+<p><a href="/app/accounts">Accounts</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async checkRepairSubmit(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const body = await c.req.parseBody();
+    const accountId = formValue(body, "account").trim() || undefined;
+    const includeSubaccounts = formValue(body, "subaccounts") === "1";
+    let result: ReturnType<typeof toolCheckAndRepair>;
+    try {
+      result = toolCheckAndRepair(document, {
+        ...(accountId !== undefined ? { account_id: accountId } : {}),
+        include_subaccounts: includeSubaccounts,
+        repair: true,
+      });
+    } catch (error) {
+      return this.checkRepairPage(
+        c,
+        error instanceof Error ? error.message : "Could not repair accounts.",
+      );
+    }
+    if (result.repaired) {
+      await this.store.save(bookId, document, nowIso());
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "check_and_repair",
+        `Checked & repaired ${result.findings.length} transaction(s)`,
+        result.findings[0]?.transaction_id ?? null,
+      );
+    }
+    return c.redirect(
+      `/app/tools/check-repair${accountId ? `?account=${encodeURIComponent(accountId)}${includeSubaccounts ? "&subaccounts=1" : ""}` : ""}`,
+    );
+  }
+
+  private async renumberSubaccountsRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const guid = c.req.param("guid") ?? "";
+    const bookId = c.get("bookId");
+    if (!guid || !(await this.editableAccount(guid, bookId))) {
+      return c.text("Account not found", 404);
+    }
+    const body = await c.req.parseBody();
+    const prefix = formValue(body, "prefix").trim() || undefined;
+    const interval = Number(formValue(body, "interval") || "10");
+    const digits = Number(formValue(body, "digits") || "3");
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    let result: ReturnType<typeof toolRenumberSubaccounts>;
+    try {
+      result = toolRenumberSubaccounts(document, {
+        account_id: guid,
+        ...(prefix !== undefined ? { prefix } : {}),
+        interval,
+        digits,
+      });
+    } catch (error) {
+      return this.editAccountPage(
+        c,
+        guid,
+        error instanceof Error ? error.message : "Could not renumber subaccounts.",
+      );
+    }
+    await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "renumber_subaccounts",
+      `Renumbered ${result.changes.length} sub-account(s) of ${guid}`,
+      guid,
+    );
+    return c.redirect(`/app/accounts/${guid}/edit`);
+  }
+
+  private async cascadeAccountPropertiesRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const guid = c.req.param("guid") ?? "";
+    const bookId = c.get("bookId");
+    if (!guid || !(await this.editableAccount(guid, bookId))) {
+      return c.text("Account not found", 404);
+    }
+    const body = await c.req.parseBody();
+    const properties: Array<"color" | "placeholder" | "hidden"> = [];
+    if (body.cascade_color === "on") properties.push("color");
+    if (body.cascade_placeholder === "on") properties.push("placeholder");
+    if (body.cascade_hidden === "on") properties.push("hidden");
+    if (properties.length === 0) {
+      return this.editAccountPage(c, guid, "Choose at least one property to cascade.");
+    }
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const result = toolCascadeAccountProperties(document, {
+      account_id: guid,
+      properties,
+      replace_existing_color: body.replace_existing_color === "on",
+    });
+    await this.store.save(bookId, document, nowIso());
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      "cascade_account_properties",
+      `Cascaded ${result.properties.join(", ")} to ${result.updated_accounts.length} descendant account(s)`,
+      guid,
+    );
+    return c.redirect(`/app/accounts/${guid}/edit`);
+  }
+
+  private async recordInterestPaymentRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const guid = c.req.param("guid") ?? "";
+    const bookId = c.get("bookId");
+    const account = guid ? await this.accountByGuid(guid, bookId) : null;
+    if (!account) return c.text("Account not found", 404);
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const body = await c.req.parseBody();
+    try {
+      const result = toolRecordInterestPayment(
+        document,
+        this.bookById(bookId)?.currency ?? "USD",
+        {
+          account_id: guid,
+          other_account_id: formValue(body, "other_account_id"),
+          amount: formValue(body, "amount"),
+          date: formValue(body, "date"),
+          ...(formValue(body, "num") ? { num: formValue(body, "num") } : {}),
+          ...(formValue(body, "description")
+            ? { description: formValue(body, "description") }
+            : {}),
+          ...(formValue(body, "memo") ? { memo: formValue(body, "memo") } : {}),
+        },
+      );
+      await this.store.save(bookId, document, nowIso());
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "record_interest_payment",
+        `Recorded interest payment of ${result.amount} on ${result.date}`,
+        result.transaction_id,
+      );
+    } catch (error) {
+      return this.reconcilePage(
+        c,
+        guid,
+        error instanceof Error ? error.message : "Could not record interest payment.",
+      );
+    }
+    return c.redirect(`/app/accounts/${guid}/reconcile`);
+  }
+
+  private async editLotPage(
+    c: BookContext,
+    lotId: string,
+    error = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    const lot = document?.lot(lotId);
+    if (!document || !lot) return c.text("Lot not found", 404);
+    const splits = document.transactions().flatMap((tx) =>
+      tx.splits
+        .filter(
+          (split) => split.lotGuid === lotId && split.accountGuid === lot.accountGuid,
+        )
+        .map((split) => ({
+          transaction: tx,
+          split,
+        })),
+    );
+    const splitRows = splits
+      .map(
+        ({ transaction, split }) =>
+          `<tr><td>${escapeHtml(transaction.datePosted.slice(0, 10))}</td><td>${escapeHtml(transaction.num)}</td><td>${escapeHtml(transaction.description)}</td><td>${escapeHtml(split.memo)}</td><td class="amount">${formatMoney(split.value, 100n)}</td></tr>`,
+      )
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        "Edit lot",
+        `<h1>Edit lot</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p class="muted">Account: ${escapeHtml(accountRowPaths(await this.visibleAccountRows(bookId)).get(lot.accountGuid) ?? lot.accountGuid)}</p>
+<form method="post" action="/app/lots/${escapeHtml(lotId)}" class="form-card">
+<label for="title">Title</label><input id="title" name="title" type="text" maxlength="200" value="${escapeHtml(lot.title)}">
+<label for="notes">Notes</label><textarea id="notes" name="notes" rows="3">${escapeHtml(lot.notes)}</textarea>
+<button type="submit">Save lot</button>
+</form>
+<h2>Splits in this lot</h2>
+<table><thead><tr><th>Date</th><th>Num</th><th>Description</th><th>Memo</th><th class="amount">Amount</th></tr></thead><tbody>${splitRows || `<tr><td colspan="5">No splits in this lot.</td></tr>`}</tbody></table>
+<p><a href="/app/lots">Back to lots</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async updateLotRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const lotId = c.req.param("lotId") ?? "";
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const body = await c.req.parseBody();
+    try {
+      const result = toolUpdateLot(document, {
+        lot_id: lotId,
+        title: formValue(body, "title"),
+        notes: formValue(body, "notes"),
+      });
+      await this.store.save(bookId, document, nowIso());
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "update_lot",
+        `Updated lot "${result.title}"`,
+        result.lot_id,
+      );
+    } catch (error) {
+      return this.editLotPage(
+        c,
+        lotId,
+        error instanceof Error ? error.message : "Could not update lot.",
+      );
+    }
+    return c.redirect("/app/lots");
+  }
+
   private async importPage(c: BookContext, error = ""): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
@@ -11217,6 +12271,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Bank transactions</h2>
 <p class="muted">QIF, CSV and OFX/QFX statements are matched to your accounts with duplicate detection before anything is posted.</p>
 <p><a class="cta" href="/app/import/transactions">Import transactions</a></p></div>
+<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">CSV imports</h2>
+<p class="muted">Desktop GnuCash's other CSV helpers: <a href="/app/import/accounts">Import accounts from CSV</a>, <a href="/app/import/prices">Import prices from CSV</a>, and <a href="/app/import/customers-vendors">Import customers and vendors from CSV</a>.</p></div>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">QuickBooks Desktop</h2>
 <p class="muted">Import a QuickBooks Desktop .IIF export (chart of accounts and general ledger). You'll see a full preview -- new accounts, transactions, and anything that doesn't balance -- before anything is posted.</p>
 <p><a class="cta" href="/app/import/quickbooks">Import QuickBooks (.IIF)</a></p></div>
@@ -13453,6 +14509,8 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
       "net-worth",
       "income-expense",
       "cash-flow",
+      "income-by-weekday",
+      "expense-by-weekday",
     ] as const;
     const kind = (chartKinds as readonly string[]).includes(kindRaw)
       ? (kindRaw as (typeof chartKinds)[number])
@@ -13495,6 +14553,8 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
       "net-worth": "Net Worth Chart",
       "income-expense": "Income / Expense Chart",
       "cash-flow": "Cash Flow Chart",
+      "income-by-weekday": "Income vs. Day of Week",
+      "expense-by-weekday": "Expenses vs. Day of Week",
     };
     const label = labels[kind];
     const body = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)}" style="width:100%;height:auto"><line x1="0" y1="${height - 20}" x2="${width}" y2="${height - 20}" stroke="currentColor" stroke-opacity="0.3"></line>${bars}</svg>
@@ -13511,7 +14571,7 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
         c,
         label,
         `<h1>${escapeHtml(label)}</h1>
-<p class="muted">Desktop GnuCash's built-in chart reports: monthly Income, Expense, Asset, Liability, Net Worth, Income / Expense and Cash Flow values rendered as a self-hosted inline SVG (no third-party scripts).</p>
+<p class="muted">Desktop GnuCash's built-in chart reports: monthly Income, Expense, Asset, Liability, Net Worth, Income / Expense and Cash Flow values plus Income/Expenses vs. Day of Week rendered as a self-hosted inline SVG (no third-party scripts).</p>
 <div class="actions">${kindLinks}</div>
 <form method="get" action="/app/reports/charts" class="card filter-bar"><input type="hidden" name="kind" value="${kind}"><div class="filter-fields"><div class="filter-field"><label for="from">From</label><input id="from" name="from" type="date" value="${escapeHtml(from)}"></div><div class="filter-field"><label for="to">To</label><input id="to" name="to" type="date" value="${escapeHtml(to)}"></div><button type="submit">Apply</button></div></form>
 <div class="card" style="margin-top:1rem">${body}</div>
@@ -14264,7 +15324,198 @@ ${totalRow}
         `<h1>Budget Report: ${escapeHtml(budget.name)}</h1>
 <p class="muted">${escapeHtml(this.describeRecurrence(budget))} · ${periods.length} period(s), ${escapeHtml(periodLabel)}</p>
 ${body}
-<p><a href="${base}/report/print">Print / Save as PDF</a> · <a href="${base}/income-statement">Budget Income Statement</a> · <a href="${base}/balance-sheet">Budget Balance Sheet</a> · <a href="${base}">Open grid</a> · <a href="${base}/edit">Edit budget</a> · <a href="/app/budgets">All budgets</a> · <a href="/app/reports">Reports</a></p>`,
+<p><a href="${base}/report/print">Print / Save as PDF</a> · <a href="${base}/flow">Budget Flow</a> · <a href="${base}/chart">Budget Chart</a> · <a href="${base}/income-statement">Budget Income Statement</a> · <a href="${base}/balance-sheet">Budget Balance Sheet</a> · <a href="${base}">Open grid</a> · <a href="${base}/edit">Edit budget</a> · <a href="/app/budgets">All budgets</a> · <a href="/app/reports">Reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async budgetFlowPage(c: BookContext, print = false): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const guid = c.req.param("guid") ?? "";
+    const document = await this.store.get(bookId);
+    const budget = document?.budget(guid);
+    if (!document || !budget) return c.text("Budget not found", 404);
+    const accounts = (await this.visibleAccountRows(bookId)).filter(
+      (row) => !row.placeholder && !row.hidden,
+    );
+    const periods = Array.from({ length: budget.periodCount }, (_, index) => ({
+      index,
+      ...document.periodRange(budget, index),
+    }));
+    const periodRaw = Number(c.req.query("period") ?? "0");
+    const periodIndex =
+      Number.isInteger(periodRaw) && periodRaw >= 0 && periodRaw < periods.length
+        ? periodRaw
+        : 0;
+    if (periods.length === 0) return c.text("This budget has no periods.", 400);
+    const cellsByAccount = new Map(
+      accounts.map((account) => [
+        account.guid,
+        periods.map((period) => ({
+          budgeted:
+            document.budgetAmount(budget.guid, account.guid, period.index) ?? money(0n),
+          actual: document.budgetActual(budget.guid, account.guid, period.index),
+        })),
+      ]),
+    );
+    const report = budgetFlowReport(accounts, cellsByAccount, periodIndex);
+    const paths = accountRowPaths(accounts);
+    const range = periods[periodIndex];
+    const rows = report.rows
+      .map(
+        (row) =>
+          `<tr><td>${escapeHtml(paths.get(row.account_id) ?? row.name)} <span class="chip">${escapeHtml(accountTypeLabel(row.account_type))}</span></td><td class="amount">${formatReportMoney(row.budgeted)}</td><td class="amount">${formatReportMoney(row.actual)}</td><td class="amount">${formatReportMoney(row.difference)}</td></tr>`,
+      )
+      .join("");
+    const body = `<p class="muted">Period ${periodIndex + 1} of ${periods.length}: ${escapeHtml(range?.start ?? "")} to ${escapeHtml(range?.end ?? "")}. Desktop GnuCash's Budget Flow report shows leaf accounts' budgeted and actual amounts for one budget period.</p>
+<table><thead><tr><th>Account</th><th class="amount">Budgeted</th><th class="amount">Actual</th><th class="amount">Difference</th></tr></thead><tbody>
+${rows || `<tr><td colspan="4">No leaf accounts in this budget.</td></tr>`}
+<tr class="total grand-total"><td>Total</td><td class="amount">${formatReportMoney(report.totals.budgeted)}</td><td class="amount">${formatReportMoney(report.totals.actual)}</td><td class="amount">${formatReportMoney(report.totals.difference)}</td></tr>
+</tbody></table>`;
+    const meta = `${range?.start ?? ""} to ${range?.end ?? ""}`;
+    if (print) {
+      return c.html(reportPrintPage(`Budget Flow — ${budget.name}`, meta, body), 200);
+    }
+    const base = `/app/budgets/${encodeURIComponent(budget.guid)}`;
+    const options = periods
+      .map(
+        (period) =>
+          `<option value="${period.index}"${period.index === periodIndex ? " selected" : ""}>Period ${period.index + 1}: ${escapeHtml(period.start)} to ${escapeHtml(period.end)}</option>`,
+      )
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        `Budget Flow: ${budget.name}`,
+        `<h1>Budget Flow: ${escapeHtml(budget.name)}</h1>
+<form method="get" action="${base}/flow" class="card filter-bar"><div class="filter-fields"><div class="filter-field"><label for="period">Period</label><select id="period" name="period">${options}</select></div><button type="submit">Apply</button></div></form>
+${body}
+<p><a href="${base}/flow/print?period=${periodIndex}">Print / Save as PDF</a> · <a href="${base}/report">Budget Report</a> · <a href="${base}/chart">Budget Chart</a> · <a href="${base}/income-statement">Budget Income Statement</a> · <a href="${base}/balance-sheet">Budget Balance Sheet</a> · <a href="/app/budgets">All budgets</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async budgetChartPage(c: BookContext, print = false): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const guid = c.req.param("guid") ?? "";
+    const document = await this.store.get(bookId);
+    const budget = document?.budget(guid);
+    if (!document || !budget) return c.text("Budget not found", 404);
+    const accounts = (await this.visibleAccountRows(bookId)).filter(
+      (row) => !row.placeholder && !row.hidden,
+    );
+    const periods = Array.from({ length: budget.periodCount }, (_, index) => ({
+      index,
+      ...document.periodRange(budget, index),
+    }));
+    const accountGuid = (c.req.query("account") ?? "").trim() || undefined;
+    if (accountGuid && !document.account(accountGuid)) {
+      return c.text("Account not found", 400);
+    }
+    const runningSum = c.req.query("running") !== "0";
+    const cellsByAccount = new Map(
+      accounts.map((account) => [
+        account.guid,
+        periods.map((period) => ({
+          budgeted:
+            document.budgetAmount(budget.guid, account.guid, period.index) ?? money(0n),
+          actual: document.budgetActual(budget.guid, account.guid, period.index),
+        })),
+      ]),
+    );
+    const report = budgetChartReport(accounts, cellsByAccount, {
+      runningSum,
+      ...(accountGuid !== undefined ? { accountGuid } : {}),
+    });
+    const paths = accountRowPaths(accounts);
+    const width = 720;
+    const height = 220;
+    const charts = report.accounts
+      .map((account) => {
+        const values = account.points.flatMap((point) => [
+          runningSum ? point.cumulative_budgeted : point.budgeted,
+          runningSum ? point.cumulative_actual : point.actual,
+        ]);
+        const maxAbs = values.reduce((max, value) => {
+          const abs = value.num < 0n ? -value.num : value.num;
+          return abs > max ? abs : max;
+        }, 0n);
+        const groupWidth =
+          account.points.length > 0 ? width / account.points.length : width;
+        const bars = account.points
+          .map((point, index) => {
+            const budget = runningSum ? point.cumulative_budgeted : point.budgeted;
+            const actual = runningSum ? point.cumulative_actual : point.actual;
+            const scaleValue = (value: Money): number =>
+              maxAbs === 0n
+                ? 0
+                : Number(value.num) / Number(value.denom) / (Number(maxAbs) / 100);
+            const budgetHeight = Math.max(
+              1,
+              Math.abs(scaleValue(budget)) * (height - 40),
+            );
+            const actualHeight = Math.max(
+              1,
+              Math.abs(scaleValue(actual)) * (height - 40),
+            );
+            const x = index * groupWidth + 4;
+            const barWidth = Math.max(2, (groupWidth - 12) / 2);
+            const yBudget = height - 20 - budgetHeight;
+            const yActual = height - 20 - actualHeight;
+            const label =
+              periods[point.period_index]?.start ?? String(point.period_index + 1);
+            return `<rect x="${x.toFixed(1)}" y="${yBudget.toFixed(1)}" width="${barWidth.toFixed(1)}" height="${budgetHeight.toFixed(1)}" fill="#2563eb"></rect><rect x="${(x + barWidth + 2).toFixed(1)}" y="${yActual.toFixed(1)}" width="${barWidth.toFixed(1)}" height="${actualHeight.toFixed(1)}" fill="#dc2626"></rect><text x="${(x + (groupWidth - 8) / 2).toFixed(1)}" y="${height - 6}" font-size="10" text-anchor="middle" fill="currentColor">${escapeHtml(label)}</text>`;
+          })
+          .join("");
+        const tableRows = account.points
+          .map(
+            (point) =>
+              `<tr><td>${escapeHtml(periods[point.period_index]?.start ?? "")}</td><td class="amount">${formatReportMoney(point.budgeted)}</td><td class="amount">${formatReportMoney(point.actual)}</td><td class="amount">${formatReportMoney(point.cumulative_budgeted)}</td><td class="amount">${formatReportMoney(point.cumulative_actual)}</td></tr>`,
+          )
+          .join("");
+        return `<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">${escapeHtml(paths.get(account.account_id) ?? account.name)} <span class="chip">${escapeHtml(accountTypeLabel(account.account_type))}</span></h2>
+<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Budget vs actual for ${escapeHtml(account.name)}" style="width:100%;height:auto"><line x1="0" y1="${height - 20}" x2="${width}" y2="${height - 20}" stroke="currentColor" stroke-opacity="0.3"></line>${bars}</svg>
+<p class="muted">Blue = budgeted; red = actual. ${runningSum ? "Cumulative running sums." : "Per-period values."}</p>
+<table><thead><tr><th>Period</th><th class="amount">Budgeted</th><th class="amount">Actual</th><th class="amount">Cumulative budgeted</th><th class="amount">Cumulative actual</th></tr></thead><tbody>${tableRows}</tbody></table></div>`;
+      })
+      .join("");
+    const body = `<p class="muted">Desktop GnuCash's Budget Chart report: budgeted vs actual across a budget's periods, per account, as a self-hosted inline SVG (no third-party scripts).</p>${charts || `<p class="muted">No budgeted or actual activity to chart.</p>`}`;
+    if (print) {
+      return c.html(
+        reportPrintPage(
+          `Budget Chart — ${budget.name}`,
+          `${periods.length} period(s)`,
+          body,
+        ),
+        200,
+      );
+    }
+    const base = `/app/budgets/${encodeURIComponent(budget.guid)}`;
+    const accountOptions = accounts
+      .map(
+        (account) =>
+          `<option value="${escapeHtml(account.guid)}"${account.guid === accountGuid ? " selected" : ""}>${escapeHtml(paths.get(account.guid) ?? account.name)}</option>`,
+      )
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        `Budget Chart: ${budget.name}`,
+        `<h1>Budget Chart: ${escapeHtml(budget.name)}</h1>
+<form method="get" action="${base}/chart" class="card filter-bar"><div class="filter-fields">
+<div class="filter-field"><label for="account">Account</label><select id="account" name="account"><option value=""${accountGuid === undefined ? " selected" : ""}>All accounts</option>${accountOptions}</select></div>
+<div class="filter-field"><label><input type="checkbox" name="running" value="1"${runningSum ? " checked" : ""}> Running sum</label></div>
+<button type="submit">Apply</button></div></form>
+${body}
+<p><a href="${base}/chart/print?${new URLSearchParams({ ...(accountGuid ? { account: accountGuid } : {}), ...(runningSum ? {} : { running: "0" }) }).toString()}">Print / Save as PDF</a> · <a href="${base}/flow">Budget Flow</a> · <a href="${base}/report">Budget Report</a> · <a href="${base}/income-statement">Budget Income Statement</a> · <a href="${base}/balance-sheet">Budget Balance Sheet</a> · <a href="/app/budgets">All budgets</a></p>`,
       ),
       200,
     );
@@ -14836,7 +16087,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Accounts",
-        "The chart of accounts is a tree. Fold branches with the triangles; placeholder accounts group children and cannot receive postings, and accounts can carry notes, a color, GnuCash's full Income Tax Info (tax-related flag, Schedule C/E tax line, payer name source, copy number) and an Opening Balance form that creates or reuses the per-currency Equity: Opening Balances account with GnuCash's opening-balance equity-type slot.",
+        "The chart of accounts is a tree. Fold branches with the triangles; placeholder accounts group children and cannot receive postings, and accounts can carry notes, a color, GnuCash's full Income Tax Info (tax-related flag, Schedule C/E tax line, payer name source, copy number) and an Opening Balance form that creates or reuses the per-currency Equity: Opening Balances account with GnuCash's opening-balance equity-type slot. Accounts with children also offer GnuCash's Renumber Subaccounts and Cascade Account Values tools, and Tools &rarr; Check &amp; Repair scans for unbalanced transactions or missing-account splits and repairs them into Imbalance-&lt;CUR&gt; without deleting anything.",
       ],
       [
         "Journal and register",
@@ -14864,7 +16115,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Invoices, bills and receipts",
-        "Customers, vendors, employees and jobs hold their full GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, shipping address, billing terms, tax-included override/tax table, discount percentage and credit limit; employees include address, rate, workday, language, access control and credit card; jobs carry owner, reference, number and active state. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; lines support optional tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, headers carry a document currency, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal or Tax Invoice layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact and a custom footer. Receipts capture an expense and image together on the web.",
+        "Customers, vendors, employees and jobs hold their full GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, shipping address, billing terms, tax-included override/tax table, discount percentage and credit limit; employees include address, rate, workday, language, access control and credit card; jobs carry owner, reference, number and active state. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; lines support optional tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, headers carry a document currency, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal or Tax Invoice layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact and a custom footer. Business lists carry Find-style filters, Invoices/Bills Due Reminders live at Due reminders, and the Lots page links each lot to an editor for its title, notes and linked splits. Receipts capture an expense and image together on the web.",
       ],
       [
         "Budgets, prices and conversion",
@@ -17485,7 +18736,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         `<h1>Prices</h1>
 <p class="muted">Exchange rates and security prices, like Tools &rarr; Price Database. Manual prices use source <code>user:price-editor</code>; online quotes use <code>yahoo</code>.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
-<p><a href="/app/prices/new" class="cta">New price</a> &middot; <a href="/app/prices/convert">Convert money</a></p>
+<p><a href="/app/prices/new" class="cta">New price</a> &middot; <a href="/app/prices/import">Import prices (CSV)</a> &middot; <a href="/app/prices/convert">Convert money</a></p>
 <form method="post" action="/app/prices/fetch-quotes" class="card form-card">
 <h2 style="margin-top:0">Get quotes (online)</h2>
 <p class="muted">Desktop GnuCash's Price Database &rarr; Get Quotes: fetches current prices from Yahoo Finance's public chart endpoint for the ticker symbols below and records them with source <code>yahoo</code>. Symbol-validated; no arbitrary URLs.</p>
@@ -18300,6 +19551,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <a href="/app/jobs">Jobs</a>
 <a href="/app/employees">Employees</a>
 <a href="/app/bills">Bills</a>
+<a href="/app/due">Due reminders</a>
 <a href="/app/vendors">Vendors</a>
 <a href="/app/billing-terms">Billing terms</a>
 <a href="/app/tax-tables">Tax tables</a>
@@ -18323,6 +19575,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <a href="/app/tools/calculator">Financial calculator</a>
 <a href="/app/tools/loan">Loan calculator</a>
 <a href="/app/tools/close-book">Close Book</a>
+<a href="/app/tools/check-repair">Check &amp; Repair</a>
 </div></details>
 <details class="nav-group"><summary>Settings</summary><div class="nav-group-items">
 <a href="/app/settings">Settings</a>
@@ -20592,9 +21845,21 @@ ${logRows ? `<ul class="journal">${logRows}</ul>` : ""}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
-    const customers = (document?.customers() ?? []).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
+    const q = (c.req.query("q") ?? "").trim();
+    const needle = q.toLowerCase();
+    const customers = (document?.customers() ?? [])
+      .filter(
+        (customer) =>
+          !needle ||
+          [
+            customer.name,
+            customer.customerNumber,
+            customer.email,
+            customer.phone,
+            customer.notes,
+          ].some((value) => value.toLowerCase().includes(needle)),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name));
     const rows = customers
       .map(
         (customer) =>
@@ -20607,7 +21872,8 @@ ${logRows ? `<ul class="journal">${logRows}</ul>` : ""}
         "Clients",
         `<h1>Clients</h1>
 ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
-<div class="actions"><a class="button secondary" href="/app/customers/new">Add client</a></div>
+<div class="actions"><a class="button secondary" href="/app/customers/new">Add client</a><a class="button secondary" href="/app/import/customers-vendors?kind=customer">Import CSV</a><a class="button secondary" href="/app/due?kind=invoice">Due reminders</a></div>
+<form method="get" action="/app/customers" class="card filter-bar"><div class="filter-fields"><div class="filter-field"><label for="q">Find customer</label><input id="q" name="q" type="search" value="${escapeHtml(q)}" placeholder="Name, number, email..."></div><button type="submit">Find</button></div></form>
 <ul style="list-style:none;padding:0">${rows || `<p class="muted">No clients yet.</p>`}</ul>`,
       ),
       200,
@@ -21078,9 +22344,11 @@ ${this.customerFormFields(document, customer)}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
-    const invoices = (document?.invoices() ?? []).sort((a, b) =>
-      b.dateOpened.localeCompare(a.dateOpened),
-    );
+    const q = (c.req.query("q") ?? "").trim();
+    const needle = q.toLowerCase();
+    const status = (c.req.query("status") ?? "").trim();
+    const from = (c.req.query("from") ?? "").trim();
+    const to = (c.req.query("to") ?? "").trim();
     const ownerName = (invoice: {
       readonly ownerType: string;
       readonly ownerGuid: string;
@@ -21095,6 +22363,38 @@ ${this.customerFormFields(document, customer)}
       }
       return document?.customer(invoice.ownerGuid)?.name ?? "Unknown client";
     };
+    const invoices = (document?.invoices() ?? [])
+      .filter((invoice) => {
+        const day = invoice.dateOpened.slice(0, 10);
+        if (from && day < from) return false;
+        if (to && day > to) return false;
+        if (status) {
+          const outstanding = document
+            ? invoiceOutstandingBalance(document, invoice)
+            : money(0n);
+          const matches =
+            status === "draft"
+              ? invoice.datePosted === null
+              : status === "posted"
+                ? invoice.datePosted !== null
+                : status === "paid"
+                  ? invoice.datePosted !== null && outstanding.num === 0n
+                  : status === "unpaid"
+                    ? invoice.datePosted !== null && outstanding.num !== 0n
+                    : true;
+          if (!matches) return false;
+        }
+        return (
+          !needle ||
+          [
+            invoice.invoiceNumber,
+            invoice.billingId,
+            invoice.notes,
+            ownerName(invoice),
+          ].some((value) => value.toLowerCase().includes(needle))
+        );
+      })
+      .sort((a, b) => b.dateOpened.localeCompare(a.dateOpened));
     const rows = invoices
       .map((invoice) => {
         const entries = document?.invoiceEntries(invoice.guid) ?? [];
@@ -21119,8 +22419,15 @@ ${this.customerFormFields(document, customer)}
 <div class="actions">
 <a class="button secondary" href="/app/invoices/new">New invoice</a>
 <a class="button secondary" href="/app/customers">Clients</a>
+<a class="button secondary" href="/app/due?kind=invoice">Due reminders</a>
 </div>
-<ul style="list-style:none;padding:0">${rows || `<p class="muted">No invoices yet.</p>`}</ul>`,
+<form method="get" action="/app/invoices" class="card filter-bar"><div class="filter-fields">
+<div class="filter-field"><label for="q">Find invoice</label><input id="q" name="q" type="search" value="${escapeHtml(q)}" placeholder="Number, client, reference..."></div>
+<div class="filter-field"><label for="status">Status</label><select id="status" name="status"><option value="">Any</option><option value="draft"${status === "draft" ? " selected" : ""}>Draft</option><option value="posted"${status === "posted" ? " selected" : ""}>Posted</option><option value="unpaid"${status === "unpaid" ? " selected" : ""}>Unpaid</option><option value="paid"${status === "paid" ? " selected" : ""}>Paid</option></select></div>
+<div class="filter-field"><label for="from">From</label><input id="from" name="from" type="date" value="${escapeHtml(from)}"></div>
+<div class="filter-field"><label for="to">To</label><input id="to" name="to" type="date" value="${escapeHtml(to)}"></div>
+<button type="submit">Find</button></div></form>
+<ul style="list-style:none;padding:0">${rows || `<p class="muted">No invoices match.</p>`}</ul>`,
       ),
       200,
     );
@@ -21944,9 +23251,21 @@ ${actions}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
-    const vendors = (document?.vendors() ?? []).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
+    const q = (c.req.query("q") ?? "").trim();
+    const needle = q.toLowerCase();
+    const vendors = (document?.vendors() ?? [])
+      .filter(
+        (vendor) =>
+          !needle ||
+          [
+            vendor.name,
+            vendor.vendorNumber,
+            vendor.email,
+            vendor.phone,
+            vendor.notes,
+          ].some((value) => value.toLowerCase().includes(needle)),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name));
     const rows = vendors
       .map(
         (vendor) =>
@@ -21959,7 +23278,8 @@ ${actions}
         "Vendors",
         `<h1>Vendors</h1>
 ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
-<div class="actions"><a class="button secondary" href="/app/vendors/new">Add vendor</a></div>
+<div class="actions"><a class="button secondary" href="/app/vendors/new">Add vendor</a><a class="button secondary" href="/app/import/customers-vendors?kind=vendor">Import CSV</a><a class="button secondary" href="/app/due?kind=bill">Due reminders</a></div>
+<form method="get" action="/app/vendors" class="card filter-bar"><div class="filter-fields"><div class="filter-field"><label for="q">Find vendor</label><input id="q" name="q" type="search" value="${escapeHtml(q)}" placeholder="Name, number, email..."></div><button type="submit">Find</button></div></form>
 <ul style="list-style:none;padding:0">${rows || `<p class="muted">No vendors yet.</p>`}</ul>`,
       ),
       200,
@@ -22214,9 +23534,11 @@ ${this.vendorFormFields(document, vendor)}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
-    const bills = (document?.bills() ?? []).sort((a, b) =>
-      b.dateOpened.localeCompare(a.dateOpened),
-    );
+    const q = (c.req.query("q") ?? "").trim();
+    const needle = q.toLowerCase();
+    const status = (c.req.query("status") ?? "").trim();
+    const from = (c.req.query("from") ?? "").trim();
+    const to = (c.req.query("to") ?? "").trim();
     const ownerName = (bill: {
       readonly ownerType: string;
       readonly ownerGuid: string;
@@ -22231,6 +23553,35 @@ ${this.vendorFormFields(document, vendor)}
       }
       return document?.vendor(bill.ownerGuid)?.name ?? "Unknown vendor";
     };
+    const bills = (document?.bills() ?? [])
+      .filter((bill) => {
+        const day = bill.dateOpened.slice(0, 10);
+        if (from && day < from) return false;
+        if (to && day > to) return false;
+        if (status) {
+          const outstanding = document
+            ? billOutstandingBalance(document, bill)
+            : money(0n);
+          const matches =
+            status === "draft"
+              ? bill.datePosted === null
+              : status === "posted"
+                ? bill.datePosted !== null
+                : status === "paid"
+                  ? bill.datePosted !== null && outstanding.num === 0n
+                  : status === "unpaid"
+                    ? bill.datePosted !== null && outstanding.num !== 0n
+                    : true;
+          if (!matches) return false;
+        }
+        return (
+          !needle ||
+          [bill.billNumber, bill.billingId, bill.notes, ownerName(bill)].some((value) =>
+            value.toLowerCase().includes(needle),
+          )
+        );
+      })
+      .sort((a, b) => b.dateOpened.localeCompare(a.dateOpened));
     const rows = bills
       .map((bill) => {
         const entries = document?.billEntries(bill.guid) ?? [];
@@ -22255,8 +23606,15 @@ ${this.vendorFormFields(document, vendor)}
 <div class="actions">
 <a class="button secondary" href="/app/bills/new">New bill</a>
 <a class="button secondary" href="/app/vendors">Vendors</a>
+<a class="button secondary" href="/app/due?kind=bill">Due reminders</a>
 </div>
-<ul style="list-style:none;padding:0">${rows || `<p class="muted">No bills yet.</p>`}</ul>`,
+<form method="get" action="/app/bills" class="card filter-bar"><div class="filter-fields">
+<div class="filter-field"><label for="q">Find bill</label><input id="q" name="q" type="search" value="${escapeHtml(q)}" placeholder="Number, vendor, reference..."></div>
+<div class="filter-field"><label for="status">Status</label><select id="status" name="status"><option value="">Any</option><option value="draft"${status === "draft" ? " selected" : ""}>Draft</option><option value="posted"${status === "posted" ? " selected" : ""}>Posted</option><option value="unpaid"${status === "unpaid" ? " selected" : ""}>Unpaid</option><option value="paid"${status === "paid" ? " selected" : ""}>Paid</option></select></div>
+<div class="filter-field"><label for="from">From</label><input id="from" name="from" type="date" value="${escapeHtml(from)}"></div>
+<div class="filter-field"><label for="to">To</label><input id="to" name="to" type="date" value="${escapeHtml(to)}"></div>
+<button type="submit">Find</button></div></form>
+<ul style="list-style:none;padding:0">${rows || `<p class="muted">No bills match.</p>`}</ul>`,
       ),
       200,
     );
@@ -23843,7 +25201,7 @@ ${output}`,
             : lot.invoiceGuid && document.bill(lot.invoiceGuid)
               ? `<a href="/app/bills/${escapeHtml(lot.invoiceGuid)}">${escapeHtml(document.bill(lot.invoiceGuid)?.billNumber ?? "Bill")}</a>`
               : "";
-        return `<tr><td>${escapeHtml(paths.get(lot.accountGuid) ?? lot.accountGuid)}</td><td>${escapeHtml(lot.title)}</td><td>${invoice}</td><td class="amount">${formatMoney(balance, 100n)}</td></tr>`;
+        return `<tr><td>${escapeHtml(paths.get(lot.accountGuid) ?? lot.accountGuid)}</td><td><a href="/app/lots/${escapeHtml(lot.guid)}/edit">${escapeHtml(lot.title || lot.guid)}</a></td><td>${escapeHtml(lot.notes)}</td><td>${invoice}</td><td class="amount">${formatMoney(balance, 100n)}</td></tr>`;
       })
       .join("");
     const openLots = lots
@@ -23892,7 +25250,7 @@ ${output}`,
 ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <p class="muted">GnuCash's Lots in Account: invoice/bill posting lots, credit-note lots and customer/vendor prepayment lots with their live balances. Apply a lot to an invoice or bill from that document's page; refund a prepayment here.</p>
-<table><thead><tr><th>Account</th><th>Title</th><th>Document</th><th class="amount">Balance</th></tr></thead><tbody>${rows || `<tr><td colspan="4">No lots yet.</td></tr>`}</tbody></table>
+<table><thead><tr><th>Account</th><th>Title</th><th>Notes</th><th>Document</th><th class="amount">Balance</th></tr></thead><tbody>${rows || `<tr><td colspan="5">No lots yet.</td></tr>`}</tbody></table>
 <div class="card form-card"><h2 style="margin-top:0">Record a customer or vendor prepayment</h2>
 <form method="post" action="/app/lots/prepayment">
 <label for="party">Customer or vendor</label><select id="party" name="party" required>${partyOptions}</select>
@@ -25019,7 +26377,15 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const document = await this.store.get(c.get("bookId"));
-    const employees = document?.employees() ?? [];
+    const q = (c.req.query("q") ?? "").trim();
+    const needle = q.toLowerCase();
+    const employees = (document?.employees() ?? []).filter(
+      (employee) =>
+        !needle ||
+        [employee.username, employee.employeeId, employee.email, employee.phone].some(
+          (value) => value.toLowerCase().includes(needle),
+        ),
+    );
     const rows = employees
       .map(
         (employee) =>
@@ -25032,7 +26398,8 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
         "Employees",
         `<h1>Employees</h1>
 <div class="actions"><a class="button secondary" href="/app/employees/new">New employee</a><a class="button secondary" href="/app/jobs">Jobs</a><a class="button secondary" href="/app/customers">Customers</a></div>
-<ul style="list-style:none;padding:0">${rows || `<p class="muted">No employees yet.</p>`}</ul>`,
+<form method="get" action="/app/employees" class="card filter-bar"><div class="filter-fields"><div class="filter-field"><label for="q">Find employee</label><input id="q" name="q" type="search" value="${escapeHtml(q)}"></div><button type="submit">Find</button></div></form>
+<ul style="list-style:none;padding:0">${rows || `<p class="muted">No employees match.</p>`}</ul>`,
       ),
       200,
     );
@@ -25237,7 +26604,15 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const document = await this.store.get(c.get("bookId"));
-    const jobs = document?.jobs() ?? [];
+    const q = (c.req.query("q") ?? "").trim();
+    const needle = q.toLowerCase();
+    const jobs = (document?.jobs() ?? []).filter(
+      (job) =>
+        !needle ||
+        [job.jobNumber, job.name, job.reference].some((value) =>
+          value.toLowerCase().includes(needle),
+        ),
+    );
     const rows = jobs
       .map(
         (job) =>
@@ -25250,7 +26625,8 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
         "Jobs",
         `<h1>Jobs</h1>
 <div class="actions"><a class="button secondary" href="/app/jobs/new">New job</a><a class="button secondary" href="/app/customers">Customers</a><a class="button secondary" href="/app/vendors">Vendors</a></div>
-<ul style="list-style:none;padding:0">${rows || `<p class="muted">No jobs yet.</p>`}</ul>`,
+<form method="get" action="/app/jobs" class="card filter-bar"><div class="filter-fields"><div class="filter-field"><label for="q">Find job</label><input id="q" name="q" type="search" value="${escapeHtml(q)}"></div><button type="submit">Find</button></div></form>
+<ul style="list-style:none;padding:0">${rows || `<p class="muted">No jobs match.</p>`}</ul>`,
       ),
       200,
     );

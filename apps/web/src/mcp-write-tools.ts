@@ -38,6 +38,9 @@ import {
   type BusinessEntryDiscountHow,
   type BusinessEntryDiscountType,
   businessPostingSplits,
+  type CascadeProperty,
+  cascadeAccountProperties,
+  checkAndRepairDocument,
   createOpeningBalance,
   equalsMoney,
   evaluateScheduledFormula,
@@ -57,6 +60,7 @@ import {
   type PeriodType,
   parseDecimal,
   parseMoneyHalfUp,
+  renumberSubaccounts,
   subtractMoney,
   taxLineByCode,
   type UpdateTransactionSplitInput,
@@ -64,6 +68,11 @@ import {
   type XmlScheduledTransaction,
 } from "@saldima/gnucash";
 import { accountPathOrGuid, hasDuplicateAccountPath } from "./account-view.ts";
+import {
+  importAccountsCsv,
+  importCustomersVendorsCsv,
+  importPricesCsv,
+} from "./csv-imports.ts";
 import {
   type AccountRowLike,
   type BillDetailView,
@@ -4820,4 +4829,217 @@ export function toolDeleteSecurity(
 ): { space: string; id: string; deleted: true } {
   document.deleteCommodity(args.space, args.id);
   return { space: args.space, id: args.id, deleted: true };
+}
+
+// MARK: - GnuCash account maintenance / CSV assistants / interest payment
+
+export interface CheckAndRepairArgs {
+  readonly account_id?: string;
+  readonly include_subaccounts?: boolean;
+  readonly repair: boolean;
+}
+
+export function toolCheckAndRepair(document: GncXmlDocument, args: CheckAndRepairArgs) {
+  return checkAndRepairDocument(document, {
+    ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+    ...(args.include_subaccounts !== undefined
+      ? { includeSubaccounts: args.include_subaccounts }
+      : {}),
+    repair: args.repair,
+    ...(args.repair ? { nextAccountGuid: newGuid, nextSplitGuid: newGuid } : {}),
+  });
+}
+
+export interface RenumberSubaccountsArgs {
+  readonly account_id: string;
+  readonly prefix?: string;
+  readonly interval?: number;
+  readonly digits?: number;
+}
+
+export function toolRenumberSubaccounts(
+  document: GncXmlDocument,
+  args: RenumberSubaccountsArgs,
+) {
+  return renumberSubaccounts(document, {
+    accountGuid: args.account_id,
+    ...(args.prefix !== undefined ? { prefix: args.prefix } : {}),
+    ...(args.interval !== undefined ? { interval: args.interval } : {}),
+    ...(args.digits !== undefined ? { digits: args.digits } : {}),
+  });
+}
+
+export interface CascadeAccountPropertiesArgs {
+  readonly account_id: string;
+  readonly properties?: readonly CascadeProperty[];
+  readonly replace_existing_color?: boolean;
+}
+
+export function toolCascadeAccountProperties(
+  document: GncXmlDocument,
+  args: CascadeAccountPropertiesArgs,
+) {
+  return cascadeAccountProperties(document, {
+    accountGuid: args.account_id,
+    ...(args.properties !== undefined ? { properties: args.properties } : {}),
+    ...(args.replace_existing_color !== undefined
+      ? { replaceExistingColor: args.replace_existing_color }
+      : {}),
+  });
+}
+
+export interface UpdateLotArgs {
+  readonly lot_id: string;
+  readonly title?: string;
+  readonly notes?: string;
+}
+
+export function toolUpdateLot(
+  document: GncXmlDocument,
+  args: UpdateLotArgs,
+): {
+  lot_id: string;
+  account_id: string;
+  title: string;
+  notes: string;
+  invoice_id: string | null;
+} {
+  if (args.title === undefined && args.notes === undefined) {
+    throw new GncXmlError("Provide title and/or notes to update.");
+  }
+  const lot = document.updateLot(args.lot_id, {
+    ...(args.title !== undefined ? { title: args.title } : {}),
+    ...(args.notes !== undefined ? { notes: args.notes } : {}),
+  });
+  return {
+    lot_id: lot.guid,
+    account_id: lot.accountGuid,
+    title: lot.title,
+    notes: lot.notes,
+    invoice_id: lot.invoiceGuid,
+  };
+}
+
+export function toolImportAccounts(
+  document: GncXmlDocument,
+  defaultCurrency: string,
+  args: { readonly csv: string },
+) {
+  return importAccountsCsv(document, args.csv, { defaultCurrency });
+}
+
+export function toolImportPrices(
+  document: GncXmlDocument,
+  defaultCurrency: string,
+  args: { readonly csv: string },
+) {
+  return importPricesCsv(document, args.csv, { defaultCurrency });
+}
+
+export function toolImportCustomersVendors(
+  document: GncXmlDocument,
+  defaultCurrency: string,
+  args: { readonly kind: "customer" | "vendor"; readonly csv: string },
+) {
+  return importCustomersVendorsCsv(document, args.kind, args.csv, {
+    defaultCurrency,
+  });
+}
+
+export interface RecordInterestPaymentArgs {
+  readonly account_id: string;
+  readonly other_account_id: string;
+  readonly amount: string;
+  readonly date: string;
+  readonly num?: string;
+  readonly description?: string;
+  readonly memo?: string;
+}
+
+/**
+ * Desktop GnuCash's Reconcile -> Enter Interest Payment: posts a balanced
+ * two-split transaction between the reconciled Bank account and the
+ * selected income/expense account. A positive amount increases the bank
+ * account (interest earned, counter-split to income); a negative amount
+ * decreases it (interest charged, counter-split to expense).
+ */
+export function toolRecordInterestPayment(
+  document: GncXmlDocument,
+  bookCurrency: string,
+  args: RecordInterestPaymentArgs,
+): {
+  transaction_id: string;
+  account_id: string;
+  other_account_id: string;
+  amount: string;
+  date: string;
+  description: string;
+} {
+  const account = document.account(args.account_id);
+  const other = document.account(args.other_account_id);
+  if (!account || account.type === "ROOT" || account.placeholder) {
+    throw new GncXmlError("Choose a valid bank/credit account.");
+  }
+  if (!other || other.type === "ROOT" || other.placeholder) {
+    throw new GncXmlError("Choose a valid income/expense account.");
+  }
+  if (account.guid === other.guid) {
+    throw new GncXmlError("Choose two different accounts.");
+  }
+  requireIsoDate("date", args.date);
+  const amount = parseAmount("amount", args.amount);
+  if (amount.num === 0n) throw new GncXmlError("Enter a non-zero interest amount.");
+  const accountCommodity = account.commodity ?? {
+    space: "CURRENCY",
+    id: bookCurrency,
+  };
+  const otherCommodity = other.commodity ?? {
+    space: "CURRENCY",
+    id: bookCurrency,
+  };
+  if (
+    accountCommodity.space !== otherCommodity.space ||
+    accountCommodity.id !== otherCommodity.id
+  ) {
+    throw new GncXmlError(
+      "The reconciled account and income/expense account must use the same currency.",
+    );
+  }
+  const description = args.description?.trim() || "Interest Payment";
+  const transactionId = newGuid();
+  document.postTransaction(
+    {
+      currency: accountCommodity,
+      datePosted: gncTimestamp(args.date),
+      dateEntered: gncTimestamp(args.date),
+      description,
+      ...(args.num ? { num: args.num } : {}),
+      splits: [
+        {
+          accountGuid: account.guid,
+          value: amount,
+          quantity: amount,
+          ...(args.memo ? { memo: args.memo } : {}),
+        },
+        {
+          accountGuid: other.guid,
+          value: negateMoney(amount),
+          quantity: negateMoney(amount),
+          ...(args.memo ? { memo: args.memo } : {}),
+        },
+      ],
+    },
+    {
+      transaction: transactionId,
+      splits: [newGuid(), newGuid()],
+    },
+  );
+  return {
+    transaction_id: transactionId,
+    account_id: account.guid,
+    other_account_id: other.guid,
+    amount: formatMoney(amount, FRACTION),
+    date: args.date,
+    description,
+  };
 }

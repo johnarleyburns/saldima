@@ -24,6 +24,7 @@
 
 import {
   ACCOUNT_TYPES,
+  addDays,
   addMoney,
   businessDueDate,
   financialCalculator,
@@ -51,6 +52,7 @@ import {
   type XmlVendor,
 } from "@saldima/gnucash";
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
+import { budgetChartReport, budgetFlowReport } from "./budget-reports-extra.ts";
 import { ownerReport } from "./business-reports.ts";
 import {
   balanceForecastReport,
@@ -312,6 +314,23 @@ const RAW_TOOL_DEFINITIONS = [
     }),
   },
   {
+    name: "update_lot",
+    description:
+      "Desktop GnuCash's Lots editor: edits a lot's title and/or notes in place, preserving every other slot.",
+    inputSchema: schema(
+      {
+        lot_id: { type: "string", description: "From list_lots." },
+        title: { type: "string" },
+        notes: { type: "string" },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["lot_id"],
+    ),
+  },
+  {
     name: "list_statements",
     description:
       "List recorded statements (Saldima-specific; see the saldima-mcp create_statement tool), optionally filtered to one account.",
@@ -365,6 +384,38 @@ const RAW_TOOL_DEFINITIONS = [
     inputSchema: schema(
       {
         budget_id: { type: "string", description: "From list_budgets." },
+      },
+      ["budget_id"],
+    ),
+  },
+  {
+    name: "budget_flow",
+    description:
+      "Desktop GnuCash's Budget Flow report: one selected budget period's budgeted and actual amounts for each leaf account, plus totals.",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        period_index: {
+          type: "integer",
+          minimum: 0,
+          description: "0-based period index.",
+        },
+      },
+      ["budget_id", "period_index"],
+    ),
+  },
+  {
+    name: "budget_chart",
+    description:
+      "Desktop GnuCash's Budget Chart report data: per-account budgeted vs actual series across budget periods (with cumulative running sums) for charting.",
+    inputSchema: schema(
+      {
+        budget_id: { type: "string", description: "From list_budgets." },
+        account_id: { type: "string", description: "Restrict to one account." },
+        running_sum: {
+          type: "boolean",
+          description: "Calculate cumulative series. Default true.",
+        },
       },
       ["budget_id"],
     ),
@@ -532,6 +583,123 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "check_and_repair",
+    description:
+      "Desktop GnuCash's Actions -> Check & Repair: finds unbalanced non-void transactions and splits whose account is missing, and (unless dry_run) repairs them by adding a balancing split to Imbalance-<CUR> (creating that top-level bank account if needed) or moving missing-account splits there. Nothing is deleted; existing split GUIDs and metadata are preserved. Scope to one account or its subaccounts with account_id/include_subaccounts.",
+    inputSchema: schema({
+      account_id: {
+        type: "string",
+        description: "Restrict check to this account; omit for all accounts.",
+      },
+      include_subaccounts: {
+        type: "boolean",
+        description: "With account_id, also check descendants. Default false.",
+      },
+      dry_run: {
+        type: "boolean",
+        description: "Preview findings without repairing. Default false.",
+      },
+    }),
+  },
+  {
+    name: "renumber_subaccounts",
+    description:
+      "Desktop GnuCash's Edit -> Renumber Subaccounts: rewrites the code of each immediate sub-account as <prefix>-<zero-padded n> in order (default prefix is the parent's code, interval 10, digits 3).",
+    inputSchema: schema(
+      {
+        account_id: { type: "string", description: "Parent account guid." },
+        prefix: {
+          type: "string",
+          description: "Defaults to the parent account's code (or name).",
+        },
+        interval: {
+          type: "integer",
+          minimum: 1,
+          maximum: 10000,
+          description: "Number increment. Default 10.",
+        },
+        digits: {
+          type: "integer",
+          minimum: 1,
+          maximum: 100,
+          description: "Zero-pad width. Default 3.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["account_id"],
+    ),
+  },
+  {
+    name: "cascade_account_properties",
+    description:
+      "Desktop GnuCash's Edit -> Cascade Account Values: copies the source account's color, placeholder and hidden settings to all descendants; existing descendant colors are kept unless replace_existing_color is true.",
+    inputSchema: schema(
+      {
+        account_id: { type: "string" },
+        properties: {
+          type: "array",
+          items: { type: "string", enum: ["color", "placeholder", "hidden"] },
+          description: "Sections to cascade. Default all three.",
+        },
+        replace_existing_color: { type: "boolean", description: "Default false." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["account_id"],
+    ),
+  },
+  {
+    name: "import_accounts",
+    description:
+      "Desktop GnuCash's File -> Import -> Import Accounts from CSV: accepts GnuCash's account-tree CSV columns (Type, Full Account Name, Account Name, Code, Description, Color, Notes, Symbol, Namespace, Hidden, Tax Info, Placeholder). Additive: existing paths are skipped, missing commodities/accounts are created.",
+    inputSchema: schema(
+      {
+        csv: { type: "string", description: "CSV text, including header row." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["csv"],
+    ),
+  },
+  {
+    name: "import_prices",
+    description:
+      "Desktop GnuCash's File -> Import -> Import Prices from CSV: reads Date, Namespace, Symbol, Currency, Price (optional Type and Source), creating missing commodities and skipping exact duplicates.",
+    inputSchema: schema(
+      {
+        csv: { type: "string", description: "CSV text with header row." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["csv"],
+    ),
+  },
+  {
+    name: "import_customers_vendors",
+    description:
+      "Desktop GnuCash's File -> Import -> Import Customers and Vendors from CSV: creates customers or vendors additively from contact/address/shipping/terms/tax/discount/credit-limit columns; existing ids/names are skipped.",
+    inputSchema: schema(
+      {
+        kind: { type: "string", enum: ["customer", "vendor"] },
+        csv: { type: "string", description: "CSV text with header row." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["kind", "csv"],
+    ),
+  },
+  {
     name: "update_book_options",
     description:
       "Update GnuCash Book Options -> Business (company name, ID, address, phone, fax, website, email, contact) plus Saldima's invoice print style (classic, compact, formal, tax) and footer. Omitted fields stay unchanged; null clears an entry. Use dry_run to preview.",
@@ -554,6 +722,33 @@ const RAW_TOOL_DEFINITIONS = [
         description: "If true, validate and preview without saving. Default false.",
       },
     }),
+  },
+  {
+    name: "record_interest_payment",
+    description:
+      "Desktop GnuCash's Reconcile -> Enter Interest Payment: posts a balanced transaction between a bank/credit account and an income/expense account. Positive amount increases the bank account; negative decreases it.",
+    inputSchema: schema(
+      {
+        account_id: {
+          type: "string",
+          description: "Bank/credit account being reconciled.",
+        },
+        other_account_id: { type: "string", description: "Income or expense account." },
+        amount: {
+          type: "string",
+          description: "Signed decimal amount, e.g. 12.34 or -12.34.",
+        },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        num: { type: "string" },
+        description: { type: "string", description: 'Defaults to "Interest Payment".' },
+        memo: { type: "string" },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["account_id", "other_account_id", "amount", "date"],
+    ),
   },
   {
     name: "create_transaction",
@@ -1531,8 +1726,16 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "list_customers",
-    description: "List customers (desktop GnuCash's Customers) in the book.",
-    inputSchema: schema({}),
+    description:
+      "List customers (desktop GnuCash's Customers) in the book, with optional GnuCash Find Customer-style text/active filters.",
+    inputSchema: schema({
+      query: {
+        type: "string",
+        description:
+          "Case-insensitive match on name, number, email, phone, address name or notes.",
+      },
+      active: { type: "boolean", description: "Only active/inactive customers." },
+    }),
   },
   {
     name: "get_customer",
@@ -1545,8 +1748,16 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "list_vendors",
-    description: "List vendors (desktop GnuCash's Vendors) in the book.",
-    inputSchema: schema({}),
+    description:
+      "List vendors (desktop GnuCash's Vendors) in the book, with optional GnuCash Find Vendor-style text/active filters.",
+    inputSchema: schema({
+      query: {
+        type: "string",
+        description:
+          "Case-insensitive match on name, number, email, phone, address name or notes.",
+      },
+      active: { type: "boolean", description: "Only active/inactive vendors." },
+    }),
   },
   {
     name: "get_vendor",
@@ -1559,8 +1770,27 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "list_invoices",
     description:
-      "List customer invoices (desktop GnuCash's Invoices) with customer, dates, posted status and total. Use get_invoice for line items.",
-    inputSchema: schema({}),
+      "List customer invoices (desktop GnuCash's Invoices) with customer, dates, posted status and total. Supports GnuCash Find Invoice-style filters by text, customer/job owner, status, and opened-date range. Use get_invoice for line items.",
+    inputSchema: schema({
+      query: {
+        type: "string",
+        description: "Case-insensitive match on number, reference, notes or owner.",
+      },
+      customer_id: {
+        type: "string",
+        description: "Restrict to one customer/owner guid.",
+      },
+      owner_type: { type: "string", enum: ["gncCustomer", "gncJob", "gncEmployee"] },
+      status: { type: "string", enum: ["draft", "posted", "paid", "unpaid"] },
+      from: {
+        type: "string",
+        description: "Inclusive opened-date lower bound, YYYY-MM-DD.",
+      },
+      to: {
+        type: "string",
+        description: "Inclusive opened-date upper bound, YYYY-MM-DD.",
+      },
+    }),
   },
   {
     name: "get_invoice",
@@ -1574,8 +1804,24 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "list_bills",
     description:
-      "List vendor bills (desktop GnuCash's Bills) with vendor, dates, posted status and total. Use get_bill for line items.",
-    inputSchema: schema({}),
+      "List vendor bills (desktop GnuCash's Bills) with vendor, dates, posted status and total. Supports GnuCash Find Bill-style filters by text, vendor/employee/job owner, status, and opened-date range. Use get_bill for line items.",
+    inputSchema: schema({
+      query: {
+        type: "string",
+        description: "Case-insensitive match on number, reference, notes or owner.",
+      },
+      vendor_id: { type: "string", description: "Restrict to one vendor/owner guid." },
+      owner_type: { type: "string", enum: ["gncVendor", "gncEmployee", "gncJob"] },
+      status: { type: "string", enum: ["draft", "posted", "paid", "unpaid"] },
+      from: {
+        type: "string",
+        description: "Inclusive opened-date lower bound, YYYY-MM-DD.",
+      },
+      to: {
+        type: "string",
+        description: "Inclusive opened-date upper bound, YYYY-MM-DD.",
+      },
+    }),
   },
   {
     name: "get_bill",
@@ -1585,6 +1831,25 @@ const RAW_TOOL_DEFINITIONS = [
       { bill_id: { type: "string", description: "From list_bills." } },
       ["bill_id"],
     ),
+  },
+  {
+    name: "due_reminders",
+    description:
+      "Desktop GnuCash's Business -> Customer/Vendor -> Invoices/Bills Due Reminder: posted open invoices and bills whose terms due date is on or before as_of + days_ahead.",
+    inputSchema: schema({
+      kind: {
+        type: "string",
+        enum: ["invoice", "bill"],
+        description: "Omit for both.",
+      },
+      as_of: { type: "string", description: "YYYY-MM-DD; defaults to today." },
+      days_ahead: {
+        type: "integer",
+        minimum: 0,
+        maximum: 3650,
+        description: "Look-ahead days. Default 0.",
+      },
+    }),
   },
   {
     name: "cash_flow_statement",
@@ -1774,7 +2039,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "chart_report",
     description:
-      "Desktop GnuCash's built-in charts: monthly income, expense, assets, liabilities, net-worth, income-expense or cash-flow series over a date range for charting.",
+      "Desktop GnuCash's built-in charts: monthly income, expense, assets, liabilities, net-worth, income-expense or cash-flow series over a date range, or income/expenses by day of week.",
     inputSchema: schema(
       {
         kind: {
@@ -1787,6 +2052,8 @@ const RAW_TOOL_DEFINITIONS = [
             "net-worth",
             "income-expense",
             "cash-flow",
+            "income-by-weekday",
+            "expense-by-weekday",
           ],
         },
         from: { type: "string", description: "Inclusive start date, YYYY-MM-DD." },
@@ -3421,8 +3688,14 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "list_employees",
-    description: "List employees in the book.",
-    inputSchema: schema({}),
+    description: "List employees in the book, with optional text/active filters.",
+    inputSchema: schema({
+      query: {
+        type: "string",
+        description: "Case-insensitive match on username, number, email or phone.",
+      },
+      active: { type: "boolean" },
+    }),
   },
   {
     name: "create_employee",
@@ -3489,8 +3762,18 @@ const RAW_TOOL_DEFINITIONS = [
   },
   {
     name: "list_jobs",
-    description: "List jobs in the book.",
-    inputSchema: schema({}),
+    description: "List jobs in the book, with optional text/active/owner filters.",
+    inputSchema: schema({
+      query: {
+        type: "string",
+        description: "Case-insensitive match on number, name or reference.",
+      },
+      active: { type: "boolean" },
+      owner_id: {
+        type: "string",
+        description: "Only jobs owned by this customer/vendor guid.",
+      },
+    }),
   },
   {
     name: "create_job",
@@ -3934,6 +4217,49 @@ const TOOL_METADATA = {
   create_job: { title: "Create job", readOnly: false, destructive: false },
   update_job: { title: "Update job", readOnly: false, destructive: true },
   delete_job: { title: "Delete job", readOnly: false, destructive: true },
+  due_reminders: {
+    title: "Invoices and bills due reminders",
+    readOnly: true,
+    destructive: false,
+  },
+  budget_flow: { title: "Budget Flow report", readOnly: true, destructive: false },
+  budget_chart: { title: "Budget Chart report", readOnly: true, destructive: false },
+  check_and_repair: {
+    title: "Check & Repair accounts",
+    readOnly: false,
+    destructive: false,
+  },
+  renumber_subaccounts: {
+    title: "Renumber subaccounts",
+    readOnly: false,
+    destructive: false,
+  },
+  cascade_account_properties: {
+    title: "Cascade account values",
+    readOnly: false,
+    destructive: false,
+  },
+  import_accounts: {
+    title: "Import accounts from CSV",
+    readOnly: false,
+    destructive: false,
+  },
+  import_prices: {
+    title: "Import prices from CSV",
+    readOnly: false,
+    destructive: false,
+  },
+  import_customers_vendors: {
+    title: "Import customers and vendors from CSV",
+    readOnly: false,
+    destructive: false,
+  },
+  update_lot: { title: "Update lot", readOnly: false, destructive: false },
+  record_interest_payment: {
+    title: "Record interest payment",
+    readOnly: false,
+    destructive: false,
+  },
 } as const satisfies Record<
   (typeof RAW_TOOL_DEFINITIONS)[number]["name"],
   { title: string; readOnly: boolean; destructive: boolean }
@@ -4852,6 +5178,150 @@ function budgetCellsForMCP(
   };
 }
 
+export function toolBudgetFlow(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  args: { readonly budget_id: string; readonly period_index: number },
+): {
+  budget_id: string;
+  name: string;
+  period_index: number;
+  period_start: string;
+  period_end: string;
+  rows: Array<{
+    account_id: string;
+    account_path: string;
+    account_name: string;
+    account_type: string;
+    budgeted: string;
+    actual: string;
+    difference: string;
+  }>;
+  totals: { budgeted: string; actual: string; difference: string };
+} {
+  const budget = document.budget(args.budget_id);
+  if (!budget) throw new GncXmlError(`unknown budget_id "${args.budget_id}"`);
+  if (
+    !Number.isInteger(args.period_index) ||
+    args.period_index < 0 ||
+    args.period_index >= budget.periodCount
+  ) {
+    throw new GncXmlError(
+      `period_index must be from 0 to ${Math.max(0, budget.periodCount - 1)}`,
+    );
+  }
+  const periods = Array.from({ length: budget.periodCount }, (_, index) => index);
+  const cellsByAccount = new Map(
+    accounts.map((account) => [
+      account.guid,
+      periods.map((index) => ({
+        budgeted: document.budgetAmount(budget.guid, account.guid, index) ?? money(0n),
+        actual: document.budgetActual(budget.guid, account.guid, index),
+      })),
+    ]),
+  );
+  const report = budgetFlowReport(accounts, cellsByAccount, args.period_index);
+  const range = document.periodRange(budget, args.period_index);
+  const amount = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    budget_id: budget.guid,
+    name: budget.name,
+    period_index: args.period_index,
+    period_start: range.start,
+    period_end: range.end,
+    rows: report.rows.map((row) => ({
+      account_id: row.account_id,
+      account_path: accountPathOrGuid(document, row.account_id),
+      account_name: row.name,
+      account_type: row.account_type,
+      budgeted: amount(row.budgeted),
+      actual: amount(row.actual),
+      difference: amount(row.difference),
+    })),
+    totals: {
+      budgeted: amount(report.totals.budgeted),
+      actual: amount(report.totals.actual),
+      difference: amount(report.totals.difference),
+    },
+  };
+}
+
+export function toolBudgetChart(
+  document: GncXmlDocument,
+  accounts: readonly ReportAccount[],
+  args: {
+    readonly budget_id: string;
+    readonly account_id?: string;
+    readonly running_sum?: boolean;
+  },
+): {
+  budget_id: string;
+  name: string;
+  running_sum: boolean;
+  periods: Array<{ period_index: number; start: string; end: string }>;
+  accounts: Array<{
+    account_id: string;
+    account_path: string;
+    account_name: string;
+    account_type: string;
+    points: Array<{
+      period_index: number;
+      budgeted: string;
+      actual: string;
+      cumulative_budgeted: string;
+      cumulative_actual: string;
+    }>;
+    budgeted_total: string;
+    actual_total: string;
+  }>;
+} {
+  const budget = document.budget(args.budget_id);
+  if (!budget) throw new GncXmlError(`unknown budget_id "${args.budget_id}"`);
+  if (args.account_id !== undefined && !document.account(args.account_id)) {
+    throw new GncXmlError(`unknown account_id "${args.account_id}"`);
+  }
+  const periods = Array.from({ length: budget.periodCount }, (_, index) => index);
+  const cellsByAccount = new Map(
+    accounts.map((account) => [
+      account.guid,
+      periods.map((index) => ({
+        budgeted: document.budgetAmount(budget.guid, account.guid, index) ?? money(0n),
+        actual: document.budgetActual(budget.guid, account.guid, index),
+      })),
+    ]),
+  );
+  const runningSum = args.running_sum ?? true;
+  const report = budgetChartReport(accounts, cellsByAccount, {
+    runningSum,
+    ...(args.account_id !== undefined ? { accountGuid: args.account_id } : {}),
+  });
+  const amount = (value: Money): string => formatMoney(value, FRACTION);
+  return {
+    budget_id: budget.guid,
+    name: budget.name,
+    running_sum: runningSum,
+    periods: periods.map((index) => {
+      const range = document.periodRange(budget, index);
+      return { period_index: index, start: range.start, end: range.end };
+    }),
+    accounts: report.accounts.map((account) => ({
+      account_id: account.account_id,
+      account_path: accountPathOrGuid(document, account.account_id),
+      account_name: account.name,
+      account_type: account.account_type,
+      points: account.points.map((point) => ({
+        period_index: point.period_index,
+        budgeted: amount(point.budgeted),
+        actual: amount(point.actual),
+        cumulative_budgeted: amount(point.cumulative_budgeted),
+        cumulative_actual: amount(point.cumulative_actual),
+      })),
+      budgeted_total: amount(account.budgeted_total),
+      actual_total: amount(account.actual_total),
+    })),
+  };
+}
+
 export function toolBudgetIncomeStatement(
   document: GncXmlDocument,
   accounts: readonly ReportAccount[],
@@ -5003,10 +5473,12 @@ export function toolChartReport(
     "net-worth",
     "income-expense",
     "cash-flow",
+    "income-by-weekday",
+    "expense-by-weekday",
   ];
   if (!kinds.includes(args.kind)) {
     throw new GncXmlError(
-      'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense" or "cash-flow"',
+      'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "income-by-weekday" or "expense-by-weekday"',
     );
   }
   const report = chartReport(accounts, splits, {
@@ -5712,13 +6184,41 @@ export function billDetailView(
   };
 }
 
-export function toolListCustomers(document: GncXmlDocument): {
+export interface BusinessListFilter {
+  /** Case-insensitive text matched against name, number, email, phone and notes. */
+  readonly query?: string;
+  /** Restrict to active or inactive business objects. */
+  readonly active?: boolean;
+}
+
+function matchesText(query: string | undefined, values: readonly string[]): boolean {
+  const needle = query?.trim().toLowerCase();
+  if (!needle) return true;
+  return values.some((value) => value.toLowerCase().includes(needle));
+}
+
+export function toolListCustomers(
+  document: GncXmlDocument,
+  args: BusinessListFilter = {},
+): {
   customers: CustomerView[];
 } {
   return {
     customers: document
       .customers()
       .map(toCustomerView)
+      .filter(
+        (customer) =>
+          (args.active === undefined || customer.active === args.active) &&
+          matchesText(args.query, [
+            customer.name,
+            customer.customer_number,
+            customer.email,
+            customer.phone,
+            customer.notes,
+            customer.address_name,
+          ]),
+      )
       .sort((left, right) => left.name.localeCompare(right.name)),
   };
 }
@@ -5732,13 +6232,28 @@ export function toolGetCustomer(
   return toCustomerView(customer);
 }
 
-export function toolListVendors(document: GncXmlDocument): {
+export function toolListVendors(
+  document: GncXmlDocument,
+  args: BusinessListFilter = {},
+): {
   vendors: VendorView[];
 } {
   return {
     vendors: document
       .vendors()
       .map(toVendorView)
+      .filter(
+        (vendor) =>
+          (args.active === undefined || vendor.active === args.active) &&
+          matchesText(args.query, [
+            vendor.name,
+            vendor.vendor_number,
+            vendor.email,
+            vendor.phone,
+            vendor.notes,
+            vendor.address_name,
+          ]),
+      )
       .sort((left, right) => left.name.localeCompare(right.name)),
   };
 }
@@ -5752,13 +6267,63 @@ export function toolGetVendor(
   return toVendorView(vendor);
 }
 
-export function toolListInvoices(document: GncXmlDocument): {
+export interface InvoiceListFilter {
+  readonly query?: string;
+  readonly customer_id?: string;
+  readonly owner_type?: string;
+  readonly status?: "draft" | "posted" | "paid" | "unpaid";
+  readonly from?: string;
+  readonly to?: string;
+}
+
+function documentStatusMatches(
+  doc: { readonly datePosted: string | null },
+  outstanding: Money,
+  status: InvoiceListFilter["status"],
+): boolean {
+  if (status === undefined) return true;
+  if (status === "draft") return doc.datePosted === null;
+  if (status === "posted") return doc.datePosted !== null;
+  const open = doc.datePosted !== null && outstanding.num !== 0n;
+  if (status === "unpaid") return open;
+  // paid: posted and fully settled (credit notes settle to zero as well)
+  return doc.datePosted !== null && outstanding.num === 0n;
+}
+
+export function toolListInvoices(
+  document: GncXmlDocument,
+  args: InvoiceListFilter = {},
+): {
   invoices: InvoiceSummaryView[];
 } {
   return {
     invoices: document
       .invoices()
-      .map((invoice) => invoiceSummaryView(document, invoice))
+      .map((invoice) => ({
+        invoice,
+        view: invoiceSummaryView(document, invoice),
+      }))
+      .filter(({ invoice, view }) => {
+        const outstanding = invoiceOutstandingBalance(document, invoice);
+        const day = invoice.dateOpened.slice(0, 10);
+        return (
+          (args.customer_id === undefined ||
+            invoice.customerGuid === args.customer_id ||
+            invoice.ownerGuid === args.customer_id) &&
+          (args.owner_type === undefined || invoice.ownerType === args.owner_type) &&
+          documentStatusMatches(invoice, outstanding, args.status) &&
+          (args.from === undefined || day >= args.from) &&
+          (args.to === undefined || day <= args.to) &&
+          matchesText(args.query, [
+            view.invoice_number,
+            view.billing_id,
+            view.notes,
+            view.customer_name ?? "",
+            view.owner_id,
+          ])
+        );
+      })
+      .map(({ view }) => view)
       .sort((left, right) => right.date_opened.localeCompare(left.date_opened)),
   };
 }
@@ -5772,15 +6337,187 @@ export function toolGetInvoice(
   return invoiceDetailView(document, invoice);
 }
 
-export function toolListBills(document: GncXmlDocument): {
+export interface BillListFilter {
+  readonly query?: string;
+  readonly vendor_id?: string;
+  readonly owner_type?: string;
+  readonly status?: "draft" | "posted" | "paid" | "unpaid";
+  readonly from?: string;
+  readonly to?: string;
+}
+
+export function toolListBills(
+  document: GncXmlDocument,
+  args: BillListFilter = {},
+): {
   bills: BillSummaryView[];
 } {
   return {
     bills: document
       .bills()
-      .map((bill) => billSummaryView(document, bill))
+      .map((bill) => ({ bill, view: billSummaryView(document, bill) }))
+      .filter(({ bill, view }) => {
+        const outstanding = billOutstandingBalance(document, bill);
+        const day = bill.dateOpened.slice(0, 10);
+        return (
+          (args.vendor_id === undefined ||
+            bill.vendorGuid === args.vendor_id ||
+            bill.ownerGuid === args.vendor_id) &&
+          (args.owner_type === undefined || bill.ownerType === args.owner_type) &&
+          documentStatusMatches(bill, outstanding, args.status) &&
+          (args.from === undefined || day >= args.from) &&
+          (args.to === undefined || day <= args.to) &&
+          matchesText(args.query, [
+            view.bill_number,
+            view.billing_id,
+            view.notes,
+            view.vendor_name ?? "",
+            view.owner_id,
+          ])
+        );
+      })
+      .map(({ view }) => view)
       .sort((left, right) => right.date_opened.localeCompare(left.date_opened)),
   };
+}
+
+export interface DueReminderArgs {
+  readonly kind?: "invoice" | "bill";
+  readonly as_of: string;
+  readonly days_ahead?: number;
+}
+
+export interface DueReminderView {
+  readonly kind: "invoice" | "bill";
+  readonly document_id: string;
+  readonly document_number: string;
+  readonly owner_type: string;
+  readonly owner_id: string;
+  readonly owner_name: string | null;
+  readonly date_opened: string;
+  readonly date_posted: string | null;
+  readonly due_date: string;
+  /** Positive when past due as of `as_of`; negative when not yet due. */
+  readonly days_overdue: number;
+  readonly total: string;
+  readonly outstanding: string;
+  readonly currency: string | null;
+}
+
+function isoDayDiff(from: string, to: string): number {
+  const toMs = Date.parse(`${to}T00:00:00Z`);
+  const fromMs = Date.parse(`${from}T00:00:00Z`);
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
+/**
+ * Desktop GnuCash's Business -> Customer/Vendor -> Invoices/Bills Due
+ * Reminder: posted, still-open customer invoices and vendor bills whose
+ * due date (terms due date, falling back to the document date when no
+ * terms are attached) is on or before `as_of + days_ahead`. Credit notes
+ * are excluded because they are credits, not amounts due from/to the
+ * party.
+ */
+export function toolDueReminders(
+  document: GncXmlDocument,
+  args: DueReminderArgs,
+): {
+  as_of: string;
+  days_ahead: number;
+  due: DueReminderView[];
+} {
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  if (!iso.test(args.as_of)) throw new GncXmlError("as_of must be YYYY-MM-DD");
+  const daysAhead = args.days_ahead ?? 0;
+  if (!Number.isInteger(daysAhead) || daysAhead < 0 || daysAhead > 3650) {
+    throw new GncXmlError("days_ahead must be a whole number from 0 to 3650");
+  }
+  const cutoff = addDays(args.as_of, daysAhead);
+  const due: DueReminderView[] = [];
+  if (args.kind !== "bill") {
+    for (const invoice of document.invoices()) {
+      if (
+        invoice.datePosted === null ||
+        invoice.isCreditNote ||
+        invoice.active === false
+      ) {
+        continue;
+      }
+      const outstanding = invoiceOutstandingBalance(document, invoice);
+      if (outstanding.num <= 0n) continue;
+      const customer = document.customer(invoice.ownerGuid);
+      const terms =
+        invoice.termsGuid !== null
+          ? document.billTerm(invoice.termsGuid)
+          : invoice.ownerType === "gncCustomer" && customer?.termsGuid
+            ? document.billTerm(customer.termsGuid)
+            : null;
+      const dueDate = businessDueDate(terms, invoice.dateOpened.slice(0, 10));
+      if (dueDate > cutoff) continue;
+      due.push({
+        kind: "invoice",
+        document_id: invoice.guid,
+        document_number: invoice.invoiceNumber,
+        owner_type: invoice.ownerType,
+        owner_id: invoice.ownerGuid,
+        owner_name:
+          document.customer(invoice.ownerGuid)?.name ??
+          document.job(invoice.ownerGuid)?.name ??
+          document.employee(invoice.ownerGuid)?.username ??
+          null,
+        date_opened: invoice.dateOpened.slice(0, 10),
+        date_posted: invoice.datePosted?.slice(0, 10) ?? null,
+        due_date: dueDate,
+        days_overdue: isoDayDiff(dueDate, args.as_of),
+        total: formatMoney(invoiceTotal(document, invoice), FRACTION),
+        outstanding: formatMoney(outstanding, FRACTION),
+        currency: invoice.currency?.id ?? null,
+      });
+    }
+  }
+  if (args.kind !== "invoice") {
+    for (const bill of document.bills()) {
+      if (bill.datePosted === null || bill.isCreditNote || bill.active === false) {
+        continue;
+      }
+      const outstanding = billOutstandingBalance(document, bill);
+      if (outstanding.num <= 0n) continue;
+      const vendor = document.vendor(bill.ownerGuid);
+      const terms =
+        bill.termsGuid !== null
+          ? document.billTerm(bill.termsGuid)
+          : bill.ownerType === "gncVendor" && vendor?.termsGuid
+            ? document.billTerm(vendor.termsGuid)
+            : null;
+      const dueDate = businessDueDate(terms, bill.dateOpened.slice(0, 10));
+      if (dueDate > cutoff) continue;
+      due.push({
+        kind: "bill",
+        document_id: bill.guid,
+        document_number: bill.billNumber,
+        owner_type: bill.ownerType,
+        owner_id: bill.ownerGuid,
+        owner_name:
+          document.vendor(bill.ownerGuid)?.name ??
+          document.job(bill.ownerGuid)?.name ??
+          document.employee(bill.ownerGuid)?.username ??
+          null,
+        date_opened: bill.dateOpened.slice(0, 10),
+        date_posted: bill.datePosted?.slice(0, 10) ?? null,
+        due_date: dueDate,
+        days_overdue: isoDayDiff(dueDate, args.as_of),
+        total: formatMoney(billTotal(document, bill), FRACTION),
+        outstanding: formatMoney(outstanding, FRACTION),
+        currency: bill.currency?.id ?? null,
+      });
+    }
+  }
+  due.sort((left, right) => {
+    if (left.due_date !== right.due_date)
+      return left.due_date.localeCompare(right.due_date);
+    return left.document_number.localeCompare(right.document_number);
+  });
+  return { as_of: args.as_of, days_ahead: daysAhead, due };
 }
 
 export function toolGetBill(
@@ -7037,7 +7774,10 @@ export function toolListTaxTables(document: GncXmlDocument): {
   };
 }
 
-export function toolListEmployees(document: GncXmlDocument): {
+export function toolListEmployees(
+  document: GncXmlDocument,
+  args: BusinessListFilter = {},
+): {
   employees: Array<{
     employee_id: string;
     username: string;
@@ -7057,27 +7797,43 @@ export function toolListEmployees(document: GncXmlDocument): {
   }>;
 } {
   return {
-    employees: document.employees().map((employee) => ({
-      employee_id: employee.guid,
-      username: employee.username,
-      employee_number: employee.employeeId,
-      address_name: employee.addressName,
-      address_line1: employee.addressLine1,
-      address_line2: employee.addressLine2,
-      phone: employee.phone,
-      email: employee.email,
-      language: employee.language,
-      acl: employee.acl,
-      active: employee.active,
-      workday: formatDecimal(employee.workday, 4),
-      rate: formatDecimal(employee.rate, 4),
-      currency: employee.currency?.id ?? null,
-      ccard_account_id: employee.ccardGuid,
-    })),
+    employees: document
+      .employees()
+      .filter(
+        (employee) =>
+          (args.active === undefined || employee.active === args.active) &&
+          matchesText(args.query, [
+            employee.username,
+            employee.employeeId,
+            employee.email,
+            employee.phone,
+            employee.addressName,
+          ]),
+      )
+      .map((employee) => ({
+        employee_id: employee.guid,
+        username: employee.username,
+        employee_number: employee.employeeId,
+        address_name: employee.addressName,
+        address_line1: employee.addressLine1,
+        address_line2: employee.addressLine2,
+        phone: employee.phone,
+        email: employee.email,
+        language: employee.language,
+        acl: employee.acl,
+        active: employee.active,
+        workday: formatDecimal(employee.workday, 4),
+        rate: formatDecimal(employee.rate, 4),
+        currency: employee.currency?.id ?? null,
+        ccard_account_id: employee.ccardGuid,
+      })),
   };
 }
 
-export function toolListJobs(document: GncXmlDocument): {
+export function toolListJobs(
+  document: GncXmlDocument,
+  args: BusinessListFilter & { readonly owner_id?: string } = {},
+): {
   jobs: Array<{
     job_id: string;
     job_number: string;
@@ -7089,15 +7845,28 @@ export function toolListJobs(document: GncXmlDocument): {
   }>;
 } {
   return {
-    jobs: document.jobs().map((job) => ({
-      job_id: job.guid,
-      job_number: job.jobNumber,
-      name: job.name,
-      reference: job.reference,
-      owner_type: job.ownerType,
-      owner_id: job.ownerGuid,
-      active: job.active,
-    })),
+    jobs: document
+      .jobs()
+      .filter(
+        (job) =>
+          (args.active === undefined || job.active === args.active) &&
+          (args.owner_id === undefined || job.ownerGuid === args.owner_id) &&
+          matchesText(args.query, [
+            job.jobNumber,
+            job.name,
+            job.reference,
+            job.ownerGuid,
+          ]),
+      )
+      .map((job) => ({
+        job_id: job.guid,
+        job_number: job.jobNumber,
+        name: job.name,
+        reference: job.reference,
+        owner_type: job.ownerType,
+        owner_id: job.ownerGuid,
+        active: job.active,
+      })),
   };
 }
 
