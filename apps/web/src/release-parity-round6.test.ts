@@ -74,8 +74,8 @@ function post(
 }
 
 describe("release parity round 6 MCP tools", () => {
-  it("registers 174 annotated tools including auto-clear and budget Edit-menu actions", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(174);
+  it("registers 176 annotated tools including auto-clear and budget Edit-menu actions", () => {
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(176);
     const byName = new Map(MCP_TOOL_DEFINITIONS.map((tool) => [tool.name, tool]));
     for (const name of [
       "auto_clear_account",

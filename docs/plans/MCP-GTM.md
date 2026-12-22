@@ -49,13 +49,14 @@ What already exists in this repo:
   logging of MCP writes. Each tenant has one `Book` Durable Object holding isolated data for that
   tenant's books (`book_id`-scoped) and remains the credential/token
   authority; the gateway only routes tenant-scoped tokens.
-- 174 tools (`apps/web/src/mcp-tools.ts`):
-  - read/query (69): `list_accounts`, `find_account`,
+- 176 tools (`apps/web/src/mcp-tools.ts`):
+  - read/query (71): `list_accounts`, `find_account`,
     `search_transactions`, `get_transaction`, `get_account_balance`,
     `trial_balance`, `balance_sheet`, `income_statement`,
     `cash_flow_statement`, `account_summary`, `transaction_report`,
     `general_ledger`, `average_balance`, `sales_tax_summary`,
-    `business_summary`, `budget_income_statement`, `budget_balance_sheet`,
+    `business_summary`, `customer_summary`, `register_report`,
+    `budget_income_statement`, `budget_balance_sheet`,
     `capital_gains`, `chart_report`, `reconciliation_report`,
     `equity_statement`, `future_scheduled_transactions_summary`,
     `tax_schedule`, `list_lots`, `list_statements`, `get_statement`,
@@ -133,7 +134,7 @@ MCP universal gateway branch):
    production `email:` indexes, including `test3-dev.saldima.com`).
 2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
    `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
-   `openWorldHint`) for all 174 tools; `fetch_quotes` is the one external-network
+   `openWorldHint`) for all 176 tools; `fetch_quotes` is the one external-network
    tool (`openWorldHint: true`), the rest are `openWorldHint: false`; tests
    assert every tool has them.
 3. **[Closed] No reviewer-friendly login path.** Book DO internal gateway
@@ -363,7 +364,7 @@ login without moving or losing their data.
 
 - Extend `McpToolDefinition` with optional `title` and
   `annotations: { readOnlyHint, destructiveHint, openWorldHint }`, and populate
-  every one of the 174 tools:
+  every one of the 176 tools:
   - Read-only tools (`list_*`, `find_account`, `search_transactions`,
     `get_*`, reports, `convert_money`): `readOnlyHint: true`,
     `destructiveHint: false`, `openWorldHint: false`; add human-readable
@@ -523,7 +524,7 @@ for the vertical plan.
       callback `https://claude.ai/api/mcp/auth_callback`; loopback ports for
       Claude Code.
 - [x] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
-      and test them (done for all 174 tools).
+      and test them (done for all 176 tools).
 - [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
       promotion), use cases, company/contact, seven compliance attestations.
 - [x] Isolated public demo (`https://demo.saldima.com`) and reviewer demo
@@ -612,7 +613,7 @@ for the vertical plan.
 - Existing production KV email indexes backfilled for 7 tenants / 3 distinct
   customer emails; gateway fallback scans `tenant:<id>` records; test3-dev
   existing book covered by workerd test and manual KV migration.
-- Tool annotations/titles added for all MCP tools at the time (37, now 174);
+- Tool annotations/titles added for all MCP tools at the time (37, now 176);
   descriptions adjusted to remove model-instruction wording.
 - Tests added: `apps/web/src/mcp-gateway.test.ts`,
   `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
@@ -768,6 +769,17 @@ for the vertical plan.
   Journal and `search_transactions`; and File -> Export -> Export Accounts to a
   new accounts-only `.gnucash` XML file. Matrix, README, status, spec tabs,
   guide/help copy and marketplace plugin metadata updated.
+- Twelfth release parity audit/pass (2026-12-22): completed the standard
+  report/print surface against GnuCash 5.14: added the real Customer Summary
+  profit-by-customer report (`customer_summary`, web
+  `/app/reports/customer-summary`; `No Customer` row, job/chargeback owner
+  attribution, income/expense account filters, inactive/zero/sort/expense
+  options; the existing per-owner document summary remains as
+  `business_summary`), the Register/Account Report (`register_report`, web
+  `/app/reports/register` with opening/running/ending balance, transfer
+  account, memo, check number and reconcile state), and the Receipt invoice
+  print layout. Added `customer-summary` and `register` to saved report
+  configurations and updated tests/docs/marketplace metadata to 176 tools.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.
@@ -798,7 +810,7 @@ for the vertical plan.
   does not depend on approval timing.
 - **MCP spec evolution:** keep Streamable HTTP and current OAuth discovery
   metadata; avoid legacy SSE-only paths; monitor directory tool-scan changes.
-- **Tool count/quality:** 174 tools covers the shipped web book operations;
+- **Tool count/quality:** 176 tools covers the shipped web book operations;
   every tool must keep narrow descriptions and accurate side-effect
   annotations. Consider grouping or hiding rarely used write tools only if
   review feedback shows confusion, and keep the README limitations list

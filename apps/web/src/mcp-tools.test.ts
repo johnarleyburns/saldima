@@ -591,7 +591,7 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(174);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(176);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);
@@ -622,6 +622,8 @@ describe("MCP tool titles and annotations", () => {
       "average_balance",
       "sales_tax_summary",
       "business_summary",
+      "customer_summary",
+      "register_report",
       "budget_income_statement",
       "budget_balance_sheet",
       "chart_report",

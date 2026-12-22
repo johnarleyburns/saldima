@@ -49,10 +49,11 @@ early-stage foundation. As of this writing, the app has:
   explicit unposting back to drafts — plus receipts and printable invoice/bill
   pages.
 - **Financial reports** — trial balance, balance sheet, income statement,
-  cash flow statement, equity statement, General Ledger, Average Balance,
-  Sales Tax Summary (GST/VAT), account summary, transaction report,
-  Transaction Breakdown, reconciliation report,
-  Customer/Vendor/Employee/Job Owner Report, Customer/Vendor/Employee/Job
+  cash flow statement, equity statement, General Ledger, Account Report
+  (Register report), Average Balance, Sales Tax Summary (GST/VAT), account
+  summary, transaction report, Transaction Breakdown, reconciliation report,
+  Customer/Vendor/Employee/Job Owner Report, Customer Summary (profit by
+  customer, including No Customer), Customer/Vendor/Employee/Job Document
   Summary reports, future scheduled transactions summary, Capital Gains,
   Portfolio Report, Advanced Portfolio, Investment Lots, IFRS weighted-average
   cost basis, Price Scatter, Balance Forecast, A/R and A/P aging,
@@ -65,7 +66,7 @@ early-stage foundation. As of this writing, the app has:
 - A **built-in universal remote MCP connector** at
   `https://mcp.saldima.com/mcp` (one stable URL for every book; OAuth 2.1
   with dynamic client registration and per-customer root-domain login) that
-  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 174
+  Claude, ChatGPT, Codex or Gemini can connect to directly. It exposes 176
   annotated tools covering accounts, transactions/splits (including full
   transaction detail, editing and deletion, check/reference numbers,
   transaction currency, linked file/URL `doc_link`, optional split quantities
@@ -89,7 +90,8 @@ early-stage foundation. As of this writing, the app has:
   (`list_books`/`create_book`/`switch_book`), asset-owner account properties including GnuCash 5 balance limits and Auto
   interest transfer and `create_opening_balance`, `get_book_options`/`update_book_options`, online
   quote fetching (`fetch_quotes`), the core reports plus General Ledger,
-  Average Balance, Sales Tax Summary, Customer/Vendor/Employee/Job Summary,
+  Register Report (Account Report), Average Balance, Sales Tax Summary,
+  Customer Summary (profit by customer), Customer/Vendor/Employee/Job Document Summary,
   Budget Flow/Budget Chart, Budget Income Statement/Balance Sheet, charts
   (including Income/Expenses vs. Day of Week), Capital Gains, Portfolio
   Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter,
@@ -163,7 +165,9 @@ early-stage foundation. As of this writing, the app has:
   billable/chargeback entries, Bills & Invoices CSV import, printable General
   Journal, pie/line charts, Dashboard, Custom Multicolumn and Income/GST
   Statement, Auto-Clear, Copy/Estimate/All Periods budgets, Find Account with
-  Open Subaccounts, and Export Accounts to a new `.gnucash` file). Custom
+  Open Subaccounts, Export Accounts to a new `.gnucash` file, the Register
+  Account Report, Customer Summary profit report and Receipt invoice print
+  layout). Custom
   Scheme/Guile reports and online banking beyond SimpleFIN
   are out of scope and were not recreated. Arbitrary GnuCash-shaped tax codes
   are accepted and preserved, not validated against a full desktop US tax
@@ -226,9 +230,11 @@ early-stage foundation. As of this writing, the app has:
   Reverse remain available for audit-friendly removal. Both web and MCP expose
   these actions.
 - **Reports:** Trial Balance, Balance Sheet, Income Statement, Cash Flow
-  Statement, Equity Statement, General Ledger, Average Balance, Sales Tax
+  Statement, Equity Statement, General Ledger, Account Report (Register),
+  Average Balance, Sales Tax
   Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation
-  Report, Customer/Vendor/Employee/Job Owner Report, Customer/Vendor/Employee/Job Summary,
+  Report, Customer/Vendor/Employee/Job Owner Report, Customer Summary (profit
+  by customer), Customer/Vendor/Employee/Job Document Summary,
   Future Scheduled Transactions Summary, Capital Gains, Portfolio Report,
   Advanced Portfolio, Investment Lots, IFRS weighted-average cost basis,
   Price Scatter, Balance Forecast, Transaction Breakdown,
@@ -265,8 +271,8 @@ early-stage foundation. As of this writing, the app has:
   browser Print / Save as PDF pages. Posted documents are immutable ledger
   history until explicitly unposted. Settings → Company & invoice details stores
   GnuCash Book Options → Business company name/ID/address/phone/fax/website/
-  email/contact and offers four built-in print layouts — Classic, Compact,
-  Formal and Tax Invoice — with a custom footer; each document prints through
+  email/contact and offers five built-in print layouts — Classic, Compact,
+  Formal, Tax Invoice and Receipt — with a custom footer; each document prints through
   the browser's Print / Save as PDF.
 - **Investments and tools:** the Security Editor manages commodities,
   accounts can post split quantities (shares/FX), the Portfolio Report values
@@ -423,7 +429,7 @@ for the current day/month.
   require TOTP. The one-time `/internal/admin/demo-tenant` provisioning route
   is fail-closed unless `DEMO_ADMIN_TOKEN` is set; that secret was deleted
   after provisioning.
-- All 174 MCP tools include `title` and explicit `annotations`
+- All 176 MCP tools include `title` and explicit `annotations`
   (`readOnlyHint`, `destructiveHint`, `openWorldHint`) for Claude/OpenAI
   directory review.
 

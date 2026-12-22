@@ -323,6 +323,7 @@ import {
   toolCapitalGains,
   toolCashFlowStatement,
   toolChartReport,
+  toolCustomerSummary,
   toolCustomMulticolumnReport,
   toolDashboard,
   toolDueReminders,
@@ -367,6 +368,7 @@ import {
   toolPortfolioReport,
   toolPriceScatterReport,
   toolReconciliationReport,
+  toolRegisterReport,
   toolSalesTaxSummary,
   toolSearchTransactions,
   toolTaxSchedule,
@@ -483,9 +485,12 @@ import {
   budgetBalanceSheet,
   budgetIncomeStatement,
   businessSummaryReport,
+  type CustomerSummarySort,
   capitalGainsReport,
   chartReport,
+  customerSummaryReport,
   generalLedgerReport,
+  registerReport,
   salesTaxSummaryReport,
 } from "./parity-reports.ts";
 import {
@@ -1161,6 +1166,18 @@ function requiredNumberArg(args: Record<string, unknown>, key: string): number {
 function booleanArg(args: Record<string, unknown>, key: string): boolean | undefined {
   const value = args[key];
   return typeof value === "boolean" ? value : undefined;
+}
+
+function stringArrayArg(
+  args: Record<string, unknown>,
+  key: string,
+): string[] | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
+    throw new GncXmlError(`${key} must be an array of strings`);
+  }
+  return value as string[];
 }
 
 /** `amount: string | null` (`set_budget_amount`): present and either a string or an explicit `null`. */
@@ -3103,6 +3120,12 @@ export class Book {
     app.get("/app/reports/business-summary/print", (c) =>
       this.businessSummaryPage(c, true),
     );
+    app.get("/app/reports/customer-summary", (c) => this.customerSummaryPage(c));
+    app.get("/app/reports/customer-summary/print", (c) =>
+      this.customerSummaryPage(c, true),
+    );
+    app.get("/app/reports/register", (c) => this.registerReportPage(c));
+    app.get("/app/reports/register/print", (c) => this.registerReportPage(c, true));
     app.get("/app/reports/charts", (c) => this.chartReportPage(c));
     app.get("/app/reports/charts/print", (c) => this.chartReportPage(c, true));
     app.get("/app/reports/capital-gains", (c) => this.capitalGainsPage(c));
@@ -8059,6 +8082,61 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           ...(to !== undefined ? { to } : {}),
         });
       }
+      case "customer_summary": {
+        const from = stringArg(args, "from");
+        const to = stringArg(args, "to");
+        const incomeAccountIds = stringArrayArg(args, "income_account_ids");
+        const expenseAccountIds = stringArrayArg(args, "expense_account_ids");
+        const includeInactive = booleanArg(args, "include_inactive");
+        const includeZeroLines = booleanArg(args, "include_zero_lines");
+        const sortBy = stringArg(args, "sort_by");
+        const sortDescending = booleanArg(args, "sort_descending");
+        const showExpense = booleanArg(args, "show_expense");
+        if (
+          sortBy !== undefined &&
+          sortBy !== "customer" &&
+          sortBy !== "profit" &&
+          sortBy !== "markup" &&
+          sortBy !== "sales" &&
+          sortBy !== "expense"
+        ) {
+          throw new GncXmlError(
+            'sort_by must be "customer", "profit", "markup", "sales" or "expense"',
+          );
+        }
+        return toolCustomerSummary(document, {
+          ...(from !== undefined ? { from } : {}),
+          ...(to !== undefined ? { to } : {}),
+          ...(incomeAccountIds !== undefined
+            ? { income_account_ids: incomeAccountIds }
+            : {}),
+          ...(expenseAccountIds !== undefined
+            ? { expense_account_ids: expenseAccountIds }
+            : {}),
+          ...(includeInactive !== undefined
+            ? { include_inactive: includeInactive }
+            : {}),
+          ...(includeZeroLines !== undefined
+            ? { include_zero_lines: includeZeroLines }
+            : {}),
+          ...(sortBy !== undefined ? { sort_by: sortBy } : {}),
+          ...(sortDescending !== undefined ? { sort_descending: sortDescending } : {}),
+          ...(showExpense !== undefined ? { show_expense: showExpense } : {}),
+        });
+      }
+      case "register_report": {
+        const from = stringArg(args, "from");
+        const to = stringArg(args, "to");
+        const includeClosing = booleanArg(args, "include_closing");
+        const includeVoided = booleanArg(args, "include_voided");
+        return toolRegisterReport(document, {
+          account_id: requiredStringArg(args, "account_id"),
+          ...(from !== undefined ? { from } : {}),
+          ...(to !== undefined ? { to } : {}),
+          ...(includeClosing !== undefined ? { include_closing: includeClosing } : {}),
+          ...(includeVoided !== undefined ? { include_voided: includeVoided } : {}),
+        });
+      }
       case "budget_income_statement": {
         const accounts = await this.reportAccountRows(bookId);
         return toolBudgetIncomeStatement(document, accounts, {
@@ -9884,6 +9962,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "average-balance",
           "sales-tax",
           "business-summary",
+          "customer-summary",
+          "register",
           "charts",
           "capital-gains",
         ]);
@@ -15356,12 +15436,12 @@ ${
 <div class="grid">
 <div class="card"><h3 style="margin-top:0">Assets &amp; Liabilities</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/balance-sheet">Balance Sheet</a></li><li><a href="/app/reports/trial-balance">Trial Balance</a></li><li><a href="/app/reports/portfolio">Portfolio Report</a></li><li><a href="/app/reports/advanced-portfolio">Advanced Portfolio</a></li><li><a href="/app/reports/investment-lots">Investment Lots</a></li><li><a href="/app/reports/capital-gains">Capital Gains</a></li><li><a href="/app/reports/ifrs-cost-basis">IFRS Cost Basis</a></li><li><a href="/app/reports/price-scatter">Price Scatter</a></li><li><a href="/app/reports/balance-forecast">Balance Forecast</a></li><li><a href="/app/reports/average-balance">Average Balance</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">Income &amp; Expense</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/income-statement">Income Statement</a></li><li><a href="/app/reports/income-gst">Income and GST Statement</a></li><li><a href="/app/reports/cash-flow">Cash Flow Statement</a></li><li><a href="/app/reports/equity-statement">Equity Statement</a></li><li><a href="/app/reports/sales-tax">Sales Tax Summary (GST/VAT)</a></li><li><a href="/app/reports/multicolumn">Multicolumn Report (monthly)</a></li><li><a href="/app/reports/custom-multicolumn">Custom Multicolumn Report</a></li></ul></div>
-<div class="card"><h3 style="margin-top:0">Business</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/owner">Owner Report (customer/vendor/employee/job)</a></li><li><a href="/app/reports/business-summary?kind=customer">Customer Summary</a> &middot; <a href="/app/reports/business-summary?kind=vendor">Vendor</a> &middot; <a href="/app/reports/business-summary?kind=employee">Employee</a> &middot; <a href="/app/reports/business-summary?kind=job">Job</a></li><li><a href="/app/reports/ar-aging">Accounts Receivable Aging</a></li><li><a href="/app/reports/ap-aging">Accounts Payable Aging</a></li></ul></div>
-<div class="card"><h3 style="margin-top:0">More reports</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/dashboard">Dashboard</a></li><li><a href="/app/reports/general-journal">General Journal</a></li><li><a href="/app/reports/general-ledger">General Ledger</a></li><li><a href="/app/reports/account-summary">Account Summary</a></li><li><a href="/app/reports/transaction">Transaction Report</a></li><li><a href="/app/reports/transaction-breakdown">Transaction Breakdown</a></li><li><a href="/app/reports/reconciliation">Reconciliation Report</a></li><li><a href="/app/reports/future-scheduled">Future Scheduled Transactions Summary</a></li><li><a href="/app/reports/charts">Income / Expense / Assets / Liabilities / Net Worth / Cash Flow Charts</a></li><li><a href="/app/budgets">Budget Report</a> <span class="muted">(choose a budget; includes Budget Income Statement and Budget Balance Sheet)</span></li><li><a href="/app/reports/saved">Saved report configurations</a></li></ul></div>
+<div class="card"><h3 style="margin-top:0">Business</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/owner">Owner Report (customer/vendor/employee/job)</a></li><li><a href="/app/reports/customer-summary">Customer Summary (profit by customer)</a></li><li><a href="/app/reports/business-summary?kind=customer">Document Summary</a> &middot; <a href="/app/reports/business-summary?kind=vendor">Vendor</a> &middot; <a href="/app/reports/business-summary?kind=employee">Employee</a> &middot; <a href="/app/reports/business-summary?kind=job">Job</a></li><li><a href="/app/reports/ar-aging">Accounts Receivable Aging</a></li><li><a href="/app/reports/ap-aging">Accounts Payable Aging</a></li></ul></div>
+<div class="card"><h3 style="margin-top:0">More reports</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/dashboard">Dashboard</a></li><li><a href="/app/reports/general-journal">General Journal</a></li><li><a href="/app/reports/general-ledger">General Ledger</a></li><li><a href="/app/reports/register">Register Report (Account Report)</a></li><li><a href="/app/reports/account-summary">Account Summary</a></li><li><a href="/app/reports/transaction">Transaction Report</a></li><li><a href="/app/reports/transaction-breakdown">Transaction Breakdown</a></li><li><a href="/app/reports/reconciliation">Reconciliation Report</a></li><li><a href="/app/reports/future-scheduled">Future Scheduled Transactions Summary</a></li><li><a href="/app/reports/charts">Income / Expense / Assets / Liabilities / Net Worth / Cash Flow Charts</a></li><li><a href="/app/budgets">Budget Report</a> <span class="muted">(choose a budget; includes Budget Income Statement and Budget Balance Sheet)</span></li><li><a href="/app/reports/saved">Saved report configurations</a></li></ul></div>
 <div class="card"><h3 style="margin-top:0">Tax schedules</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/reports/schedule-c">Schedule C</a></li><li><a href="/app/reports/schedule-e">Schedule E</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Reshapes your own numbers into these schedules' line items -- not tax advice. See each report for the full disclaimer; CSV, Excel and TXF export links are on each schedule page.</p></div>
 <div class="card card-wide"><h3 style="margin-top:0">Export</h3><ul style="list-style:none;padding:0;margin:0"><li><a href="/app/export/xml">Download .gnucash (gzip XML)</a> &middot; <a href="/app/export/sqlite.gnucash">Download .gnucash (SQLite)</a> &middot; <a href="/app/export/accounts.gnucash">Export Accounts (new .gnucash, no transactions)</a></li><li><a href="/app/export/quickbooks.iif">Export to QuickBooks (.IIF)</a></li><li><a href="/app/export/quickbooks-coa.csv">QuickBooks Online: Chart of Accounts (CSV)</a> &middot; <a href="/app/export/quickbooks-coa.xlsx">Excel</a></li><li><a href="/app/export/quickbooks-journal.csv">QuickBooks Online: Journal Entries (CSV)</a> &middot; <a href="/app/export/quickbooks-journal.xlsx">Excel</a></li></ul><p class="muted" style="margin:0.5rem 0 0">Your full chart of accounts and every transaction, in the file format QuickBooks Desktop imports. QuickBooks Online's own Import Data screen can bring in the chart of accounts (you match up its columns as you upload); both QuickBooks Online downloads above are laid out for the common third-party importer apps (e.g. SaasAnt Transactions, Rightworks Transaction Pro) your accountant or bookkeeper may already use to bring in a whole journal &mdash; not a one-click "import into QuickBooks Online" button.</p></div>
 </div>
-<p class="muted">Closing entries from Tools &rarr; Close Book are excluded from the Income Statement and Transaction Report by default and included in Trial Balance/Balance Sheet raw balances like GnuCash. Reports include the printable General Journal, Income and GST Statement, Dashboard, Custom Multicolumn Report, and pie/line charts. GnuCash's custom Scheme/Guile and sample/eguile report variants and non-SimpleFIN online banking remain out of scope (see <a href="/app/help">Help</a> and the repo's docs/plans/gnucash-parity.md). Invoice/bill print pages use the built-in Classic, Compact, Formal or Tax Invoice layout chosen in Settings &rarr; Company &amp; invoice details, and check printing supports built-in and custom .chk formats (browser Print / Save as PDF).</p>`,
+<p class="muted">Closing entries from Tools &rarr; Close Book are excluded from the Income Statement and Transaction Report by default and included in Trial Balance/Balance Sheet raw balances like GnuCash. Reports include the printable General Journal, Income and GST Statement, Dashboard, Custom Multicolumn Report, and pie/line charts. GnuCash's custom Scheme/Guile and sample/eguile report variants and non-SimpleFIN online banking remain out of scope (see <a href="/app/help">Help</a> and the repo's docs/plans/gnucash-parity.md). Invoice/bill print pages use the built-in Classic, Compact, Formal, Tax Invoice or Receipt layout chosen in Settings &rarr; Company &amp; invoice details, and check printing supports built-in and custom .chk formats (browser Print / Save as PDF).</p>`,
       ),
       200,
     );
@@ -16305,6 +16385,257 @@ ${rows || `<tr><td colspan="7"><span class="muted">No postings in this period.</
 <div class="filter-presets"><div class="filter-group">${periodPresetLinks("/app/reports/business-summary", today, fromRaw, toRaw, { kind })}</div></div></form>
 <div class="card" style="margin-top:1rem">${body}</div>
 <p><a href="/app/reports/business-summary/print?kind=${kind}&from=${encodeURIComponent(fromRaw)}&to=${encodeURIComponent(toRaw)}">Print / Save as PDF</a> · <a href="/app/reports">Back to Reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async customerSummaryPage(c: BookContext, print = false): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const today = nowIso().slice(0, 10);
+    const { from: fromRaw, to: toRaw } = resolveDateRange(
+      c.req.query("from"),
+      c.req.query("to"),
+      today,
+    );
+    for (const [label, value] of [
+      ["from", fromRaw],
+      ["to", toRaw],
+    ] as const) {
+      if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return c.text(`${label} must be YYYY-MM-DD`, 400);
+      }
+    }
+    if (fromRaw && toRaw && toRaw < fromRaw) {
+      return c.text("to cannot be before from", 400);
+    }
+    const sortRaw = (c.req.query("sort_by") ?? "customer").trim();
+    const sortBy: CustomerSummarySort = (
+      ["customer", "profit", "markup", "sales", "expense"] as const
+    ).includes(sortRaw as CustomerSummarySort)
+      ? (sortRaw as CustomerSummarySort)
+      : "customer";
+    const sortDescending =
+      c.req.query("sort_descending") === "1" || c.req.query("sort_descending") === "on";
+    const includeInactive =
+      c.req.query("include_inactive") === "1" ||
+      c.req.query("include_inactive") === "on";
+    const includeZeroLines =
+      c.req.query("include_zero_lines") === "1" ||
+      c.req.query("include_zero_lines") === "on";
+    const showExpense = c.req.query("show_expense") !== "0";
+    const report = customerSummaryReport(document, {
+      period: {
+        ...(fromRaw ? { from: fromRaw } : {}),
+        ...(toRaw ? { to: toRaw } : {}),
+      },
+      includeInactive,
+      includeZeroLines,
+      sortBy,
+      sortDescending,
+      bookCurrency: this.bookById(bookId)?.currency ?? "USD",
+    });
+    const currencyText = (currency: { space: string; id: string }): string =>
+      currency.space === "CURRENCY" ? currency.id : `${currency.space}:${currency.id}`;
+    const expenseHeader = showExpense ? `<th class="amount">Expense</th>` : "";
+    const rows = report.rows
+      .map((row) => {
+        const customerCell =
+          row.ownerGuid === null
+            ? escapeHtml(row.name)
+            : `<a href="/app/reports/owner?kind=customer&owner=${encodeURIComponent(row.ownerGuid)}&as_of=${encodeURIComponent(toRaw || today)}">${escapeHtml(row.name)}</a>`;
+        return `<tr><td>${customerCell}</td><td>${escapeHtml(currencyText(row.currency))}</td><td class="amount">${formatReportMoney(row.profit)}</td><td class="amount">${escapeHtml(formatRational(row.markup, 2))}%</td><td class="amount">${formatReportMoney(row.sales)}</td>${showExpense ? `<td class="amount">${formatReportMoney(row.expense)}</td>` : ""}</tr>`;
+      })
+      .join("");
+    const totalsRows = report.totals
+      .map(
+        (total) =>
+          `<tr class="total grand-total"><td>Total</td><td>${escapeHtml(currencyText(total.currency))}</td><td class="amount">${formatReportMoney(total.profit)}</td><td class="amount">${escapeHtml(formatRational(total.markup, 2))}%</td><td class="amount">${formatReportMoney(total.sales)}</td>${showExpense ? `<td class="amount">${formatReportMoney(total.expense)}</td>` : ""}</tr>`,
+      )
+      .join("");
+    const columnCount = showExpense ? 6 : 5;
+    const periodLabel =
+      fromRaw || toRaw ? `${fromRaw || "the start"} to ${toRaw || "now"}` : "all time";
+    const body = `<p class="muted">Desktop GnuCash's Customer Summary: posted invoice, credit-note and chargeback-bill activity in income and expense accounts per customer, including customer jobs and "No Customer" for unassigned activity. Closing entries are excluded; markup is profit / sales.</p>
+<div style="overflow-x:auto">
+<table>
+<thead><tr><th>Customer</th><th>Currency</th><th class="amount">Profit</th><th class="amount">Markup</th><th class="amount">Sales</th>${expenseHeader}</tr></thead>
+<tbody>${rows || `<tr><td colspan="${columnCount}" class="muted">No income or expense activity in this period.</td></tr>`}${totalsRows}</tbody>
+</table>
+</div>`;
+    if (print) {
+      return c.html(
+        reportPrintPage(
+          "Customer Summary",
+          `${escapeHtml(periodLabel)}${fromRaw || toRaw ? "" : ""}`,
+          body,
+        ),
+        200,
+      );
+    }
+    const sortOptions: Array<[CustomerSummarySort, string]> = [
+      ["customer", "Customer name"],
+      ["profit", "Profit"],
+      ["markup", "Markup"],
+      ["sales", "Sales"],
+      ["expense", "Expense"],
+    ];
+    const query = new URLSearchParams();
+    if (fromRaw) query.set("from", fromRaw);
+    if (toRaw) query.set("to", toRaw);
+    query.set("sort_by", sortBy);
+    if (sortDescending) query.set("sort_descending", "on");
+    if (includeInactive) query.set("include_inactive", "on");
+    if (includeZeroLines) query.set("include_zero_lines", "on");
+    if (!showExpense) query.set("show_expense", "0");
+    return c.html(
+      this.appPage(
+        c,
+        "Customer Summary",
+        `<h1>Customer Summary</h1>
+<p class="muted">Desktop GnuCash's Customer Summary report: profit, markup, sales and expense per customer over the period, with "No Customer" for income/expense not tied to a customer invoice, job or chargeback bill.</p>
+<form method="get" action="/app/reports/customer-summary" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field"><label for="from">From</label><input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}"></div>
+<div class="filter-field"><label for="to">To</label><input id="to" name="to" type="date" value="${escapeHtml(toRaw)}"></div>
+<div class="filter-field"><label for="sort_by">Sort by</label><select id="sort_by" name="sort_by">${sortOptions.map(([value, label]) => `<option value="${value}"${value === sortBy ? " selected" : ""}>${label}</option>`).join("")}</select></div>
+<div class="filter-field"><label for="show_expense">Expense column</label><select id="show_expense" name="show_expense"><option value="1"${showExpense ? " selected" : ""}>Show</option><option value="0"${showExpense ? "" : " selected"}>Hide</option></select></div>
+<button type="submit">Apply</button>
+</div>
+<div class="filter-presets"><div class="filter-group"><label><input type="checkbox" name="sort_descending"${sortDescending ? " checked" : ""}> Descending</label><label><input type="checkbox" name="include_inactive"${includeInactive ? " checked" : ""}> Show inactive customers</label><label><input type="checkbox" name="include_zero_lines"${includeZeroLines ? " checked" : ""}> Show zero lines</label></div></div>
+</form>
+<div class="card" style="margin-top:1rem">${body}</div>
+<p><a href="/app/reports/customer-summary/print?${query.toString()}">Print / Save as PDF</a> · <a href="/app/reports/business-summary?kind=customer">Customer Document Summary</a> · <a href="/app/reports">Back to Reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async registerReportPage(c: BookContext, print = false): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const accounts = await this.reportAccountRows(bookId);
+    const today = nowIso().slice(0, 10);
+    const { from: fromRaw, to: toRaw } = resolveDateRange(
+      c.req.query("from"),
+      c.req.query("to"),
+      today,
+    );
+    for (const [label, value] of [
+      ["from", fromRaw],
+      ["to", toRaw],
+    ] as const) {
+      if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return c.text(`${label} must be YYYY-MM-DD`, 400);
+      }
+    }
+    if (fromRaw && toRaw && toRaw < fromRaw) {
+      return c.text("to cannot be before from", 400);
+    }
+    if (accounts.length === 0) {
+      return c.html(
+        this.appPage(
+          c,
+          "Register Report",
+          `<h1>Register Report</h1><p class="muted">No accounts yet.</p><p><a href="/app/reports">Back to Reports</a></p>`,
+        ),
+        200,
+      );
+    }
+    const paths = accountRowPaths(accounts);
+    const requested = (
+      c.req.query("account") ??
+      c.req.query("account_id") ??
+      ""
+    ).trim();
+    const selected =
+      accounts.find((account) => account.guid === requested) ??
+      (requested
+        ? undefined
+        : (accounts.find((account) => !account.placeholder) ?? accounts[0]));
+    if (!selected) return c.text("Account not found", 404);
+    const includeClosing = c.req.query("include_closing") !== "0";
+    const includeVoided =
+      c.req.query("include_voided") === "1" || c.req.query("include_voided") === "on";
+    const splits = await this.splitRowsInRange(bookId, {
+      accountGuid: selected.guid,
+    });
+    const report = registerReport(accounts, splits, {
+      accountGuid: selected.guid,
+      period: {
+        ...(fromRaw ? { from: fromRaw } : {}),
+        ...(toRaw ? { to: toRaw } : {}),
+      },
+      includeClosing,
+      includeVoided,
+    });
+    const rows = report.rows
+      .map((row) => {
+        const description = row.transactionGuid
+          ? `<a href="/app/journal/${encodeURIComponent(row.transactionGuid)}">${escapeHtml(row.description)}</a>`
+          : escapeHtml(row.description);
+        return `<tr><td>${escapeHtml(row.date.slice(0, 10))}</td><td>${escapeHtml(row.num)}</td><td>${description}</td><td>${escapeHtml(row.memo)}</td><td>${escapeHtml(row.transferAccount)}</td><td>${escapeHtml(row.reconcileState ?? "")}</td><td class="amount">${formatReportMoney(row.amount)}</td><td class="amount">${formatReportMoney(row.balance)}</td></tr>`;
+      })
+      .join("");
+    const periodLabel =
+      fromRaw || toRaw ? `${fromRaw || "the start"} to ${toRaw || "now"}` : "all time";
+    const body = `<p class="muted">Desktop GnuCash's Register report (Account Report) for ${escapeHtml(paths.get(selected.guid) ?? selected.name)}: postings in date order with transfer account, check number, memo, reconcile state and cumulative running balance.</p>
+<div style="overflow-x:auto">
+<table>
+<thead><tr><th>Date</th><th>Num</th><th>Description</th><th>Memo</th><th>Transfer</th><th>R</th><th class="amount">Amount</th><th class="amount">Balance</th></tr></thead>
+<tbody>
+<tr><td colspan="7">Opening balance</td><td class="amount">${formatReportMoney(report.openingBalance)}</td></tr>
+${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></tr>`}
+<tr class="total"><td colspan="6">Period debits / credits</td><td class="amount">${formatReportMoney(report.totalDebits)} / ${formatReportMoney(report.totalCredits)}</td><td class="amount">${formatReportMoney(report.endingBalance)}</td></tr>
+</tbody>
+</table>
+</div>`;
+    const accountOptions = accounts
+      .map((account) => {
+        const label = paths.get(account.guid) ?? account.name;
+        return `<option value="${escapeHtml(account.guid)}"${account.guid === selected.guid ? " selected" : ""}>${escapeHtml(label)}</option>`;
+      })
+      .join("");
+    if (print) {
+      return c.html(
+        reportPrintPage(
+          "Register Report",
+          `${escapeHtml(selected.name)} · ${escapeHtml(periodLabel)}`,
+          body,
+        ),
+        200,
+      );
+    }
+    const query = new URLSearchParams();
+    query.set("account", selected.guid);
+    if (fromRaw) query.set("from", fromRaw);
+    if (toRaw) query.set("to", toRaw);
+    if (!includeClosing) query.set("include_closing", "0");
+    if (includeVoided) query.set("include_voided", "1");
+    return c.html(
+      this.appPage(
+        c,
+        "Register Report",
+        `<h1>Register Report</h1>
+<p class="muted">Desktop GnuCash's Account Report / Register report: one account's postings with check number, description, memo, transfer account, reconcile state and running balance.</p>
+<form method="get" action="/app/reports/register" class="card filter-bar">
+<div class="filter-fields">
+<div class="filter-field"><label for="account">Account</label><select id="account" name="account">${accountOptions}</select></div>
+<div class="filter-field"><label for="from">From</label><input id="from" name="from" type="date" value="${escapeHtml(fromRaw)}"></div>
+<div class="filter-field"><label for="to">To</label><input id="to" name="to" type="date" value="${escapeHtml(toRaw)}"></div>
+<button type="submit">Apply</button>
+</div>
+<div class="filter-presets"><div class="filter-group">${periodPresetLinks("/app/reports/register", today, fromRaw, toRaw, { account: selected.guid })}</div></div>
+</form>
+<div class="card" style="margin-top:1rem">${body}</div>
+<p><a href="/app/reports/register/print?${query.toString()}">Print / Save as PDF</a> · <a href="/app/journal?account=${encodeURIComponent(selected.guid)}">Open interactive register</a> · <a href="/app/reports">Back to Reports</a></p>`,
       ),
       200,
     );
@@ -17869,6 +18200,9 @@ ${
     let notes = "";
     let isCreditNote = false;
     let isEmployeeVoucher = false;
+    let receiptReceivableGuid: string | null = null;
+    let receiptPostLotGuid: string | null = null;
+    let receiptCustomerInvoice = false;
     let lines: Array<{
       description: string;
       date: string;
@@ -17899,6 +18233,9 @@ ${
       posted = invoice.datePosted;
       notes = invoice.notes;
       isCreditNote = invoice.isCreditNote;
+      receiptReceivableGuid = invoice.receivableAccountGuid;
+      receiptPostLotGuid = invoice.postLotGuid;
+      receiptCustomerInvoice = !invoice.isCreditNote;
       lines = document.invoiceEntries(guid).map((entry) => ({
         description: entry.description,
         date: entry.date,
@@ -18006,6 +18343,7 @@ ${companyContact.length > 0 ? `<div class="muted">${escapeHtml(companyContact.jo
       compact: "Compact",
       formal: "Formal",
       tax: "Tax Invoice",
+      receipt: "Receipt",
     };
     const styleLinks = `<div class="no-print" style="margin-bottom:1rem;font-size:0.9rem">Layout: ${INVOICE_PRINT_STYLES.map((candidate) => `<a href="?style=${candidate}"${candidate === style ? ' style="font-weight:700"' : ""}>${styleLabel[candidate]}</a>`).join(" · ")} · <a href="/app/settings#business">Default layout</a></div>`;
     let body: string;
@@ -18034,6 +18372,33 @@ ${footerBlock}`;
 <div style="text-align:right"><div style="font-size:1.6rem;font-weight:700;letter-spacing:0.04em">${escapeHtml(taxBanner)}</div>${metaBlock}</div></div>
 <div style="margin:1rem 0">${partyBlock}</div>
 ${tableBlock}${notesBlock}${footerBlock}`;
+    } else if (style === "receipt") {
+      if (!receiptCustomerInvoice) {
+        body = `${styleLinks}<div class="card"><p>This Receipt layout is designed for customer (sales) invoices only.</p></div>`;
+      } else {
+        const receiptBalance =
+          receiptReceivableGuid && receiptPostLotGuid
+            ? document.lotBalance(receiptReceivableGuid, receiptPostLotGuid)
+            : null;
+        const paid =
+          posted !== null && receiptBalance !== null && receiptBalance.num <= 0n;
+        const amountDue =
+          receiptBalance === null
+            ? total
+            : receiptBalance.num > 0n
+              ? receiptBalance
+              : money(0n);
+        body = `${styleLinks}
+<div style="display:flex;justify-content:space-between;gap:1.5rem;flex-wrap:wrap;padding-bottom:0.75rem;border-bottom:2px solid #17171d;margin-bottom:1rem">${companyBlock}
+<div style="text-align:right"><div style="font-size:1.6rem;font-weight:700;letter-spacing:0.04em">RECEIPT</div>${metaBlock}</div></div>
+<div style="margin-bottom:1rem">${partyBlock}</div>
+${tableBlock}
+<div style="margin-top:1rem;text-align:right">
+<div><strong>Amount Due:</strong> ${escapeHtml(formatMoney(amountDue, 100n))}</div>
+${paid ? `<div><strong>Payment received, thank you!</strong></div>` : ""}
+</div>
+${notesBlock}${footerBlock}`;
+      }
     } else {
       body = `${styleLinks}
 <div style="display:flex;justify-content:space-between;gap:2rem;flex-wrap:wrap;margin-bottom:1.5rem">
@@ -18075,7 +18440,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Reports",
-        "Saldima's Reports page includes Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Equity Statement, General Ledger, Average Balance, Sales Tax Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation Report, Customer/Vendor/Employee/Job Owner Report, Customer/Vendor/Employee/Job Summary, Future Scheduled Transactions Summary, Transaction Breakdown, Capital Gains, Portfolio Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter, Balance Forecast, A/R and A/P Aging, Monthly Multicolumn reports, Saved report configurations, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts, Budget Reports plus Budget Income Statement and Budget Balance Sheet (from each Budget) and Schedule C/E tax schedules with CSV/Excel/TXF exports. Each report page has its own date range or as-of date and a Print / Save as PDF link; the five core reports (Balance Sheet, Income Statement, Trial Balance, Account Summary, Transaction Report) also accept optional Report-currency conversion, and Multicolumn Reports accept a report currency on MCP. Closing entries from Close Book are excluded from Income Statement and Transaction Report by default. The Reports hub also includes the printable General Journal, Income and GST Statement, Dashboard, Custom Multicolumn Report and pie/line chart variants. Custom Scheme/Guile reports and sample/eguile report variants remain out of scope (see the repo's docs/research/scheme-custom-reports.md feasibility investigation and docs/plans/gnucash-parity.md).",
+        "Saldima's Reports page includes Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Equity Statement, General Ledger, Account Report (Register report for any account), Average Balance, Sales Tax Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation Report, Customer/Vendor/Employee/Job Owner Report, Customer Summary (profit by customer), Customer/Vendor/Employee/Job Document Summary, Future Scheduled Transactions Summary, Transaction Breakdown, Capital Gains, Portfolio Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter, Balance Forecast, A/R and A/P Aging, Monthly Multicolumn reports, Saved report configurations, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts, Budget Reports plus Budget Income Statement and Budget Balance Sheet (from each Budget) and Schedule C/E tax schedules with CSV/Excel/TXF exports. Each report page has its own date range or as-of date and a Print / Save as PDF link; the five core reports (Balance Sheet, Income Statement, Trial Balance, Account Summary, Transaction Report) also accept optional Report-currency conversion, and Multicolumn Reports accept a report currency on MCP. Closing entries from Close Book are excluded from Income Statement and Transaction Report by default. The Reports hub also includes the printable General Journal, Income and GST Statement, Dashboard, Custom Multicolumn Report and pie/line chart variants. Custom Scheme/Guile reports and sample/eguile report variants remain out of scope (see the repo's docs/research/scheme-custom-reports.md feasibility investigation and docs/plans/gnucash-parity.md).",
       ],
       [
         "Tools, securities and investments",
@@ -18087,7 +18452,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Invoices, bills and receipts",
-        "Customers, vendors, employees and jobs hold their full GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, shipping address, billing terms, tax-included override/tax table, discount percentage and credit limit; employees include address, rate, workday, language, access control and credit card; jobs carry owner, reference, number and active state. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; lines support optional tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, headers carry a document currency, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal or Tax Invoice layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact and a custom footer. Business lists carry Find-style filters, Invoices/Bills Due Reminders live at Due reminders, and the Lots page links each lot to an editor for its title, notes and linked splits. Receipts capture an expense and image together on the web.",
+        "Customers, vendors, employees and jobs hold their full GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, shipping address, billing terms, tax-included override/tax table, discount percentage and credit limit; employees include address, rate, workday, language, access control and credit card; jobs carry owner, reference, number and active state. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; lines support optional tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, headers carry a document currency, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal, Tax Invoice or Receipt layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact and a custom footer. Business lists carry Find-style filters, Invoices/Bills Due Reminders live at Due reminders, and the Lots page links each lot to an editor for its title, notes and linked splits. Receipts capture an expense and image together on the web.",
       ],
       [
         "Budgets, prices and conversion",
@@ -23322,7 +23687,7 @@ ${businessSaved ? `<p class="notice">Company, invoice and Book Options settings 
 <label for="company_email">Company email address</label><input id="company_email" name="company_email" type="email" value="${escapeHtml(info.companyEmail)}">
 <label for="company_contact_person">Company contact person</label><input id="company_contact_person" name="company_contact_person" value="${escapeHtml(info.companyContactPerson)}">
 <label for="invoice_style">Invoice / bill print layout</label>
-<select id="invoice_style" name="invoice_style">${INVOICE_PRINT_STYLES.map((style) => `<option value="${style}"${style === info.invoiceStyle ? " selected" : ""}>${style === "classic" ? "Classic" : style === "compact" ? "Compact" : style === "formal" ? "Formal" : "Tax Invoice"}</option>`).join("")}</select>
+<select id="invoice_style" name="invoice_style">${INVOICE_PRINT_STYLES.map((style) => `<option value="${style}"${style === info.invoiceStyle ? " selected" : ""}>${style === "classic" ? "Classic" : style === "compact" ? "Compact" : style === "formal" ? "Formal" : style === "tax" ? "Tax Invoice" : "Receipt"}</option>`).join("")}</select>
 <label for="invoice_footer">Invoice / bill footer</label><textarea id="invoice_footer" name="invoice_footer" rows="2" maxlength="500">${escapeHtml(info.invoiceFooter)}</textarea>
 <button type="submit" class="secondary">Save company details</button>
 </form>
@@ -31228,7 +31593,9 @@ ${this.securityExtraFields(commodity)}
       ["general-ledger", "General Ledger"],
       ["average-balance", "Average Balance"],
       ["sales-tax", "Sales Tax Summary (GST/VAT)"],
-      ["business-summary", "Customer/Vendor/Employee/Job Summary"],
+      ["business-summary", "Customer/Vendor/Employee/Job Document Summary"],
+      ["customer-summary", "Customer Summary (profit by customer)"],
+      ["register", "Register Report"],
       [
         "charts",
         "Income / Expense / Assets / Liabilities / Net Worth / Cash Flow Charts",
@@ -31301,6 +31668,8 @@ ${this.securityExtraFields(commodity)}
       "average-balance",
       "sales-tax",
       "business-summary",
+      "customer-summary",
+      "register",
       "charts",
       "capital-gains",
     ]);
