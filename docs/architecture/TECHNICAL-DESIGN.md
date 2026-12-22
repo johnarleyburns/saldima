@@ -10,10 +10,11 @@
 > SQLite accounting storage described below. GnuCash XML is canonical; SQLite
 > books can be imported and also exported (web `/app/export/sqlite.gnucash`;
 > both XML and SQLite are lossless GnuCash formats). The universal MCP connector
-> lives at `https://mcp.saldima.com/mcp` (158 tools; business/report CRUD,
+> lives at `https://mcp.saldima.com/mcp` (161 tools; business/report CRUD,
 > transaction detail/edit/delete, Close Book, recorded statements, lots and
 > prepayments, credit notes/unposting, stock splits and trading exchanges,
-> full account Income Tax Info and Opening Balance helper, Book Options
+> account Income Tax Info fields, GnuCash 5 balance limits/Auto interest transfer
+and Opening Balance helper, Book Options
 > company details, online quote fetching,
 > budget/reconciliation/future-scheduled/aging/portfolio/owner/equity/General
 > Ledger/Average Balance/Sales Tax/Business Summary/Budget Statement/Capital

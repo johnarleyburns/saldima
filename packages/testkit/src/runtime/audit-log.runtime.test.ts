@@ -496,9 +496,32 @@ describe("gcw_audit_log (workerd)", () => {
     });
     expect(voided.status).toBe(302);
 
-    const deleted = await form(
+    // The used expense account is now guarded against deletion because its
+    // voided transaction still references it; delete a fresh empty account
+    // to exercise the audited delete-account path.
+    const guarded = await form(
       stub,
       `/app/accounts/${throwawayGuid}/delete`,
+      cookie,
+      {},
+    );
+    expect(guarded.status).toBe(200);
+    expect(await guarded.text()).toContain(
+      "This account has transactions and cannot be deleted.",
+    );
+    const deletable = await form(stub, "/app/accounts", cookie, {
+      name: "Deletable Empty Expense",
+      type: "EXPENSE",
+      parent: "",
+    });
+    expect(deletable.status).toBe(302);
+    const afterDeletable = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const deletableGuid = accountGuid(afterDeletable, "Deletable Empty Expense");
+    const deleted = await form(
+      stub,
+      `/app/accounts/${deletableGuid}/delete`,
       cookie,
       {},
     );
@@ -516,8 +539,8 @@ describe("gcw_audit_log (workerd)", () => {
     expect(byAction.get("void_transaction")).toMatchObject({ ref_guid: txGuid });
     expect(byAction.get("void_transaction")?.description).toContain("test void");
     const deleteRow = byAction.get("delete_account");
-    expect(deleteRow).toMatchObject({ ref_guid: throwawayGuid });
-    expect(deleteRow?.description).toContain("Throwaway Expense");
+    expect(deleteRow).toMatchObject({ ref_guid: deletableGuid });
+    expect(deleteRow?.description).toContain("Deletable Empty Expense");
   });
 
   it("logs post_invoice through create_customer -> create_invoice -> create_invoice_line -> post_invoice", async () => {

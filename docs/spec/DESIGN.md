@@ -19,16 +19,20 @@ High-level and low-level design behind the spec. TypeScript on Cloudflare Worker
 > scoped internally by `book_id`; the R2 key layout, routes and queries are
 > all `book_id`-scoped accordingly.
 >
-> **Current production deltas (2026-12-21):** one existing `saldima-dev`
+> **Also superseded (billing/lifecycle):** refunds are not offered, passkeys are
+> not built, and inactive data retention is seven years rather than seven-day
+> deletion.
+>
+> **Current production deltas (2026-12-22):** one existing `saldima-dev`
 > Worker serves apex `saldima.com/*` + wildcard `*.saldima.com/*`; new signups
 > use `<name>.saldima.com` (no `-dev` suffix) while old hosts remain intact.
-> Universal MCP at `https://mcp.saldima.com/mcp` has 158 annotated tools
+> Universal MCP at `https://mcp.saldima.com/mcp` has 161 annotated tools
 > (including transaction detail/edit/delete, full customer/vendor fields and
 > full employee/job fields, billing terms, tax tables, draft/post/unpost invoices, bills, job
 > invoices, vendor job bills, employee vouchers and credit notes with draft
 > header/line editing, lot payments, overpayments/prepayments, credit
 > application/refunds and lot listing, stock splits and trading-account
-> exchanges, full account Income Tax Info/equity-type/Opening Balance helper,
+> exchanges, account Income Tax Info fields/GnuCash 5 balance limits/equity-type/Opening Balance helper,
 > Book Options company details, online quote fetching,
 > account/budget/price/statement/security CRUD, budget notes/default
 > budget, scheduled formulas/postpone, General Ledger, Average Balance, Sales Tax

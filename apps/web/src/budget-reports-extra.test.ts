@@ -86,5 +86,14 @@ describe("Budget Flow and Budget Chart reports", () => {
     expect(
       budgetChartReport(accounts, new Map(), { runningSum: true }).accounts,
     ).toEqual([]);
+    // Selecting a parent account charts its leaf descendants.
+    const parentFiltered = budgetChartReport(accounts, cells, {
+      runningSum: false,
+      accountGuid: "p",
+    });
+    expect(parentFiltered.accounts.map((account) => account.account_id)).toEqual([
+      "f",
+      "r",
+    ]);
   });
 });

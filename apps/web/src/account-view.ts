@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { GncXmlDocument, XmlAccount } from "@saldima/gnucash";
+import { formatRational, type GncXmlDocument, type XmlAccount } from "@saldima/gnucash";
 
 /**
  * An account shaped for API/tool consumption: the same fields the `/app/accounts`
@@ -21,6 +21,10 @@ export interface AccountView {
   readonly hidden: boolean;
   readonly currency: string | null;
   readonly equityType: string | null;
+  readonly higherBalanceLimit: string | null;
+  readonly lowerBalanceLimit: string | null;
+  readonly balanceLimitIncludesSubaccounts: boolean;
+  readonly autoInterestTransfer: boolean;
   readonly taxRelated: boolean;
   readonly taxUsCode: string | null;
   readonly taxUsPayerNameSource: string | null;
@@ -180,6 +184,16 @@ export function toAccountView(
     hidden: account.hidden,
     currency: account.commodity?.id ?? null,
     equityType: account.equityType,
+    higherBalanceLimit:
+      account.higherBalanceLimit === null
+        ? null
+        : formatRational(account.higherBalanceLimit),
+    lowerBalanceLimit:
+      account.lowerBalanceLimit === null
+        ? null
+        : formatRational(account.lowerBalanceLimit),
+    balanceLimitIncludesSubaccounts: account.balanceLimitIncludesSubaccounts,
+    autoInterestTransfer: account.autoInterestTransfer,
     taxRelated: account.taxRelated,
     taxUsCode: account.taxUsCode,
     taxUsPayerNameSource: account.taxUsPayerNameSource,

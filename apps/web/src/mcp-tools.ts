@@ -53,7 +53,7 @@ import {
 } from "@saldima/gnucash";
 import { type AccountView, accountPathOrGuid, toAccountView } from "./account-view.ts";
 import { budgetChartReport, budgetFlowReport } from "./budget-reports-extra.ts";
-import { ownerReport } from "./business-reports.ts";
+import { documentAgingReport, ownerReport } from "./business-reports.ts";
 import {
   balanceForecastReport,
   transactionBreakdownReport,
@@ -78,7 +78,6 @@ import {
 } from "./parity-reports.ts";
 import {
   type AgingReport,
-  agingReport,
   budgetReport,
   type EquityStatementReport,
   type EquityStatementRow,
@@ -331,6 +330,58 @@ const RAW_TOOL_DEFINITIONS = [
     ),
   },
   {
+    name: "create_lot",
+    description:
+      "Desktop GnuCash's Lots editor: creates a lot on a STOCK/MUTUAL or RECEIVABLE/PAYABLE (or other non-placeholder) account, then link splits with assign_split_lot. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        account_id: { type: "string", description: "Lot's account guid." },
+        title: { type: "string", description: "Optional lot title." },
+        notes: { type: "string", description: "Optional lot notes." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["account_id"],
+    ),
+  },
+  {
+    name: "delete_lot",
+    description:
+      "Desktop GnuCash's Lots editor: deletes an empty lot (refused while any split still references it). Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        lot_id: { type: "string", description: "From list_lots." },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without deleting. Default false.",
+        },
+      },
+      ["lot_id"],
+    ),
+  },
+  {
+    name: "assign_split_lot",
+    description:
+      "Desktop GnuCash's Lots editor: links a transaction split to a lot on the same account, or clears the assignment with lot_id null. The lot's account must match the split's account. Use dry_run to preview.",
+    inputSchema: schema(
+      {
+        transaction_id: { type: "string", description: "From search_transactions." },
+        split_id: { type: "string", description: "Split guid from get_transaction." },
+        lot_id: {
+          type: ["string", "null"],
+          description: "Lot guid to assign, or null to unlink.",
+        },
+        dry_run: {
+          type: "boolean",
+          description: "Preview without saving. Default false.",
+        },
+      },
+      ["transaction_id", "split_id", "lot_id"],
+    ),
+  },
+  {
     name: "list_statements",
     description:
       "List recorded statements (Saldima-specific; see the saldima-mcp create_statement tool), optionally filtered to one account.",
@@ -527,6 +578,26 @@ const RAW_TOOL_DEFINITIONS = [
           type: ["string", "null"],
           description:
             'GnuCash equity-type slot (e.g. "opening-balance"), or null for none.',
+        },
+        higher_balance_limit: {
+          type: ["string", "null"],
+          description:
+            "GnuCash 5 higher balance warning limit in the account's commodity, decimal text; null clears.",
+        },
+        lower_balance_limit: {
+          type: ["string", "null"],
+          description:
+            "GnuCash 5 lower balance warning limit in the account's commodity, decimal text; null clears.",
+        },
+        balance_limit_includes_subaccounts: {
+          type: "boolean",
+          description:
+            "Whether the balance limits include descendant accounts' balances.",
+        },
+        auto_interest_transfer: {
+          type: "boolean",
+          description:
+            "GnuCash account Auto interest transfer flag (prompt for interest when reconciling).",
         },
         tax_related: {
           type: "boolean",
@@ -1778,9 +1849,9 @@ const RAW_TOOL_DEFINITIONS = [
       },
       customer_id: {
         type: "string",
-        description: "Restrict to one customer/owner guid.",
+        description: "Restrict to one customer/job owner guid.",
       },
-      owner_type: { type: "string", enum: ["gncCustomer", "gncJob", "gncEmployee"] },
+      owner_type: { type: "string", enum: ["gncCustomer", "gncJob"] },
       status: { type: "string", enum: ["draft", "posted", "paid", "unpaid"] },
       from: {
         type: "string",
@@ -2141,7 +2212,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_account",
     description:
-      "Updates an existing account in place: name, type, parent, code, description, notes, color, hidden/placeholder flags, or tax_line code for Schedule C/E mapping. Use dry_run to preview without saving.",
+      "Updates an existing account in place: name, type, parent, code, description, notes, color, hidden/placeholder flags, GnuCash 5 balance limits, auto-interest flag, or tax_line code for Schedule C/E mapping. Use dry_run to preview without saving.",
     inputSchema: schema(
       {
         account_id: { type: "string", description: "From list_accounts/find_account." },
@@ -2174,6 +2245,24 @@ const RAW_TOOL_DEFINITIONS = [
           type: ["string", "null"],
           description:
             'GnuCash equity-type slot (e.g. "opening-balance"), or null to clear.',
+        },
+        higher_balance_limit: {
+          type: ["string", "null"],
+          description:
+            "GnuCash 5 higher balance warning limit, decimal text; null clears.",
+        },
+        lower_balance_limit: {
+          type: ["string", "null"],
+          description:
+            "GnuCash 5 lower balance warning limit, decimal text; null clears.",
+        },
+        balance_limit_includes_subaccounts: {
+          type: "boolean",
+          description: "Whether balance limits include descendant accounts' balances.",
+        },
+        auto_interest_transfer: {
+          type: "boolean",
+          description: "GnuCash account Auto interest transfer flag.",
         },
         tax_related: {
           type: "boolean",
@@ -2398,6 +2487,7 @@ const RAW_TOOL_DEFINITIONS = [
         shipping_fax: { type: "string" },
         shipping_email: { type: "string" },
         notes: { type: "string" },
+        active: { type: "boolean", description: "Active customer flag. Default true." },
         currency: {
           type: "string",
           description: "ISO 4217 code; defaults to book currency.",
@@ -2517,6 +2607,7 @@ const RAW_TOOL_DEFINITIONS = [
         fax: { type: "string" },
         email: { type: "string" },
         notes: { type: "string" },
+        active: { type: "boolean", description: "Active vendor flag. Default true." },
         currency: {
           type: "string",
           description: "ISO 4217 code; defaults to book currency.",
@@ -2654,6 +2745,10 @@ const RAW_TOOL_DEFINITIONS = [
           description: "Billing-terms guid, or null to clear.",
         },
         billing_id: { type: "string", description: "Customer reference / PO." },
+        currency: {
+          type: "string",
+          description: "ISO 4217 document currency, e.g. USD or EUR.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -2896,6 +2991,10 @@ const RAW_TOOL_DEFINITIONS = [
           description: "Billing-terms guid, or null to clear.",
         },
         billing_id: { type: "string", description: "Vendor reference / PO." },
+        currency: {
+          type: "string",
+          description: "ISO 4217 document currency, e.g. USD or EUR.",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without saving. Default false.",
@@ -3486,6 +3585,12 @@ const RAW_TOOL_DEFINITIONS = [
             "ar-aging",
             "ap-aging",
             "portfolio",
+            "advanced-portfolio",
+            "investment-lots",
+            "ifrs-cost-basis",
+            "price-scatter",
+            "balance-forecast",
+            "transaction-breakdown",
             "owner",
             "equity-statement",
             "multicolumn",
@@ -3707,10 +3812,18 @@ const RAW_TOOL_DEFINITIONS = [
           type: "string",
           description: "Human-facing employee number/ID (not the GUID).",
         },
+        employee_id: {
+          type: "string",
+          description:
+            "Alias for employee_number accepted for compatibility with older clients; prefer employee_number.",
+        },
         address_name: { type: "string" },
         address_line1: { type: "string" },
         address_line2: { type: "string" },
+        address_line3: { type: "string" },
+        address_line4: { type: "string" },
         phone: { type: "string" },
+        fax: { type: "string" },
         email: { type: "string" },
         language: { type: "string" },
         acl: { type: "string" },
@@ -3735,10 +3848,18 @@ const RAW_TOOL_DEFINITIONS = [
           type: "string",
           description: "Replacement human-facing employee number/ID.",
         },
+        new_employee_id: {
+          type: "string",
+          description:
+            "Alias for employee_number accepted for compatibility with older clients; prefer employee_number.",
+        },
         address_name: { type: "string" },
         address_line1: { type: "string" },
         address_line2: { type: "string" },
+        address_line3: { type: "string" },
+        address_line4: { type: "string" },
         phone: { type: "string" },
+        fax: { type: "string" },
         email: { type: "string" },
         language: { type: "string" },
         acl: { type: "string" },
@@ -3868,7 +3989,7 @@ const TOOL_METADATA = {
   update_book_options: {
     title: "Update book options",
     readOnly: false,
-    destructive: false,
+    destructive: true,
   },
   fetch_quotes: { title: "Fetch online quotes", readOnly: false, destructive: false },
   advanced_portfolio: {
@@ -4227,17 +4348,17 @@ const TOOL_METADATA = {
   check_and_repair: {
     title: "Check & Repair accounts",
     readOnly: false,
-    destructive: false,
+    destructive: true,
   },
   renumber_subaccounts: {
     title: "Renumber subaccounts",
     readOnly: false,
-    destructive: false,
+    destructive: true,
   },
   cascade_account_properties: {
     title: "Cascade account values",
     readOnly: false,
-    destructive: false,
+    destructive: true,
   },
   import_accounts: {
     title: "Import accounts from CSV",
@@ -4254,7 +4375,14 @@ const TOOL_METADATA = {
     readOnly: false,
     destructive: false,
   },
-  update_lot: { title: "Update lot", readOnly: false, destructive: false },
+  update_lot: { title: "Update lot", readOnly: false, destructive: true },
+  create_lot: { title: "Create lot", readOnly: false, destructive: false },
+  delete_lot: { title: "Delete lot", readOnly: false, destructive: true },
+  assign_split_lot: {
+    title: "Assign split to lot",
+    readOnly: false,
+    destructive: true,
+  },
   record_interest_payment: {
     title: "Record interest payment",
     readOnly: false,
@@ -4683,18 +4811,40 @@ export function toolListBudgets(document: GncXmlDocument): {
     period_count: number;
     recurrence: unknown;
     is_default: boolean;
+    notes: Array<{
+      account_id: string;
+      period_index: number;
+      note: string;
+    }>;
   }>;
 } {
   const defaultBudgetId = document.defaultBudgetGuid();
+  const accountGuids = document.accounts().map((account) => account.guid);
   return {
-    budgets: document.budgets().map((budget) => ({
-      budget_id: budget.guid,
-      name: budget.name,
-      description: budget.description,
-      period_count: budget.periodCount,
-      recurrence: budget.recurrence,
-      is_default: budget.guid === defaultBudgetId,
-    })),
+    budgets: document.budgets().map((budget) => {
+      const notes: Array<{
+        account_id: string;
+        period_index: number;
+        note: string;
+      }> = [];
+      for (const accountGuid of accountGuids) {
+        for (let periodIndex = 0; periodIndex < budget.periodCount; periodIndex += 1) {
+          const note = document.budgetNote(budget.guid, accountGuid, periodIndex);
+          if (note !== null) {
+            notes.push({ account_id: accountGuid, period_index: periodIndex, note });
+          }
+        }
+      }
+      return {
+        budget_id: budget.guid,
+        name: budget.name,
+        description: budget.description,
+        period_count: budget.periodCount,
+        recurrence: budget.recurrence,
+        is_default: budget.guid === defaultBudgetId,
+        notes,
+      };
+    }),
   };
 }
 
@@ -6864,34 +7014,7 @@ export function toolAgingReport(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
     throw new GncXmlError("as_of must be YYYY-MM-DD");
   }
-  const items = (args.kind === "receivable" ? document.invoices() : document.bills())
-    .filter((entry) => entry.datePosted !== null)
-    .map((entry) => {
-      const isInvoice = args.kind === "receivable";
-      const terms = entry.termsGuid ? document.billTerm(entry.termsGuid) : undefined;
-      const base = (entry.datePosted ?? entry.dateOpened).slice(0, 10);
-      const dueDate = businessDueDate(terms, base);
-      return {
-        guid: entry.guid,
-        kind: (isInvoice ? "invoice" : "bill") as "invoice" | "bill",
-        number: isInvoice
-          ? (entry as XmlInvoice).invoiceNumber
-          : (entry as XmlBill).billNumber,
-        party: isInvoice
-          ? (document.customer((entry as XmlInvoice).customerGuid)?.name ??
-            "Unknown client")
-          : (document.vendor((entry as XmlBill).vendorGuid)?.name ?? "Unknown vendor"),
-        date: entry.dateOpened.slice(0, 10),
-        dueDate,
-        total: isInvoice
-          ? invoiceTotal(document, entry as XmlInvoice)
-          : billTotal(document, entry as XmlBill),
-        outstanding: isInvoice
-          ? invoiceOutstandingBalance(document, entry as XmlInvoice)
-          : billOutstandingBalance(document, entry as XmlBill),
-      };
-    });
-  return agingReportJson(agingReport(items, args.kind, asOf));
+  return agingReportJson(documentAgingReport(document, args.kind, asOf));
 }
 
 export function toolOwnerReport(

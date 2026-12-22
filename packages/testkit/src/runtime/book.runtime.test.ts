@@ -996,7 +996,7 @@ describe("Book Connect AI setup guide", () => {
     expect(response.headers.get("location")).toBe("/app/login");
   });
 
-  it("walks through Claude and ChatGPT step by step with the universal Saldima connector address", async () => {
+  it("walks through Claude, ChatGPT and Gemini step by step with the universal Saldima connector address", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-connect-ai-guide"));
     const { cookie } = await setUpOwnerAndSignIn(stub, "connect-ai-guide@example.test");
 
@@ -1018,8 +1018,12 @@ describe("Book Connect AI setup guide", () => {
     expect(html).toContain("Developer mode");
     expect(html).toContain('href="https://chatgpt.com"');
 
-    // Claude's and ChatGPT's menus are outside this app; say so rather than
-    // presenting their labels as guaranteed.
+    expect(html).toContain('<h2 id="gemini" style="margin-top:0">Gemini</h2>');
+    expect(html).toContain("Connected apps");
+    expect(html).toContain('href="https://gemini.google.com"');
+
+    // Assistant menus are outside this app; say so rather than presenting
+    // their labels as guaranteed.
     expect(html).toContain("menu names change from time to time");
 
     // Saldima's own side of the flow, which this app controls exactly.
@@ -1389,9 +1393,9 @@ describe("Hierarchical main menu", () => {
     expect(html).toContain('href="https://chatgpt.com"');
 
     // The step every connector hits on Saldima's own side, and a way to the
-    // full guide, in both the Claude and ChatGPT popovers.
+    // full guide, in all three provider popovers.
     expect(html.split("click <strong>Approve</strong>").length - 1).toBe(2);
-    expect(html.split('href="/app/help/connect-ai#').length - 1).toBe(2);
+    expect(html.split('href="/app/help/connect-ai#').length - 1).toBe(3);
 
     expect(html).toContain("Settings → Connected apps");
     expect(html).toContain('href="https://gemini.google.com"');

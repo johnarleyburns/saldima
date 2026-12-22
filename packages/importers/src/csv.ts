@@ -303,13 +303,20 @@ export function serializeCsv(rows: readonly ImportRow[]): string {
   const header = ["Date", "Description", "Memo", "Amount", "Category", "Reference"];
   const lines = [header.join(",")];
   for (const row of rows) {
+    const category =
+      row.category ||
+      (row.splits.length > 0
+        ? row.splits
+            .map((split) => `${split.category}=${formatMoney(split.amount, 100n)}`)
+            .join("; ")
+        : "");
     lines.push(
       [
         row.date,
         row.payee,
         row.memo,
         formatMoney(row.amount, 100n),
-        row.category,
+        category,
         row.reference,
       ]
         .map(escapeCsvCell)

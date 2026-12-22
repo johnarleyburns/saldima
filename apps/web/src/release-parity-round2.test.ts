@@ -87,8 +87,8 @@ function accountRows(document: GncXmlDocument): Array<{
 }
 
 describe("release parity round 2 MCP tools", () => {
-  it("exposes all 158 annotated tools including the new GnuCash menu tools", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(158);
+  it("exposes all 161 annotated tools including the new GnuCash menu tools", () => {
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(161);
     const names = new Set(MCP_TOOL_DEFINITIONS.map((tool) => tool.name));
     for (const name of [
       "check_and_repair",

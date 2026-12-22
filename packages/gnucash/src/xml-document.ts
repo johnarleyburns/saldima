@@ -45,6 +45,7 @@ import {
   multiplyMoney,
   negateMoney,
   normalizeMoney,
+  parseDecimal,
 } from "./money.ts";
 import {
   addDays,
@@ -155,6 +156,19 @@ export interface XmlAccount {
    * against). `null` when unset.
    */
   readonly equityType: string | null;
+  /**
+   * GnuCash 5's `balance-limit` KVP frame: the higher/lower balance
+   * warnings shown on the chart of accounts, plus whether descendants are
+   * included. Numeric slots are exact rational values; `null` when unset.
+   */
+  readonly higherBalanceLimit: Money | null;
+  readonly lowerBalanceLimit: Money | null;
+  readonly balanceLimitIncludesSubaccounts: boolean;
+  /**
+   * GnuCash's `reconcile-info/auto-interest-transfer` flag: prompt for an
+   * interest transaction before reconciling. `false` when unset.
+   */
+  readonly autoInterestTransfer: boolean;
   /**
    * Real desktop GnuCash's own "Income Tax Info" flag (`tax-related`, a
    * flat KVP slot -- confirmed against `libgnucash/engine/Account.cpp`'s
@@ -550,6 +564,7 @@ export interface CreateCustomerInput {
   readonly shippingFax?: string;
   readonly shippingEmail?: string;
   readonly notes?: string;
+  readonly active?: boolean;
   readonly currency: CommodityRef;
   readonly termsGuid?: string | null;
   readonly taxIncluded?: TaxIncludedMode;
@@ -675,6 +690,7 @@ export interface UpdateInvoiceInput {
   readonly billingId?: string;
   readonly ownerType?: string;
   readonly creditNote?: boolean;
+  readonly currency?: CommodityRef;
 }
 
 /** Draft-only line edits for an open invoice. */
@@ -726,6 +742,7 @@ export interface CreateVendorInput {
   readonly fax?: string;
   readonly email?: string;
   readonly notes?: string;
+  readonly active?: boolean;
   readonly currency: CommodityRef;
   readonly termsGuid?: string | null;
   readonly taxIncluded?: TaxIncludedMode;
@@ -842,6 +859,7 @@ export interface UpdateBillInput {
   readonly billingId?: string;
   readonly ownerType?: string;
   readonly creditNote?: boolean;
+  readonly currency?: CommodityRef;
 }
 
 /** Draft-only line edits for an open bill. */
@@ -926,7 +944,10 @@ export interface XmlEmployee {
   readonly addressName: string;
   readonly addressLine1: string;
   readonly addressLine2: string;
+  readonly addressLine3: string;
+  readonly addressLine4: string;
   readonly phone: string;
+  readonly fax: string;
   readonly email: string;
   readonly language: string;
   readonly acl: string;
@@ -943,7 +964,10 @@ export interface CreateEmployeeInput {
   readonly addressName?: string;
   readonly addressLine1?: string;
   readonly addressLine2?: string;
+  readonly addressLine3?: string;
+  readonly addressLine4?: string;
   readonly phone?: string;
+  readonly fax?: string;
   readonly email?: string;
   readonly language?: string;
   readonly acl?: string;
@@ -960,7 +984,10 @@ export interface UpdateEmployeeInput {
   readonly addressName?: string;
   readonly addressLine1?: string;
   readonly addressLine2?: string;
+  readonly addressLine3?: string;
+  readonly addressLine4?: string;
   readonly phone?: string;
+  readonly fax?: string;
   readonly email?: string;
   readonly language?: string;
   readonly acl?: string;
@@ -1013,6 +1040,10 @@ export interface CreateAccountInput {
   readonly hidden?: boolean;
   readonly placeholder?: boolean;
   readonly equityType?: string | null;
+  readonly higherBalanceLimit?: Money | null;
+  readonly lowerBalanceLimit?: Money | null;
+  readonly balanceLimitIncludesSubaccounts?: boolean;
+  readonly autoInterestTransfer?: boolean;
   readonly taxRelated?: boolean;
   readonly taxUsCode?: string | null;
   readonly taxUsPayerNameSource?: string | null;
@@ -1036,6 +1067,14 @@ export interface UpdateAccountInput {
    * (`null`) the account's `equity-type` slot.
    */
   readonly equityType?: string | null;
+  /** Sets or clears the `balance-limit/higher-value` numeric frame entry. */
+  readonly higherBalanceLimit?: Money | null;
+  /** Sets or clears the `balance-limit/lower-value` numeric frame entry. */
+  readonly lowerBalanceLimit?: Money | null;
+  /** Sets GnuCash's `balance-limit/inlude-sub-accts` boolean frame entry. */
+  readonly balanceLimitIncludesSubaccounts?: boolean;
+  /** Sets GnuCash's `reconcile-info/auto-interest-transfer` boolean frame entry. */
+  readonly autoInterestTransfer?: boolean;
   /**
    * Sets the flat `tax-related` flag independently of the tax code.
    * Passing `taxUsCode` without `taxRelated` keeps the convenience
@@ -1697,7 +1736,7 @@ function updateTemplateSplitNode(
  * formula's evaluated magnitude, carrying the sign of the stored split
  * value (GnuCash's debit/credit formulas are always positive magnitudes).
  */
-function effectiveScheduledSplitValue(split: XmlScheduledSplit): Money {
+export function effectiveScheduledSplitValue(split: XmlScheduledSplit): Money {
   if (split.formula === undefined) return split.value;
   const evaluated = evaluateScheduledFormula(split.formula);
   const magnitude = evaluated.num < 0n ? negateMoney(evaluated) : evaluated;
@@ -1750,6 +1789,51 @@ function frameSlotValue(
       ]),
     ),
   );
+}
+
+/** Parses a frame's numeric entry as an exact rational, or null when absent/malformed. */
+function readFrameMoney(
+  owner: XmlNode,
+  frameKey: string,
+  entryKey: string,
+): Money | null {
+  const raw = readFrameSlotEntries(owner, frameKey).get(entryKey)?.trim();
+  if (!raw) return null;
+  try {
+    return raw.includes("/") ? rational(raw) : parseDecimal(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a frame's boolean entry (`true`/`1`), false when absent or malformed. */
+function readFrameBoolean(owner: XmlNode, frameKey: string, entryKey: string): boolean {
+  const raw = readFrameSlotEntries(owner, frameKey).get(entryKey)?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
+}
+
+/**
+ * Updates only the named entries inside a KVP frame, preserving unknown
+ * entries; removes the frame slot once it has no entries left.
+ */
+function updateKvpFrame(
+  slots: XmlNode,
+  frameKey: string,
+  changes: ReadonlyArray<{
+    readonly key: string;
+    readonly type: string;
+    readonly value: string | null;
+  }>,
+): void {
+  const existingFrame = findFrameValue(slots, frameKey);
+  const hasSet = changes.some((change) => change.value !== null);
+  if (!existingFrame && !hasSet) return;
+  const frame = existingFrame ?? findOrCreateFrameValue(slots, frameKey);
+  for (const change of changes) {
+    if (change.value === null) removeFrameEntry(frame, change.key);
+    else setFrameEntry(frame, change.key, change.type, change.value);
+  }
+  pruneEmptyFrameSlot(slots, frameKey);
 }
 
 /** Reads a nested KVP frame slot (e.g. `sched-xaction`) as a flat key -> text map. */
@@ -2951,6 +3035,18 @@ export class GncXmlDocument {
       hidden: readBooleanSlot(accountNode, "hidden"),
       placeholder: readBooleanSlot(accountNode, "placeholder"),
       equityType: readStringSlot(accountNode, "equity-type"),
+      higherBalanceLimit: readFrameMoney(accountNode, "balance-limit", "higher-value"),
+      lowerBalanceLimit: readFrameMoney(accountNode, "balance-limit", "lower-value"),
+      balanceLimitIncludesSubaccounts: readFrameBoolean(
+        accountNode,
+        "balance-limit",
+        "inlude-sub-accts",
+      ),
+      autoInterestTransfer: readFrameBoolean(
+        accountNode,
+        "reconcile-info",
+        "auto-interest-transfer",
+      ),
       taxRelated: readBooleanSlot(accountNode, "tax-related"),
       taxUsCode: readFrameSlotEntries(accountNode, "tax-US").get("code") ?? null,
       taxUsPayerNameSource:
@@ -3015,7 +3111,11 @@ export class GncXmlDocument {
       input.taxRelated !== undefined ||
       input.taxUsCode !== undefined ||
       input.taxUsPayerNameSource !== undefined ||
-      input.taxUsCopyNumber !== undefined
+      input.taxUsCopyNumber !== undefined ||
+      input.higherBalanceLimit !== undefined ||
+      input.lowerBalanceLimit !== undefined ||
+      input.balanceLimitIncludesSubaccounts !== undefined ||
+      input.autoInterestTransfer !== undefined
     ) {
       this.updateAccount(guid, {
         ...(input.taxRelated !== undefined ? { taxRelated: input.taxRelated } : {}),
@@ -3025,6 +3125,20 @@ export class GncXmlDocument {
           : {}),
         ...(input.taxUsCopyNumber !== undefined
           ? { taxUsCopyNumber: input.taxUsCopyNumber }
+          : {}),
+        ...(input.higherBalanceLimit !== undefined
+          ? { higherBalanceLimit: input.higherBalanceLimit }
+          : {}),
+        ...(input.lowerBalanceLimit !== undefined
+          ? { lowerBalanceLimit: input.lowerBalanceLimit }
+          : {}),
+        ...(input.balanceLimitIncludesSubaccounts !== undefined
+          ? {
+              balanceLimitIncludesSubaccounts: input.balanceLimitIncludesSubaccounts,
+            }
+          : {}),
+        ...(input.autoInterestTransfer !== undefined
+          ? { autoInterestTransfer: input.autoInterestTransfer }
           : {}),
       });
     }
@@ -3114,7 +3228,11 @@ export class GncXmlDocument {
       patch.taxUsPayerNameSource !== undefined ||
       patch.taxUsCopyNumber !== undefined ||
       patch.notes !== undefined ||
-      patch.color !== undefined
+      patch.color !== undefined ||
+      patch.higherBalanceLimit !== undefined ||
+      patch.lowerBalanceLimit !== undefined ||
+      patch.balanceLimitIncludesSubaccounts !== undefined ||
+      patch.autoInterestTransfer !== undefined
     ) {
       const slots = this.ensureAccountSlots(guid, accountNode);
       if (patch.hidden !== undefined) setBooleanSlot(slots, "hidden", patch.hidden);
@@ -3130,6 +3248,56 @@ export class GncXmlDocument {
         patch.taxUsCopyNumber !== undefined
       ) {
         this.setTaxUsFields(slots, patch);
+      }
+      if (
+        patch.higherBalanceLimit !== undefined ||
+        patch.lowerBalanceLimit !== undefined ||
+        patch.balanceLimitIncludesSubaccounts !== undefined
+      ) {
+        updateKvpFrame(slots, "balance-limit", [
+          ...(patch.higherBalanceLimit !== undefined
+            ? [
+                {
+                  key: "higher-value",
+                  type: "numeric",
+                  value:
+                    patch.higherBalanceLimit === null
+                      ? null
+                      : rationalText(patch.higherBalanceLimit),
+                },
+              ]
+            : []),
+          ...(patch.lowerBalanceLimit !== undefined
+            ? [
+                {
+                  key: "lower-value",
+                  type: "numeric",
+                  value:
+                    patch.lowerBalanceLimit === null
+                      ? null
+                      : rationalText(patch.lowerBalanceLimit),
+                },
+              ]
+            : []),
+          ...(patch.balanceLimitIncludesSubaccounts !== undefined
+            ? [
+                {
+                  key: "inlude-sub-accts",
+                  type: "string",
+                  value: patch.balanceLimitIncludesSubaccounts ? "true" : null,
+                },
+              ]
+            : []),
+        ]);
+      }
+      if (patch.autoInterestTransfer !== undefined) {
+        updateKvpFrame(slots, "reconcile-info", [
+          {
+            key: "auto-interest-transfer",
+            type: "string",
+            value: patch.autoInterestTransfer ? "true" : null,
+          },
+        ]);
       }
       if (patch.notes !== undefined) {
         setStringSlot(slots, "notes", patch.notes ? patch.notes : null);
@@ -5131,13 +5299,61 @@ export class GncXmlDocument {
       guidNode("lot:id", guid),
       ...(entries.length > 0 ? [node("lot:slots", {}, entries)] : []),
     ]);
-    let lotsNode = first(accountNode, "lots");
-    if (!lotsNode) {
-      lotsNode = node("act:lots", {}, []);
-      accountNode.children.push(lotsNode);
-    }
+    const lotsNode = this.ensureAccountLots(accountGuid, accountNode);
     lotsNode.children.push(lotNode);
     return this.readLot(lotNode, accountGuid);
+  }
+
+  /**
+   * `first(accountNode, "lots")`, creating and recording a new `<act:lots>`
+   * in `accountOrder` when the account had none. Without recording it in
+   * `accountOrder`, a lot created on a fresh account would be dropped by
+   * `serializeChunks()`'s columnar account renderer.
+   */
+  private ensureAccountLots(guid: string, accountNode: XmlNode): XmlNode {
+    const existing = first(accountNode, "lots");
+    if (existing) return existing;
+    const created = node("act:lots", {}, []);
+    accountNode.children.push(created);
+    this.accountOrder.get(guid)?.push({ extra: created });
+    return created;
+  }
+
+  /**
+   * Deletes an empty lot (desktop GnuCash's Lots editor delete action).
+   * Refuses while any split still references the lot so book data is never
+   * silently orphaned; callers unlink splits first. Removes the containing
+   * `<act:lots>` wrapper once its last lot is gone.
+   */
+  deleteLot(guid: string): XmlLot {
+    this.assertRichFeature("lots");
+    for (const [accountGuid, accountNode] of this.accountNodes) {
+      const lotsNode = first(accountNode, "lots");
+      if (!lotsNode) continue;
+      const lotNode = children(lotsNode, "lot").find(
+        (candidate) => decoded(first(candidate, "id")) === guid,
+      );
+      if (!lotNode) continue;
+      const lot = this.readLot(lotNode, accountGuid);
+      for (const transaction of this.transactions()) {
+        if (transaction.splits.some((split) => split.lotGuid === guid)) {
+          throw new GncXmlError(
+            `lot ${guid} still has splits assigned; unlink them before deleting it`,
+          );
+        }
+      }
+      removeChild(lotsNode, lotNode);
+      if (children(lotsNode, "lot").length === 0) {
+        removeChild(accountNode, lotsNode);
+        const order = this.accountOrder.get(accountGuid);
+        const index = order?.findIndex(
+          (slot) => "extra" in slot && slot.extra === lotsNode,
+        );
+        if (order && index !== undefined && index !== -1) order.splice(index, 1);
+      }
+      return lot;
+    }
+    throw new GncXmlError(`unknown lot ${guid}`);
   }
 
   /**
@@ -5185,6 +5401,14 @@ export class GncXmlDocument {
     if (lotGuid === null) {
       this.splitLotNode.delete(splitIndex);
     } else {
+      const lot = this.lot(lotGuid);
+      if (!lot) throw new GncXmlError(`unknown lot ${lotGuid}`);
+      const split = this.splitTable.get(splitIndex);
+      if (split.accountGuid !== lot.accountGuid) {
+        throw new GncXmlError(
+          `lot ${lotGuid} belongs to a different account than split ${splitGuid}`,
+        );
+      }
       this.splitLotNode.set(splitIndex, guidNode("split:lot", lotGuid));
     }
   }
@@ -5505,7 +5729,10 @@ export class GncXmlDocument {
       addressName: addressField("name"),
       addressLine1: addressField("addr1"),
       addressLine2: addressField("addr2"),
+      addressLine3: addressField("addr3"),
+      addressLine4: addressField("addr4"),
       phone: addressField("phone"),
+      fax: addressField("fax"),
       email: addressField("email"),
       language: decoded(first(node_, "language")) || "en",
       acl: decoded(first(node_, "acl")) || "all",
@@ -5532,7 +5759,10 @@ export class GncXmlDocument {
         leaf("addr:name", input.addressName ?? ""),
         leaf("addr:addr1", input.addressLine1 ?? ""),
         leaf("addr:addr2", input.addressLine2 ?? ""),
+        leaf("addr:addr3", input.addressLine3 ?? ""),
+        leaf("addr:addr4", input.addressLine4 ?? ""),
         leaf("addr:phone", input.phone ?? ""),
+        leaf("addr:fax", input.fax ?? ""),
         leaf("addr:email", input.email ?? ""),
       ]),
       leaf("employee:language", input.language ?? "en"),
@@ -5593,7 +5823,10 @@ export class GncXmlDocument {
       ["addressName", "addr:name"],
       ["addressLine1", "addr:addr1"],
       ["addressLine2", "addr:addr2"],
+      ["addressLine3", "addr:addr3"],
+      ["addressLine4", "addr:addr4"],
       ["phone", "addr:phone"],
+      ["fax", "addr:fax"],
       ["email", "addr:email"],
     ];
     if (addressFields.some(([key]) => patch[key] !== undefined)) {
@@ -5707,10 +5940,21 @@ export class GncXmlDocument {
     return this.readJob(node_);
   }
 
+  jobInUse(guid: string): boolean {
+    return [...this.invoices(), ...this.bills()].some(
+      (document) => document.ownerType === "gncJob" && document.ownerGuid === guid,
+    );
+  }
+
   deleteJob(guid: string): void {
     this.assertRichFeature("jobs");
     const node_ = this.jobNodes.get(guid);
     if (!node_) return;
+    if (this.jobInUse(guid)) {
+      throw new GncXmlError(
+        "This job is referenced by an invoice or bill and cannot be deleted.",
+      );
+    }
     removeChild(this.book, node_);
     this.jobNodes.delete(guid);
   }
@@ -6431,7 +6675,7 @@ export class GncXmlDocument {
       leaf("cust:notes", input.notes ?? ""),
       ...(input.termsGuid ? [guidNode("cust:terms", input.termsGuid)] : []),
       leaf("cust:taxincluded", input.taxIncluded ?? "USEGLOBAL"),
-      leaf("cust:active", "1"),
+      leaf("cust:active", input.active === false ? "0" : "1"),
       leaf("cust:discount", rationalText(input.discount ?? money(0n))),
       leaf("cust:credit", rationalText(input.creditLimit ?? money(0n))),
       commodityNode("cust:currency", input.currency),
@@ -6800,6 +7044,9 @@ export class GncXmlDocument {
     if (patch.notes !== undefined) {
       setLeafText(invoiceNode, "notes", patch.notes);
     }
+    if (patch.currency !== undefined) {
+      setCommodityNode(invoiceNode, "invoice:currency", patch.currency);
+    }
     return this.readInvoice(invoiceNode);
   }
 
@@ -7084,7 +7331,7 @@ export class GncXmlDocument {
       leaf("vendor:notes", input.notes ?? ""),
       ...(input.termsGuid ? [guidNode("vendor:terms", input.termsGuid)] : []),
       leaf("vendor:taxincluded", input.taxIncluded ?? "USEGLOBAL"),
-      leaf("vendor:active", "1"),
+      leaf("vendor:active", input.active === false ? "0" : "1"),
       commodityNode("vendor:currency", input.currency),
       leaf("vendor:use-tt", input.taxOverride ? "1" : "0"),
       ...(input.taxTableGuid ? [guidNode("vendor:taxtable", input.taxTableGuid)] : []),
@@ -7334,6 +7581,9 @@ export class GncXmlDocument {
     }
     if (patch.notes !== undefined) {
       setLeafText(billNode, "notes", patch.notes);
+    }
+    if (patch.currency !== undefined) {
+      setCommodityNode(billNode, "invoice:currency", patch.currency);
     }
     return this.readBill(billNode);
   }

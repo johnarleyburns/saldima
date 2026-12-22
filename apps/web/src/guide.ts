@@ -73,7 +73,7 @@ const STEPS: readonly GuideStep[] = [
     id: "create-your-first-book",
     heading: "Create your first book",
     body: `<p class="section-lede">Every book starts at its own setup page (the one-time link your signup email, or your self-hosted install, gives you). One form creates the owner account <em>and</em> the book together: pick a starter chart of accounts, then set your name, email and password. Saldima then requires two-factor authentication before you can sign in -- there's no way to skip it, even on a brand-new book.</p>
-<p>Picking "Personal" here seeds a small starter chart of accounts (Assets, Liabilities, Equity, Income, Expenses, with a checking and savings account already under Assets:Bank) so Accounts and the Journal aren't empty on your very first visit. Other templates (Small Business, Freelancer, Airbnb Host and more) seed a chart shaped for that kind of book instead.</p>`,
+<p>Picking "Personal" here seeds a small starter chart of accounts (Assets, Liabilities, Equity, Income, Expenses, with a checking and savings account already under Assets:Bank) so Accounts and the Journal aren't empty on your very first visit. Other templates (Small business, Freelancer / consultant, Property rental, Insurance agency and more) seed a chart shaped for that kind of book instead.</p>`,
     shots: [
       {
         file: "guide-setup",
@@ -243,7 +243,7 @@ ${STEPS.map(stepSection).join("\n")}
 
 <section class="marketing">
 <h2>What's next</h2>
-<p class="section-lede">Your book is always yours: Accounts &rarr; Export downloads a complete, lossless <code>.gnucash</code> file (plus GnuCash's account-tree CSV and per-account QIF and CSV exports) any time, subscribed or not. Once you're signed in, the menu's Connect AI section adds your book to Claude, ChatGPT or Gemini for free, over a connection only you approve -- Help has a full step-by-step setup guide for each. And Help itself (in the menu, on every signed-in page) keeps this same chapter structure, written for whichever screen you're already looking at.</p>
+<p class="section-lede">Your book is always yours: Accounts &rarr; Export downloads a complete, lossless <code>.gnucash</code> file (plus GnuCash's account-tree CSV and per-account QIF and CSV exports) any time, subscribed or not. Once you're signed in, the menu's Connect AI section adds your book to Claude, ChatGPT or Gemini for free, over a connection only you approve -- Help has a full step-by-step setup guide for each. And Help itself (in the menu on every signed-in page) keeps a concise chapter-by-chapter reference for the same app.</p>
 <p class="section-lede">Saldima also backs up your books automatically: the 30 most recent encrypted versions per company are available in Settings &rarr; Backups, encrypted daily copies rotate in a separate backup bucket for 30 days, and a separate write-only archive keeps one encrypted copy per book per month indefinitely. Restoring a backup creates a new version instead of overwriting existing data.</p>
 <a class="cta" href="/signup">Start your book — $5/month</a>
 <a class="cta secondary" href="/signin">Sign in to your book</a>

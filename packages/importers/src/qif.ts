@@ -133,6 +133,10 @@ export function serializeQif(rows: readonly ImportRow[]): string {
     if (row.memo) lines.push(`M${row.memo}`);
     if (row.reference) lines.push(`N${row.reference}`);
     if (row.category) lines.push(`L${row.category}`);
+    for (const split of row.splits) {
+      lines.push(`S${split.category}`);
+      lines.push(`$${formatMoney(split.amount, 100n)}`);
+    }
     lines.push("^");
   }
   return `${lines.join("\n")}\n`;

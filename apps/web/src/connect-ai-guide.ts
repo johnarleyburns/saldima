@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // The /app/help/connect-ai page body: a step-by-step guide to adding this
-// book's built-in MCP connector to Claude or ChatGPT. Kept framework-free
+// book's built-in MCP connector to Claude, ChatGPT or Gemini. Kept framework-free
 // and pure (plain string in, HTML string out) so book.ts only has to supply
 // the real `/mcp` address -- built from the request's own origin exactly the
 // way `appPage()`'s nav popovers already build it -- and wrap it in the app
@@ -22,20 +22,20 @@ import { escapeHtml } from "./auth.ts";
 export function connectAiGuideBody(mcpUrl: string): string {
   const address = `<code>${escapeHtml(mcpUrl)}</code>`;
   return `<h1>Connect an AI assistant</h1>
-<p class="muted">Every Saldima book includes a connector that lets Claude or ChatGPT read your accounts and reports, and, when you ask, record transactions for you. It uses the open Model Context Protocol (MCP), so other MCP-compatible assistants work too. It's included in your plan.</p>
+<p class="muted">Every Saldima book includes a connector that lets Claude, ChatGPT or Gemini read your accounts and reports, and, when you ask, record transactions for you. It uses the open Model Context Protocol (MCP), so other MCP-compatible assistants work too. It's included in your plan.</p>
 
 <div class="card" style="margin-bottom:1rem">
 <h2 id="address" style="margin-top:0">Saldima connector address</h2>
 <p>${address}</p>
-<p class="muted">This is the one Saldima connector address for every book. Paste it into Claude or ChatGPT below, then sign in with your Saldima email, password and 6-digit code and choose this book. You don't need a client ID or secret: the assistant registers itself.</p>
+<p class="muted">This is the one Saldima connector address for every book. Paste it into Claude, ChatGPT or Gemini below, then sign in with your Saldima email, password and 6-digit code and choose this book. You don't need a client ID or secret: the assistant registers itself.</p>
 </div>
 
 <div class="card" style="margin-bottom:1rem">
 <h2 style="margin-top:0">Before you start</h2>
 <ul>
-<li>You need a Claude or ChatGPT account whose plan allows custom connectors. Not every plan does. If you can't find the option described below, check your plan with Claude or ChatGPT.</li>
+<li>You need an account whose plan allows custom connectors (for Claude, ChatGPT or Gemini). Not every plan does. If you can't find the option described below, check your plan with that provider.</li>
 <li>Have your Saldima email, password and authenticator app ready. You'll sign in to Saldima once, during setup; if your email has more than one book, enter this book's address too.</li>
-<li>Claude's and ChatGPT's menu names change from time to time. The steps below say what to look for. If a label looks different, look for <strong>Connectors</strong> (or <strong>Apps</strong>) and an option to add a <strong>custom</strong> connector.</li>
+<li>Your assistant's menu names change from time to time. The steps below say what to look for. If a label looks different, look for <strong>Connectors</strong> (or <strong>Apps</strong>) and an option to add a <strong>custom</strong> connector.</li>
 </ul>
 </div>
 
@@ -61,6 +61,16 @@ export function connectAiGuideBody(mcpUrl: string): string {
 <li>For the name, enter <strong>Saldima</strong>. For the MCP server URL, paste <a href="#address">your connector address</a> from the top of this page. For authentication, choose <strong>OAuth</strong>. Confirm that you trust this connector.</li>
 <li>Click <strong>Create</strong>. A Saldima sign-in window opens: follow <a href="#approve">Approve on Saldima</a> below.</li>
 <li>Start a new chat, open the <strong>+</strong> or tools menu in the message box, and choose <strong>Saldima</strong>.</li>
+</ol>
+</div>
+
+<div class="card" style="margin-bottom:1rem">
+<h2 id="gemini" style="margin-top:0">Gemini</h2>
+<ol>
+<li>Go to <a href="https://gemini.google.com" target="_blank" rel="noopener noreferrer">gemini.google.com</a> and sign in.</li>
+<li>Open <strong>Settings</strong>, then <strong>Connected apps</strong>.</li>
+<li>Choose the option to connect a custom third-party MCP server, name it <strong>Saldima</strong>, and paste <a href="#address">your connector address</a> from the top of this page. Confirm that you trust this server.</li>
+<li>A Saldima sign-in window opens: follow <a href="#approve">Approve on Saldima</a> below.</li>
 </ol>
 </div>
 

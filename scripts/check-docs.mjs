@@ -20,6 +20,7 @@ const REQUIRED = [
   "docs/integrations/stripe-and-email.md",
   "docs/spec/SPEC.md",
   "docs/spec/DESIGN.md",
+  "docs/spec/INTERFACE.md",
   "docs/spec/GO-TO-MARKET.md",
 ];
 
