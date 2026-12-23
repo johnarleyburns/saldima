@@ -504,6 +504,16 @@ test("bank-link backfill: real click path -- a normal sync misses older history,
     const from = new Date(Date.now() - 100 * 86400 * 1000).toISOString().slice(0, 10);
     await page.getByLabel("From").fill(from);
     await page.getByLabel("To").fill(today);
+    // Hold htmx's step requests until the first state has been seen: on a
+    // fast server the whole chain can finish before the first assertion.
+    let releaseSteps = (): void => {};
+    const stepsReleased = new Promise<void>((resolve) => {
+      releaseSteps = resolve;
+    });
+    await page.route(/\/backfill\/[^/]+\/step$/, async (route) => {
+      await stepsReleased;
+      await route.continue();
+    });
     await page.getByRole("button", { name: "Start backfill" }).click();
 
     // The server-rendered progress page's very first state, before htmx's
@@ -513,6 +523,7 @@ test("bank-link backfill: real click path -- a normal sync misses older history,
     // happened to assemble itself in one server-side loop.
     await expect(page.getByText(/Month 1 of \d+/)).toBeVisible();
     await expect(page.locator("progress")).toBeVisible();
+    releaseSteps();
 
     // The real htmx chain: each month is its own real request/response
     // round trip against this real local `wrangler dev` process, driving
