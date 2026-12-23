@@ -18,16 +18,20 @@
 > Job Rate, Business Linked Documents, the 176-tool universal MCP connector, built-in
 > invoice/bill print layouts (including Receipt), Customer Summary, Register
 > report and the Register Account Report are shipped; saved report
-> configurations cover all 34 report pages. Statement import covers QIF, CSV,
+> configurations cover all 34 report pages, save same-name updates in place
+> and can be edited/renamed; Settings → Preferences stores per-book/user
+> GnuCash Business defaults (tax-included pricing, accumulate splits,
+> due-reminder look-ahead). Statement import covers QIF, CSV,
 > OFX/QFX and MT940 bank transactions.
 > Custom Scheme/Guile reports and online banking beyond SimpleFIN are out of
 scope. All in-scope parity items are shipped, including automatic FIFO lot
 scrubbing/capital-gain posting, arbitrary GnuCash-shaped tax codes, custom
 `.chk` and multi-check formats, per-payee Import Map rules with local history
 suggestions, all Book Options/counters, Reconcile Include Sub-accounts,
-session/accounting-period preferences, full Security Editor fields, Stock
+session/accounting-period and GnuCash Business preferences (tax-included defaults, accumulate splits, due-reminder days), full Security Editor fields, Stock
 Transaction Assistant, billable/chargeback entries, Bills & Invoices CSV
-import, printable General Journal, pie/line charts, Dashboard, Custom
+import, printable General Journal, pie/line charts, Net Worth &amp;
+Income/Expense barchart and linechart variants and day-of-week pie charts, Dashboard, Custom
 Multicolumn and Income and GST Statement, Find Account search, Open Subaccounts,
 Auto-Clear, Copy/Estimate/All Periods budget actions and Export Accounts to a
 new `.gnucash` file (see `docs/plans/gnucash-parity.md`).
@@ -106,8 +110,8 @@ Must match GnuCash expectations:
 - Columns: Account, Type, Code, Balance (and Total when rolled up). Web shows
   Balance from the ledger; mobile hides Balance until the register exists.
 - Placeholders render as folder rows and cannot receive postings.
-- Hidden accounts stay visible in the tree but are excluded from pickers and
-  reports unless "Show hidden" is on.
+- Hidden accounts stay visible in the tree and in register account pickers
+  (as in GnuCash); new-document pickers omit hidden accounts.
 - Siblings sort alphabetically; drag-to-reparent on web, long-press menu on
   mobile.
 - Context menu: New Account, Edit Account, Delete Account, Expand All, Collapse

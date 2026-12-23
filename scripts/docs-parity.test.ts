@@ -56,6 +56,9 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
       "line_id",
       "rate",
       "use_split_action_for_number",
+      "accumulate_splits",
+      "days_ahead",
+      "report_id",
     ]);
     for (const match of parity.matchAll(/`([a-z][a-z0-9_]+)`/g)) {
       const name = match[1] ?? "";

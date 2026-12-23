@@ -103,6 +103,24 @@ import { type StatementView, toStatementView } from "./statement-view.ts";
 /** This app's fixed display/parsing fraction for every amount an MCP write tool handles. */
 const FRACTION = 100n;
 
+/**
+ * GnuCash per-user Business preferences that affect new documents and
+ * posting. Defaults match GnuCash's own preferences schema: tax is included
+ * in invoice/bill pricing by default, and multiple lines posting to the same
+ * account are accumulated into one split.
+ */
+export interface BusinessPreferences {
+  readonly invoiceTaxIncluded: boolean;
+  readonly billTaxIncluded: boolean;
+  readonly accumulateSplits: boolean;
+}
+
+const DEFAULT_BUSINESS_PREFERENCES: BusinessPreferences = {
+  invoiceTaxIncluded: true,
+  billTaxIncluded: true,
+  accumulateSplits: true,
+};
+
 function parseAmount(label: string, text: string): Money {
   try {
     return parseMoneyHalfUp(text, FRACTION);
@@ -2632,66 +2650,68 @@ export function toolCreateCustomer(
   const name = args.name.trim();
   if (!name || name.length > 200) throw new GncXmlError("Enter a name.");
   const currency = normalizeCurrencyCode(args.currency ?? defaultCurrency);
-  const customerNumber =
-    args.customer_number?.trim() || document.nextCounterFormatted("customer");
+  const customerNumber = args.customer_number?.trim();
+  const input = {
+    name,
+    ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
+    ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
+    ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
+    ...(args.address_line3 !== undefined ? { addressLine3: args.address_line3 } : {}),
+    ...(args.address_line4 !== undefined ? { addressLine4: args.address_line4 } : {}),
+    ...(args.phone !== undefined ? { phone: args.phone } : {}),
+    ...(args.fax !== undefined ? { fax: args.fax } : {}),
+    ...(args.email !== undefined ? { email: args.email } : {}),
+    ...(args.shipping_address_name !== undefined
+      ? { shippingAddressName: args.shipping_address_name }
+      : {}),
+    ...(args.shipping_address_line1 !== undefined
+      ? { shippingAddressLine1: args.shipping_address_line1 }
+      : {}),
+    ...(args.shipping_address_line2 !== undefined
+      ? { shippingAddressLine2: args.shipping_address_line2 }
+      : {}),
+    ...(args.shipping_address_line3 !== undefined
+      ? { shippingAddressLine3: args.shipping_address_line3 }
+      : {}),
+    ...(args.shipping_address_line4 !== undefined
+      ? { shippingAddressLine4: args.shipping_address_line4 }
+      : {}),
+    ...(args.shipping_phone !== undefined
+      ? { shippingPhone: args.shipping_phone }
+      : {}),
+    ...(args.shipping_fax !== undefined ? { shippingFax: args.shipping_fax } : {}),
+    ...(args.shipping_email !== undefined
+      ? { shippingEmail: args.shipping_email }
+      : {}),
+    ...(args.notes !== undefined ? { notes: args.notes } : {}),
+    ...(args.active !== undefined ? { active: args.active } : {}),
+    ...(args.terms_id !== undefined
+      ? { termsGuid: validateOptionalTerms(document, args.terms_id) }
+      : {}),
+    ...(args.tax_included !== undefined
+      ? { taxIncluded: parseTaxIncludedArg(args.tax_included, "tax_included") }
+      : {}),
+    ...(args.tax_override !== undefined ? { taxOverride: args.tax_override } : {}),
+    ...(args.tax_table_id !== undefined
+      ? { taxTableGuid: validateOptionalTaxTable(document, args.tax_table_id) }
+      : {}),
+    ...(args.discount !== undefined
+      ? { discount: parseOptionalDiscountPercent(args.discount) }
+      : {}),
+    ...(args.credit_limit !== undefined
+      ? {
+          creditLimit: parseOptionalNonNegativeAmount(
+            "credit_limit",
+            args.credit_limit,
+          ),
+        }
+      : {}),
+    currency: { space: "CURRENCY", id: currency },
+  };
   const customer = document.createCustomer(
     {
-      name,
-      customerNumber,
-      ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
-      ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
-      ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
-      ...(args.address_line3 !== undefined ? { addressLine3: args.address_line3 } : {}),
-      ...(args.address_line4 !== undefined ? { addressLine4: args.address_line4 } : {}),
-      ...(args.phone !== undefined ? { phone: args.phone } : {}),
-      ...(args.fax !== undefined ? { fax: args.fax } : {}),
-      ...(args.email !== undefined ? { email: args.email } : {}),
-      ...(args.shipping_address_name !== undefined
-        ? { shippingAddressName: args.shipping_address_name }
-        : {}),
-      ...(args.shipping_address_line1 !== undefined
-        ? { shippingAddressLine1: args.shipping_address_line1 }
-        : {}),
-      ...(args.shipping_address_line2 !== undefined
-        ? { shippingAddressLine2: args.shipping_address_line2 }
-        : {}),
-      ...(args.shipping_address_line3 !== undefined
-        ? { shippingAddressLine3: args.shipping_address_line3 }
-        : {}),
-      ...(args.shipping_address_line4 !== undefined
-        ? { shippingAddressLine4: args.shipping_address_line4 }
-        : {}),
-      ...(args.shipping_phone !== undefined
-        ? { shippingPhone: args.shipping_phone }
-        : {}),
-      ...(args.shipping_fax !== undefined ? { shippingFax: args.shipping_fax } : {}),
-      ...(args.shipping_email !== undefined
-        ? { shippingEmail: args.shipping_email }
-        : {}),
-      ...(args.notes !== undefined ? { notes: args.notes } : {}),
-      ...(args.active !== undefined ? { active: args.active } : {}),
-      ...(args.terms_id !== undefined
-        ? { termsGuid: validateOptionalTerms(document, args.terms_id) }
-        : {}),
-      ...(args.tax_included !== undefined
-        ? { taxIncluded: parseTaxIncludedArg(args.tax_included, "tax_included") }
-        : {}),
-      ...(args.tax_override !== undefined ? { taxOverride: args.tax_override } : {}),
-      ...(args.tax_table_id !== undefined
-        ? { taxTableGuid: validateOptionalTaxTable(document, args.tax_table_id) }
-        : {}),
-      ...(args.discount !== undefined
-        ? { discount: parseOptionalDiscountPercent(args.discount) }
-        : {}),
-      ...(args.credit_limit !== undefined
-        ? {
-            creditLimit: parseOptionalNonNegativeAmount(
-              "credit_limit",
-              args.credit_limit,
-            ),
-          }
-        : {}),
-      currency: { space: "CURRENCY", id: currency },
+      ...input,
+      customerNumber: customerNumber || document.nextCounterFormatted("customer"),
     },
     newGuid(),
   );
@@ -2855,33 +2875,35 @@ export function toolCreateVendor(
   const name = args.name.trim();
   if (!name || name.length > 200) throw new GncXmlError("Enter a name.");
   const currency = normalizeCurrencyCode(args.currency ?? defaultCurrency);
-  const vendorNumber =
-    args.vendor_number?.trim() || document.nextCounterFormatted("vendor");
+  const vendorNumber = args.vendor_number?.trim();
+  const input = {
+    name,
+    ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
+    ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
+    ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
+    ...(args.address_line3 !== undefined ? { addressLine3: args.address_line3 } : {}),
+    ...(args.address_line4 !== undefined ? { addressLine4: args.address_line4 } : {}),
+    ...(args.phone !== undefined ? { phone: args.phone } : {}),
+    ...(args.fax !== undefined ? { fax: args.fax } : {}),
+    ...(args.email !== undefined ? { email: args.email } : {}),
+    ...(args.notes !== undefined ? { notes: args.notes } : {}),
+    ...(args.active !== undefined ? { active: args.active } : {}),
+    ...(args.terms_id !== undefined
+      ? { termsGuid: validateOptionalTerms(document, args.terms_id) }
+      : {}),
+    ...(args.tax_included !== undefined
+      ? { taxIncluded: parseTaxIncludedArg(args.tax_included, "tax_included") }
+      : {}),
+    ...(args.tax_override !== undefined ? { taxOverride: args.tax_override } : {}),
+    ...(args.tax_table_id !== undefined
+      ? { taxTableGuid: validateOptionalTaxTable(document, args.tax_table_id) }
+      : {}),
+    currency: { space: "CURRENCY", id: currency },
+  };
   const vendor = document.createVendor(
     {
-      name,
-      vendorNumber,
-      ...(args.address_name !== undefined ? { addressName: args.address_name } : {}),
-      ...(args.address_line1 !== undefined ? { addressLine1: args.address_line1 } : {}),
-      ...(args.address_line2 !== undefined ? { addressLine2: args.address_line2 } : {}),
-      ...(args.address_line3 !== undefined ? { addressLine3: args.address_line3 } : {}),
-      ...(args.address_line4 !== undefined ? { addressLine4: args.address_line4 } : {}),
-      ...(args.phone !== undefined ? { phone: args.phone } : {}),
-      ...(args.fax !== undefined ? { fax: args.fax } : {}),
-      ...(args.email !== undefined ? { email: args.email } : {}),
-      ...(args.notes !== undefined ? { notes: args.notes } : {}),
-      ...(args.active !== undefined ? { active: args.active } : {}),
-      ...(args.terms_id !== undefined
-        ? { termsGuid: validateOptionalTerms(document, args.terms_id) }
-        : {}),
-      ...(args.tax_included !== undefined
-        ? { taxIncluded: parseTaxIncludedArg(args.tax_included, "tax_included") }
-        : {}),
-      ...(args.tax_override !== undefined ? { taxOverride: args.tax_override } : {}),
-      ...(args.tax_table_id !== undefined
-        ? { taxTableGuid: validateOptionalTaxTable(document, args.tax_table_id) }
-        : {}),
-      currency: { space: "CURRENCY", id: currency },
+      ...input,
+      vendorNumber: vendorNumber || document.nextCounterFormatted("vendor"),
     },
     newGuid(),
   );
@@ -3011,6 +3033,7 @@ function invoiceOwnerDefaults(
   document: GncXmlDocument,
   ownerType: "gncCustomer" | "gncJob",
   ownerId: string,
+  preferences: BusinessPreferences = DEFAULT_BUSINESS_PREFERENCES,
 ): {
   currency?: string | undefined;
   termsGuid: string | null;
@@ -3031,7 +3054,14 @@ function invoiceOwnerDefaults(
     termsGuid: customer?.termsGuid ?? null,
     billingId: job?.reference.trim() ?? "",
     taxTableGuid: customer?.taxTableGuid ?? null,
-    taxIncluded: customer?.taxIncluded === "YES",
+    taxIncluded:
+      customer?.taxIncluded === "USEGLOBAL"
+        ? preferences.invoiceTaxIncluded
+        : customer?.taxIncluded === "NO"
+          ? false
+          : customer?.taxIncluded === "YES"
+            ? true
+            : preferences.invoiceTaxIncluded,
     discount: customer?.discount ?? money(0n, 10_000n),
   };
 }
@@ -3040,6 +3070,7 @@ function billOwnerDefaults(
   document: GncXmlDocument,
   ownerType: "gncVendor" | "gncEmployee" | "gncJob",
   ownerId: string,
+  preferences: BusinessPreferences = DEFAULT_BUSINESS_PREFERENCES,
 ): {
   currency?: string | undefined;
   termsGuid: string | null;
@@ -3062,7 +3093,14 @@ function billOwnerDefaults(
     termsGuid: vendor?.termsGuid ?? employee?.termsGuid ?? null,
     billingId: job?.reference.trim() ?? "",
     taxTableGuid: vendor?.taxTableGuid ?? null,
-    taxIncluded: vendor?.taxIncluded === "YES",
+    taxIncluded:
+      vendor?.taxIncluded === "USEGLOBAL"
+        ? preferences.billTaxIncluded
+        : vendor?.taxIncluded === "NO"
+          ? false
+          : vendor?.taxIncluded === "YES"
+            ? true
+            : preferences.billTaxIncluded,
   };
 }
 
@@ -3070,16 +3108,20 @@ export function toolCreateInvoice(
   document: GncXmlDocument,
   defaultCurrency: string,
   args: CreateInvoiceArgs,
+  preferences: BusinessPreferences = DEFAULT_BUSINESS_PREFERENCES,
 ): InvoiceDetailView {
   const ownerType = args.owner_type ?? "gncCustomer";
   if (ownerType !== "gncCustomer" && ownerType !== "gncJob") {
     throw new GncXmlError('owner_type must be "gncCustomer" or "gncJob".');
   }
   validateInvoiceOwner(document, ownerType, args.customer_id);
-  const invoiceNumber =
-    args.invoice_number?.trim() || document.nextCounterFormatted("invoice");
   requireIsoDate("date_opened", args.date_opened);
-  const defaults = invoiceOwnerDefaults(document, ownerType, args.customer_id);
+  const defaults = invoiceOwnerDefaults(
+    document,
+    ownerType,
+    args.customer_id,
+    preferences,
+  );
   const currency = (args.currency ?? defaults.currency ?? defaultCurrency)
     .trim()
     .toUpperCase();
@@ -3115,6 +3157,8 @@ export function toolCreateInvoice(
     args.charge_amount === ""
       ? undefined
       : parseAmount("charge_amount", args.charge_amount);
+  const invoiceNumber =
+    args.invoice_number?.trim() || document.nextCounterFormatted("invoice");
   const invoice = document.createInvoice(
     {
       customerGuid: args.customer_id,
@@ -3157,6 +3201,7 @@ export interface AddInvoiceLineArgs extends BusinessLinePricingArgs {
 export function toolAddInvoiceLine(
   document: GncXmlDocument,
   args: AddInvoiceLineArgs,
+  preferences: BusinessPreferences = DEFAULT_BUSINESS_PREFERENCES,
 ): InvoiceLineView {
   const invoice = document.invoice(args.invoice_id);
   if (!invoice) throw new GncXmlError(`unknown invoice_id "${args.invoice_id}"`);
@@ -3184,6 +3229,7 @@ export function toolAddInvoiceLine(
     document,
     invoice.ownerType === "gncJob" ? "gncJob" : "gncCustomer",
     invoice.ownerGuid,
+    preferences,
   );
   const discountType = validateBusinessDiscountType(args.discount_type ?? "PERCENT");
   const discountHow = validateBusinessDiscountHow(args.discount_how ?? "PRETAX");
@@ -3241,8 +3287,10 @@ export function toolPostInvoice(
     readonly invoice_id: string;
     readonly receivable_account_id: string;
     readonly posted_date: string;
+    readonly accumulate_splits?: boolean;
   },
   defaultCurrency: string,
+  options: { readonly accumulateSplits?: boolean } = {},
 ): {
   invoice_id: string;
   transaction_id: string;
@@ -3281,7 +3329,10 @@ export function toolPostInvoice(
     }),
     "invoice",
     receivable.guid,
-    { creditNote: invoice.isCreditNote },
+    {
+      creditNote: invoice.isCreditNote,
+      accumulate: args.accumulate_splits ?? options.accumulateSplits ?? true,
+    },
   );
   const txGuid = newGuid();
   document.postTransaction(
@@ -3655,6 +3706,7 @@ export function toolCreateBill(
   document: GncXmlDocument,
   defaultCurrency: string,
   args: CreateBillArgs,
+  preferences: BusinessPreferences = DEFAULT_BUSINESS_PREFERENCES,
 ): BillDetailView {
   const ownerType = args.owner_type ?? "gncVendor";
   if (
@@ -3665,13 +3717,8 @@ export function toolCreateBill(
     throw new GncXmlError('owner_type must be "gncVendor", "gncEmployee" or "gncJob".');
   }
   validateBillOwner(document, ownerType, args.vendor_id);
-  const billNumber =
-    args.bill_number?.trim() ||
-    document.nextCounterFormatted(
-      ownerType === "gncEmployee" ? "expenseVoucher" : "bill",
-    );
   requireIsoDate("date_opened", args.date_opened);
-  const defaults = billOwnerDefaults(document, ownerType, args.vendor_id);
+  const defaults = billOwnerDefaults(document, ownerType, args.vendor_id, preferences);
   const currency = (args.currency ?? defaults.currency ?? defaultCurrency)
     .trim()
     .toUpperCase();
@@ -3707,6 +3754,11 @@ export function toolCreateBill(
     args.charge_amount === ""
       ? undefined
       : parseAmount("charge_amount", args.charge_amount);
+  const billNumber =
+    args.bill_number?.trim() ||
+    document.nextCounterFormatted(
+      ownerType === "gncEmployee" ? "expenseVoucher" : "bill",
+    );
   const bill = document.createBill(
     {
       vendorGuid: args.vendor_id,
@@ -3753,6 +3805,7 @@ export interface AddBillLineArgs extends BusinessLinePricingArgs {
 export function toolAddBillLine(
   document: GncXmlDocument,
   args: AddBillLineArgs,
+  preferences: BusinessPreferences = DEFAULT_BUSINESS_PREFERENCES,
 ): BillLineView {
   const bill = document.bill(args.bill_id);
   if (!bill) throw new GncXmlError(`unknown bill_id "${args.bill_id}"`);
@@ -3784,6 +3837,7 @@ export function toolAddBillLine(
         ? "gncJob"
         : "gncVendor",
     bill.ownerGuid,
+    preferences,
   );
   const discountType = validateBusinessDiscountType(args.discount_type ?? "PERCENT");
   const discountHow = validateBusinessDiscountHow(args.discount_how ?? "PRETAX");
@@ -3860,8 +3914,10 @@ export function toolPostBill(
     readonly bill_id: string;
     readonly payable_account_id: string;
     readonly posted_date: string;
+    readonly accumulate_splits?: boolean;
   },
   defaultCurrency: string,
+  options: { readonly accumulateSplits?: boolean } = {},
 ): {
   bill_id: string;
   transaction_id: string;
@@ -3900,7 +3956,10 @@ export function toolPostBill(
     }),
     "bill",
     payable.guid,
-    { creditNote: bill.isCreditNote },
+    {
+      creditNote: bill.isCreditNote,
+      accumulate: args.accumulate_splits ?? options.accumulateSplits ?? true,
+    },
   );
   const txGuid = newGuid();
   const label = bill.isCreditNote
@@ -5331,11 +5390,11 @@ export function toolCreateJob(
           : null);
     if (!type) throw new GncXmlError(`unknown job owner "${args.owner_id}"`);
   }
-  const jobNumber = args.job_number?.trim() || document.nextCounterFormatted("job");
+  const jobNumber = args.job_number?.trim();
   const rate = parseJobRate(args.rate);
   const job = document.createJob(
     {
-      jobNumber,
+      jobNumber: jobNumber || document.nextCounterFormatted("job"),
       name: args.name,
       ...(args.reference !== undefined ? { reference: args.reference } : {}),
       ...(args.owner_id ? { ownerGuid: args.owner_id } : {}),

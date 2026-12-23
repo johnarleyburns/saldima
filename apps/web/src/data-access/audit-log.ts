@@ -90,6 +90,7 @@ export const AUDIT_ACTIONS = [
   "update_security",
   "delete_security",
   "create_saved_report",
+  "update_saved_report",
   "delete_saved_report",
   "postpone_scheduled_instance",
   "create_lot",

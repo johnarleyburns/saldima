@@ -2071,7 +2071,8 @@ const RAW_TOOL_DEFINITIONS = [
         type: "integer",
         minimum: 0,
         maximum: 3650,
-        description: "Look-ahead days. Default 0.",
+        description:
+          "Look-ahead days. Defaults to the saved Business preference (GnuCash default 7).",
       },
     }),
   },
@@ -2329,7 +2330,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "chart_report",
     description:
-      "Desktop GnuCash's built-in charts: monthly series (income, expense, assets, liabilities, net-worth, income-expense, cash-flow; rendered as line or bar charts on web), income/expenses by day of week, and pie charts (assets, liabilities, security, income, expense).",
+      "Desktop GnuCash's built-in charts: monthly series (income, expense, assets, liabilities, net-worth, income-expense, cash-flow, plus net-worth/income-expense barchart and linechart variants), income/expenses by day of week (series or pie), and pie charts (assets, liabilities, security, income, expense).",
     inputSchema: schema(
       {
         kind: {
@@ -2344,11 +2345,17 @@ const RAW_TOOL_DEFINITIONS = [
             "cash-flow",
             "income-by-weekday",
             "expense-by-weekday",
+            "net-worth-barchart",
+            "net-worth-linechart",
+            "income-expense-barchart",
+            "income-expense-linechart",
             "assets-pie",
             "liabilities-pie",
             "security-pie",
             "income-pie",
             "expense-pie",
+            "income-by-weekday-pie",
+            "expense-by-weekday-pie",
           ],
         },
         from: { type: "string", description: "Inclusive start date, YYYY-MM-DD." },
@@ -3156,7 +3163,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "post_invoice",
     description:
-      "Posts a draft invoice to the ledger: debits the receivable account for the total, credits each line's income account, and marks the invoice posted. One-way.",
+      "Posts a draft invoice to the ledger: debits the receivable account for the total, credits each line's income account, and marks the invoice posted. One-way. Same-account lines accumulate into one split by default (GnuCash Post Invoice option; override with accumulate_splits).",
     inputSchema: schema(
       {
         invoice_id: { type: "string" },
@@ -3165,6 +3172,11 @@ const RAW_TOOL_DEFINITIONS = [
           description: "RECEIVABLE account in the invoice currency to debit.",
         },
         posted_date: { type: "string", description: "YYYY-MM-DD; defaults to today." },
+        accumulate_splits: {
+          type: "boolean",
+          description:
+            "Accumulate multiple lines posting to the same account into one split (GnuCash Post Invoice option). Defaults to the saved Business preference (true).",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without posting. Default false.",
@@ -3462,7 +3474,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "post_bill",
     description:
-      "Posts a draft bill to the ledger: debits each line's expense account, credits the payable account for the total, and marks the bill posted. One-way.",
+      "Posts a draft bill to the ledger: debits each line's expense account, credits the payable account for the total, and marks the bill posted. One-way. Same-account lines accumulate into one split by default (GnuCash Post Bill option; override with accumulate_splits).",
     inputSchema: schema(
       {
         bill_id: { type: "string" },
@@ -3471,6 +3483,11 @@ const RAW_TOOL_DEFINITIONS = [
           description: "PAYABLE account in the bill currency to credit.",
         },
         posted_date: { type: "string", description: "YYYY-MM-DD; defaults to today." },
+        accumulate_splits: {
+          type: "boolean",
+          description:
+            "Accumulate multiple lines posting to the same account into one split (GnuCash Post Bill option). Defaults to the saved Business preference (true).",
+        },
         dry_run: {
           type: "boolean",
           description: "Preview without posting. Default false.",
@@ -3898,10 +3915,15 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "save_report",
     description:
-      "Save a report type and query parameters under a name for reopening later (the saved configuration link works on the web /app/reports/saved page).",
+      "Save a report type and query parameters under a name for reopening later (the saved configuration link works on the web /app/reports/saved page). Saving an existing name updates that configuration in place; pass report_id to edit or rename an existing saved configuration.",
     inputSchema: schema(
       {
         name: { type: "string" },
+        report_id: {
+          type: "string",
+          description:
+            "Optional saved report id from list_saved_reports to update or rename in place.",
+        },
         report_type: {
           type: "string",
           enum: [
@@ -6502,15 +6524,22 @@ export function toolChartReport(
     "security-pie",
     "income-pie",
     "expense-pie",
+    "income-by-weekday-pie",
+    "expense-by-weekday-pie",
   ];
   if ((pieKinds as readonly string[]).includes(args.kind)) {
     const kind = args.kind as PieChartKind;
     const asOf =
       args.as_of ??
       (kind === "income-pie" || kind === "expense-pie" ? args.to : args.to);
+    const isPeriodPie =
+      kind === "income-pie" ||
+      kind === "expense-pie" ||
+      kind === "income-by-weekday-pie" ||
+      kind === "expense-by-weekday-pie";
     const report = pieChartReport(accounts, splits, {
       kind,
-      ...(kind === "income-pie" || kind === "expense-pie"
+      ...(isPeriodPie
         ? {
             from: requiredDateArg("from", args.from),
             to: requiredDateArg("to", args.to),
@@ -6539,10 +6568,14 @@ export function toolChartReport(
     "cash-flow",
     "income-by-weekday",
     "expense-by-weekday",
+    "net-worth-barchart",
+    "net-worth-linechart",
+    "income-expense-barchart",
+    "income-expense-linechart",
   ];
   if (!kinds.includes(args.kind as ChartKind)) {
     throw new GncXmlError(
-      'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "income-by-weekday", "expense-by-weekday", "assets-pie", "liabilities-pie", "security-pie", "income-pie" or "expense-pie"',
+      'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "income-by-weekday", "expense-by-weekday", "net-worth-barchart", "net-worth-linechart", "income-expense-barchart", "income-expense-linechart", "assets-pie", "liabilities-pie", "security-pie", "income-pie", "expense-pie", "income-by-weekday-pie" or "expense-by-weekday-pie"',
     );
   }
   const report = chartReport(accounts, splits, {

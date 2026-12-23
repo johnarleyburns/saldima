@@ -1471,7 +1471,11 @@ export type ChartKind =
   | "income-expense"
   | "cash-flow"
   | "income-by-weekday"
-  | "expense-by-weekday";
+  | "expense-by-weekday"
+  | "net-worth-barchart"
+  | "net-worth-linechart"
+  | "income-expense-barchart"
+  | "income-expense-linechart";
 
 export interface ChartReport {
   readonly kind: ChartKind;
@@ -1535,7 +1539,14 @@ export function chartReport(
   const typeByGuid = new Map(
     accounts.map((account) => [account.guid, account.account_type]),
   );
-  if (options.kind === "income-by-weekday" || options.kind === "expense-by-weekday") {
+  const seriesKind: ChartKind =
+    options.kind === "net-worth-barchart" || options.kind === "net-worth-linechart"
+      ? "net-worth"
+      : options.kind === "income-expense-barchart" ||
+          options.kind === "income-expense-linechart"
+        ? "income-expense"
+        : options.kind;
+  if (seriesKind === "income-by-weekday" || seriesKind === "expense-by-weekday") {
     const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const totals = weekdayNames.map(() => money(0n));
     for (const split of splits) {
@@ -1543,14 +1554,14 @@ export function chartReport(
       const day = split.date.slice(0, 10);
       if (day < options.from || day > options.to) continue;
       const type = typeByGuid.get(split.accountGuid);
-      const wanted = options.kind === "income-by-weekday" ? "INCOME" : "EXPENSE";
+      const wanted = seriesKind === "income-by-weekday" ? "INCOME" : "EXPENSE";
       if (type !== wanted) continue;
       const [y, m, d] = day.split("-").map(Number);
       const days = Math.floor(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1) / 86_400_000);
       const weekday = (((days + 4) % 7) + 7) % 7;
       const current = totals[weekday] ?? money(0n);
       totals[weekday] =
-        options.kind === "income-by-weekday"
+        seriesKind === "income-by-weekday"
           ? subtractMoney(current, split.value)
           : addMoney(current, split.value);
     }
@@ -1576,9 +1587,9 @@ export function chartReport(
   const isCash = (type: string | undefined): boolean =>
     type !== undefined && isCashAccountType(type);
   const isBalanceKind =
-    options.kind === "net-worth" ||
-    options.kind === "assets" ||
-    options.kind === "liabilities";
+    seriesKind === "net-worth" ||
+    seriesKind === "assets" ||
+    seriesKind === "liabilities";
   const points: ChartSeriesPoint[] = [];
   let total = ZERO;
   for (const range of monthList) {
@@ -1589,9 +1600,9 @@ export function chartReport(
       const type = typeByGuid.get(split.accountGuid);
       if (isBalanceKind) {
         if (day > range.end) continue;
-        if (options.kind === "assets") {
+        if (seriesKind === "assets") {
           if (isAsset(type)) value = addMoney(value, split.value);
-        } else if (options.kind === "liabilities") {
+        } else if (seriesKind === "liabilities") {
           if (isLiability(type)) value = subtractMoney(value, split.value);
         } else if (isAsset(type) || isLiability(type)) {
           // Raw liability balances are credit-negative, so asset + liability
@@ -1599,18 +1610,18 @@ export function chartReport(
           value = addMoney(value, split.value);
         }
       } else if (day >= range.start && day <= range.end) {
-        if (options.kind === "income" && type === "INCOME") {
+        if (seriesKind === "income" && type === "INCOME") {
           value = subtractMoney(value, split.value);
-        } else if (options.kind === "expense" && type === "EXPENSE") {
+        } else if (seriesKind === "expense" && type === "EXPENSE") {
           value = addMoney(value, split.value);
         } else if (
-          options.kind === "income-expense" &&
+          seriesKind === "income-expense" &&
           (type === "INCOME" || type === "EXPENSE")
         ) {
           // Income raw is credit-negative; subtracting both (income flips
           // positive, expense subtracts) gives revenue minus expenses.
           value = subtractMoney(value, split.value);
-        } else if (options.kind === "cash-flow" && isCash(type)) {
+        } else if (seriesKind === "cash-flow" && isCash(type)) {
           value = addMoney(value, split.value);
         }
       }

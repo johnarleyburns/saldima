@@ -63,7 +63,12 @@ Copy/Estimate/All Periods budgets, Find Account with Open Subaccounts,
 Export Accounts to a fresh `.gnucash` file, Register Account Report,
 Customer Summary profit report, Receipt customer-invoice print layout, invoice/bill Document
 Links, Active flags, invoice chargeback project/amount, line Action/Notes,
-bill Payment type, Job Rate and Business Linked Documents. Custom Scheme/Guile reports and
+bill Payment type, Job Rate, Business Linked Documents, GnuCash Business
+preferences (default tax-included pricing, accumulate posting splits and
+due-reminder days ahead, paid/reminder preferences in Settings → Preferences),
+Net Worth/Income & Expense barchart and linechart variants, day-of-week pie
+charts, saved-report same-name updates and edit/rename, and atomic MCP writes
+with counter preservation on rejected web forms. Custom Scheme/Guile reports and
 non-SimpleFIN online banking remain out of scope;
 investment QIF/OFX statement import remains intentionally rejected.
 For the current architecture see `docs/architecture/TECHNICAL-DESIGN.md`

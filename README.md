@@ -97,7 +97,8 @@ early-stage foundation. As of this writing, the app has:
   Register Report (Account Report), Average Balance, Sales Tax Summary,
   Customer Summary (profit by customer), Customer/Vendor/Employee/Job Document Summary,
   Budget Flow/Budget Chart, Budget Income Statement/Balance Sheet, charts
-  (including Income/Expenses vs. Day of Week), Capital Gains, Portfolio
+  (Net Worth and Income &amp; Expense barchart/linechart variants,
+  Income/Expenses vs. Day of Week barchart and pie charts), Capital Gains, Portfolio
   Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter,
   Balance Forecast, Transaction Breakdown, Equity Statement, Reconciliation
   Report, Customer/Vendor/Employee/Job Owner Report, Future Scheduled
@@ -245,10 +246,12 @@ early-stage foundation. As of this writing, the app has:
   Future Scheduled Transactions Summary, Capital Gains, Portfolio Report,
   Advanced Portfolio, Investment Lots, IFRS weighted-average cost basis,
   Price Scatter, Balance Forecast, Transaction Breakdown,
-  A/R and A/P Aging with aging buckets, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts,
-  monthly Multicolumn reports, Saved report configurations (all 34 report
-  pages, including Dashboard, General Journal, Income and GST Statement and
-  Custom Multicolumn), per-budget Budget
+  A/R and A/P Aging with aging buckets, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts
+  (including Net Worth and Income &amp; Expense barchart/linechart variants and
+  day-of-week pie charts), monthly Multicolumn reports, Saved report configurations
+  (all 34 report pages, including Dashboard, General Journal, Income and GST Statement and
+  Custom Multicolumn; saving an existing name updates in place and configurations can be
+  edited/renamed), per-budget Budget
   Reports plus Budget Income Statement and Budget Balance Sheet, and Schedule
   C/E tax schedules (CSV/Excel/TXF) are built. The five core reports (Balance
   Sheet, Income Statement, Trial Balance, Account Summary and Transaction
@@ -273,7 +276,10 @@ early-stage foundation. As of this writing, the app has:
   add payment terms and jobs carry owner/reference and Job Rate; billing terms cover
   day-based and Proximo due dates with optional early-payment discount fields;
   tax tables validate accounting entries and cannot be deleted while used by
-  a customer, vendor, book default or invoice/bill line. New invoices, bills
+  a customer, vendor, book default or invoice/bill line. Settings → Preferences
+  stores GnuCash Business defaults: invoice/bill tax-included pricing
+  (default on), accumulate posting splits (default on) and due-reminder
+  days-in-advance (default 7). New invoices, bills
   and lines inherit the owner's default currency, terms, tax table,
   tax-included mode and (for customers) discount; a job's Billing ID flows onto
   new documents; posting requires the matching RECEIVABLE/PAYABLE account in
@@ -283,7 +289,10 @@ early-stage foundation. As of this writing, the app has:
   project/amount, line Action/Notes and bill Payment type, line items with
   optional tax table, taxable/tax-included flags
   and percent/amount pre/post-tax discounts, document currency, posting to the
-  ledger with exact tax-account splits and real GnuCash lots, full or partial
+  ledger with exact tax-account splits and real GnuCash lots (posting defaults to
+  GnuCash's Accumulate Splits and can be overridden per post or in Settings →
+  Preferences, which also store the GnuCash Business tax-included and due-reminder
+  defaults), full or partial
   payments applied to a specific invoice/bill, overpayments and prepayments,
   credit application through lots, prepayment refunds, explicit unposting back
   to editable drafts (blocked while payments/credits exist), and printable

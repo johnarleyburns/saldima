@@ -191,6 +191,36 @@ describe("businessEntry pricing", () => {
     ]);
   });
 
+  it("accumulates same-account posting splits when requested, matching GnuCash's Accumulate Splits option", () => {
+    const line = (net: number, total: number) => ({
+      accountGuid: "sales",
+      net: money(BigInt(net)),
+      total: money(BigInt(total)),
+      taxComponents: [],
+    });
+    const separate = businessPostingSplits(
+      [line(100, 150), line(50, 50)],
+      "invoice",
+      "receivable",
+    );
+    expect(separate.total).toEqual(money(200n));
+    expect(separate.splits).toEqual([
+      { accountGuid: "sales", value: money(-100n) },
+      { accountGuid: "sales", value: money(-50n) },
+      { accountGuid: "receivable", value: money(200n) },
+    ]);
+    const accumulated = businessPostingSplits(
+      [line(100, 150), line(50, 50)],
+      "invoice",
+      "receivable",
+      { accumulate: true },
+    );
+    expect(accumulated.splits).toEqual([
+      { accountGuid: "sales", value: money(-150n) },
+      { accountGuid: "receivable", value: money(200n) },
+    ]);
+  });
+
   it("calculates day and Proximo billing-term due dates", () => {
     expect(businessDueDate(null, "2026-01-31")).toBe("2026-01-31");
     expect(businessDueDate({ dueDays: 30 }, "2026-01-31")).toBe("2026-03-02");

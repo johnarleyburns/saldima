@@ -954,6 +954,61 @@ interface BookRow {
   created_at: string;
 }
 
+const SAVED_REPORT_TYPE_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["balance-sheet", "Balance Sheet"],
+  ["income-statement", "Income Statement"],
+  ["trial-balance", "Trial Balance"],
+  ["cash-flow", "Cash Flow Statement"],
+  ["account-summary", "Account Summary"],
+  ["transaction", "Transaction Report"],
+  ["reconciliation", "Reconciliation Report"],
+  ["future-scheduled", "Future Scheduled Transactions Summary"],
+  ["schedule-c", "Schedule C"],
+  ["schedule-e", "Schedule E"],
+  ["ar-aging", "Accounts Receivable Aging"],
+  ["ap-aging", "Accounts Payable Aging"],
+  ["portfolio", "Portfolio Report"],
+  ["advanced-portfolio", "Advanced Portfolio"],
+  ["investment-lots", "Investment Lots"],
+  ["ifrs-cost-basis", "IFRS Cost Basis"],
+  ["price-scatter", "Price Scatter"],
+  ["balance-forecast", "Balance Forecast"],
+  ["transaction-breakdown", "Transaction Breakdown"],
+  ["owner", "Customer/Vendor/Employee/Job Owner Report"],
+  ["equity-statement", "Equity Statement"],
+  ["multicolumn", "Multicolumn Report"],
+  ["general-ledger", "General Ledger"],
+  ["average-balance", "Average Balance"],
+  ["sales-tax", "Sales Tax Summary (GST/VAT)"],
+  ["business-summary", "Customer/Vendor/Employee/Job Document Summary"],
+  ["customer-summary", "Customer Summary (profit by customer)"],
+  ["register", "Register Report"],
+  ["charts", "Income / Expense / Assets / Liabilities / Net Worth / Cash Flow Charts"],
+  ["capital-gains", "Capital Gains"],
+  ["general-journal", "General Journal"],
+  ["income-gst", "Income and GST Statement"],
+  ["dashboard", "Dashboard"],
+  ["custom-multicolumn", "Custom Multicolumn Report"],
+];
+const SAVED_REPORT_TYPE_IDS = new Set(SAVED_REPORT_TYPE_LABELS.map(([value]) => value));
+
+interface BookBusinessPreferences {
+  invoiceTaxIncluded: boolean;
+  billTaxIncluded: boolean;
+  accumulateSplits: boolean;
+  notifyWhenDue: boolean;
+  daysInAdvance: number;
+}
+
+/** GnuCash dialogs.business defaults: tax included, accumulate splits, 7-day reminders. */
+const DEFAULT_BUSINESS_PREFERENCES: BookBusinessPreferences = {
+  invoiceTaxIncluded: true,
+  billTaxIncluded: true,
+  accumulateSplits: true,
+  notifyWhenDue: true,
+  daysInAdvance: 7,
+};
+
 interface UserRow {
   id: string;
   email: string;
@@ -2388,9 +2443,37 @@ export class Book {
         user_id TEXT NOT NULL,
         default_report_range TEXT NOT NULL DEFAULT 'this-year',
         default_report_view TEXT NOT NULL DEFAULT 'detailed',
+        invoice_tax_included INTEGER NOT NULL DEFAULT 1,
+        bill_tax_included INTEGER NOT NULL DEFAULT 1,
+        accumulate_splits INTEGER NOT NULL DEFAULT 1,
+        notify_when_due INTEGER NOT NULL DEFAULT 1,
+        days_in_advance INTEGER NOT NULL DEFAULT 7,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (book_id, user_id)
       )`,
+    );
+    // Additive GnuCash Business preferences for existing DOs: tax-included
+    // and accumulate-splits default true and due reminders default 7 days
+    // ahead, matching GnuCash's dialogs.business gschema.
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_preferences ADD COLUMN invoice_tax_included INTEGER NOT NULL DEFAULT 1",
+    );
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_preferences ADD COLUMN bill_tax_included INTEGER NOT NULL DEFAULT 1",
+    );
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_preferences ADD COLUMN accumulate_splits INTEGER NOT NULL DEFAULT 1",
+    );
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_preferences ADD COLUMN notify_when_due INTEGER NOT NULL DEFAULT 1",
+    );
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_preferences ADD COLUMN days_in_advance INTEGER NOT NULL DEFAULT 7",
     );
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_import_maps (
@@ -3065,6 +3148,10 @@ export class Book {
     app.get("/app/reports", (c) => this.reportsPage(c));
     app.get("/app/reports/saved", (c) => this.savedReportsPage(c));
     app.post("/app/reports/saved", (c) => this.createSavedReportRoute(c));
+    app.get("/app/reports/saved/:id/edit", (c) =>
+      this.editSavedReportPage(c, "", c.req.param("id") ?? ""),
+    );
+    app.post("/app/reports/saved/:id", (c) => this.updateSavedReportRoute(c));
     app.post("/app/reports/saved/:id/delete", (c) => this.deleteSavedReportRoute(c));
     app.get("/app/reports/multicolumn", (c) => this.multicolumnReportPage(c));
     app.get("/app/reports/multicolumn/print", (c) =>
@@ -6044,6 +6131,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
     const document = await this.store.get(bookId);
     if (!document) throw new GncXmlError("book not found");
+    const businessPreferences = this.preferenceRow(bookId, actor.userId);
     switch (name) {
       case "list_accounts": {
         const options: { type?: string } = {};
@@ -7943,11 +8031,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           throw new GncXmlError('kind must be "invoice" or "bill"');
         }
         const asOf = stringArg(args, "as_of") ?? nowIso().slice(0, 10);
-        const daysAhead = numberArg(args, "days_ahead");
+        const daysAhead =
+          numberArg(args, "days_ahead") ?? businessPreferences.daysInAdvance;
         return toolDueReminders(document, {
           ...(kind !== undefined ? { kind } : {}),
           as_of: asOf,
-          ...(daysAhead !== undefined ? { days_ahead: daysAhead } : {}),
+          days_ahead: daysAhead,
         });
       }
       case "cash_flow_statement": {
@@ -8238,15 +8327,21 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "cash-flow",
           "income-by-weekday",
           "expense-by-weekday",
+          "net-worth-barchart",
+          "net-worth-linechart",
+          "income-expense-barchart",
+          "income-expense-linechart",
           "assets-pie",
           "liabilities-pie",
           "security-pie",
           "income-pie",
           "expense-pie",
+          "income-by-weekday-pie",
+          "expense-by-weekday-pie",
         ] as const;
         if (!(chartKinds as readonly string[]).includes(kind)) {
           throw new GncXmlError(
-            'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "income-by-weekday", "expense-by-weekday", "assets-pie", "liabilities-pie", "security-pie", "income-pie" or "expense-pie"',
+            'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "income-by-weekday", "expense-by-weekday", "net-worth-barchart", "net-worth-linechart", "income-expense-barchart", "income-expense-linechart", "assets-pie", "liabilities-pie", "security-pie", "income-pie", "expense-pie", "income-by-weekday-pie" or "expense-by-weekday-pie"',
           );
         }
         const from = requiredStringArg(args, "from");
@@ -8255,6 +8350,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const accounts = await this.reportAccountRows(bookId);
         const balanceKind =
           kind === "net-worth" ||
+          kind === "net-worth-barchart" ||
+          kind === "net-worth-linechart" ||
           kind === "assets" ||
           kind === "liabilities" ||
           kind === "assets-pie" ||
@@ -9048,33 +9145,40 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           document,
           dryRun,
           (doc) =>
-            toolCreateInvoice(doc, defaultCurrency, {
-              customer_id: customerId,
-              ...(invoiceNumber !== undefined ? { invoice_number: invoiceNumber } : {}),
-              date_opened: dateOpened,
-              ...(notes !== undefined ? { notes } : {}),
-              ...(termsId !== undefined ? { terms_id: termsId } : {}),
-              ...(billingId !== undefined ? { billing_id: billingId } : {}),
-              ...(currency !== undefined ? { currency } : {}),
-              ...(ownerType !== undefined
-                ? { owner_type: ownerType as "gncCustomer" | "gncJob" }
-                : {}),
-              ...(creditNote !== undefined ? { credit_note: creditNote } : {}),
-              ...(active !== undefined ? { active } : {}),
-              ...(docLink !== undefined ? { doc_link: docLink } : {}),
-              ...(chargebackOwnerType !== undefined
-                ? {
-                    chargeback_owner_type: chargebackOwnerType as
-                      | "gncCustomer"
-                      | "gncJob"
-                      | null,
-                  }
-                : {}),
-              ...(chargebackOwnerId !== undefined
-                ? { chargeback_owner_id: chargebackOwnerId }
-                : {}),
-              ...(chargeAmount !== undefined ? { charge_amount: chargeAmount } : {}),
-            }),
+            toolCreateInvoice(
+              doc,
+              defaultCurrency,
+              {
+                customer_id: customerId,
+                ...(invoiceNumber !== undefined
+                  ? { invoice_number: invoiceNumber }
+                  : {}),
+                date_opened: dateOpened,
+                ...(notes !== undefined ? { notes } : {}),
+                ...(termsId !== undefined ? { terms_id: termsId } : {}),
+                ...(billingId !== undefined ? { billing_id: billingId } : {}),
+                ...(currency !== undefined ? { currency } : {}),
+                ...(ownerType !== undefined
+                  ? { owner_type: ownerType as "gncCustomer" | "gncJob" }
+                  : {}),
+                ...(creditNote !== undefined ? { credit_note: creditNote } : {}),
+                ...(active !== undefined ? { active } : {}),
+                ...(docLink !== undefined ? { doc_link: docLink } : {}),
+                ...(chargebackOwnerType !== undefined
+                  ? {
+                      chargeback_owner_type: chargebackOwnerType as
+                        | "gncCustomer"
+                        | "gncJob"
+                        | null,
+                    }
+                  : {}),
+                ...(chargebackOwnerId !== undefined
+                  ? { chargeback_owner_id: chargebackOwnerId }
+                  : {}),
+                ...(chargeAmount !== undefined ? { charge_amount: chargeAmount } : {}),
+              },
+              businessPreferences,
+            ),
           {
             actor,
             action: "create_invoice",
@@ -9171,26 +9275,30 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           document,
           dryRun,
           (doc) =>
-            toolAddInvoiceLine(doc, {
-              invoice_id: invoiceId,
-              date: requiredStringArg(args, "date"),
-              description: requiredStringArg(args, "description"),
-              ...(action !== undefined ? { action } : {}),
-              ...(notes !== undefined ? { notes } : {}),
-              quantity: requiredStringArg(args, "quantity"),
-              unit_price: requiredStringArg(args, "unit_price"),
-              income_account_id: requiredStringArg(args, "income_account_id"),
-              ...(taxTableId !== undefined ? { tax_table_id: taxTableId } : {}),
-              ...(taxable !== undefined ? { taxable } : {}),
-              ...(taxIncluded !== undefined ? { tax_included: taxIncluded } : {}),
-              ...(discount !== undefined ? { discount } : {}),
-              ...(discountType !== undefined
-                ? { discount_type: discountType as "PERCENT" | "AMOUNT" }
-                : {}),
-              ...(discountHow !== undefined
-                ? { discount_how: discountHow as "PRETAX" | "POSTTAX" }
-                : {}),
-            }),
+            toolAddInvoiceLine(
+              doc,
+              {
+                invoice_id: invoiceId,
+                date: requiredStringArg(args, "date"),
+                description: requiredStringArg(args, "description"),
+                ...(action !== undefined ? { action } : {}),
+                ...(notes !== undefined ? { notes } : {}),
+                quantity: requiredStringArg(args, "quantity"),
+                unit_price: requiredStringArg(args, "unit_price"),
+                income_account_id: requiredStringArg(args, "income_account_id"),
+                ...(taxTableId !== undefined ? { tax_table_id: taxTableId } : {}),
+                ...(taxable !== undefined ? { taxable } : {}),
+                ...(taxIncluded !== undefined ? { tax_included: taxIncluded } : {}),
+                ...(discount !== undefined ? { discount } : {}),
+                ...(discountType !== undefined
+                  ? { discount_type: discountType as "PERCENT" | "AMOUNT" }
+                  : {}),
+                ...(discountHow !== undefined
+                  ? { discount_how: discountHow as "PRETAX" | "POSTTAX" }
+                  : {}),
+              },
+              businessPreferences,
+            ),
           {
             actor,
             action: "create_invoice_line",
@@ -9282,6 +9390,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const invoiceId = requiredStringArg(args, "invoice_id");
         const receivableId = requiredStringArg(args, "receivable_account_id");
         const postedDate = stringArg(args, "posted_date") ?? nowIso().slice(0, 10);
+        const accumulateSplits = booleanArg(args, "accumulate_splits");
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
         const invoiceNumber = document.invoice(invoiceId)?.invoiceNumber ?? invoiceId;
         const result = await this.mcpWrite(
@@ -9295,8 +9404,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 invoice_id: invoiceId,
                 receivable_account_id: receivableId,
                 posted_date: postedDate,
+                ...(accumulateSplits !== undefined
+                  ? { accumulate_splits: accumulateSplits }
+                  : {}),
               },
               defaultCurrency,
+              { accumulateSplits: businessPreferences.accumulateSplits },
             ),
           {
             actor,
@@ -9380,34 +9493,39 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           document,
           dryRun,
           (doc) =>
-            toolCreateBill(doc, defaultCurrency, {
-              vendor_id: vendorId,
-              ...(billNumber !== undefined ? { bill_number: billNumber } : {}),
-              date_opened: dateOpened,
-              ...(notes !== undefined ? { notes } : {}),
-              ...(termsId !== undefined ? { terms_id: termsId } : {}),
-              ...(billingId !== undefined ? { billing_id: billingId } : {}),
-              ...(currency !== undefined ? { currency } : {}),
-              ...(ownerType !== undefined
-                ? {
-                    owner_type: ownerType as "gncVendor" | "gncEmployee" | "gncJob",
-                  }
-                : {}),
-              ...(creditNote !== undefined ? { credit_note: creditNote } : {}),
-              ...(chargebackOwnerType !== undefined
-                ? {
-                    chargeback_owner_type: chargebackOwnerType as
-                      | "gncCustomer"
-                      | "gncJob",
-                  }
-                : {}),
-              ...(chargebackOwnerId !== undefined
-                ? { chargeback_owner_id: chargebackOwnerId }
-                : {}),
-              ...(chargeAmount !== undefined ? { charge_amount: chargeAmount } : {}),
-              ...(active !== undefined ? { active } : {}),
-              ...(docLink !== undefined ? { doc_link: docLink } : {}),
-            }),
+            toolCreateBill(
+              doc,
+              defaultCurrency,
+              {
+                vendor_id: vendorId,
+                ...(billNumber !== undefined ? { bill_number: billNumber } : {}),
+                date_opened: dateOpened,
+                ...(notes !== undefined ? { notes } : {}),
+                ...(termsId !== undefined ? { terms_id: termsId } : {}),
+                ...(billingId !== undefined ? { billing_id: billingId } : {}),
+                ...(currency !== undefined ? { currency } : {}),
+                ...(ownerType !== undefined
+                  ? {
+                      owner_type: ownerType as "gncVendor" | "gncEmployee" | "gncJob",
+                    }
+                  : {}),
+                ...(creditNote !== undefined ? { credit_note: creditNote } : {}),
+                ...(chargebackOwnerType !== undefined
+                  ? {
+                      chargeback_owner_type: chargebackOwnerType as
+                        | "gncCustomer"
+                        | "gncJob",
+                    }
+                  : {}),
+                ...(chargebackOwnerId !== undefined
+                  ? { chargeback_owner_id: chargebackOwnerId }
+                  : {}),
+                ...(chargeAmount !== undefined ? { charge_amount: chargeAmount } : {}),
+                ...(active !== undefined ? { active } : {}),
+                ...(docLink !== undefined ? { doc_link: docLink } : {}),
+              },
+              businessPreferences,
+            ),
           {
             actor,
             action: "create_bill",
@@ -9514,40 +9632,44 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           document,
           dryRun,
           (doc) =>
-            toolAddBillLine(doc, {
-              bill_id: billId,
-              date: requiredStringArg(args, "date"),
-              description: requiredStringArg(args, "description"),
-              ...(action !== undefined ? { action } : {}),
-              ...(notes !== undefined ? { notes } : {}),
-              ...(paymentType !== undefined
-                ? {
-                    payment_type: paymentType as "CASH" | "CARD" | null,
-                  }
-                : {}),
-              quantity: requiredStringArg(args, "quantity"),
-              unit_price: requiredStringArg(args, "unit_price"),
-              expense_account_id: requiredStringArg(args, "expense_account_id"),
-              ...(taxTableId !== undefined ? { tax_table_id: taxTableId } : {}),
-              ...(taxable !== undefined ? { taxable } : {}),
-              ...(taxIncluded !== undefined ? { tax_included: taxIncluded } : {}),
-              ...(discount !== undefined ? { discount } : {}),
-              ...(discountType !== undefined
-                ? { discount_type: discountType as "PERCENT" | "AMOUNT" }
-                : {}),
-              ...(discountHow !== undefined
-                ? { discount_how: discountHow as "PRETAX" | "POSTTAX" }
-                : {}),
-              ...(billable !== undefined ? { billable } : {}),
-              ...(billToOwnerType !== undefined
-                ? {
-                    bill_to_owner_type: billToOwnerType as "gncCustomer" | "gncJob",
-                  }
-                : {}),
-              ...(billToOwnerId !== undefined
-                ? { bill_to_owner_id: billToOwnerId }
-                : {}),
-            }),
+            toolAddBillLine(
+              doc,
+              {
+                bill_id: billId,
+                date: requiredStringArg(args, "date"),
+                description: requiredStringArg(args, "description"),
+                ...(action !== undefined ? { action } : {}),
+                ...(notes !== undefined ? { notes } : {}),
+                ...(paymentType !== undefined
+                  ? {
+                      payment_type: paymentType as "CASH" | "CARD" | null,
+                    }
+                  : {}),
+                quantity: requiredStringArg(args, "quantity"),
+                unit_price: requiredStringArg(args, "unit_price"),
+                expense_account_id: requiredStringArg(args, "expense_account_id"),
+                ...(taxTableId !== undefined ? { tax_table_id: taxTableId } : {}),
+                ...(taxable !== undefined ? { taxable } : {}),
+                ...(taxIncluded !== undefined ? { tax_included: taxIncluded } : {}),
+                ...(discount !== undefined ? { discount } : {}),
+                ...(discountType !== undefined
+                  ? { discount_type: discountType as "PERCENT" | "AMOUNT" }
+                  : {}),
+                ...(discountHow !== undefined
+                  ? { discount_how: discountHow as "PRETAX" | "POSTTAX" }
+                  : {}),
+                ...(billable !== undefined ? { billable } : {}),
+                ...(billToOwnerType !== undefined
+                  ? {
+                      bill_to_owner_type: billToOwnerType as "gncCustomer" | "gncJob",
+                    }
+                  : {}),
+                ...(billToOwnerId !== undefined
+                  ? { bill_to_owner_id: billToOwnerId }
+                  : {}),
+              },
+              businessPreferences,
+            ),
           {
             actor,
             action: "create_bill_line",
@@ -9670,6 +9792,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const billId = requiredStringArg(args, "bill_id");
         const payableId = requiredStringArg(args, "payable_account_id");
         const postedDate = stringArg(args, "posted_date") ?? nowIso().slice(0, 10);
+        const accumulateSplits = booleanArg(args, "accumulate_splits");
         const defaultCurrency = this.bookById(bookId)?.currency ?? "USD";
         const billNumber = document.bill(billId)?.billNumber ?? billId;
         const result = await this.mcpWrite(
@@ -9683,8 +9806,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
                 bill_id: billId,
                 payable_account_id: payableId,
                 posted_date: postedDate,
+                ...(accumulateSplits !== undefined
+                  ? { accumulate_splits: accumulateSplits }
+                  : {}),
               },
               defaultCurrency,
+              { accumulateSplits: businessPreferences.accumulateSplits },
             ),
           {
             actor,
@@ -10043,66 +10170,72 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         const reportName = requiredStringArg(args, "name");
         const reportType = requiredStringArg(args, "report_type");
         const params = (stringArg(args, "params") ?? "").replace(/^\?/, "");
-        const allowed = new Set([
-          "balance-sheet",
-          "income-statement",
-          "trial-balance",
-          "cash-flow",
-          "account-summary",
-          "transaction",
-          "reconciliation",
-          "future-scheduled",
-          "schedule-c",
-          "schedule-e",
-          "ar-aging",
-          "ap-aging",
-          "portfolio",
-          "advanced-portfolio",
-          "investment-lots",
-          "ifrs-cost-basis",
-          "price-scatter",
-          "balance-forecast",
-          "transaction-breakdown",
-          "owner",
-          "equity-statement",
-          "multicolumn",
-          "general-ledger",
-          "average-balance",
-          "sales-tax",
-          "business-summary",
-          "customer-summary",
-          "register",
-          "charts",
-          "capital-gains",
-          "general-journal",
-          "income-gst",
-          "dashboard",
-          "custom-multicolumn",
-        ]);
-        if (!reportName || !allowed.has(reportType)) {
+        const reportId = stringArg(args, "report_id");
+        if (!reportName || !SAVED_REPORT_TYPE_IDS.has(reportType)) {
           throw new GncXmlError("Enter a name and choose a valid report type.");
         }
         if (params.length > 2000) {
           throw new GncXmlError("Query parameters are too long.");
         }
-        if (dryRun) {
-          return { name: reportName, report_type: reportType, params, dry_run: true };
+        let existing: { id: string; name: string } | undefined;
+        if (reportId !== undefined) {
+          existing = this.rows<{ id: string; name: string }>(
+            "SELECT id, name FROM gcw_saved_reports WHERE id = ? AND book_id = ? LIMIT 1",
+            reportId,
+            bookId,
+          )[0];
+          if (!existing) throw new GncXmlError(`unknown report_id "${reportId}"`);
+        } else {
+          existing = this.rows<{ id: string; name: string }>(
+            "SELECT id, name FROM gcw_saved_reports WHERE book_id = ? AND name = ? LIMIT 1",
+            bookId,
+            reportName,
+          )[0];
         }
-        const id = newGuid();
-        this.sql.exec(
-          "INSERT INTO gcw_saved_reports (id, book_id, name, report_type, params, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-          id,
+        const duplicate = this.rows<{ id: string }>(
+          "SELECT id FROM gcw_saved_reports WHERE book_id = ? AND name = ? AND id != ? LIMIT 1",
           bookId,
           reportName,
-          reportType,
-          params,
-          nowIso(),
-        );
+          existing?.id ?? "",
+        )[0];
+        if (duplicate) {
+          throw new GncXmlError("Another saved report already uses that name.");
+        }
+        if (dryRun) {
+          return {
+            ...(existing ? { report_id: existing.id } : {}),
+            name: reportName,
+            report_type: reportType,
+            params,
+            dry_run: true,
+          };
+        }
+        const id = existing?.id ?? newGuid();
+        if (existing) {
+          this.sql.exec(
+            "UPDATE gcw_saved_reports SET name = ?, report_type = ?, params = ? WHERE id = ? AND book_id = ?",
+            reportName,
+            reportType,
+            params,
+            id,
+            bookId,
+          );
+        } else {
+          this.sql.exec(
+            "INSERT INTO gcw_saved_reports (id, book_id, name, report_type, params, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            id,
+            bookId,
+            reportName,
+            reportType,
+            params,
+            nowIso(),
+          );
+        }
         this.logAudit(
           bookId,
           actor,
-          "create_saved_report",
-          `Saved report configuration "${reportName}" (${reportType})`,
+          existing ? "update_saved_report" : "create_saved_report",
+          `${existing ? `Updated saved report configuration "${existing.name}"${reportName !== existing.name ? ` as "${reportName}"` : ""}` : `Saved report configuration "${reportName}"`} (${reportType})`,
           id,
         );
         return {
@@ -10980,23 +11113,20 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
   }
 
   /**
-   * Runs `fn` against either the live, cached document (saved back
-   * afterward) or, when `dryRun`, a disposable clone parsed fresh from its
-   * own serialized XML -- the same guarantee saldima-mcp's own
-   * `withBookWrite` gives a `dry_run` write its own throwaway parse for
-   * (see that repo's `with-book.ts`): a dry run must never be able to
-   * leave a stray mutation in the document every other MCP call and
-   * `/app/*` route shares for the life of this Book DO.
+   * Runs `fn` atomically: a wrong or failed tool call must leave both the
+   * cached live document and its counters exactly as they were. `dry_run`
+   * never persists; a real write works on a fresh serialized clone and only
+   * replaces the cached/saved document after `fn` succeeds (large SQLite
+   * books run inside one outer transaction and roll back on any throw).
+   * Without this, a tool that increments a GnuCash counter and then throws a
+   * later validation error would leave the burned counter in memory for the
+   * next unrelated save to persist.
    *
    * `audit`, when given, appends one `gcw_audit_log` row after a real
    * (non-`dry_run`) write succeeds -- never for a `dry_run`, which changes
    * nothing durable and would otherwise log a mutation that never
    * happened. `describe` sees the tool's own result so it can pull a
    * created GUID (e.g. a new transaction's id) out of it for `ref_guid`.
-   * This parameter is optional only while the remaining MCP write tools
-   * are instrumented call site by call site (see `mcp-write-tools`'s
-   * instrumentation PR); every `mcpWrite` call is expected to pass it once
-   * that lands.
    */
   private async mcpWrite<T extends object>(
     bookId: string,
@@ -11016,25 +11146,49 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       describe: (result: T) => { description: string; refGuid: string | null } | null;
     },
   ): Promise<T & { dry_run: boolean }> {
-    if (dryRun) {
-      const clone = GncXmlDocument.parseChunks(liveDocument.serializeChunks());
-      return { ...fn(clone), dry_run: true };
+    if (liveDocument instanceof SqliteBookDocument) {
+      // Large-book documents write directly through SQLite; run the whole
+      // tool inside one outer transaction so a later step's throw rolls
+      // earlier writes back. A dry run still uses the cloned path below.
+      if (dryRun) {
+        const clone = GncXmlDocument.parseChunks(liveDocument.serializeChunks());
+        return { ...fn(clone), dry_run: true };
+      }
+      const result = liveDocument.runAtomically(() => fn(liveDocument));
+      await this.store.save(bookId, liveDocument, nowIso());
+      if (audit) {
+        const described = audit.describe(result);
+        if (described) {
+          this.logAudit(
+            bookId,
+            audit.actor,
+            audit.action,
+            described.description,
+            described.refGuid,
+          );
+        }
+      }
+      return { ...result, dry_run: false };
     }
-    const result = fn(liveDocument);
-    await this.store.save(bookId, liveDocument, nowIso());
-    if (audit) {
-      const described = audit.describe(result);
-      if (described) {
-        this.logAudit(
-          bookId,
-          audit.actor,
-          audit.action,
-          described.description,
-          described.refGuid,
-        );
+    const clone = GncXmlDocument.parseChunks(liveDocument.serializeChunks());
+    const result = fn(clone);
+    if (!dryRun) {
+      // Only commit the clone after the whole tool succeeded.
+      await this.store.save(bookId, clone, nowIso());
+      if (audit) {
+        const described = audit.describe(result);
+        if (described) {
+          this.logAudit(
+            bookId,
+            audit.actor,
+            audit.action,
+            described.description,
+            described.refGuid,
+          );
+        }
       }
     }
-    return { ...result, dry_run: false };
+    return { ...result, dry_run: dryRun };
   }
 
   private bookRows(): BookRow[] {
@@ -13366,9 +13520,14 @@ ${this.csvUploadForm("/app/import/customers-vendors", kindField)}
     const asOf = asOfRaw || nowIso().slice(0, 10);
     const kindRaw = (c.req.query("kind") ?? "").trim();
     const kind = kindRaw === "invoice" || kindRaw === "bill" ? kindRaw : undefined;
-    const daysRaw = Number(c.req.query("days_ahead") ?? "0");
+    const preferences = this.preferenceRow(bookId, session.user_id);
+    const daysQuery = c.req.query("days_ahead");
+    const daysRaw =
+      daysQuery !== undefined ? Number(daysQuery) : preferences.daysInAdvance;
     const daysAhead =
-      Number.isInteger(daysRaw) && daysRaw >= 0 && daysRaw <= 3650 ? daysRaw : 0;
+      Number.isInteger(daysRaw) && daysRaw >= 0 && daysRaw <= 3650
+        ? daysRaw
+        : preferences.daysInAdvance;
     let report: ReturnType<typeof toolDueReminders>;
     try {
       report = toolDueReminders(document, {
@@ -13399,7 +13558,7 @@ ${this.csvUploadForm("/app/import/customers-vendors", kindField)}
         c,
         "Due reminders",
         `<h1>Invoices &amp; bills due reminders</h1>
-<p class="muted">Desktop GnuCash's Business &rarr; Customer/Vendor &rarr; Invoices/Bills Due Reminder: posted open invoices and bills whose terms due date is on or before the look-ahead date. Credit notes and drafts are excluded.</p>
+<p class="muted">Desktop GnuCash's Business &rarr; Customer/Vendor &rarr; Invoices/Bills Due Reminder: posted open invoices and bills whose terms due date is on or before the look-ahead date. Credit notes and drafts are excluded. Default look-ahead is ${preferences.daysInAdvance} day(s) from <a href="/app/settings/preferences">Preferences</a>${preferences.notifyWhenDue ? "" : " (due notifications are currently off)"}.</p>
 <form method="get" action="/app/due" class="card filter-bar"><div class="filter-fields">
 <div class="filter-field"><label for="kind">Type</label><select id="kind" name="kind"><option value=""${kind === undefined ? " selected" : ""}>Invoices and bills</option><option value="invoice"${kind === "invoice" ? " selected" : ""}>Invoices</option><option value="bill"${kind === "bill" ? " selected" : ""}>Bills</option></select></div>
 <div class="filter-field"><label for="as_of">As of</label><input id="as_of" name="as_of" type="date" value="${escapeHtml(asOf)}"></div>
@@ -16854,6 +17013,10 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
       "cash-flow",
       "income-by-weekday",
       "expense-by-weekday",
+      "net-worth-barchart",
+      "net-worth-linechart",
+      "income-expense-barchart",
+      "income-expense-linechart",
     ] as const;
     const pieKinds: readonly PieChartKind[] = [
       "assets-pie",
@@ -16861,6 +17024,8 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
       "security-pie",
       "income-pie",
       "expense-pie",
+      "income-by-weekday-pie",
+      "expense-by-weekday-pie",
     ];
     const allKinds = [...chartKinds, ...pieKinds] as const;
     const kind = (allKinds as readonly string[]).includes(kindRaw)
@@ -16869,6 +17034,8 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
     const isPie = (pieKinds as readonly string[]).includes(kind);
     const isBalanceKind =
       kind === "net-worth" ||
+      kind === "net-worth-barchart" ||
+      kind === "net-worth-linechart" ||
       kind === "assets" ||
       kind === "liabilities" ||
       kind === "assets-pie" ||
@@ -16888,22 +17055,31 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
       "cash-flow": "Cash Flow Chart",
       "income-by-weekday": "Income vs. Day of Week",
       "expense-by-weekday": "Expenses vs. Day of Week",
+      "net-worth-barchart": "Net Worth Barchart",
+      "net-worth-linechart": "Net Worth Linechart",
+      "income-expense-barchart": "Income & Expense Barchart",
+      "income-expense-linechart": "Income & Expense Linechart",
       "assets-pie": "Assets Pie Chart",
       "liabilities-pie": "Liabilities Pie Chart",
       "security-pie": "Security Pie Chart",
       "income-pie": "Income Pie Chart",
       "expense-pie": "Expense Pie Chart",
+      "income-by-weekday-pie": "Income vs. Day of Week Pie Chart",
+      "expense-by-weekday-pie": "Expenses vs. Day of Week Pie Chart",
     };
     const label = labels[kind];
     const width = 720;
     const height = 220;
     let body: string;
     if (isPie) {
+      const isPeriodPie =
+        kind === "income-pie" ||
+        kind === "expense-pie" ||
+        kind === "income-by-weekday-pie" ||
+        kind === "expense-by-weekday-pie";
       const pie = pieChartReport(accounts, splits, {
         kind: kind as PieChartKind,
-        ...(kind === "income-pie" || kind === "expense-pie"
-          ? { from, to }
-          : { asOf: to }),
+        ...(isPeriodPie ? { from, to } : { asOf: to }),
       });
       const palette = [
         "#2563eb",
@@ -16970,7 +17146,11 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
         const value = point.value.num < 0n ? -point.value.num : point.value.num;
         return value > max ? value : max;
       }, 0n);
-      const useLine = kind === "net-worth" || kind === "income-expense";
+      const useLine =
+        kind === "net-worth-linechart" ||
+        kind === "income-expense-linechart" ||
+        kind === "net-worth" ||
+        kind === "income-expense";
       let chartSvg: string;
       if (useLine) {
         const min = Math.min(0, ...numericValues);
@@ -17025,7 +17205,7 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
         c,
         label,
         `<h1>${escapeHtml(label)}</h1>
-<p class="muted">Desktop GnuCash's built-in chart reports: line series for Net Worth and Income/Expense, bar series for Income, Expense, Assets, Liabilities, Cash Flow and Day of Week, and asset/liability/security/income/expense pie charts &mdash; all rendered as self-hosted inline SVG with exact tables.</p>
+<p class="muted">Desktop GnuCash's built-in chart reports: Net Worth and Income &amp; Expense barcharts and linecharts, bar series for Income, Expense, Assets, Liabilities, Cash Flow and Day of Week, and asset/liability/security/income/expense/day-of-week pie charts &mdash; all rendered as self-hosted inline SVG with exact tables.</p>
 <div class="actions">${kindLinks}</div>
 <form method="get" action="/app/reports/charts" class="card filter-bar"><input type="hidden" name="kind" value="${kind}"><div class="filter-fields"><div class="filter-field"><label for="from">From</label><input id="from" name="from" type="date" value="${escapeHtml(from)}"></div><div class="filter-field"><label for="to">To</label><input id="to" name="to" type="date" value="${escapeHtml(to)}"></div><button type="submit">Apply</button></div></form>
 <div class="card" style="margin-top:1rem">${body}</div>
@@ -18663,7 +18843,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Invoices, bills and receipts",
-        "Customers, vendors, employees and jobs hold their GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, billing terms, tax-included override/tax table and currency, with customers also carrying shipping address, discount percentage and credit limit; employees include address, rate, workday, language, access control, payment terms and credit card; jobs carry owner, reference, number, active state and GnuCash Rate. New invoices/bills and lines inherit the owner's default currency, terms, tax table, tax-included mode and (for customers) discount, and job Billing IDs flow onto new documents. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; headers carry a document currency, active flag, GnuCash Document Link and chargeback project/amount; lines support optional Action, Notes, bill Payment type, tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal, Tax Invoice or Receipt layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact, Tax Number, billing/terms details and a custom footer; Receipt is a customer sales-invoice layout (bills and credit notes use the other four). Business lists carry Find-style filters, Invoices/Bills Due Reminders live at Due reminders, Business Linked Documents lists every invoice/bill with a Document Link, and the Lots page links each lot to an editor for its title, notes and linked splits. Receipts capture an expense and image together on the web.",
+        "Customers, vendors, employees and jobs hold their GnuCash contact and billing details: customers and vendors include address lines 1-4, phone/fax/email, billing terms, tax-included override/tax table and currency, with customers also carrying shipping address, discount percentage and credit limit; employees include address, rate, workday, language, access control, payment terms and credit card; jobs carry owner, reference, number, active state and GnuCash Rate. New invoices/bills and lines inherit the owner's default currency, terms, tax table, tax-included mode and (for customers) discount, and job Billing IDs flow onto new documents. Invoices, customer job invoices, customer and vendor credit notes, bills, vendor job bills and employee expense vouchers are created as drafts whose header and line items can be edited or removed until posting; headers carry a document currency, active flag, GnuCash Document Link and chargeback project/amount; lines support optional Action, Notes, bill Payment type, tax tables, taxable/tax-included flags and percent or fixed discounts before/after tax, and posting writes exact balanced tax-account splits into the ledger with real GnuCash lots. Posted documents can be paid in full or partially, overpaid into prepayment lots, credited, applied to other invoices/bills through the Lots page, unposted back to editable drafts, or (drafts) deleted. Billing terms cover day-based and Proximo due dates with discount fields; tax tables validate their accounts and cannot be deleted while used. Each document prints through your browser's Print / Save as PDF using the Classic, Compact, Formal, Tax Invoice or Receipt layout chosen in Settings &rarr; Company &amp; invoice details, with Book Options company name/ID/address/phone/fax/website/email/contact, Tax Number, billing/terms details and a custom footer; Receipt is a customer sales-invoice layout (bills and credit notes use the other four). Business lists carry Find-style filters, Invoices/Bills Due Reminders live at Due reminders, Business Linked Documents lists every invoice/bill with a Document Link, and the Lots page links each lot to an editor for its title, notes and linked splits. Settings &rarr; Preferences stores GnuCash Business defaults for invoice/bill tax-included pricing, accumulating same-account posting splits and due-reminder days in advance. Receipts capture an expense and image together on the web.",
       ],
       [
         "Budgets, prices and conversion",
@@ -18695,7 +18875,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Settings and security",
-        "Two-factor authentication protects the hosted book. Settings is where you rename the book, edit the GnuCash Book Options (company details, trading accounts, enforced read-only day threshold, split-action numbering, default tax tables, Fancy Date Format, tax number and all document counters) and invoice/bill print layout and footer, change your password, see backups and version history, and manage linked banks and AI connections.",
+        "Two-factor authentication protects the hosted book. Settings is where you rename the book, edit the GnuCash Book Options (company details, trading accounts, enforced read-only day threshold, split-action numbering, default tax tables, Fancy Date Format, tax number and all document counters) and invoice/bill print layout and footer, change your password, see backups and version history, manage linked banks and AI connections, and set report defaults plus GnuCash Business preferences (invoice/bill tax-included pricing, accumulate splits and due reminder days).",
       ],
     ];
     return c.html(
@@ -21554,6 +21734,7 @@ ${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
 <td>${escapeHtml(price.commodity.id)}</td>
 <td>${escapeHtml(price.currency.id)}</td>
 <td>${escapeHtml(price.time.slice(0, 10))}</td>
+<td>${escapeHtml(price.type)}</td>
 <td class="amount">${escapeHtml(formatRational(price.value))}</td>
 <td>${escapeHtml(price.source)}</td>
 <td><a href="/app/prices/${escapeHtml(price.guid)}/edit">Edit</a></td>
@@ -21594,7 +21775,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}${notice ? `<p class=
 </form>
 ${
   prices.length
-    ? `<table><thead><tr><th>Commodity</th><th>Currency</th><th>Date</th><th class="amount">Value</th><th>Source</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+    ? `<table><thead><tr><th>Commodity</th><th>Currency</th><th>Date</th><th>Type</th><th class="amount">Value</th><th>Source</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
     : `<p class="muted">No prices yet.</p>`
 }`,
       ),
@@ -22347,19 +22528,55 @@ ${itemsHtml}
   private preferenceRow(
     bookId: string,
     userId: string,
-  ): { defaultReportRange: string; defaultReportView: "summary" | "detailed" } {
+  ): BookBusinessPreferences & {
+    defaultReportRange: string;
+    defaultReportView: "summary" | "detailed";
+  } {
     const row = this.rows<{
       default_report_range: string;
       default_report_view: string;
+      invoice_tax_included: number | null;
+      bill_tax_included: number | null;
+      accumulate_splits: number | null;
+      notify_when_due: number | null;
+      days_in_advance: number | null;
     }>(
-      "SELECT default_report_range, default_report_view FROM gcw_preferences WHERE book_id = ? AND user_id = ? LIMIT 1",
+      `SELECT default_report_range, default_report_view,
+              invoice_tax_included, bill_tax_included, accumulate_splits,
+              notify_when_due, days_in_advance
+       FROM gcw_preferences WHERE book_id = ? AND user_id = ? LIMIT 1`,
       bookId,
       userId,
     )[0];
+    const daysInAdvance = Number(row?.days_in_advance);
     return {
       defaultReportRange: row?.default_report_range ?? "this-year",
       defaultReportView:
         row?.default_report_view === "summary" ? "summary" : "detailed",
+      invoiceTaxIncluded:
+        row?.invoice_tax_included === null || row?.invoice_tax_included === undefined
+          ? DEFAULT_BUSINESS_PREFERENCES.invoiceTaxIncluded
+          : Number(row.invoice_tax_included) !== 0,
+      billTaxIncluded:
+        row?.bill_tax_included === null || row?.bill_tax_included === undefined
+          ? DEFAULT_BUSINESS_PREFERENCES.billTaxIncluded
+          : Number(row.bill_tax_included) !== 0,
+      accumulateSplits:
+        row?.accumulate_splits === null || row?.accumulate_splits === undefined
+          ? DEFAULT_BUSINESS_PREFERENCES.accumulateSplits
+          : Number(row.accumulate_splits) !== 0,
+      notifyWhenDue:
+        row?.notify_when_due === null || row?.notify_when_due === undefined
+          ? DEFAULT_BUSINESS_PREFERENCES.notifyWhenDue
+          : Number(row.notify_when_due) !== 0,
+      daysInAdvance:
+        row?.days_in_advance === null ||
+        row?.days_in_advance === undefined ||
+        !Number.isInteger(daysInAdvance) ||
+        daysInAdvance < 0 ||
+        daysInAdvance > 3650
+          ? DEFAULT_BUSINESS_PREFERENCES.daysInAdvance
+          : daysInAdvance,
     };
   }
 
@@ -22418,12 +22635,19 @@ ${itemsHtml}
         `<h1>Preferences</h1>
 ${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<p class="muted">Session UI and accounting-period defaults for this book and user. Stored in <code>gcw_preferences</code>; the default report range is used by report pages and exports when explicit from/to dates are omitted, the default view applies to Balance Sheet, Income Statement and Account Summary, and explicit report parameters always override.</p>
+<p class="muted">Session UI, accounting-period and GnuCash Business preferences for this book and user. Stored in <code>gcw_preferences</code>; the default report range is used by report pages and exports when explicit from/to dates are omitted, the default view applies to Balance Sheet, Income Statement and Account Summary, and explicit report parameters always override. Business preferences match desktop GnuCash's Edit &rarr; Preferences &rarr; Business defaults for new invoice/bill tax-included pricing, accumulating same-account posting splits, and Due Reminder days-in-advance.</p>
 <form method="post" action="/app/settings/preferences" class="card form-card">
+<input type="hidden" name="business_prefs_present" value="1">
 <label for="default_report_range">Accounting period / default report date range</label>
 <select id="default_report_range" name="default_report_range">${rangeOptions}</select>
 <label for="default_report_view">Default financial statement view</label>
 <select id="default_report_view" name="default_report_view"><option value="detailed"${prefs.defaultReportView === "detailed" ? " selected" : ""}>Detailed</option><option value="summary"${prefs.defaultReportView === "summary" ? " selected" : ""}>Summary</option></select>
+<label><input type="checkbox" name="invoice_tax_included"${prefs.invoiceTaxIncluded ? " checked" : ""}> Invoice tax included by default (GnuCash Business &rarr; Invoice)</label>
+<label><input type="checkbox" name="bill_tax_included"${prefs.billTaxIncluded ? " checked" : ""}> Bill tax included by default (GnuCash Business &rarr; Bill)</label>
+<label><input type="checkbox" name="accumulate_splits"${prefs.accumulateSplits ? " checked" : ""}> Accumulate multiple lines to the same account into one split when posting (GnuCash Business &rarr; Accumulate Splits)</label>
+<label><input type="checkbox" name="notify_when_due"${prefs.notifyWhenDue ? " checked" : ""}> Notify when due (GnuCash Business &rarr; Due Reminders)</label>
+<label for="days_in_advance">Days in advance for due reminders</label>
+<input id="days_in_advance" name="days_in_advance" type="number" min="0" max="3650" value="${prefs.daysInAdvance}">
 <button type="submit">Save preferences</button>
 </form>
 <p><a href="/app/settings">Back to Settings</a></p>`,
@@ -22453,6 +22677,56 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
     if (view !== "summary" && view !== "detailed") {
       return this.preferencesPage(c, "", "Choose Detailed or Summary view.");
+    }
+    const hasBusinessPrefs = formValue(body, "business_prefs_present") === "1";
+    if (hasBusinessPrefs) {
+      const daysText = formValue(body, "days_in_advance");
+      const daysInAdvance = Number(daysText);
+      if (
+        !daysText ||
+        !Number.isInteger(daysInAdvance) ||
+        daysInAdvance < 0 ||
+        daysInAdvance > 3650
+      ) {
+        return this.preferencesPage(
+          c,
+          "",
+          "Enter days in advance as a whole number from 0 to 3650.",
+        );
+      }
+      this.sql.exec(
+        `INSERT INTO gcw_preferences (book_id, user_id, default_report_range, default_report_view,
+           invoice_tax_included, bill_tax_included, accumulate_splits, notify_when_due,
+           days_in_advance, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(book_id, user_id) DO UPDATE SET
+           default_report_range = excluded.default_report_range,
+           default_report_view = excluded.default_report_view,
+           invoice_tax_included = excluded.invoice_tax_included,
+           bill_tax_included = excluded.bill_tax_included,
+           accumulate_splits = excluded.accumulate_splits,
+           notify_when_due = excluded.notify_when_due,
+           days_in_advance = excluded.days_in_advance,
+           updated_at = excluded.updated_at`,
+        bookId,
+        session.user_id,
+        range,
+        view,
+        body.invoice_tax_included === "on" ? 1 : 0,
+        body.bill_tax_included === "on" ? 1 : 0,
+        body.accumulate_splits === "on" ? 1 : 0,
+        body.notify_when_due === "on" ? 1 : 0,
+        daysInAdvance,
+        nowIso(),
+      );
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "update_preferences",
+        `Updated preferences (default range ${range}, ${view} view, invoice tax included ${body.invoice_tax_included === "on" ? "on" : "off"}, bill tax included ${body.bill_tax_included === "on" ? "on" : "off"}, accumulate splits ${body.accumulate_splits === "on" ? "on" : "off"}, due reminders ${daysInAdvance} day(s) ahead)`,
+        null,
+      );
+      return this.preferencesPage(c, "Preferences saved.");
     }
     this.sql.exec(
       `INSERT INTO gcw_preferences (book_id, user_id, default_report_range, default_report_view, updated_at)
@@ -26573,6 +26847,10 @@ ${this.customerFormFields(document, customer)}
     document: GncXmlDocument,
     ownerType: "gncCustomer" | "gncJob",
     ownerGuid: string,
+    preferences: Pick<
+      BookBusinessPreferences,
+      "invoiceTaxIncluded"
+    > = DEFAULT_BUSINESS_PREFERENCES,
   ): {
     currency?: string | undefined;
     termsGuid: string | null;
@@ -26593,7 +26871,14 @@ ${this.customerFormFields(document, customer)}
       termsGuid: customer?.termsGuid ?? null,
       billingId: job?.reference.trim() ?? "",
       taxTableGuid: customer?.taxTableGuid ?? null,
-      taxIncluded: customer?.taxIncluded === "YES",
+      taxIncluded:
+        customer?.taxIncluded === "USEGLOBAL"
+          ? preferences.invoiceTaxIncluded
+          : customer?.taxIncluded === "NO"
+            ? false
+            : customer?.taxIncluded === "YES"
+              ? true
+              : preferences.invoiceTaxIncluded,
       discount: customer?.discount ?? money(0n, 10_000n),
     };
   }
@@ -26602,6 +26887,10 @@ ${this.customerFormFields(document, customer)}
     document: GncXmlDocument,
     ownerType: "gncVendor" | "gncEmployee" | "gncJob",
     ownerGuid: string,
+    preferences: Pick<
+      BookBusinessPreferences,
+      "billTaxIncluded"
+    > = DEFAULT_BUSINESS_PREFERENCES,
   ): {
     currency?: string | undefined;
     termsGuid: string | null;
@@ -26625,21 +26914,41 @@ ${this.customerFormFields(document, customer)}
       termsGuid: vendor?.termsGuid ?? employee?.termsGuid ?? null,
       billingId: job?.reference.trim() ?? "",
       taxTableGuid: vendor?.taxTableGuid ?? null,
-      taxIncluded: vendor?.taxIncluded === "YES",
+      taxIncluded:
+        vendor?.taxIncluded === "USEGLOBAL"
+          ? preferences.billTaxIncluded
+          : vendor?.taxIncluded === "NO"
+            ? false
+            : vendor?.taxIncluded === "YES"
+              ? true
+              : preferences.billTaxIncluded,
     };
   }
 
   private invoiceLineDefaults(
     document: GncXmlDocument,
     invoice: { readonly ownerType: string; readonly ownerGuid: string },
+    preferences: Pick<
+      BookBusinessPreferences,
+      "invoiceTaxIncluded"
+    > = DEFAULT_BUSINESS_PREFERENCES,
   ) {
     const ownerType = invoice.ownerType === "gncJob" ? "gncJob" : "gncCustomer";
-    return this.invoiceOwnerDefaults(document, ownerType, invoice.ownerGuid);
+    return this.invoiceOwnerDefaults(
+      document,
+      ownerType,
+      invoice.ownerGuid,
+      preferences,
+    );
   }
 
   private billLineDefaults(
     document: GncXmlDocument,
     bill: { readonly ownerType: string; readonly ownerGuid: string },
+    preferences: Pick<
+      BookBusinessPreferences,
+      "billTaxIncluded"
+    > = DEFAULT_BUSINESS_PREFERENCES,
   ) {
     const ownerType =
       bill.ownerType === "gncEmployee"
@@ -26647,7 +26956,7 @@ ${this.customerFormFields(document, customer)}
         : bill.ownerType === "gncJob"
           ? "gncJob"
           : "gncVendor";
-    return this.billOwnerDefaults(document, ownerType, bill.ownerGuid);
+    return this.billOwnerDefaults(document, ownerType, bill.ownerGuid, preferences);
   }
 
   private businessLinePricingFields(
@@ -26961,8 +27270,6 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const bookId = c.get("bookId");
     const document = await this.store.get(bookId);
     if (!document) return c.text("Book not found", 404);
-    const invoiceNumber =
-      invoiceNumberInput || document.nextCounterFormatted("invoice");
     const ownerType = document.customer(customerGuid)
       ? "gncCustomer"
       : document.job(customerGuid)
@@ -26971,7 +27278,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!ownerType) {
       return this.newInvoicePage(c, "Choose a valid client or job.");
     }
-    const ownerDefaults = this.invoiceOwnerDefaults(document, ownerType, customerGuid);
+    const ownerDefaults = this.invoiceOwnerDefaults(
+      document,
+      ownerType,
+      customerGuid,
+      this.preferenceRow(bookId, session.user_id),
+    );
     const currency = (
       formValue(body, "currency") ||
       ownerDefaults.currency ||
@@ -27022,6 +27334,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         return this.newInvoicePage(c, "Chargeback amount cannot be negative.");
       }
     }
+    // Consume the counter only after every form validation has passed, so a
+    // rejected form never burns an invoice number.
+    const invoiceNumber =
+      invoiceNumberInput || document.nextCounterFormatted("invoice");
     const invoice = document.createInvoice(
       {
         customerGuid,
@@ -27544,17 +27860,19 @@ ${pullableRows ? `<ul class="journal">${pullableRows}</ul>` : `<p class="muted">
 <input id="unit_price" name="unit_price" placeholder="250.00" required>
 <label for="income_account">Income account</label>
 <select id="income_account" name="income_account">${incomeOptions}</select>
-${this.businessLinePricingFields(document, undefined, this.invoiceLineDefaults(document, invoice))}
+${this.businessLinePricingFields(document, undefined, this.invoiceLineDefaults(document, invoice, this.preferenceRow(bookId, session.user_id)))}
 <button type="submit">Add line</button>
 </form>
 </div>
 <div class="card form-card" style="margin-top:1rem"><h2 style="margin-top:0">Post ${invoice.isCreditNote ? "credit note" : "invoice"}</h2>
 <p class="muted">Posting ${invoice.isCreditNote ? "credits" : "debits"} the account below for ${formatMoney(total, 100n)} and ${invoice.isCreditNote ? "debits" : "credits"} each line's income account. You can unpost it to a draft later while no payments or credits are applied.</p>
 <form method="post" action="/app/invoices/${escapeHtml(guid)}/post">
+<input type="hidden" name="accumulate_splits_present" value="1">
 <label for="receivable_account">Deposit to</label>
 <select id="receivable_account" name="receivable_account">${receivableOptions}</select>
 <label for="posted_date">Posted date</label>
 <input id="posted_date" name="posted_date" type="date" required value="${nowIso().slice(0, 10)}">
+<label><input type="checkbox" name="accumulate_splits"${this.preferenceRow(bookId, session.user_id).accumulateSplits ? " checked" : ""}> Accumulate splits to the same account (GnuCash Post Invoice option)</label>
 <button type="submit" ${entries.length === 0 ? "disabled" : ""}>Post invoice</button>
 </form>
 </div>
@@ -27627,7 +27945,11 @@ ${pullBillableForm}
     const pricing = this.parseBusinessLinePricing(
       document,
       body,
-      this.invoiceLineDefaults(document, invoice),
+      this.invoiceLineDefaults(
+        document,
+        invoice,
+        this.preferenceRow(bookId, session.user_id),
+      ),
     );
     if ("error" in pricing) return this.invoiceDetailPage(c, guid, pricing.error);
     document.addInvoiceEntry(
@@ -27725,6 +28047,11 @@ ${pullBillableForm}
     const body = await c.req.parseBody();
     const receivableAccount = formValue(body, "receivable_account");
     const postedDate = formValue(body, "posted_date");
+    const preferences = this.preferenceRow(bookId, session.user_id);
+    const accumulateSplits =
+      formValue(body, "accumulate_splits_present") === "1"
+        ? formValue(body, "accumulate_splits") !== ""
+        : preferences.accumulateSplits;
     const receivable = document.account(receivableAccount);
     if (!receivable || receivable.placeholder || receivable.type !== "RECEIVABLE") {
       return this.invoiceDetailPage(c, guid, "Choose a valid RECEIVABLE account.");
@@ -27758,7 +28085,7 @@ ${pullBillableForm}
       }),
       "invoice",
       receivableAccount,
-      { creditNote: invoice.isCreditNote },
+      { creditNote: invoice.isCreditNote, accumulate: accumulateSplits },
     );
     const txGuid = newGuid();
     document.postTransaction(
@@ -28350,12 +28677,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (!ownerType) {
       return this.newBillPage(c, "Choose a valid vendor, employee or vendor job.");
     }
-    const ownerDefaults = this.billOwnerDefaults(document, ownerType, vendorGuid);
-    const billNumber =
-      billNumberInput ||
-      document.nextCounterFormatted(
-        ownerType === "gncEmployee" ? "expenseVoucher" : "bill",
-      );
+    const ownerDefaults = this.billOwnerDefaults(
+      document,
+      ownerType,
+      vendorGuid,
+      this.preferenceRow(bookId, session.user_id),
+    );
     const currency = (
       formValue(body, "currency") ||
       ownerDefaults.currency ||
@@ -28406,6 +28733,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         return this.newBillPage(c, "Chargeback amount cannot be negative.");
       }
     }
+    // Consume the counter only after every form validation has passed, so a
+    // rejected form never burns a bill or expense voucher number.
+    const billNumber =
+      billNumberInput ||
+      document.nextCounterFormatted(
+        ownerType === "gncEmployee" ? "expenseVoucher" : "bill",
+      );
     const bill = document.createBill(
       {
         vendorGuid,
@@ -28967,17 +29301,19 @@ ${this.businessLinePricingFields(document, entry)}
 <label><input type="checkbox" name="billable"> Billable to a customer or job</label>
 <label for="bill_to_owner">Bill to customer/job (optional)</label>
 <select id="bill_to_owner" name="bill_to_owner">${this.customerJobOptions(document)}</select>
-${this.businessLinePricingFields(document, undefined, this.billLineDefaults(document, bill))}
+${this.businessLinePricingFields(document, undefined, this.billLineDefaults(document, bill, this.preferenceRow(bookId, session.user_id)))}
 <button type="submit">Add line</button>
 </form>
 </div>
 <div class="card form-card" style="margin-top:1rem"><h2 style="margin-top:0">Post ${bill.isCreditNote ? "credit note" : bill.ownerType === "gncEmployee" ? "expense voucher" : "bill"}</h2>
 <p class="muted">Posting ${bill.isCreditNote ? "credits" : "debits"} each line's expense account and ${bill.isCreditNote ? "debits" : "credits"} the account below for ${formatMoney(total, 100n)}. You can unpost it to a draft later while no payments or credits are applied.</p>
 <form method="post" action="/app/bills/${escapeHtml(guid)}/post">
+<input type="hidden" name="accumulate_splits_present" value="1">
 <label for="payable_account">Pay from</label>
 <select id="payable_account" name="payable_account">${payableOptions}</select>
 <label for="posted_date">Posted date</label>
 <input id="posted_date" name="posted_date" type="date" required value="${nowIso().slice(0, 10)}">
+<label><input type="checkbox" name="accumulate_splits"${this.preferenceRow(bookId, session.user_id).accumulateSplits ? " checked" : ""}> Accumulate splits to the same account (GnuCash Post Bill option)</label>
 <button type="submit" ${entries.length === 0 ? "disabled" : ""}>Post bill</button>
 </form>
 </div>
@@ -29045,7 +29381,11 @@ ${actions}
     const pricing = this.parseBusinessLinePricing(
       document,
       body,
-      this.billLineDefaults(document, bill),
+      this.billLineDefaults(
+        document,
+        bill,
+        this.preferenceRow(bookId, session.user_id),
+      ),
     );
     if ("error" in pricing) return this.billDetailPage(c, guid, pricing.error);
     let billToOwner: { type: "gncCustomer" | "gncJob"; guid: string } | null;
@@ -29173,6 +29513,11 @@ ${actions}
     const body = await c.req.parseBody();
     const payableAccount = formValue(body, "payable_account");
     const postedDate = formValue(body, "posted_date");
+    const preferences = this.preferenceRow(bookId, session.user_id);
+    const accumulateSplits =
+      formValue(body, "accumulate_splits_present") === "1"
+        ? formValue(body, "accumulate_splits") !== ""
+        : preferences.accumulateSplits;
     const payable = document.account(payableAccount);
     if (!payable || payable.placeholder || payable.type !== "PAYABLE") {
       return this.billDetailPage(c, guid, "Choose a valid PAYABLE account.");
@@ -29206,7 +29551,7 @@ ${actions}
       }),
       "bill",
       payableAccount,
-      { creditNote: bill.isCreditNote },
+      { creditNote: bill.isCreditNote, accumulate: accumulateSplits },
     );
     const txGuid = newGuid();
     const label = bill.isCreditNote
@@ -31621,8 +31966,6 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
           : formValue(body, "owner_type") || "gncCustomer"
       : "";
     const jobNumberInput = formValue(body, "job_number").trim();
-    const jobNumber =
-      jobNumberInput || (existingGuid ? "" : document.nextCounterFormatted("job"));
     const rateRaw = formValue(body, "rate").trim();
     let rate: Money;
     try {
@@ -31637,6 +31980,10 @@ ${rows || `<tr><td colspan="${report.columns.length + 4}" class="muted">No match
         ? this.editJobPage(c, existingGuid, "Job rate cannot be negative.")
         : this.newJobPage(c, "Job rate cannot be negative.");
     }
+    // Consume the counter only after every form validation has passed, so a
+    // rejected form never burns a job number.
+    const jobNumber =
+      jobNumberInput || (existingGuid ? "" : document.nextCounterFormatted("job"));
     const input = {
       jobNumber,
       name,
@@ -32348,50 +32695,12 @@ ${this.securityExtraFields(commodity)}
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
     const saved = this.savedReportRows(bookId);
-    const types: Array<[string, string]> = [
-      ["balance-sheet", "Balance Sheet"],
-      ["income-statement", "Income Statement"],
-      ["trial-balance", "Trial Balance"],
-      ["cash-flow", "Cash Flow Statement"],
-      ["account-summary", "Account Summary"],
-      ["transaction", "Transaction Report"],
-      ["reconciliation", "Reconciliation Report"],
-      ["future-scheduled", "Future Scheduled Transactions Summary"],
-      ["schedule-c", "Schedule C"],
-      ["schedule-e", "Schedule E"],
-      ["ar-aging", "Accounts Receivable Aging"],
-      ["ap-aging", "Accounts Payable Aging"],
-      ["portfolio", "Portfolio Report"],
-      ["advanced-portfolio", "Advanced Portfolio"],
-      ["investment-lots", "Investment Lots"],
-      ["ifrs-cost-basis", "IFRS Cost Basis"],
-      ["price-scatter", "Price Scatter"],
-      ["balance-forecast", "Balance Forecast"],
-      ["transaction-breakdown", "Transaction Breakdown"],
-      ["owner", "Customer/Vendor/Employee/Job Owner Report"],
-      ["equity-statement", "Equity Statement"],
-      ["multicolumn", "Multicolumn Report"],
-      ["general-ledger", "General Ledger"],
-      ["average-balance", "Average Balance"],
-      ["sales-tax", "Sales Tax Summary (GST/VAT)"],
-      ["business-summary", "Customer/Vendor/Employee/Job Document Summary"],
-      ["customer-summary", "Customer Summary (profit by customer)"],
-      ["register", "Register Report"],
-      [
-        "charts",
-        "Income / Expense / Assets / Liabilities / Net Worth / Cash Flow Charts",
-      ],
-      ["capital-gains", "Capital Gains"],
-      ["general-journal", "General Journal"],
-      ["income-gst", "Income and GST Statement"],
-      ["dashboard", "Dashboard"],
-      ["custom-multicolumn", "Custom Multicolumn Report"],
-    ];
     const rows = saved
       .map((report) => {
         const query = report.params ? `?${report.params}` : "";
         const href = `/app/reports/${report.report_type}${query}`;
         return `<li class="card" style="margin-bottom:0.5rem"><a href="${escapeHtml(href)}"><strong>${escapeHtml(report.name)}</strong></a> <span class="muted">${escapeHtml(report.report_type)} ${report.params ? `?${escapeHtml(report.params)}` : ""}</span>
+<a class="secondary" href="/app/reports/saved/${escapeHtml(report.id)}/edit">Edit</a>
 <form method="post" action="/app/reports/saved/${escapeHtml(report.id)}/delete" style="display:inline"><button type="submit" class="secondary">Delete</button></form></li>`;
       })
       .join("");
@@ -32400,13 +32709,13 @@ ${this.securityExtraFields(commodity)}
         c,
         "Saved reports",
         `<h1>Saved report configurations</h1>${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-<p class="muted">Save a report type and its query parameters (dates, accounts, currency, options) under a name to reopen it in one click.</p>
+<p class="muted">Save a report type and its query parameters (dates, accounts, currency, options) under a name to reopen it in one click. Saving under an existing name updates that configuration in place, matching GnuCash's Saved Report Configurations; Edit can also rename one.</p>
 <ul style="list-style:none;padding:0">${rows || `<p class="muted">No saved reports yet.</p>`}</ul>
 <div class="card form-card"><h2 style="margin-top:0">Save a report configuration</h2>
 <form method="post" action="/app/reports/saved">
 <label for="name">Name</label><input id="name" name="name" required maxlength="120">
 <label for="report_type">Report</label>
-<select id="report_type" name="report_type">${types.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select>
+<select id="report_type" name="report_type">${SAVED_REPORT_TYPE_LABELS.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select>
 <label for="params">Query parameters (optional, e.g. as_of=2025-12-31&amp;currency=USD)</label>
 <input id="params" name="params" placeholder="as_of=2025-12-31">
 <button type="submit">Save report</button>
@@ -32426,62 +32735,135 @@ ${this.securityExtraFields(commodity)}
     const name = formValue(body, "name");
     const reportType = formValue(body, "report_type");
     const params = formValue(body, "params").replace(/^\?/, "");
-    const allowedTypes = new Set([
-      "balance-sheet",
-      "income-statement",
-      "trial-balance",
-      "cash-flow",
-      "account-summary",
-      "transaction",
-      "reconciliation",
-      "future-scheduled",
-      "schedule-c",
-      "schedule-e",
-      "ar-aging",
-      "ap-aging",
-      "portfolio",
-      "advanced-portfolio",
-      "investment-lots",
-      "ifrs-cost-basis",
-      "price-scatter",
-      "balance-forecast",
-      "transaction-breakdown",
-      "owner",
-      "equity-statement",
-      "multicolumn",
-      "general-ledger",
-      "average-balance",
-      "sales-tax",
-      "business-summary",
-      "customer-summary",
-      "register",
-      "charts",
-      "capital-gains",
-      "general-journal",
-      "income-gst",
-      "dashboard",
-      "custom-multicolumn",
-    ]);
-    if (!name || !allowedTypes.has(reportType)) {
+    if (!name || !SAVED_REPORT_TYPE_IDS.has(reportType)) {
       return this.savedReportsPage(c, "Enter a name and choose a valid report.");
     }
     if (params.length > 2000)
       return this.savedReportsPage(c, "Query parameters are too long.");
-    const id = newGuid();
-    this.sql.exec(
-      "INSERT INTO gcw_saved_reports (id, book_id, name, report_type, params, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    const bookId = c.get("bookId");
+    const existing = this.rows<{ id: string }>(
+      "SELECT id FROM gcw_saved_reports WHERE book_id = ? AND name = ? LIMIT 1",
+      bookId,
+      name,
+    )[0];
+    const id = existing?.id ?? newGuid();
+    if (existing) {
+      this.sql.exec(
+        "UPDATE gcw_saved_reports SET report_type = ?, params = ? WHERE id = ? AND book_id = ?",
+        reportType,
+        params,
+        id,
+        bookId,
+      );
+    } else {
+      this.sql.exec(
+        "INSERT INTO gcw_saved_reports (id, book_id, name, report_type, params, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        id,
+        bookId,
+        name,
+        reportType,
+        params,
+        nowIso(),
+      );
+    }
+    this.logAudit(
+      bookId,
+      this.actorForSession(session),
+      existing ? "update_saved_report" : "create_saved_report",
+      `${existing ? "Updated" : "Saved"} report configuration "${name}" (${reportType})`,
       id,
-      c.get("bookId"),
+    );
+    return c.redirect("/app/reports/saved");
+  }
+
+  private async editSavedReportPage(
+    c: BookContext,
+    error = "",
+    idParam?: string,
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const id = idParam ?? c.req.param("id") ?? "";
+    const bookId = c.get("bookId");
+    const report = this.rows<{
+      id: string;
+      name: string;
+      report_type: string;
+      params: string;
+    }>(
+      "SELECT id, name, report_type, params FROM gcw_saved_reports WHERE id = ? AND book_id = ? LIMIT 1",
+      id,
+      bookId,
+    )[0];
+    if (!report) return c.text("Saved report not found", 404);
+    return c.html(
+      this.appPage(
+        c,
+        "Edit saved report",
+        `<h1>Edit saved report configuration</h1>${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/app/reports/saved/${escapeHtml(report.id)}" class="card form-card">
+<label for="name">Name</label><input id="name" name="name" required maxlength="120" value="${escapeHtml(report.name)}">
+<label for="report_type">Report</label>
+<select id="report_type" name="report_type">${SAVED_REPORT_TYPE_LABELS.map(([value, label]) => `<option value="${value}"${value === report.report_type ? " selected" : ""}>${label}</option>`).join("")}</select>
+<label for="params">Query parameters (without leading ?)</label>
+<input id="params" name="params" maxlength="2000" value="${escapeHtml(report.params)}">
+<button type="submit">Save changes</button>
+</form>
+<p><a href="/app/reports/saved">Back to saved reports</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async updateSavedReportRoute(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const existing = this.rows<{ id: string; name: string }>(
+      "SELECT id, name FROM gcw_saved_reports WHERE id = ? AND book_id = ? LIMIT 1",
+      id,
+      bookId,
+    )[0];
+    if (!existing) return c.text("Saved report not found", 404);
+    const body = await c.req.parseBody();
+    const name = formValue(body, "name");
+    const reportType = formValue(body, "report_type");
+    const params = formValue(body, "params").replace(/^\?/, "");
+    if (!name || !SAVED_REPORT_TYPE_IDS.has(reportType)) {
+      return this.editSavedReportPage(c, "Enter a name and choose a valid report.");
+    }
+    if (params.length > 2000) {
+      return this.editSavedReportPage(c, "Query parameters are too long.");
+    }
+    const duplicate = this.rows<{ id: string }>(
+      "SELECT id FROM gcw_saved_reports WHERE book_id = ? AND name = ? AND id != ? LIMIT 1",
+      bookId,
+      name,
+      id,
+    )[0];
+    if (duplicate) {
+      return this.editSavedReportPage(
+        c,
+        "Another saved report already uses that name.",
+      );
+    }
+    this.sql.exec(
+      "UPDATE gcw_saved_reports SET name = ?, report_type = ?, params = ? WHERE id = ? AND book_id = ?",
       name,
       reportType,
       params,
-      nowIso(),
+      id,
+      bookId,
     );
     this.logAudit(
-      c.get("bookId"),
+      bookId,
       this.actorForSession(session),
-      "create_saved_report",
-      `Saved report configuration "${name}" (${reportType})`,
+      "update_saved_report",
+      `Updated saved report configuration "${existing.name}"${name !== existing.name ? ` as "${name}"` : ""} (${reportType})`,
       id,
     );
     return c.redirect("/app/reports/saved");
