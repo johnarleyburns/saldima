@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { parseCsv } from "./csv.ts";
+import { type CsvColumnMap, parseCsv } from "./csv.ts";
+import type { ImportDateFormat } from "./date.ts";
 import { isMt940, parseMt940 } from "./mt940.ts";
 import { isOfx, parseOfx } from "./ofx.ts";
 import { parseQif } from "./qif.ts";
@@ -22,10 +23,20 @@ export function detectImportSource(fileName: string, text: string): ImportSource
   return "csv";
 }
 
-export function parseImportFile(fileName: string, text: string): ImportResult {
+export interface ParseImportFileOptions {
+  readonly dateFormat?: ImportDateFormat;
+  readonly csvMap?: CsvColumnMap;
+}
+
+export function parseImportFile(
+  fileName: string,
+  text: string,
+  options: ParseImportFileOptions = {},
+): ImportResult {
   const source = detectImportSource(fileName, text);
-  if (source === "qif") return parseQif(text);
-  if (source === "ofx") return parseOfx(text);
+  const dateFormat = options.dateFormat ?? "auto";
+  if (source === "qif") return parseQif(text, dateFormat);
+  if (source === "ofx") return parseOfx(text, dateFormat);
   if (source === "mt940") return parseMt940(text);
-  return parseCsv(text);
+  return parseCsv(text, options.csvMap, dateFormat);
 }

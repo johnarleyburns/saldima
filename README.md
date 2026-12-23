@@ -24,7 +24,8 @@ early-stage foundation. As of this writing, the app has:
   code mapping, payer-name-source, copy-number), GnuCash 5 higher/lower
   balance limits with include-subaccounts warnings and Auto interest
   transfer, equity-type/Opening Balance helper, Book Options company
-  details, transactions and splits (including check/reference numbers,
+  details plus GnuCash Income Tax Identity (`tax_US/name`, `tax_US/type`),
+  transactions and splits (including check/reference numbers,
   transaction currency, linked file/URL — GnuCash's Associate File/Location —
   notes, split memo/action, recent-description autocomplete, Journal
   text/account/date/amount/reconcile-state filters with split-account register
@@ -57,8 +58,9 @@ early-stage foundation. As of this writing, the app has:
   Summary reports, future scheduled transactions summary, Capital Gains,
   Portfolio Report, Advanced Portfolio, Investment Lots, IFRS weighted-average
   cost basis, Price Scatter, Balance Forecast, A/R and A/P aging,
-  income/expense/assets/liabilities/net-worth/cash-flow and Income/Expenses
-  vs. Day of Week charts plus pie charts, printable General Journal,
+  income/expense/assets/liabilities/net-worth/cash-flow charts (including
+  GnuCash's Cash Flow Barchart with Money In / Money Out / Net Flow) and
+  Income/Expenses vs. Day of Week charts plus pie charts, printable General Journal,
   Income and GST Statement, Dashboard and Custom Multicolumn reports, budget reports (including Budget Flow, Budget Chart,
   Budget Income Statement and Budget Balance Sheet) and Schedule C/E
   tax schedules — with GAAP-informed formatting, year-to-date defaults, and
@@ -92,13 +94,14 @@ early-stage foundation. As of this writing, the app has:
   Account Values, CSV imports (accounts, prices, customers/vendors), Due
   Reminders, Reconcile interest payment and business-list Find filters, book management
   (`list_books`/`create_book`/`switch_book`), asset-owner account properties including GnuCash 5 balance limits and Auto
-  interest transfer and `create_opening_balance`, `get_book_options`/`update_book_options`, online
+  interest transfer and `create_opening_balance`, `get_book_options`/`update_book_options` (including GnuCash Income Tax Identity tax name/entity type), online
   quote fetching (`fetch_quotes`), the core reports plus General Ledger,
   Register Report (Account Report), Average Balance, Sales Tax Summary,
   Customer Summary (profit by customer), Customer/Vendor/Employee/Job Document Summary,
   Budget Flow/Budget Chart, Budget Income Statement/Balance Sheet, charts
-  (Net Worth and Income &amp; Expense barchart/linechart variants,
-  Income/Expenses vs. Day of Week barchart and pie charts), Capital Gains, Portfolio
+  (Net Worth and Income &amp; Expense barchart/linechart variants, GnuCash
+  Cash Flow Barchart and Income/Expenses vs. Day of Week barchart and pie charts),
+  Capital Gains, Portfolio
   Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter,
   Balance Forecast, Transaction Breakdown, Equity Statement, Reconciliation
   Report, Customer/Vendor/Employee/Job Owner Report, Future Scheduled
@@ -164,24 +167,25 @@ early-stage foundation. As of this writing, the app has:
   `docs/plans/gnucash-parity.md` is shipped (including automatic FIFO Scrub
   Account/capital-gain postings, per-payee Import Map rules with local
   token-frequency history suggestions, Book Options counters/trading/tax-table/
-  Fancy Date Format, enforced read-only day threshold and split-action
-  numbering, Reconcile Include Sub-accounts, custom `.chk` and 3-part
-  check formats, Security Editor CUSIP/quote/display fields, session
+  Fancy Date Format, GnuCash Income Tax Identity, enforced read-only day
+  threshold and split-action numbering, Reconcile Include Sub-accounts, custom
+  `.chk` and 3-part check formats, Security Editor CUSIP/quote/display fields, session
   preference/accounting-period defaults, Stock Transaction Assistant,
   billable/chargeback entries, Bills & Invoices CSV import, printable General
-  Journal, pie/line charts, Dashboard, Custom Multicolumn and Income/GST
-  Statement, Auto-Clear, Copy/Estimate/All Periods budgets, Find Account with
-  Open Subaccounts, Export Accounts to a new `.gnucash` file, the Register
-  Account Report, Customer Summary profit report and Receipt invoice print
-  layout). Custom
+  Journal, pie/line charts including GnuCash's Cash Flow Barchart, Dashboard,
+  Custom Multicolumn and Income/GST Statement, Auto-Clear, Copy/Estimate/All
+  Periods budgets, Find Account with Open Subaccounts, Export Accounts to a new
+  `.gnucash` file, the Register Account Report, Customer Summary profit report
+  and Receipt invoice print layout). Custom
   Scheme/Guile reports and online banking beyond SimpleFIN
   are out of scope and were not recreated. Arbitrary GnuCash-shaped tax codes
   are accepted and preserved, not validated against a full desktop US tax
-  catalogue. Bank-statement import handles cash/credit card statement
-  transactions (QIF, CSV, OFX/QFX, MT940); investment QIF and investment
-  OFX/QFX records are rejected with a clear error instead of being misread
-  (import a `.gnucash` file for securities and investment history). MT942,
-  DTAUS, CAMT and AqBanking/direct-connect bank feeds remain out of scope.
+  catalogue. Bank-statement import handles QIF, CSV, OFX/QFX and MT940
+  transactions; CSV uploads support manual column mapping and a forced date
+  order, and investment QIF/OFX/QFX statements post through mapped
+  STOCK/MUTUAL accounts (commission, splits, dividends, transfers and cash
+  entries included). MT942, DTAUS, CAMT and AqBanking/direct-connect bank feeds
+  remain out of scope.
   Book rename, version history/restore, whole-book imports/exports, statement
   import flows, Import Map Editor UI, receipts and printing remain web-only.
   See `docs/plans/gnucash-parity.md` for the per-feature matrix.
@@ -247,8 +251,8 @@ early-stage foundation. As of this writing, the app has:
   Advanced Portfolio, Investment Lots, IFRS weighted-average cost basis,
   Price Scatter, Balance Forecast, Transaction Breakdown,
   A/R and A/P Aging with aging buckets, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts
-  (including Net Worth and Income &amp; Expense barchart/linechart variants and
-  day-of-week pie charts), monthly Multicolumn reports, Saved report configurations
+  (including Net Worth and Income &amp; Expense barchart/linechart variants,
+  GnuCash's Cash Flow Barchart and day-of-week pie charts), monthly Multicolumn reports, Saved report configurations
   (all 34 report pages, including Dashboard, General Journal, Income and GST Statement and
   Custom Multicolumn; saving an existing name updates in place and configurations can be
   edited/renamed), per-budget Budget

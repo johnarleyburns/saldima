@@ -95,6 +95,8 @@ describe("GnuCash release parity round 4 engine", () => {
         custom: "%d %b %y",
       },
       taxNumber: "TX-12345",
+      taxName: "",
+      taxType: "",
       counters: expect.objectContaining({
         invoice: { value: 9, format: "INV-%05li" },
       }),

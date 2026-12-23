@@ -201,6 +201,10 @@ export interface BookCounterState {
   readonly format: string;
 }
 
+/** GnuCash's Income Tax Information -> Tax Entity Type choices (US). */
+export const TAX_ENTITY_TYPES = ["F1040", "F1065", "F1120", "F1120S", "Other"] as const;
+export type TaxEntityType = (typeof TAX_ENTITY_TYPES)[number];
+
 /** GnuCash Book Options (Accounts, Business, Tax, Fancy Date, Counters). */
 export interface BookOptions {
   readonly useTradingAccounts: boolean;
@@ -210,6 +214,10 @@ export interface BookOptions {
   readonly defaultVendorTaxTableGuid: string | null;
   readonly fancyDateFormat: FancyDateFormat;
   readonly taxNumber: string;
+  /** GnuCash Income Tax Identity (`tax_US/name` book slot). */
+  readonly taxName: string;
+  /** GnuCash Income Tax Identity type (`tax_US/type`: F1040/F1065/F1120/F1120S/Other). */
+  readonly taxType: TaxEntityType | "";
   readonly counters: Readonly<Record<BookCounterKind, BookCounterState>>;
 }
 
@@ -221,6 +229,8 @@ export interface UpdateBookOptionsInput {
   readonly defaultVendorTaxTableGuid?: string | null;
   readonly fancyDateFormat?: Partial<FancyDateFormat>;
   readonly taxNumber?: string | null;
+  readonly taxName?: string | null;
+  readonly taxType?: TaxEntityType | "" | null;
 }
 
 export interface XmlAccount {
@@ -7554,6 +7564,17 @@ export class GncXmlDocument {
             fancyYearsRaw.toLowerCase() === "f"
           );
     const fancyCustom = readTypedFrameEntry(fancyFrame, "custom")?.text ?? "";
+    // GnuCash's Tax Report Options identity lives directly under book slots
+    // in the `tax_US` frame (`tax_US/name`, `tax_US/type`). Older book
+    // versions nested it under a `book` frame, which GnuCash still migrates
+    // on read; read both so either round-trips without losing the identity.
+    const taxUsFrame =
+      findFrameValue(slots, "tax_US") ??
+      findFrameValue(findFrameValue(slots, "book"), "tax_US");
+    const taxTypeRaw = readTypedFrameEntry(taxUsFrame, "type")?.text.trim() ?? "";
+    const taxType = (TAX_ENTITY_TYPES as readonly string[]).includes(taxTypeRaw)
+      ? (taxTypeRaw as TaxEntityType)
+      : "";
     const counterValues = findFrameValue(slots, "counters");
     const counterFormats = findFrameValue(slots, "counter_formats");
     const counters = {} as Record<BookCounterKind, BookCounterState>;
@@ -7584,6 +7605,8 @@ export class GncXmlDocument {
         custom: fancyCustom,
       },
       taxNumber: readTypedFrameEntry(tax, "Tax Number")?.text ?? "",
+      taxName: readTypedFrameEntry(taxUsFrame, "name")?.text ?? "",
+      taxType,
       counters,
     };
   }
@@ -7623,6 +7646,21 @@ export class GncXmlDocument {
         throw new GncXmlError("Tax number must be 120 characters or fewer.");
       }
     }
+    if (patch.taxName !== undefined && patch.taxName !== null) {
+      if (patch.taxName.length > 200 || containsControlCharacter(patch.taxName)) {
+        throw new GncXmlError("Tax name must be 200 characters or fewer.");
+      }
+    }
+    if (
+      patch.taxType !== undefined &&
+      patch.taxType !== null &&
+      patch.taxType !== "" &&
+      !(TAX_ENTITY_TYPES as readonly string[]).includes(patch.taxType)
+    ) {
+      throw new GncXmlError(
+        `taxType must be one of ${TAX_ENTITY_TYPES.join(", ")} or empty.`,
+      );
+    }
     const fancy: FancyDateFormat = {
       ...current.fancyDateFormat,
       ...(patch.fancyDateFormat ?? {}),
@@ -7651,7 +7689,10 @@ export class GncXmlDocument {
       patch.defaultCustomerTaxTableGuid !== undefined ||
       patch.defaultVendorTaxTableGuid !== undefined ||
       patch.fancyDateFormat !== undefined;
-    const hasTaxChange = patch.taxNumber !== undefined;
+    const hasTaxChange =
+      patch.taxNumber !== undefined ||
+      patch.taxName !== undefined ||
+      patch.taxType !== undefined;
     if (!hasAccountsChange && !hasBusinessChange && !hasTaxChange) {
       return current;
     }
@@ -7728,6 +7769,21 @@ export class GncXmlDocument {
       if (taxNumber) setTypedFrameEntry(frame, "Tax Number", "string", taxNumber);
       else removeFrameEntry(frame, "Tax Number");
       pruneSections(options, ["Tax"]);
+      if (patch.taxName !== undefined || patch.taxType !== undefined) {
+        const taxUs = findOrCreateFrameValue(ensureSlots(), "tax_US");
+        if (patch.taxName !== undefined) {
+          const taxName = patch.taxName ?? "";
+          if (taxName) setTypedFrameEntry(taxUs, "name", "string", taxName);
+          else removeFrameEntry(taxUs, "name");
+        }
+        if (patch.taxType !== undefined) {
+          const taxType = patch.taxType ?? "";
+          if (taxType) setTypedFrameEntry(taxUs, "type", "string", taxType);
+          else removeFrameEntry(taxUs, "type");
+        }
+        pruneEmptyFrameSlot(ensureSlots(), "tax_US");
+        if (slots && slots.children.length === 0) removeChild(this.book, slots);
+      }
     }
     return this.bookOptions();
   }

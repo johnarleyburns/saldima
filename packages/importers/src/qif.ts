@@ -3,7 +3,7 @@
 import { formatMoney, isZeroMoney, type Money } from "@saldima/gnucash";
 
 import { parseImportAmount } from "./amount.ts";
-import { parseImportDate } from "./date.ts";
+import { type ImportDateFormat, parseImportDate } from "./date.ts";
 import {
   ImportFormatError,
   type ImportResult,
@@ -47,8 +47,11 @@ function finishSplit(
   record.splits.push({ category: split.category, amount: split.amount });
 }
 
-export function parseQif(text: string): ImportResult {
-  if (/(^|\n)\s*!Type:\s*Invst\b/i.test(text)) {
+export function parseQif(
+  text: string,
+  dateFormat: ImportDateFormat = "auto",
+): ImportResult {
+  if (/(^|\n)\s*!Type:\s*(?:Invst|Port)\b/i.test(text)) {
     throw new ImportFormatError(
       "Investment QIF records are not supported by bank-statement import; import a .gnucash file to bring in securities and investment transactions.",
     );
@@ -63,7 +66,7 @@ export function parseQif(text: string): ImportResult {
     for (const warning of record.warnings) {
       warnings.push(`record ${recordNumber}: ${warning}`);
     }
-    const date = parseImportDate(record.date);
+    const date = parseImportDate(record.date, dateFormat);
     if (!date) {
       warnings.push(`record ${recordNumber}: skipped (no valid date)`);
     } else if (!record.amount) {

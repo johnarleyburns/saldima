@@ -22,7 +22,8 @@
 > and can be edited/renamed; Settings → Preferences stores per-book/user
 > GnuCash Business defaults (tax-included pricing, accumulate splits,
 > due-reminder look-ahead). Statement import covers QIF, CSV,
-> OFX/QFX and MT940 bank transactions.
+> OFX/QFX and MT940 transactions, including manual CSV column mapping/date
+> order and investment QIF/OFX/QFX into mapped STOCK/MUTUAL accounts.
 > Custom Scheme/Guile reports and online banking beyond SimpleFIN are out of
 scope. All in-scope parity items are shipped, including automatic FIFO lot
 scrubbing/capital-gain posting, arbitrary GnuCash-shaped tax codes, custom
@@ -35,8 +36,10 @@ Income/Expense barchart and linechart variants and day-of-week pie charts, Dashb
 Multicolumn and Income and GST Statement, Find Account search, Open Subaccounts,
 Auto-Clear, Copy/Estimate/All Periods budget actions and Export Accounts to a
 new `.gnucash` file (see `docs/plans/gnucash-parity.md`).
-Investment QIF and investment OFX/QFX records are rejected with a clear error
-by bank-statement import.
+Statement import also handles manual CSV column mapping/date order and
+investment QIF/OFX/QFX records; GnuCash Income Tax Identity is stored in Book
+Options (`tax_US/name`, `tax_US/type`) and the Cash Flow Barchart is available
+on web and MCP (`chart_report` kind `cash-flow-barchart`).
 
 Goal: a GnuCash desktop user can move to Saldima with **no retraining**. Same
 vocabulary, same task order, same tree and register behaviours, in-app help that

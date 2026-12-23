@@ -778,6 +778,85 @@ describe("toolCompleteStatementReconciliation", () => {
     expect(document.statement(statementId)?.reconciledAt).toBeNull();
   });
 
+  it("reconciles descendant accounts only when include_subaccounts is true and preserves frozen splits", () => {
+    const { document, bankGuid, rentGuid } = buildFixture();
+    const root = document.accounts().find((account) => account.type === "ROOT");
+    if (!root) throw new Error("missing root");
+    const child = document.createAccount(
+      { name: "Savings", type: "BANK", parentGuid: bankGuid, commodity: USD },
+      newGuid(),
+    );
+    const posted = document.postTransaction(
+      {
+        currency: USD,
+        datePosted: "2026-02-10 00:00:00 +0000",
+        dateEntered: "2026-02-10 00:00:00 +0000",
+        description: "Child deposit",
+        splits: [
+          { accountGuid: child.guid, value: money(5_000n, 100n) },
+          { accountGuid: rentGuid, value: money(-5_000n, 100n) },
+        ],
+      },
+      { transaction: newGuid(), splits: [newGuid(), newGuid()] },
+    );
+    const childSplit = posted.splits.find((split) => split.accountGuid === child.guid);
+    if (!childSplit) throw new Error("missing child split");
+    document.setSplitReconcileState(
+      posted.guid,
+      childSplit.guid,
+      "f",
+      "2026-02-09T00:00:00.000Z",
+    );
+    const statementId = toolCreateStatement(document, "2026-02-11T00:00:00.000Z", {
+      account_id: bankGuid,
+      period_start: "2026-01-01",
+      period_end: "2026-02-10",
+      beginning_balance: "0.00",
+      ending_balance: "130.00",
+    }).statement_id;
+
+    // Without Include Sub-accounts only the parent's 80.00 is checked.
+    expect(
+      toolCompleteStatementReconciliation(
+        document,
+        "2026-02-11",
+        "2026-02-11T00:00:00.000Z",
+        { statement_id: statementId },
+      ),
+    ).toMatchObject({ reconciled: false, live_balance: "80.00", difference: "-50.00" });
+
+    const result = toolCompleteStatementReconciliation(
+      document,
+      "2026-02-11",
+      "2026-02-11T00:00:00.000Z",
+      { statement_id: statementId, include_subaccounts: true },
+    );
+    expect(result).toEqual({
+      reconciled: true,
+      statement_id: statementId,
+      transactions_reconciled: 2,
+      splits_reconciled: 2,
+    });
+    expect(
+      document
+        .transaction(posted.guid)
+        ?.splits.find((split) => split.guid === childSplit.guid)?.reconcileState,
+    ).toBe("f");
+    expect(
+      document
+        .transaction(posted.guid)
+        ?.splits.find((split) => split.accountGuid === rentGuid)?.reconcileState,
+    ).toBe("n");
+    // The parent's both splits were reconciled.
+    expect(
+      document
+        .transactions()
+        .flatMap((transaction) => transaction.splits)
+        .filter((split) => split.accountGuid === bankGuid)
+        .map((split) => split.reconcileState),
+    ).toEqual(["y", "y"]);
+  });
+
   it("rejects an unknown statement_id", () => {
     const { document } = buildFixture();
     expect(() =>

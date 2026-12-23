@@ -73,6 +73,7 @@ import {
   type ChartKind,
   type CustomerSummarySort,
   capitalGainsReport,
+  cashFlowBarchartReport,
   chartReport,
   customerSummaryReport,
   generalLedgerReport,
@@ -515,7 +516,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "get_book_options",
     description:
-      "Read GnuCash Book Options: Business company details, Saldima invoice print style/footer, trading accounts, read-only day threshold, split-action numbering, default customer/vendor tax tables, Fancy Date Format, tax number and per-kind document counters.",
+      "Read GnuCash Book Options: Business company details, Saldima invoice print style/footer, trading accounts, read-only day threshold, split-action numbering, default customer/vendor tax tables, Fancy Date Format, tax number, GnuCash Income Tax Identity (tax name/entity type) and per-kind document counters.",
     inputSchema: schema({}),
   },
   {
@@ -796,7 +797,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "update_book_options",
     description:
-      "Update GnuCash Book Options: Business company details and Saldima invoice print style/footer, Accounts trading accounts, enforced read-only day threshold and split-action numbering, default customer/vendor tax tables, Fancy Date Format, tax number and per-kind document counters. Omitted fields stay unchanged; null clears an entry. Use dry_run to preview.",
+      "Update GnuCash Book Options: Business company details and Saldima invoice print style/footer, Accounts trading accounts, enforced read-only day threshold and split-action numbering, default customer/vendor tax tables, Fancy Date Format, tax number, GnuCash Income Tax Identity (tax name/entity type) and per-kind document counters. Omitted fields stay unchanged; null clears an entry. Use dry_run to preview.",
     inputSchema: schema({
       company_name: { type: ["string", "null"] },
       company_address: { type: ["string", "null"] },
@@ -824,6 +825,17 @@ const RAW_TOOL_DEFINITIONS = [
       fancy_date_years: { type: "boolean" },
       fancy_date_custom: { type: "string" },
       tax_number: { type: ["string", "null"] },
+      tax_name: {
+        type: ["string", "null"],
+        description:
+          "GnuCash Income Tax Identity name (tax_US/name); null/empty clears.",
+      },
+      tax_type: {
+        type: ["string", "null"],
+        enum: ["F1040", "F1065", "F1120", "F1120S", "Other", null],
+        description:
+          "GnuCash Income Tax Identity entity type (tax_US/type); null/empty clears.",
+      },
       counters: {
         type: "object",
         description:
@@ -1248,12 +1260,17 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "complete_statement_reconciliation",
     description:
-      "Reconciles a recorded statement (see create_statement): if the account's live balance as of the statement's period_end matches the statement's ending_balance exactly, marks the statement account's uncleared splits (frozen f splits are left untouched) reconciled with today's reconcile date and marks the statement reconciled. Falls back to the account's transactions through period_end when no transaction is tagged to the statement. If the balances don't match, returns the difference and reconciles nothing -- never a partial reconciliation.",
+      "Reconciles a recorded statement (see create_statement): if the account's live balance as of the statement's period_end matches the statement's ending_balance exactly, marks the statement account's uncleared splits (frozen f splits are left untouched) reconciled with today's reconcile date and marks the statement reconciled. With include_subaccounts true (desktop GnuCash's Reconcile Include Sub-accounts option), the balance and splits cover the statement account and every descendant account. Falls back to the account family's transactions through period_end when no transaction is tagged to the statement. If the balances don't match, returns the difference and reconciles nothing -- never a partial reconciliation.",
     inputSchema: schema(
       {
         statement_id: {
           type: "string",
           description: "The statement's guid (see list_statements).",
+        },
+        include_subaccounts: {
+          type: "boolean",
+          description:
+            "Include the statement account's descendant accounts in the balance check and reconciliation. Default false.",
         },
         dry_run: {
           type: "boolean",
@@ -2330,7 +2347,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "chart_report",
     description:
-      "Desktop GnuCash's built-in charts: monthly series (income, expense, assets, liabilities, net-worth, income-expense, cash-flow, plus net-worth/income-expense barchart and linechart variants), income/expenses by day of week (series or pie), and pie charts (assets, liabilities, security, income, expense).",
+      "Desktop GnuCash's built-in charts: monthly series (income, expense, assets, liabilities, net-worth, income-expense, cash-flow, plus net-worth/income-expense barchart and linechart variants), GnuCash's Cash Flow Barchart (Money In / Money Out / Net Flow per month), income/expenses by day of week (series or pie), and pie charts (assets, liabilities, security, income, expense).",
     inputSchema: schema(
       {
         kind: {
@@ -2349,6 +2366,7 @@ const RAW_TOOL_DEFINITIONS = [
             "net-worth-linechart",
             "income-expense-barchart",
             "income-expense-linechart",
+            "cash-flow-barchart",
             "assets-pie",
             "liabilities-pie",
             "security-pie",
@@ -6477,6 +6495,23 @@ export interface PieChartToolResult {
   readonly total: string;
 }
 
+export interface CashFlowBarchartToolResult {
+  readonly kind: "cash-flow-barchart";
+  readonly from: string;
+  readonly to: string;
+  readonly points: Array<{
+    period: string;
+    start: string;
+    end: string;
+    money_in: string;
+    money_out: string;
+    net: string;
+  }>;
+  readonly total_in: string;
+  readonly total_out: string;
+  readonly total_net: string;
+}
+
 export function toolChartReport(
   accounts: readonly ReportAccount[],
   splits: readonly ReportSplit[],
@@ -6491,6 +6526,16 @@ export function toolChartReport(
   accounts: readonly ReportAccount[],
   splits: readonly ReportSplit[],
   args: {
+    readonly kind: "cash-flow-barchart";
+    readonly from: string;
+    readonly to: string;
+    readonly as_of?: string;
+  },
+): CashFlowBarchartToolResult;
+export function toolChartReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  args: {
     readonly kind: ChartKind;
     readonly from: string;
     readonly to: string;
@@ -6501,22 +6546,22 @@ export function toolChartReport(
   accounts: readonly ReportAccount[],
   splits: readonly ReportSplit[],
   args: {
-    readonly kind: ChartKind | PieChartKind;
+    readonly kind: ChartKind | PieChartKind | "cash-flow-barchart";
     readonly from: string;
     readonly to: string;
     readonly as_of?: string;
   },
-): ChartSeriesToolResult | PieChartToolResult;
+): ChartSeriesToolResult | PieChartToolResult | CashFlowBarchartToolResult;
 export function toolChartReport(
   accounts: readonly ReportAccount[],
   splits: readonly ReportSplit[],
   args: {
-    readonly kind: ChartKind | PieChartKind;
+    readonly kind: ChartKind | PieChartKind | "cash-flow-barchart";
     readonly from: string;
     readonly to: string;
     readonly as_of?: string;
   },
-): ChartSeriesToolResult | PieChartToolResult {
+): ChartSeriesToolResult | PieChartToolResult | CashFlowBarchartToolResult {
   const format = (value: Money): string => formatMoney(value, FRACTION);
   const pieKinds: readonly PieChartKind[] = [
     "assets-pie",
@@ -6527,6 +6572,28 @@ export function toolChartReport(
     "income-by-weekday-pie",
     "expense-by-weekday-pie",
   ];
+  if (args.kind === "cash-flow-barchart") {
+    const report = cashFlowBarchartReport(accounts, splits, {
+      from: requiredDateArg("from", args.from),
+      to: requiredDateArg("to", args.to),
+    });
+    return {
+      kind: report.kind,
+      from: report.from,
+      to: report.to,
+      points: report.points.map((point) => ({
+        period: point.period,
+        start: point.start,
+        end: point.end,
+        money_in: format(point.moneyIn),
+        money_out: format(point.moneyOut),
+        net: format(point.net),
+      })),
+      total_in: format(report.totalIn),
+      total_out: format(report.totalOut),
+      total_net: format(report.totalNet),
+    };
+  }
   if ((pieKinds as readonly string[]).includes(args.kind)) {
     const kind = args.kind as PieChartKind;
     const asOf =
@@ -6575,7 +6642,7 @@ export function toolChartReport(
   ];
   if (!kinds.includes(args.kind as ChartKind)) {
     throw new GncXmlError(
-      'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "income-by-weekday", "expense-by-weekday", "net-worth-barchart", "net-worth-linechart", "income-expense-barchart", "income-expense-linechart", "assets-pie", "liabilities-pie", "security-pie", "income-pie", "expense-pie", "income-by-weekday-pie" or "expense-by-weekday-pie"',
+      'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "cash-flow-barchart", "income-by-weekday", "expense-by-weekday", "net-worth-barchart", "net-worth-linechart", "income-expense-barchart", "income-expense-linechart", "assets-pie", "liabilities-pie", "security-pie", "income-pie", "expense-pie", "income-by-weekday-pie" or "expense-by-weekday-pie"',
     );
   }
   const report = chartReport(accounts, splits, {
@@ -7830,6 +7897,8 @@ export function toolTaxSchedule(
   total_income: string;
   total_expenses: string;
   net_amount: string;
+  tax_name: string;
+  tax_type: string;
   filer_totals?: {
     income: { filer_a: string; filer_b: string };
     expenses: { filer_a: string; filer_b: string };
@@ -7899,6 +7968,8 @@ export function toolTaxSchedule(
     total_income: formatMoney(report.totalIncome, FRACTION),
     total_expenses: formatMoney(report.totalExpenses, FRACTION),
     net_amount: formatMoney(report.netAmount, FRACTION),
+    tax_name: document.bookOptions().taxName,
+    tax_type: document.bookOptions().taxType,
     ...(report.filerTotals
       ? {
           filer_totals: {
@@ -8313,6 +8384,8 @@ export function toolGetBookOptions(document: GncXmlDocument): {
   fancy_date_years: boolean;
   fancy_date_custom: string;
   tax_number: string;
+  tax_name: string;
+  tax_type: string;
   counters: Record<string, { value: number; format: string }>;
 } {
   const info = document.bookBusinessInfo();
@@ -8338,6 +8411,8 @@ export function toolGetBookOptions(document: GncXmlDocument): {
     fancy_date_years: options.fancyDateFormat.years,
     fancy_date_custom: options.fancyDateFormat.custom,
     tax_number: options.taxNumber,
+    tax_name: options.taxName,
+    tax_type: options.taxType,
     counters: Object.fromEntries(
       Object.entries(options.counters).map(([kind, state]) => [
         kind,

@@ -1652,6 +1652,116 @@ export function chartReport(
   };
 }
 
+/** GnuCash Cash Flow Barchart account types: Bank, Cash, Asset, Stock, Mutual. */
+function isCashFlowBarchartAccount(accountType: string | undefined): boolean {
+  return (
+    accountType === "BANK" ||
+    accountType === "CASH" ||
+    accountType === "ASSET" ||
+    accountType === "STOCK" ||
+    accountType === "MUTUAL" ||
+    accountType === "CHECKING" ||
+    accountType === "SAVINGS" ||
+    accountType === "MONEYMRKT"
+  );
+}
+
+export interface CashFlowBarchartPoint {
+  readonly period: string;
+  readonly start: string;
+  readonly end: string;
+  /** Money coming into the selected cash/asset accounts from outside them. */
+  readonly moneyIn: Money;
+  /** Money leaving the selected cash/asset accounts to outside them. */
+  readonly moneyOut: Money;
+  /** moneyIn - moneyOut. */
+  readonly net: Money;
+}
+
+export interface CashFlowBarchartReport {
+  readonly kind: "cash-flow-barchart";
+  readonly from: string;
+  readonly to: string;
+  readonly points: readonly CashFlowBarchartPoint[];
+  readonly totalIn: Money;
+  readonly totalOut: Money;
+  readonly totalNet: Money;
+}
+
+/**
+ * Desktop GnuCash's Cash Flow Barchart (`cashflow-barchart.scm` with its
+ * `cash-flow-calc.scm`): each month's Money In / Money Out / Net Flow for
+ * cash, bank and investment-asset accounts. Money In/Out are the external
+ * (non-selected-account) sides of transactions touching a selected account;
+ * transfers between two selected accounts are internal and do not count.
+ */
+export function cashFlowBarchartReport(
+  accounts: readonly ReportAccount[],
+  splits: readonly ReportSplit[],
+  options: { readonly from: string; readonly to: string },
+): CashFlowBarchartReport {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(options.from) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(options.to)
+  ) {
+    throw new GncXmlError("from and to must be YYYY-MM-DD");
+  }
+  if (options.to < options.from) throw new GncXmlError("to cannot be before from");
+  const selected = new Set(
+    accounts
+      .filter((account) => isCashFlowBarchartAccount(account.account_type))
+      .map((account) => account.guid),
+  );
+  const byTransaction = new Map<string, ReportSplit[]>();
+  const transactionDate = new Map<string, string>();
+  for (const split of splits) {
+    if (split.voided || split.closing) continue;
+    const key = split.transactionGuid ?? `${split.date}:${split.description ?? ""}`;
+    const list = byTransaction.get(key) ?? [];
+    list.push(split);
+    byTransaction.set(key, list);
+    if (!transactionDate.has(key)) transactionDate.set(key, split.date.slice(0, 10));
+  }
+  const monthList = monthRanges(options.from, options.to);
+  let totalIn = ZERO;
+  let totalOut = ZERO;
+  const points: CashFlowBarchartPoint[] = [];
+  for (const range of monthList) {
+    let moneyIn = ZERO;
+    let moneyOut = ZERO;
+    for (const [key, transactionSplits] of byTransaction) {
+      const day = transactionDate.get(key) ?? "";
+      if (day < range.start || day > range.end) continue;
+      if (!transactionSplits.some((split) => selected.has(split.accountGuid))) continue;
+      for (const split of transactionSplits) {
+        if (selected.has(split.accountGuid)) continue;
+        if (split.value.num < 0n) moneyIn = subtractMoney(moneyIn, split.value);
+        else if (split.value.num > 0n) moneyOut = addMoney(moneyOut, split.value);
+      }
+    }
+    const net = subtractMoney(moneyIn, moneyOut);
+    totalIn = addMoney(totalIn, moneyIn);
+    totalOut = addMoney(totalOut, moneyOut);
+    points.push({
+      period: range.period,
+      start: range.start,
+      end: range.end,
+      moneyIn,
+      moneyOut,
+      net,
+    });
+  }
+  return {
+    kind: "cash-flow-barchart",
+    from: options.from,
+    to: options.to,
+    points,
+    totalIn,
+    totalOut,
+    totalNet: subtractMoney(totalIn, totalOut),
+  };
+}
+
 // MARK: - Capital Gains report (lot-based)
 
 export interface CapitalGainsRow {
