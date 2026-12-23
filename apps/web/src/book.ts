@@ -95,22 +95,35 @@ import {
   type XmlVendor,
 } from "@saldima/gnucash";
 import {
+  type CsvColumnMap,
   categoryKey,
   claimSetupToken,
   decodeImportRows,
+  decodeInvestmentRows,
+  detectCsvMap,
+  detectImportSource,
+  detectInvestmentImportSource,
   encodeImportRows,
+  encodeInvestmentRows,
   fetchSimplefinAccounts,
   guessDateRangeCapDays,
+  type ImportDateFormat,
   ImportFormatError,
   type ImportResult,
   type ImportRow,
+  type InvestmentImportRow,
+  investmentSecurityKey,
   isLikelyDuplicate,
   type MonthSegment,
   mapSimplefinTransactionsToImportRows,
   normalizePayeeRules,
   type PastPosting,
+  parseCsv,
+  parseCsvTable,
   parseImportFile,
+  parseInvestmentFile,
   planImport,
+  planInvestmentImport,
   type SimplefinAccount,
   type SimplefinAccountsResult,
   SimplefinError,
@@ -485,8 +498,10 @@ import {
   budgetBalanceSheet,
   budgetIncomeStatement,
   businessSummaryReport,
+  type ChartKind,
   type CustomerSummarySort,
   capitalGainsReport,
+  cashFlowBarchartReport,
   chartReport,
   customerSummaryReport,
   generalLedgerReport,
@@ -3127,6 +3142,10 @@ export class Book {
     app.post("/app/import/transactions/:id/cancel", (c) =>
       this.cancelTransactionImport(c),
     );
+    app.get("/app/import/investments/:id", (c) =>
+      this.investmentMappingPage(c, c.req.param("id") ?? ""),
+    );
+    app.post("/app/import/investments/:id", (c) => this.commitInvestmentImport(c));
     app.get("/app/import/maps", (c) => this.importMapsPage(c));
     app.get("/app/import/maps/:id/edit", (c) =>
       this.editImportMapPage(c, c.req.param("id") ?? ""),
@@ -7208,6 +7227,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       case "complete_statement_reconciliation": {
         const dryRun = booleanArg(args, "dry_run") ?? false;
         const statementId = requiredStringArg(args, "statement_id");
+        const includeSubaccounts = booleanArg(args, "include_subaccounts");
         const today = nowIso().slice(0, 10);
         const reconciledAt = nowIso();
         return this.mcpWrite(
@@ -7217,6 +7237,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           (doc) =>
             toolCompleteStatementReconciliation(doc, today, reconciledAt, {
               statement_id: statementId,
+              ...(includeSubaccounts !== undefined
+                ? { include_subaccounts: includeSubaccounts }
+                : {}),
             }),
           {
             actor,
@@ -8331,6 +8354,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "net-worth-linechart",
           "income-expense-barchart",
           "income-expense-linechart",
+          "cash-flow-barchart",
           "assets-pie",
           "liabilities-pie",
           "security-pie",
@@ -8341,7 +8365,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         ] as const;
         if (!(chartKinds as readonly string[]).includes(kind)) {
           throw new GncXmlError(
-            'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "income-by-weekday", "expense-by-weekday", "net-worth-barchart", "net-worth-linechart", "income-expense-barchart", "income-expense-linechart", "assets-pie", "liabilities-pie", "security-pie", "income-pie", "expense-pie", "income-by-weekday-pie" or "expense-by-weekday-pie"',
+            'kind must be one of "income", "expense", "assets", "liabilities", "net-worth", "income-expense", "cash-flow", "cash-flow-barchart", "income-by-weekday", "expense-by-weekday", "net-worth-barchart", "net-worth-linechart", "income-expense-barchart", "income-expense-linechart", "assets-pie", "liabilities-pie", "security-pie", "income-pie", "expense-pie", "income-by-weekday-pie" or "expense-by-weekday-pie"',
           );
         }
         const from = requiredStringArg(args, "from");
@@ -8531,6 +8555,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           "default_customer_tax_table_id",
           "default_vendor_tax_table_id",
           "tax_number",
+          "tax_name",
+          "tax_type",
           "fancy_date_format",
           "fancy_date_months",
           "fancy_date_custom",
@@ -14034,7 +14060,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <button type="submit">Import</button>
 </form>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Bank transactions</h2>
-<p class="muted">QIF, CSV, OFX/QFX and MT940 statements are matched to your accounts with duplicate detection before anything is posted. Saved category/default maps can be managed in the <a href="/app/import/maps">Import Map Editor</a>.</p>
+<p class="muted">QIF, CSV, OFX/QFX and MT940 statements are matched to your accounts with duplicate detection before anything is posted. Investment QIF (including broker actions) and investment OFX/QFX statements are imported into mapped STOCK/MUTUAL accounts too. Saved category/default maps can be managed in the <a href="/app/import/maps">Import Map Editor</a>.</p>
 <p><a class="cta" href="/app/import/transactions">Import transactions</a></p></div>
 <div class="card" style="margin-top:1rem"><h2 style="margin-top:0">CSV imports</h2>
 <p class="muted">Desktop GnuCash's other CSV helpers: <a href="/app/import/accounts">Import accounts from CSV</a>, <a href="/app/import/prices">Import prices from CSV</a>, and <a href="/app/import/customers-vendors">Import customers and vendors from CSV</a>.</p></div>
@@ -14212,7 +14238,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         c,
         "Import transactions",
         `<h1>Import bank transactions</h1>
-<p class="muted">QIF, CSV, OFX/QFX or MT940. Nothing is posted until you map the categories on the next screen.</p>
+<p class="muted">QIF (including investment QIF), CSV, OFX/QFX (including investment OFX) or MT940. Nothing is posted until you map the categories and accounts on the next screen.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${
   targets.length === 0
@@ -14225,10 +14251,137 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
 </select>
 <label for="statement">Statement file</label>
 <input id="statement" name="file" type="file" required accept=".qif,.csv,.ofx,.qfx,.sta,.mt940,.txt,text/csv,application/x-ofx,application/vnd.intu.qfx">
+<label for="date_format">Date order (for ambiguous numeric dates)</label>
+<select id="date_format" name="date_format">
+<option value="auto">Auto-detect (first number &gt; 12 means day-first)</option>
+<option value="mdy">Month / Day / Year (US, e.g. 03/04/2024 = March 4)</option>
+<option value="dmy">Day / Month / Year (European, e.g. 03/04/2024 = 3 April)</option>
+<option value="ymd">Year / Month / Day</option>
+</select>
+<label><input type="checkbox" name="manual_columns" value="1"> Review / choose CSV columns manually before importing (CSV only)</label>
 <button type="submit">Continue to mapping</button>
 </form>`
 }
 <p><a href="/app/import">Back to import</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async csvColumnMappingPage(
+    c: BookContext,
+    target: AccountRow,
+    filename: string,
+    text: string,
+    dateFormat: ImportDateFormat,
+    error = "",
+  ): Promise<Response> {
+    let table: ReturnType<typeof parseCsvTable>;
+    try {
+      table = parseCsvTable(text);
+    } catch (parseError) {
+      return this.importTransactionsPage(
+        c,
+        parseError instanceof Error
+          ? parseError.message
+          : "That CSV could not be read.",
+      );
+    }
+    if (table.header.length === 0) {
+      return this.importTransactionsPage(c, "The CSV file is empty.");
+    }
+    let auto: CsvColumnMap | null = null;
+    try {
+      auto = detectCsvMap(table.header);
+    } catch {
+      auto = null;
+    }
+    const columnOptions = (
+      selected: number | null | undefined,
+      noneLabel: string | null = null,
+    ): string => {
+      const none =
+        noneLabel === null
+          ? ""
+          : `<option value=""${selected === null || selected === undefined ? " selected" : ""}>${escapeHtml(noneLabel)}</option>`;
+      return (
+        none +
+        table.header
+          .map(
+            (name, index) =>
+              `<option value="${index}"${selected === index ? " selected" : ""}>${index + 1}. ${escapeHtml(name || `(untitled column ${index + 1})`)}</option>`,
+          )
+          .join("")
+      );
+    };
+    const usedAuto = new Set(
+      auto
+        ? [
+            auto.dateIndex,
+            auto.descriptionIndex,
+            auto.memoIndex,
+            auto.valueIndex,
+            auto.outflowIndex,
+            auto.inflowIndex,
+            auto.categoryIndex,
+            auto.referenceIndex,
+          ].filter((value): value is number => value !== null)
+        : [],
+    );
+    const unclaimedDescription = table.header.findIndex(
+      (_name, index) => !usedAuto.has(index),
+    );
+    const fallbackDescription =
+      auto?.descriptionIndex ?? (unclaimedDescription >= 0 ? unclaimedDescription : 0);
+    const preview = `<div style="overflow-x:auto"><table><thead><tr>${table.header.map((name, index) => `<th>${index + 1}. ${escapeHtml(name || `(column ${index + 1})`)}</th>`).join("")}</tr></thead><tbody>${table.rows
+      .slice(0, 5)
+      .map(
+        (row) =>
+          `<tr>${table.header.map((_name, index) => `<td>${escapeHtml(row[index] ?? "")}</td>`).join("")}</tr>`,
+      )
+      .join(
+        "",
+      )}</tbody></table></div>${table.rows.length > 5 ? `<p class="muted">Showing the first 5 of ${table.rows.length} data rows.</p>` : ""}`;
+    const dateFormatOptions = (
+      [
+        ["auto", "Auto-detect"],
+        ["mdy", "Month / Day / Year"],
+        ["dmy", "Day / Month / Year"],
+        ["ymd", "Year / Month / Day"],
+      ] as const
+    )
+      .map(
+        ([value, label]) =>
+          `<option value="${value}"${value === dateFormat ? " selected" : ""}>${label}</option>`,
+      )
+      .join("");
+    const paths = accountRowPaths(await this.visibleAccountRows(c.get("bookId")));
+    return c.html(
+      this.appPage(
+        c,
+        "Map CSV columns",
+        `<h1>Map CSV columns</h1>
+<p class="muted">Statement account: <strong>${escapeHtml(paths.get(target.guid) ?? target.name)}</strong> &middot; file: ${escapeHtml(filename)}</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p class="muted">Choose which column holds each field (the same kind of column mapping desktop GnuCash's CSV import dialog asks for). Use either one signed Amount column or separate Debit/Outflow and Credit/Inflow columns. Date order matters when a file uses ambiguous day/month numbers.</p>
+<form method="post" action="/app/import/transactions" class="form-card">
+<input type="hidden" name="target" value="${escapeHtml(target.guid)}">
+<input type="hidden" name="manual_map" value="1">
+<input type="hidden" name="filename" value="${escapeHtml(filename)}">
+<textarea name="csv_text" hidden>${escapeHtml(text)}</textarea>
+<label for="date_format">Date order</label><select id="date_format" name="date_format">${dateFormatOptions}</select>
+<label for="date_col">Date column (required)</label><select id="date_col" name="date_col" required>${columnOptions(auto?.dateIndex, "Choose date column...")}</select>
+<label for="description_col">Description / payee column</label><select id="description_col" name="description_col">${columnOptions(fallbackDescription, "None (use blank description)")}</select>
+<label for="amount_col">Signed amount column</label><select id="amount_col" name="amount_col">${columnOptions(auto?.valueIndex, "None (use debit/credit)")}</select>
+<label for="debit_col">Debit / outflow / withdrawal column</label><select id="debit_col" name="debit_col">${columnOptions(auto?.outflowIndex, "None")}</select>
+<label for="credit_col">Credit / inflow / deposit column</label><select id="credit_col" name="credit_col">${columnOptions(auto?.inflowIndex, "None")}</select>
+<label for="memo_col">Memo / notes column</label><select id="memo_col" name="memo_col">${columnOptions(auto?.memoIndex, "None")}</select>
+<label for="category_col">Category column</label><select id="category_col" name="category_col">${columnOptions(auto?.categoryIndex, "None")}</select>
+<label for="reference_col">Reference / check number column</label><select id="reference_col" name="reference_col">${columnOptions(auto?.referenceIndex, "None")}</select>
+<button type="submit">Import mapped CSV</button>
+</form>
+<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">File preview</h2>${preview}</div>
+<p><a href="/app/import/transactions">Choose another file</a> · <a href="/app/import">Back to import</a></p>`,
       ),
       200,
     );
@@ -14251,38 +14404,233 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
     ) {
       return this.importTransactionsPage(c, "Choose a valid statement account.");
     }
-    const file = body.file;
-    if (!(file instanceof File)) {
-      return this.importTransactionsPage(
-        c,
-        "Choose a QIF, CSV, OFX/QFX or MT940 file.",
-      );
+    const dateFormatRaw = formValue(body, "date_format") || "auto";
+    const dateFormat: ImportDateFormat =
+      dateFormatRaw === "mdy" ||
+      dateFormatRaw === "dmy" ||
+      dateFormatRaw === "ymd" ||
+      dateFormatRaw === "auto"
+        ? dateFormatRaw
+        : "auto";
+    const manualMap = formValue(body, "manual_map") === "1";
+    const filenameInput = formValue(body, "filename").trim();
+    let bytes: Uint8Array;
+    let text: string;
+    let filename: string;
+    if (manualMap) {
+      if (typeof body.csv_text !== "string") {
+        return this.importTransactionsPage(c, "The CSV text could not be read.");
+      }
+      text = body.csv_text;
+      filename = filenameInput || "statement.csv";
+      bytes = new TextEncoder().encode(text);
+    } else {
+      const file = body.file;
+      if (!(file instanceof File)) {
+        return this.importTransactionsPage(
+          c,
+          "Choose a QIF, CSV, OFX/QFX or MT940 file.",
+        );
+      }
+      filename = file.name;
+      if (file.size > MAX_STATEMENT_IMPORT_BYTES) {
+        return this.importTransactionsPage(
+          c,
+          `That file is larger than ${megabytes(MAX_STATEMENT_IMPORT_BYTES)}, the most Saldima can import at once. Export a shorter date range from your bank and import it in parts.`,
+        );
+      }
+      try {
+        bytes = new Uint8Array(await file.arrayBuffer());
+        text = new TextDecoder().decode(bytes);
+      } catch {
+        return this.importTransactionsPage(c, "That file could not be read as text.");
+      }
     }
-    if (file.size > MAX_STATEMENT_IMPORT_BYTES) {
+    if (bytes.byteLength > MAX_STATEMENT_IMPORT_BYTES) {
       return this.importTransactionsPage(
         c,
         `That file is larger than ${megabytes(MAX_STATEMENT_IMPORT_BYTES)}, the most Saldima can import at once. Export a shorter date range from your bank and import it in parts.`,
       );
     }
-    let bytes: Uint8Array;
-    let text: string;
-    try {
-      bytes = new Uint8Array(await file.arrayBuffer());
-      text = new TextDecoder().decode(bytes);
-    } catch {
-      return this.importTransactionsPage(c, "That file could not be read as text.");
-    }
     if (text.includes("\u0000")) {
       return this.importTransactionsPage(c, "That file is not a text statement.");
     }
-    let parsed: ImportResult;
-    try {
-      parsed = parseImportFile(file.name, text);
-    } catch (error) {
-      if (error instanceof ImportFormatError) {
-        return this.importTransactionsPage(c, error.message);
+    const investmentSource = manualMap
+      ? null
+      : detectInvestmentImportSource(filename, text);
+    if (investmentSource) {
+      let parsedInvestment: ReturnType<typeof parseInvestmentFile>;
+      try {
+        parsedInvestment = parseInvestmentFile(filename, text, { dateFormat });
+      } catch (error) {
+        if (error instanceof ImportFormatError) {
+          return this.importTransactionsPage(c, error.message);
+        }
+        return this.importTransactionsPage(
+          c,
+          "That investment statement could not be read.",
+        );
       }
-      return this.importTransactionsPage(c, "That statement could not be read.");
+      if (parsedInvestment.rows.length > MAX_IMPORTED_TRANSACTIONS) {
+        return this.importTransactionsPage(
+          c,
+          tooManyTransactions(parsedInvestment.rows.length, "your broker"),
+        );
+      }
+      const id = newGuid();
+      const createdAt = nowIso();
+      deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
+      const safeFilename = (filename || `investment.${parsedInvestment.source}`)
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .slice(0, 160);
+      const extension =
+        (safeFilename.includes(".")
+          ? (safeFilename.split(".").pop() ?? "")
+          : parsedInvestment.source
+        )
+          .replace(/[^a-z0-9]/gi, "")
+          .slice(0, 12) || "txt";
+      let filePath: string;
+      try {
+        filePath = await this.statements.save(bookId, bytes, extension);
+      } catch (error) {
+        console.error(
+          "investment_statement_file_save_failed",
+          error instanceof Error ? error.message : String(error),
+        );
+        return this.importTransactionsPage(
+          c,
+          "Could not store the investment statement file. Try again.",
+        );
+      }
+      insertStatementImport(this.sql, {
+        id,
+        bookId,
+        targetAccountGuid: target.guid,
+        source: parsedInvestment.source,
+        originalFilename: safeFilename,
+        filePath,
+        createdAt,
+      });
+      insertImportBatch(this.sql, {
+        id,
+        bookId,
+        targetAccountGuid: target.guid,
+        source: parsedInvestment.source,
+        payload: encodeInvestmentRows(parsedInvestment.rows),
+        createdAt,
+      });
+      this.logAudit(
+        bookId,
+        this.actorForSession(session),
+        "create_import_batch",
+        `Staged ${parsedInvestment.rows.length} ${parsedInvestment.source.toUpperCase()} investment row(s) for "${target.name}"`,
+        id,
+      );
+      return c.redirect(`/app/import/investments/${id}`);
+    }
+    const source = detectImportSource(filename, text);
+    let parsed: ImportResult;
+    if (source === "csv" && manualMap) {
+      const table = parseCsvTable(text);
+      const parseIndex = (name: string, required: boolean): number | null => {
+        const raw = formValue(body, name);
+        if (raw === "") {
+          if (required)
+            throw new ImportFormatError(`Choose a ${name.replaceAll("_", " ")}.`);
+          return null;
+        }
+        const index = Number(raw);
+        if (!Number.isInteger(index) || index < 0 || index >= table.header.length) {
+          throw new ImportFormatError(
+            `Choose a valid column for ${name.replaceAll("_", " ")}.`,
+          );
+        }
+        return index;
+      };
+      try {
+        const dateIndex = parseIndex("date_col", true);
+        const amountIndex = parseIndex("amount_col", false);
+        const outflowIndex = parseIndex("debit_col", false);
+        const inflowIndex = parseIndex("credit_col", false);
+        if (dateIndex === null) {
+          return this.csvColumnMappingPage(
+            c,
+            target,
+            filename,
+            text,
+            dateFormat,
+            "Choose the Date column.",
+          );
+        }
+        if (amountIndex === null && outflowIndex === null && inflowIndex === null) {
+          return this.csvColumnMappingPage(
+            c,
+            target,
+            filename,
+            text,
+            dateFormat,
+            "Choose an Amount column or a Debit/Credit pair of columns.",
+          );
+        }
+        const descriptionSelection = parseIndex("description_col", false);
+        const map: CsvColumnMap = {
+          dateIndex,
+          descriptionIndex: descriptionSelection,
+          memoIndex: parseIndex("memo_col", false),
+          valueIndex: amountIndex,
+          outflowIndex,
+          inflowIndex,
+          categoryIndex: parseIndex("category_col", false),
+          referenceIndex: parseIndex("reference_col", false),
+        };
+        parsed = parseCsv(text, map, dateFormat);
+      } catch (error) {
+        return this.csvColumnMappingPage(
+          c,
+          target,
+          filename,
+          text,
+          dateFormat,
+          error instanceof Error ? error.message : "Could not map that CSV.",
+        );
+      }
+    } else if (source === "csv") {
+      if (formValue(body, "manual_columns") === "1") {
+        return this.csvColumnMappingPage(c, target, filename, text, dateFormat);
+      }
+      try {
+        parsed = parseImportFile(filename, text, { dateFormat });
+      } catch (error) {
+        if (error instanceof ImportFormatError) {
+          try {
+            const table = parseCsvTable(text);
+            if (table.header.length > 0) {
+              return this.csvColumnMappingPage(
+                c,
+                target,
+                filename,
+                text,
+                dateFormat,
+                error.message,
+              );
+            }
+          } catch {
+            // Fall through to the plain upload error.
+          }
+          return this.importTransactionsPage(c, error.message);
+        }
+        return this.importTransactionsPage(c, "That statement could not be read.");
+      }
+    } else {
+      try {
+        parsed = parseImportFile(filename, text, { dateFormat });
+      } catch (error) {
+        if (error instanceof ImportFormatError) {
+          return this.importTransactionsPage(c, error.message);
+        }
+        return this.importTransactionsPage(c, "That statement could not be read.");
+      }
     }
     if (parsed.rows.length > MAX_IMPORTED_TRANSACTIONS) {
       return this.importTransactionsPage(
@@ -14293,7 +14641,7 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
     const id = newGuid();
     const createdAt = nowIso();
     deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
-    const safeFilename = (file.name || `statement.${parsed.source}`)
+    const safeFilename = (filename || `statement.${parsed.source}`)
       .replace(/[^a-zA-Z0-9._-]/g, "_")
       .slice(0, 160);
     const extension =
@@ -14341,6 +14689,475 @@ ${targets.map((account) => `<option value="${escapeHtml(account.guid)}">${escape
       id,
     );
     return c.redirect(`/app/import/transactions/${id}`);
+  }
+
+  private investmentSecurityGroups(
+    rows: readonly InvestmentImportRow[],
+  ): Array<{ key: string; symbol: string; securityName: string }> {
+    const groups = new Map<
+      string,
+      { key: string; symbol: string; securityName: string }
+    >();
+    const securityActions = new Set<InvestmentImportRow["action"]>([
+      "buy",
+      "sell",
+      "reinvest-dividend",
+      "return-of-capital",
+      "transfer-in",
+      "transfer-out",
+      "stock-split",
+    ]);
+    for (const row of rows) {
+      if (!securityActions.has(row.action)) continue;
+      const key = investmentSecurityKey(row);
+      if (!key) continue;
+      const existing = groups.get(key);
+      if (!existing) {
+        groups.set(key, {
+          key,
+          symbol: row.symbol.trim(),
+          securityName: row.securityName.trim(),
+        });
+      } else if (!existing.securityName && row.securityName.trim()) {
+        existing.securityName = row.securityName.trim();
+      }
+    }
+    return [...groups.values()].sort((left, right) =>
+      left.key.localeCompare(right.key),
+    );
+  }
+
+  private investmentCategoryGroups(rows: readonly InvestmentImportRow[]): string[] {
+    const categories = new Set<string>();
+    for (const row of rows) {
+      const category = row.category.trim();
+      if (category) categories.add(category);
+      if ((row.action === "buy" || row.action === "sell") && row.commission.num > 0n) {
+        categories.add("Commission");
+      }
+    }
+    return [...categories].sort((left, right) => left.localeCompare(right));
+  }
+
+  private async investmentMappingPage(
+    c: BookContext,
+    id: string,
+    error = "",
+  ): Promise<Response> {
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const batch = id ? this.stagedImport(id, bookId) : null;
+    if (!batch) return c.text("Import not found", 404);
+    const target = await this.accountByGuid(batch.targetAccountGuid, bookId);
+    if (!target) {
+      deleteImportBatch(this.sql, batch.id, bookId);
+      return c.text("The statement account no longer exists", 404);
+    }
+    let rows: InvestmentImportRow[];
+    try {
+      rows = decodeInvestmentRows(batch.payload);
+    } catch {
+      return c.text("That staged investment import is no longer readable", 404);
+    }
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const accounts = await this.importAccounts(bookId);
+    const allRows = await this.visibleAccountRows(bookId);
+    const paths = accountRowPaths(allRows);
+    const documentPaths = new Map(
+      document
+        .accounts()
+        .map((account) => [account.guid, accountPath(document, account)] as const),
+    );
+    const root = document.accounts().find((account) => account.type === "ROOT");
+    const stockAccounts = document
+      .accounts()
+      .filter(
+        (account) =>
+          (account.type === "STOCK" || account.type === "MUTUAL") &&
+          !account.placeholder,
+      );
+    const securityGroups = this.investmentSecurityGroups(rows);
+    const securityOptions = (selected: string): string => {
+      const existing = stockAccounts
+        .map(
+          (account) =>
+            `<option value="${escapeHtml(account.guid)}"${account.guid === selected ? " selected" : ""}>${escapeHtml(accountPath(document, account))}${account.commodity ? ` (${escapeHtml(account.commodity.id)})` : ""}</option>`,
+        )
+        .join("");
+      return `<option value="new"${selected === "new" ? " selected" : ""}>Create new STOCK account</option>${existing}`;
+    };
+    const securityDefaults = new Map<string, string>();
+    for (const group of securityGroups) {
+      const match =
+        stockAccounts.find(
+          (account) =>
+            account.commodity &&
+            account.commodity.id.toLowerCase() === group.symbol.toLowerCase(),
+        ) ??
+        stockAccounts.find(
+          (account) =>
+            account.name.toLowerCase() ===
+            (group.securityName || group.symbol).toLowerCase(),
+        );
+      securityDefaults.set(group.key, match?.guid ?? "new");
+    }
+    const categories = this.investmentCategoryGroups(rows);
+    const defaultParent = target.parent_guid ?? root?.guid ?? target.guid;
+    const parentOptions = document
+      .accounts()
+      .sort((left, right) =>
+        (documentPaths.get(left.guid) ?? left.name).localeCompare(
+          documentPaths.get(right.guid) ?? right.name,
+        ),
+      )
+      .map(
+        (account) =>
+          `<option value="${escapeHtml(account.guid)}"${account.guid === defaultParent ? " selected" : ""}>${escapeHtml(accountPath(document, account))} (${escapeHtml(accountTypeLabel(account.type))})</option>`,
+      )
+      .join("");
+    const preview = rows
+      .slice(0, 200)
+      .map(
+        (row) =>
+          `<tr><td>${escapeHtml(row.date)}</td><td>${escapeHtml(row.actionLabel)}</td><td>${escapeHtml(row.symbol || row.securityName || "cash")}</td><td class="amount">${row.quantity.num > 0n ? escapeHtml(formatRational(row.quantity)) : ""}</td><td class="amount">${row.price ? escapeHtml(formatRational(row.price)) : ""}</td><td class="amount">${formatMoney(row.amount, 100n)}</td><td class="amount">${row.commission.num > 0n ? formatMoney(row.commission, 100n) : ""}</td><td>${escapeHtml(row.category)}</td></tr>`,
+      )
+      .join("");
+    const securityRows = securityGroups
+      .map(
+        (group) =>
+          `<tr><td><strong>${escapeHtml(group.symbol)}</strong>${group.securityName && group.securityName !== group.symbol ? ` <span class="muted">${escapeHtml(group.securityName)}</span>` : ""}</td><td><select name="security_${escapeHtml(group.key)}">${securityOptions(securityDefaults.get(group.key) ?? "new")}</select></td></tr>`,
+      )
+      .join("");
+    const categoryRows = categories
+      .map((category, index) => {
+        const matching = accounts.find(
+          (account) => account.name.toLowerCase() === category.toLowerCase(),
+        );
+        return `<tr><td>${escapeHtml(category)}</td><td><select name="category_${index}">${this.accountOptionsFor(allRows, accounts, matching?.guid ?? "", target.guid)}</select></td></tr>`;
+      })
+      .join("");
+    return c.html(
+      this.appPage(
+        c,
+        "Map investment transactions",
+        `<h1>Map investment transactions</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p class="muted">${escapeHtml(batch.source.toUpperCase())} statement for <strong>${escapeHtml(paths.get(target.guid) ?? target.name)}</strong> · ${rows.length} investment row${rows.length === 1 ? "" : "s"}. Nothing is posted until you map securities/categories and confirm below.</p>
+<form method="post" action="/app/import/investments/${escapeHtml(batch.id)}">
+<div class="card"><h2 style="margin-top:0">Securities</h2>
+<p class="muted">Map each security to an existing STOCK/MUTUAL account or create one under the chosen parent account.</p>
+${
+  securityRows
+    ? `<table><thead><tr><th>Security</th><th>Account</th></tr></thead><tbody>${securityRows}</tbody></table>
+<label for="security_parent">Parent account for newly-created security accounts</label>
+<select id="security_parent" name="security_parent">${parentOptions}</select>`
+    : `<p class="muted">No security accounts are needed for these cash-only rows.</p>`
+}
+</div>
+<div class="card"><h2 style="margin-top:0">Categories / income / fees</h2>
+${
+  categoryRows
+    ? `<table><thead><tr><th>Category</th><th>Account</th></tr></thead><tbody>${categoryRows}</tbody></table>`
+    : `<p class="muted">No statement categories; all non-security counter-splits use the default account below.</p>`
+}
+<label for="default_account">Default income / expense / transfer account</label>
+<select id="default_account" name="default_account" required>${this.accountOptionsFor(allRows, accounts, "", target.guid)}</select>
+<label><input type="checkbox" name="capitalize_fees" value="1"> Capitalize commissions into security cost basis instead of expensing them</label>
+</div>
+<button type="submit">Import ${rows.length} investment transaction${rows.length === 1 ? "" : "s"}</button>
+</form>
+<form method="post" action="/app/import/transactions/${escapeHtml(batch.id)}/cancel" class="form-card"><button type="submit" class="secondary">Cancel</button></form>
+<div class="card" style="margin-top:1rem"><h2 style="margin-top:0">Preview</h2>
+<div style="overflow-x:auto"><table><thead><tr><th>Date</th><th>Action</th><th>Security</th><th class="amount">Quantity</th><th class="amount">Price</th><th class="amount">Amount</th><th class="amount">Commission</th><th>Category</th></tr></thead><tbody>${preview || `<tr><td colspan="8">No rows.</td></tr>`}</tbody></table></div>${rows.length > 200 ? `<p class="muted">Showing the first 200 rows.</p>` : ""}</div>
+<p><a href="/app/import/transactions">Import another statement</a> · <a href="/app/import">Back to import</a></p>`,
+      ),
+      200,
+    );
+  }
+
+  private async commitInvestmentImport(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const session = await this.currentSession(c);
+    if (!session) return c.redirect("/app/login");
+    if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
+    const bookId = c.get("bookId");
+    const id = c.req.param("id") ?? "";
+    const batch = id ? this.stagedImport(id, bookId) : null;
+    if (!batch) return c.text("Import not found", 404);
+    const target = await this.accountByGuid(batch.targetAccountGuid, bookId);
+    if (!target) {
+      deleteImportBatch(this.sql, batch.id, bookId);
+      return c.text("The statement account no longer exists", 404);
+    }
+    let rows: InvestmentImportRow[];
+    try {
+      rows = decodeInvestmentRows(batch.payload);
+    } catch {
+      return c.text("That staged investment import is no longer readable", 404);
+    }
+    if (!batch.source.endsWith("-investment")) {
+      return c.text("That import is not an investment statement.", 409);
+    }
+    const document = await this.store.get(bookId);
+    if (!document) return c.text("Book not found", 404);
+    const body = await c.req.parseBody();
+    const accounts = await this.importAccounts(bookId);
+    const accountByGuid = new Map(accounts.map((account) => [account.guid, account]));
+    const defaultGuid = formValue(body, "default_account");
+    const defaultAccount = accountByGuid.get(defaultGuid);
+    if (!defaultAccount || defaultAccount.guid === target.guid) {
+      return this.investmentMappingPage(
+        c,
+        id,
+        "Choose a valid default income/expense/transfer account (not the cash account itself).",
+      );
+    }
+    const categories = this.investmentCategoryGroups(rows);
+    const categoryAccounts: Record<string, string> = {};
+    for (const [index, category] of categories.entries()) {
+      const guid = formValue(body, `category_${index}`) || defaultGuid;
+      if (!accountByGuid.has(guid) || guid === target.guid) {
+        return this.investmentMappingPage(
+          c,
+          id,
+          `Choose a valid account for category "${category}".`,
+        );
+      }
+      categoryAccounts[category] = guid;
+    }
+    const parentGuid =
+      formValue(body, "security_parent") ||
+      target.parent_guid ||
+      document.accounts().find((account) => account.type === "ROOT")?.guid ||
+      "";
+    const parentAccount = document.account(parentGuid);
+    if (!parentAccount) {
+      return this.investmentMappingPage(
+        c,
+        id,
+        "Choose a valid parent account for new security accounts.",
+      );
+    }
+    const securityGroups = this.investmentSecurityGroups(rows);
+    const stockAccounts = document
+      .accounts()
+      .filter(
+        (account) =>
+          (account.type === "STOCK" || account.type === "MUTUAL") &&
+          !account.placeholder,
+      );
+    const securityAccounts: Record<string, string> = {};
+    try {
+      for (const group of securityGroups) {
+        const selection = formValue(body, `security_${group.key}`);
+        if (selection === "new") {
+          const rawId = (group.symbol || group.securityName).trim();
+          if (!rawId || rawId.length > 64 || containsControlCharacter(rawId)) {
+            throw new GncXmlError(
+              `Enter a valid security symbol for "${group.securityName || group.symbol || group.key}".`,
+            );
+          }
+          const existingCommodity = document
+            .commodities()
+            .find(
+              (commodity) =>
+                commodity.id.toLowerCase() === rawId.toLowerCase() &&
+                commodity.space !== "CURRENCY",
+            );
+          const commodity =
+            existingCommodity ??
+            document.createCommodity({
+              space: "NASDAQ",
+              id: rawId,
+              name: group.securityName || rawId,
+              fraction: 10000,
+            });
+          const existingAccount = stockAccounts.find(
+            (account) =>
+              account.commodity &&
+              account.commodity.space === commodity.space &&
+              account.commodity.id === commodity.id,
+          );
+          const account =
+            existingAccount ??
+            document.createAccount(
+              {
+                name: group.securityName || rawId,
+                type: "STOCK",
+                parentGuid: parentAccount.guid,
+                commodity: { space: commodity.space, id: commodity.id },
+              },
+              newGuid(),
+            );
+          securityAccounts[group.key] = account.guid;
+        } else {
+          if (
+            !selection ||
+            !stockAccounts.some((account) => account.guid === selection)
+          ) {
+            throw new GncXmlError(
+              `Choose a STOCK/MUTUAL account (or Create new) for ${group.symbol || group.securityName}.`,
+            );
+          }
+          securityAccounts[group.key] = selection;
+        }
+      }
+    } catch (error) {
+      return this.investmentMappingPage(
+        c,
+        id,
+        error instanceof Error ? error.message : "Could not map the securities.",
+      );
+    }
+    const existingShares: Record<string, Money> = {};
+    for (const account of stockAccounts) {
+      let shares = money(0n);
+      for (const transaction of document.transactions()) {
+        if (transaction.voided) continue;
+        for (const split of transaction.splits) {
+          if (split.accountGuid === account.guid) {
+            shares = addMoney(shares, split.quantity);
+          }
+        }
+      }
+      existingShares[account.guid] = shares;
+    }
+    let planned: ReturnType<typeof planInvestmentImport>;
+    try {
+      planned = planInvestmentImport(
+        rows,
+        {
+          cashAccountGuid: target.guid,
+          securityAccounts,
+          categoryAccounts,
+          defaultAccountGuid: defaultGuid,
+          capitalizeFees: body.capitalize_fees === "1",
+        },
+        { existingSharesByAccount: existingShares },
+      );
+    } catch (error) {
+      return this.investmentMappingPage(
+        c,
+        id,
+        error instanceof Error
+          ? error.message
+          : "Could not plan the investment import.",
+      );
+    }
+    const targetDocumentAccount = document.account(target.guid);
+    const bookCurrency = this.bookById(bookId)?.currency ?? "USD";
+    const currency =
+      targetDocumentAccount?.commodity?.space === "CURRENCY"
+        ? targetDocumentAccount.commodity.id
+        : bookCurrency;
+    const accountsInBook = new Map(
+      document.accounts().map((account) => [account.guid, account] as const),
+    );
+    for (const transaction of planned) {
+      for (const split of transaction.splits) {
+        const account = accountsInBook.get(split.accountGuid);
+        if (!account) {
+          return this.investmentMappingPage(
+            c,
+            id,
+            "A mapped account no longer exists.",
+          );
+        }
+        if (account.placeholder) {
+          return this.investmentMappingPage(
+            c,
+            id,
+            `Placeholder account "${account.name}" cannot receive postings.`,
+          );
+        }
+      }
+    }
+    const posted: Array<{ guid: string; description: string; date: string }> = [];
+    try {
+      for (const transaction of planned) {
+        const postedTx = document.postTransaction(
+          {
+            currency: { space: "CURRENCY", id: currency },
+            datePosted: gncTimestamp(transaction.date),
+            dateEntered: gncTimestamp(transaction.date),
+            description: transaction.description,
+            ...(transaction.reference ? { num: transaction.reference } : {}),
+            splits: transaction.splits.map((split) => ({
+              accountGuid: split.accountGuid,
+              value: split.value,
+              ...(split.quantity !== undefined ? { quantity: split.quantity } : {}),
+              ...(split.action ? { action: split.action } : {}),
+              ...(split.memo ? { memo: split.memo } : {}),
+              ...(split.splitType ? { splitType: split.splitType } : {}),
+            })),
+          },
+          {
+            transaction: newGuid(),
+            splits: transaction.splits.map(() => newGuid()),
+          },
+          transaction.allowSingleZeroSplit
+            ? { allowSingleZeroValueSplit: true, skipTradingAccounts: true }
+            : {},
+        );
+        posted.push({
+          guid: postedTx.guid,
+          description: postedTx.description,
+          date: transaction.date,
+        });
+      }
+    } catch (error) {
+      return this.investmentMappingPage(
+        c,
+        id,
+        error instanceof Error
+          ? error.message
+          : "Could not post the investment import.",
+      );
+    }
+    await this.store.save(bookId, document, nowIso());
+    const committedAt = nowIso();
+    if (!this.statementImportById(batch.id, bookId)) {
+      insertStatementImport(this.sql, {
+        id: batch.id,
+        bookId,
+        targetAccountGuid: batch.targetAccountGuid,
+        source: batch.source,
+        originalFilename: null,
+        filePath: null,
+        createdAt: batch.createdAt,
+      });
+    }
+    markStatementImportCommitted(this.sql, batch.id, bookId, committedAt);
+    const actor = this.actorForSession(session);
+    const sourceLabel = `${batch.source === "qif-investment" ? "QIF" : "OFX"} investment import for "${target.name}"`;
+    this.logAudit(
+      bookId,
+      actor,
+      "commit_import",
+      `Committed ${planned.length} investment transaction(s) from ${batch.source.toUpperCase()} into "${target.name}"`,
+      batch.id,
+    );
+    for (const entry of posted) {
+      this.recordTransactionProvenance(bookId, entry.guid, actor, {
+        kind: "statement_import",
+        label: sourceLabel,
+        ref: batch.id,
+        statementImportId: batch.id,
+        enteredAt: committedAt,
+      });
+      this.logAudit(
+        bookId,
+        actor,
+        "import_transaction",
+        `Imported investment transaction "${entry.description}" on ${entry.date} from ${sourceLabel}`,
+        entry.guid,
+      );
+    }
+    deleteImportBatch(this.sql, batch.id, bookId);
+    return c.redirect("/app/journal");
   }
 
   private importMapRow(
@@ -17017,6 +17834,7 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
       "net-worth-linechart",
       "income-expense-barchart",
       "income-expense-linechart",
+      "cash-flow-barchart",
     ] as const;
     const pieKinds: readonly PieChartKind[] = [
       "assets-pie",
@@ -17059,6 +17877,7 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
       "net-worth-linechart": "Net Worth Linechart",
       "income-expense-barchart": "Income & Expense Barchart",
       "income-expense-linechart": "Income & Expense Linechart",
+      "cash-flow-barchart": "Cash Flow Barchart",
       "assets-pie": "Assets Pie Chart",
       "liabilities-pie": "Liabilities Pie Chart",
       "security-pie": "Security Pie Chart",
@@ -17071,7 +17890,48 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
     const width = 720;
     const height = 220;
     let body: string;
-    if (isPie) {
+    if (kind === "cash-flow-barchart") {
+      const flow = cashFlowBarchartReport(accounts, splits, { from, to });
+      const maxAbs = flow.points.reduce((max, point) => {
+        for (const value of [point.moneyIn, point.moneyOut, point.net]) {
+          const abs = value.num < 0n ? -value.num : value.num;
+          if (abs > max) max = abs;
+        }
+        return max;
+      }, 0n);
+      const groupWidth = flow.points.length > 0 ? width / flow.points.length : width;
+      const scaleOf = (value: Money): number =>
+        maxAbs === 0n ? 0 : Number(value.num) / Number(maxAbs);
+      const svgBars = flow.points
+        .map((point, index) => {
+          const barWidth = Math.max(3, (groupWidth - 12) / 3);
+          const baseX = index * groupWidth + 4;
+          const series: Array<[Money, string, string]> = [
+            [point.moneyIn, "#16a34a", "Money In"],
+            [point.moneyOut, "#dc2626", "Money Out"],
+            [point.net, "#2563eb", "Net Flow"],
+          ];
+          const bars = series
+            .map(([value, color, title], seriesIndex) => {
+              const heightPx = Math.max(1, Math.abs(scaleOf(value)) * (height - 46));
+              const x = baseX + seriesIndex * barWidth;
+              const y = value.num >= 0n ? height - 24 - heightPx : height - 24;
+              return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(2, barWidth - 2).toFixed(1)}" height="${heightPx.toFixed(1)}" fill="${color}"><title>${escapeHtml(`${point.period} ${title}: ${formatReportMoney(value)}`)}</title></rect>`;
+            })
+            .join("");
+          return `${bars}<text x="${(baseX + (groupWidth - 8) / 2).toFixed(1)}" y="${height - 6}" font-size="10" text-anchor="middle" fill="currentColor">${escapeHtml(point.period)}</text>`;
+        })
+        .join("");
+      const tableRows = flow.points
+        .map(
+          (point) =>
+            `<tr><td>${escapeHtml(point.period)}</td><td class="amount">${formatReportMoney(point.moneyIn)}</td><td class="amount">${formatReportMoney(point.moneyOut)}</td><td class="amount">${formatReportMoney(point.net)}</td></tr>`,
+        )
+        .join("");
+      body = `<p class="muted"><span style="color:#16a34a">&#9632;</span> Money In &nbsp; <span style="color:#dc2626">&#9632;</span> Money Out &nbsp; <span style="color:#2563eb">&#9632;</span> Net Flow</p>
+<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)}" style="width:100%;height:auto"><line x1="0" y1="${height - 24}" x2="${width}" y2="${height - 24}" stroke="currentColor" stroke-opacity="0.3"></line>${svgBars}</svg>
+<table><thead><tr><th>Period</th><th class="amount">Money In</th><th class="amount">Money Out</th><th class="amount">Net Flow</th></tr></thead><tbody>${tableRows || `<tr><td colspan="4">No cash flow in this period.</td></tr>`}<tr class="total grand-total"><td>Total</td><td class="amount">${formatReportMoney(flow.totalIn)}</td><td class="amount">${formatReportMoney(flow.totalOut)}</td><td class="amount">${formatReportMoney(flow.totalNet)}</td></tr></tbody></table>`;
+    } else if (isPie) {
       const isPeriodPie =
         kind === "income-pie" ||
         kind === "expense-pie" ||
@@ -17132,7 +17992,7 @@ ${rows || `<tr><td colspan="8" class="muted">No postings in this period.</td></t
       let report: ReturnType<typeof chartReport>;
       try {
         report = chartReport(accounts, splits, {
-          kind: kind as (typeof chartKinds)[number],
+          kind: kind as ChartKind,
           from,
           to,
         });
@@ -17590,6 +18450,7 @@ ${body}
     if (!session) return c.redirect("/app/login");
     if (session.totp_verified !== 1) return c.redirect("/app/security/totp");
     const bookId = c.get("bookId");
+    const document = await this.store.get(bookId);
     const accounts = await this.reportAccountRows(bookId);
     const book = this.bookById(bookId);
     const today = nowIso().slice(0, 10);
@@ -17747,9 +18608,14 @@ ${body}
         : split
           ? `<td class="amount">${formatReportMoney(split.filerA)}</td><td class="amount">${formatReportMoney(split.filerB)}</td>`
           : "<td></td><td></td>";
+    const taxIdentity = document?.bookOptions();
+    const taxIdentityHtml =
+      taxIdentity && (taxIdentity.taxName || taxIdentity.taxType)
+        ? `<p class="muted">Tax Name: ${escapeHtml(taxIdentity.taxName || "(not set)")} &middot; Tax Entity Type: ${escapeHtml(taxIdentity.taxType || "(not set)")}</p>`
+        : "";
     const body = `<p class="notice"><strong>Not tax advice.</strong> ${escapeHtml(
       Book.TAX_SCHEDULE_DISCLAIMER,
-    )}</p>${
+    )}</p>${taxIdentityHtml}${
       filerAPercentInvalid
         ? `<p class="error">Filer A's share must be a number from 0 to 100 -- "${escapeHtml(filerAPercentRequested)}" isn't, so this split uses 50%.</p>`
         : ""
@@ -18823,7 +19689,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Importing a bank statement",
-        "Upload a QIF, CSV, OFX/QFX or MT940 file against the bank or card account it belongs to. Map statement categories to accounts, optionally save that mapping as a named import map (manage saved maps in the Import Map Editor), then post. Rows matching an existing posting on the same account, amount and a date within three days are marked as possible duplicates and skipped unless you include them. Investment QIF and OFX investment-statement files are rejected with a clear message -- import a .gnucash file for securities and investment history.",
+        "Upload a QIF, CSV, OFX/QFX or MT940 file against the bank or card account it belongs to; CSV files can also be mapped by hand (date, description, amount or debit/credit columns) with a forced date order for ambiguous dates. Map statement categories to accounts, optionally save that mapping as a named import map (manage saved maps in the Import Map Editor), then post. Rows matching an existing posting on the same account, amount and a date within three days are marked as possible duplicates and skipped unless you include them. Investment QIF and investment OFX/QFX statements open an investment mapping screen where securities, categories and a default account are chosen (or a new STOCK account is created) before balanced transactions with share quantities, commissions and splits are posted.",
       ],
       [
         "Linking a bank account",
@@ -18831,7 +19697,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Reports",
-        "Saldima's Reports page includes Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Equity Statement, General Ledger, Account Report (Register report for any account), Average Balance, Sales Tax Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation Report, Customer/Vendor/Employee/Job Owner Report, Customer Summary (profit by customer), Customer/Vendor/Employee/Job Document Summary, Future Scheduled Transactions Summary, Transaction Breakdown, Capital Gains, Portfolio Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter, Balance Forecast, A/R and A/P Aging, Monthly Multicolumn reports, Saved report configurations, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts, Budget Reports plus Budget Income Statement and Budget Balance Sheet (from each Budget) and Schedule C/E tax schedules with CSV/Excel/TXF exports. Each report page has its own date range or as-of date and a Print / Save as PDF link; the five core reports (Balance Sheet, Income Statement, Trial Balance, Account Summary, Transaction Report) also accept optional Report-currency conversion, and Multicolumn Reports accept a report currency on MCP. Closing entries from Close Book are excluded from Income Statement and Transaction Report by default. The Reports hub also includes the printable General Journal, Income and GST Statement, Dashboard, Custom Multicolumn Report and pie/line chart variants. Custom Scheme/Guile reports and sample/eguile report variants remain out of scope (see the repo's docs/research/scheme-custom-reports.md feasibility investigation and docs/plans/gnucash-parity.md).",
+        "Saldima's Reports page includes Trial Balance, Balance Sheet, Income Statement, Cash Flow Statement, Equity Statement, General Ledger, Account Report (Register report for any account), Average Balance, Sales Tax Summary (GST/VAT), Account Summary, Transaction Report, Reconciliation Report, Customer/Vendor/Employee/Job Owner Report, Customer Summary (profit by customer), Customer/Vendor/Employee/Job Document Summary, Future Scheduled Transactions Summary, Transaction Breakdown, Capital Gains, Portfolio Report, Advanced Portfolio, Investment Lots, IFRS Cost Basis, Price Scatter, Balance Forecast, A/R and A/P Aging, Monthly Multicolumn reports, Saved report configurations, Income/Expense/Assets/Liabilities/Net Worth/Cash Flow charts (including GnuCash's Cash Flow Barchart with Money In / Money Out / Net Flow), Budget Reports plus Budget Income Statement and Budget Balance Sheet (from each Budget) and Schedule C/E tax schedules with CSV/Excel/TXF exports. Each report page has its own date range or as-of date and a Print / Save as PDF link; the five core reports (Balance Sheet, Income Statement, Trial Balance, Account Summary, Transaction Report) also accept optional Report-currency conversion, and Multicolumn Reports accept a report currency on MCP. Closing entries from Close Book are excluded from Income Statement and Transaction Report by default. The Reports hub also includes the printable General Journal, Income and GST Statement, Dashboard, Custom Multicolumn Report and pie/line chart variants. Custom Scheme/Guile reports and sample/eguile report variants remain out of scope (see the repo's docs/research/scheme-custom-reports.md feasibility investigation and docs/plans/gnucash-parity.md).",
       ],
       [
         "Tools, securities and investments",
@@ -18875,7 +19741,7 @@ ${tableBlock}${notesBlock}${footerBlock}`;
       ],
       [
         "Settings and security",
-        "Two-factor authentication protects the hosted book. Settings is where you rename the book, edit the GnuCash Book Options (company details, trading accounts, enforced read-only day threshold, split-action numbering, default tax tables, Fancy Date Format, tax number and all document counters) and invoice/bill print layout and footer, change your password, see backups and version history, manage linked banks and AI connections, and set report defaults plus GnuCash Business preferences (invoice/bill tax-included pricing, accumulate splits and due reminder days).",
+        "Two-factor authentication protects the hosted book. Settings is where you rename the book, edit the GnuCash Book Options (company details, trading accounts, enforced read-only day threshold, split-action numbering, default tax tables, Fancy Date Format, tax number, Income Tax Identity and all document counters) and invoice/bill print layout and footer, change your password, see backups and version history, manage linked banks and AI connections, and set report defaults plus GnuCash Business preferences (invoice/bill tax-included pricing, accumulate splits and due reminder days).",
       ],
     ];
     return c.html(
@@ -24295,6 +25161,20 @@ ${this.billingSection(billingError)}
 <label><input type="checkbox" name="fancy_date_years"${document?.bookOptions().fancyDateFormat.years ? " checked" : ""}> Fancy date uses 4-digit years</label>
 <label for="fancy_date_custom">Custom fancy date format</label><input id="fancy_date_custom" name="fancy_date_custom" maxlength="120" value="${escapeHtml(document?.bookOptions().fancyDateFormat.custom ?? "")}">
 <label for="tax_number">Tax Number</label><input id="tax_number" name="tax_number" maxlength="120" value="${escapeHtml(document?.bookOptions().taxNumber ?? "")}">
+<label for="tax_name">Income Tax Identity name</label><input id="tax_name" name="tax_name" maxlength="200" value="${escapeHtml(document?.bookOptions().taxName ?? "")}">
+<label for="tax_type">Income Tax Identity entity type</label><select id="tax_type" name="tax_type">${[
+          ["", "Not specified"],
+          ["F1040", "Individual / Joint (Form 1040)"],
+          ["F1065", "Partnership (Form 1065)"],
+          ["F1120", "Corporation (Form 1120)"],
+          ["F1120S", "S Corporation (Form 1120S)"],
+          ["Other", "None / Other"],
+        ]
+          .map(
+            ([value, label]) =>
+              `<option value="${value}"${document?.bookOptions().taxType === value ? " selected" : ""}>${label}</option>`,
+          )
+          .join("")}</select>
 <h3>Document Counters</h3>
 <p class="muted">Next number is generated automatically when creating a document with a blank number field.</p>
 ${(
@@ -24422,6 +25302,8 @@ ${passwordNotice ? `<p class="notice">${escapeHtml(passwordNotice)}</p>` : ""}
           custom: formValue(body, "fancy_date_custom"),
         },
         taxNumber: formValue(body, "tax_number"),
+        taxName: formValue(body, "tax_name"),
+        taxType: formValue(body, "tax_type") as never,
       });
       for (const kind of [
         "customer",
@@ -24458,7 +25340,7 @@ ${passwordNotice ? `<p class="notice">${escapeHtml(passwordNotice)}</p>` : ""}
       bookId,
       this.actorForSession(session),
       "update_book_options",
-      "Updated GnuCash Book Options (Accounts, default tax tables, Fancy Date Format, Tax Number, counters)",
+      "Updated GnuCash Book Options (Accounts, default tax tables, Fancy Date Format, Tax Number, Income Tax Identity, counters)",
       null,
     );
     return c.redirect("/app/settings?business_saved=1#book-options");

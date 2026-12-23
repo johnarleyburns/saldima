@@ -10,7 +10,7 @@ import {
 } from "@saldima/gnucash";
 
 import { parseImportAmount } from "./amount.ts";
-import { parseImportDate } from "./date.ts";
+import { type ImportDateFormat, parseImportDate } from "./date.ts";
 import {
   ImportFormatError,
   type ImportResult,
@@ -20,7 +20,7 @@ import {
 
 export interface CsvColumnMap {
   readonly dateIndex: number;
-  readonly descriptionIndex: number;
+  readonly descriptionIndex: number | null;
   readonly memoIndex: number | null;
   readonly valueIndex: number | null;
   readonly outflowIndex: number | null;
@@ -266,7 +266,11 @@ function parseCategorySplits(category: string, rowAmount: Money): ImportSplit[] 
   return equalsMoney(total, rowAmount) ? splits : null;
 }
 
-export function parseCsv(text: string, map?: CsvColumnMap): ImportResult {
+export function parseCsv(
+  text: string,
+  map?: CsvColumnMap,
+  dateFormat: ImportDateFormat = "auto",
+): ImportResult {
   const table = parseCsvTable(text);
   if (table.header.length === 0) throw new ImportFormatError("The CSV file is empty.");
   const columns = map ?? detectCsvMap(table.header);
@@ -275,7 +279,7 @@ export function parseCsv(text: string, map?: CsvColumnMap): ImportResult {
 
   table.rows.forEach((row, index) => {
     const line = index + 2;
-    const date = parseImportDate(cell(row, columns.dateIndex));
+    const date = parseImportDate(cell(row, columns.dateIndex), dateFormat);
     if (!date) {
       if (row.some((value) => value.trim() !== "")) {
         warnings.push(`row ${line}: skipped (invalid date)`);

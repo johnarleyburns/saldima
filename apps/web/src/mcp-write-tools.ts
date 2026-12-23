@@ -480,6 +480,8 @@ export interface UpdateBookOptionsArgs {
   readonly fancy_date_years?: boolean;
   readonly fancy_date_custom?: string;
   readonly tax_number?: string | null;
+  readonly tax_name?: string | null;
+  readonly tax_type?: string | null;
   readonly counters?: Partial<
     Record<BookCounterKind, { readonly value?: number; readonly format?: string }>
   >;
@@ -570,6 +572,8 @@ export function toolUpdateBookOptions(
       ? { fancyDateFormat: fancyPatch as FancyDateFormat }
       : {}),
     ...(args.tax_number !== undefined ? { taxNumber: args.tax_number } : {}),
+    ...(args.tax_name !== undefined ? { taxName: args.tax_name } : {}),
+    ...(args.tax_type !== undefined ? { taxType: args.tax_type as never } : {}),
   };
   const hasBusiness = Object.keys(businessPatch).length > 0;
   const hasOptions = Object.keys(optionsPatch).length > 0;
@@ -1109,6 +1113,7 @@ export function toolCreateStatement(
 
 export interface CompleteStatementReconciliationArgs {
   readonly statement_id: string;
+  readonly include_subaccounts?: boolean;
 }
 
 export function toolCompleteStatementReconciliation(
@@ -1132,15 +1137,40 @@ export function toolCompleteStatementReconciliation(
     } {
   const statement = document.statement(args.statement_id);
   if (!statement) throw new GncXmlError(`unknown statement_id "${args.statement_id}"`);
+  // GnuCash Reconcile's Include Sub-accounts option: the statement account
+  // and every descendant form one reconciliation family. Descendants are
+  // collected through the account tree without mutating anything.
+  const includedAccounts = new Set<string>([statement.accountGuid]);
+  if (args.include_subaccounts === true) {
+    const children = new Map<string, string[]>();
+    for (const account of document.accounts()) {
+      if (!account.parentGuid) continue;
+      const list = children.get(account.parentGuid) ?? [];
+      list.push(account.guid);
+      children.set(account.parentGuid, list);
+    }
+    const queue = [statement.accountGuid];
+    while (queue.length > 0) {
+      const current = queue.shift() as string;
+      for (const child of children.get(current) ?? []) {
+        if (includedAccounts.has(child)) continue;
+        includedAccounts.add(child);
+        queue.push(child);
+      }
+    }
+  }
   // `GncXmlDocument.accountBalanceAsOf` answers from `accountBalanceIndex`'s
   // per-account checkpoints in O(log n) (Lever 2) -- never materializing a
   // single split, let alone the whole book's, the way the old
   // `datedSplitsOf(document)` + `./balances.ts`'s linear-scan
   // `accountBalanceAsOf` did.
-  const liveBalance = document.accountBalanceAsOf(
-    statement.accountGuid,
-    statement.periodEnd,
-  );
+  let liveBalance = money(0n);
+  for (const accountGuid of includedAccounts) {
+    liveBalance = addMoney(
+      liveBalance,
+      document.accountBalanceAsOf(accountGuid, statement.periodEnd),
+    );
+  }
   const difference = subtractMoney(liveBalance, statement.endingBalance);
   if (difference.num !== 0n) {
     return {
@@ -1160,41 +1190,47 @@ export function toolCompleteStatementReconciliation(
   if (targetTransactions.length === 0) {
     // Manual/web-posted transactions are not tagged with a statement guid
     // unless a web import matched a recorded statement; reconcile the
-    // account's unreconciled splits through the period end as a fallback.
-    targetTransactions = document
-      .transactionsMatching({
-        accountGuid: statement.accountGuid,
+    // account family's unreconciled splits through the period end as a fallback.
+    const byGuid = new Map<string, (typeof targetTransactions)[number]>();
+    for (const accountGuid of includedAccounts) {
+      for (const transaction of document.transactionsMatching({
+        accountGuid,
         to: statement.periodEnd,
-      })
-      .transactions.filter(
-        (transaction) =>
-          !transaction.voided &&
-          transaction.splits.some(
-            (split) =>
-              split.accountGuid === statement.accountGuid &&
-              split.reconcileState !== "y" &&
-              split.reconcileState !== "f",
-          ),
-      );
+      }).transactions) {
+        byGuid.set(transaction.guid, transaction);
+      }
+    }
+    targetTransactions = [...byGuid.values()].filter(
+      (transaction) =>
+        !transaction.voided &&
+        transaction.splits.some(
+          (split) =>
+            includedAccounts.has(split.accountGuid) &&
+            split.reconcileState !== "y" &&
+            split.reconcileState !== "f",
+        ),
+    );
   }
   const reconcileDate = gncTimestamp(today);
   let splitsReconciled = 0;
   let transactionsReconciled = 0;
   for (const transaction of targetTransactions) {
-    let touched = false;
-    for (const split of transaction.splits) {
-      if (split.accountGuid !== statement.accountGuid) continue;
-      if (split.reconcileState === "f") continue;
-      if (document.transactionReadOnly(transaction.guid, today)) {
-        throw new GncXmlError(
-          "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
-        );
-      }
+    if (transaction.voided) continue;
+    const reconcilable = transaction.splits.filter(
+      (split) =>
+        includedAccounts.has(split.accountGuid) && split.reconcileState !== "f",
+    );
+    if (reconcilable.length === 0) continue;
+    if (document.transactionReadOnly(transaction.guid, today)) {
+      throw new GncXmlError(
+        "This transaction is read-only under this book's Day Threshold for Read-Only Transactions.",
+      );
+    }
+    for (const split of reconcilable) {
       document.setSplitReconcileState(transaction.guid, split.guid, "y", reconcileDate);
       splitsReconciled += 1;
-      touched = true;
     }
-    if (touched) transactionsReconciled += 1;
+    transactionsReconciled += 1;
   }
   document.updateStatement(args.statement_id, { reconciledAt });
 

@@ -3,7 +3,7 @@
 import { isZeroMoney } from "@saldima/gnucash";
 
 import { parseImportAmount } from "./amount.ts";
-import { parseImportDate } from "./date.ts";
+import { type ImportDateFormat, parseImportDate } from "./date.ts";
 import { ImportFormatError, type ImportResult, type ImportRow } from "./types.ts";
 
 function clean(value: string): string {
@@ -40,9 +40,12 @@ export function isOfx(text: string): boolean {
 }
 
 /** Reads both OFX 1.x SGML (unclosed tags) and OFX 2.x XML statements. */
-export function parseOfx(text: string): ImportResult {
+export function parseOfx(
+  text: string,
+  dateFormat: ImportDateFormat = "auto",
+): ImportResult {
   if (
-    /<(?:INVSTMTRS|INVTRANLIST|BUYSTMT|SELLSTMT|INVBUY|INVSELL|REINVEST|INCOME)\b/i.test(
+    /<(?:INVSTMTRS|INVTRANLIST|BUYSTMT|BUYSTOCK|BUYMF|BUYOPT|BUYDEBT|SELLSTMT|SELLSTOCK|SELLMF|SELLOPT|SELLDEBT|REINVEST|INCOME|TRANSFER|SPLIT|MARGININTEREST|JRNLSEC|JRNLFUND|INVBANKTRAN|INVBUY|INVSELL)\b/i.test(
       text,
     )
   ) {
@@ -56,7 +59,7 @@ export function parseOfx(text: string): ImportResult {
   const warnings: string[] = [];
 
   blocks.forEach((block, index) => {
-    const date = parseImportDate(field(block, "DTPOSTED"));
+    const date = parseImportDate(field(block, "DTPOSTED"), dateFormat);
     const amount = parseImportAmount(field(block, "TRNAMT"));
     if (!date) {
       warnings.push(`transaction ${index + 1}: skipped (invalid date)`);

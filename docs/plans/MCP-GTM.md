@@ -793,6 +793,21 @@ for the vertical plan.
   Statement and Custom Multicolumn). Updated web forms/routes, MCP tool
   inputs/outputs, tests (unit/workerd), README, parity matrix, status, help
   copy and marketplace metadata.
+- Fourteenth release parity audit/pass (2026-12-22): kept the 176-tool MCP
+  surface unchanged and closed the last in-scope web/MCP accounting gaps:
+  GnuCash Income Tax Identity (`tax_US/name`, `tax_US/type`) in Book Options,
+  Settings and `get_book_options`/`update_book_options`/`tax_schedule`;
+  GnuCash's Cash Flow Barchart (`cash-flow-barchart`) with Money In / Money
+  Out / Net Flow across bank/cash/asset/stock/mutual accounts on web and
+  `chart_report`; manual CSV column mapping plus forced date order
+  (`mdy`/`dmy`/`ymd`) in statement upload; investment QIF and OFX/QFX import
+  (commission-aware buy/sell, dividends, interest, capital gains, return of
+  capital, reinvestments, share transfers, stock splits and cash/fee rows)
+  into mapped STOCK/MUTUAL accounts via `/app/import/investments/:id`; and
+  MCP `complete_statement_reconciliation` `include_subaccounts` parity with
+  the web Reconcile window. Unit, workerd runtime, docs and marketplace
+  metadata updated; custom Scheme/Guile reports and online banking beyond
+  SimpleFIN remain the deliberate non-goals.
 - Remaining owner-only marketplace actions (not code gaps): complete live
   Stripe/attorney review, configure `OPENAI_APPS_CHALLENGE_TOKEN` from OpenAI
   portal, submit to Claude/OpenAI/MCP Registry directories.

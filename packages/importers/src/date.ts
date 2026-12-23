@@ -25,11 +25,18 @@ function fullYear(value: number, digits: number): number {
   return value >= 70 ? 1900 + value : 2000 + value;
 }
 
+export type ImportDateFormat = "auto" | "mdy" | "dmy" | "ymd";
+
 /**
  * Bank exports are not ISO. Supports ISO, US and European slash dates (the
- * first component above 12 disambiguates day-first) and OFX timestamps.
+ * first component above 12 disambiguates day-first), OFX timestamps, and a
+ * forced column date order (`mdy`/`dmy`/`ymd`) for ambiguous files whose
+ * bank/Quicken locale is known.
  */
-export function parseImportDate(text: string): string | null {
+export function parseImportDate(
+  text: string,
+  format: ImportDateFormat = "auto",
+): string | null {
   const value = text.trim();
   if (!value) return null;
 
@@ -51,6 +58,15 @@ export function parseImportDate(text: string): string | null {
 
   if (parts[1].length === 4) {
     return iso(first, middle, third);
+  }
+  if (format === "mdy") {
+    return iso(fullYear(third, parts[3].length), first, middle);
+  }
+  if (format === "dmy") {
+    return iso(fullYear(third, parts[3].length), middle, first);
+  }
+  if (format === "ymd") {
+    return iso(fullYear(first, parts[1].length), middle, third);
   }
   const year = fullYear(third, parts[3].length);
   if (first > 12) return iso(year, middle, first);
