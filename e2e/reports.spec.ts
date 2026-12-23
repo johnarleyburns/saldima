@@ -81,6 +81,7 @@ test("reports: a period filter changes P&L and the as-of date changes the balanc
   await page.getByLabel("Name", { exact: true }).fill("E2E Sales");
   await page.getByLabel("Type").selectOption("INCOME");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   // January sale, then a separate February sale -- a period filter should
   // be able to tell them apart.

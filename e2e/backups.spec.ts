@@ -92,12 +92,19 @@ test("backups: every save keeps a version, and restoring brings a deleted accoun
   await page.getByText("Petty Cash").click();
   await page.getByRole("link", { name: "Edit account" }).click();
   await page.getByRole("button", { name: "Delete account" }).click();
+  await page.waitForURL(/\/app\/accounts$/);
   await expect(page.getByText("Petty Cash")).toHaveCount(0);
 
   // The version right before the delete (the first restorable one, since
   // the list is newest-first) is the one that still has Petty Cash.
   await page.goto(bookUrl(book, testInfo, "/app/settings/versions"));
-  await restoreButton.first().click();
+  // It redirects back to this same page, so wait for the save's own response.
+  await Promise.all([
+    page.waitForResponse((response) =>
+      /\/versions\/[^/]+\/restore$/.test(response.url()),
+    ),
+    restoreButton.first().click(),
+  ]);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts"));
   await expect(page.getByText("Petty Cash")).toBeVisible();

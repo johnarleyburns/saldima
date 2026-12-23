@@ -92,6 +92,7 @@ test("scheduled transactions: auto-posts one schedule on journal open, and anoth
   await page.getByLabel("Name", { exact: true }).fill("Sched Income");
   await page.getByLabel("Type").selectOption("INCOME");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   // An auto-created monthly schedule, starting safely in the past so its
   // first instance is already due the moment the journal next loads.
