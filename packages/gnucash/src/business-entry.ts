@@ -202,23 +202,36 @@ export function businessPostingSplits(
   lines: readonly BusinessPostingInput[],
   kind: "invoice" | "bill",
   controlAccountGuid: string,
-  options: { readonly creditNote?: boolean } = {},
+  options: { readonly creditNote?: boolean; readonly accumulate?: boolean } = {},
 ): { readonly total: Money; readonly splits: BusinessPostingSplit[] } {
   const sign = (value: Money, invoiceSign: 1 | -1): Money => {
     const base = invoiceSign === 1 ? value : negateMoney(value);
     return options.creditNote ? negateMoney(base) : base;
   };
   let total = money(0n);
-  const splits: BusinessPostingSplit[] = [];
+  const accumulated = new Map<string, Money>();
+  const lineSplits: BusinessPostingSplit[] = [];
+  const accumulate = options.accumulate === true;
   for (const line of lines) {
     total = addMoney(total, line.total);
     if (line.net.num !== 0n) {
-      splits.push({
-        accountGuid: line.accountGuid,
-        value: sign(line.net, kind === "invoice" ? -1 : 1),
-      });
+      const value = sign(line.net, kind === "invoice" ? -1 : 1);
+      if (accumulate) {
+        accumulated.set(
+          line.accountGuid,
+          addMoney(accumulated.get(line.accountGuid) ?? money(0n), value),
+        );
+      } else {
+        lineSplits.push({ accountGuid: line.accountGuid, value });
+      }
     }
   }
+  if (accumulate) {
+    for (const [accountGuid, value] of accumulated) {
+      if (value.num !== 0n) lineSplits.push({ accountGuid, value });
+    }
+  }
+  const splits: BusinessPostingSplit[] = [...lineSplits];
   for (const tax of aggregateTaxComponents(
     lines.map((line) => ({ taxComponents: line.taxComponents })),
   )) {

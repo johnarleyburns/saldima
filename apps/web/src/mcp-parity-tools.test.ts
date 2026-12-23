@@ -884,7 +884,10 @@ describe("MCP parity writes", () => {
     // 4 days at 0 and 6 days at 100 -> 60 average
     expect(average.rows[0]?.average_balance).toBe("60.00");
 
-    const customer = toolCreateCustomer(document, "USD", { name: "Report Client" });
+    const customer = toolCreateCustomer(document, "USD", {
+      name: "Report Client",
+      tax_included: "NO",
+    });
     const taxAccount = document.accounts().find((a) => a.type === "LIABILITY");
     if (!taxAccount) throw new Error("missing liability");
     const table = toolCreateTaxTable(document, {

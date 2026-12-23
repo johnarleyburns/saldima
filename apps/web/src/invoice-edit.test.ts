@@ -49,10 +49,22 @@ function fixture() {
   const ar = make("Accounts Receivable", "RECEIVABLE");
   const ap = make("Accounts Payable", "PAYABLE");
   const tax = make("Sales Tax Payable", "LIABILITY");
-  const customer = toolCreateCustomer(document, "USD", { name: "Acme" });
-  const secondCustomer = toolCreateCustomer(document, "USD", { name: "Beta" });
-  const vendor = toolCreateVendor(document, "USD", { name: "Landlord" });
-  const secondVendor = toolCreateVendor(document, "USD", { name: "Utility Co" });
+  const customer = toolCreateCustomer(document, "USD", {
+    name: "Acme",
+    tax_included: "NO",
+  });
+  const secondCustomer = toolCreateCustomer(document, "USD", {
+    name: "Beta",
+    tax_included: "NO",
+  });
+  const vendor = toolCreateVendor(document, "USD", {
+    name: "Landlord",
+    tax_included: "NO",
+  });
+  const secondVendor = toolCreateVendor(document, "USD", {
+    name: "Utility Co",
+    tax_included: "NO",
+  });
   const term = toolCreateBillTerm(document, {
     name: "Net 15",
     due_days: 15,
@@ -539,11 +551,10 @@ describe("invoice/bill tax tables, discounts and foreign-currency posting", () =
       accountGuid: split.accountGuid,
       value: split.value,
     }));
-    expect(invoiceSplitPairs).toHaveLength(4);
+    expect(invoiceSplitPairs).toHaveLength(3);
     expect(invoiceSplitPairs).toEqual(
       expect.arrayContaining([
-        { accountGuid: data.salesGuid, value: { num: -90n, denom: 1n } },
-        { accountGuid: data.salesGuid, value: { num: -100n, denom: 1n } },
+        { accountGuid: data.salesGuid, value: { num: -190n, denom: 1n } },
         { accountGuid: data.taxGuid, value: { num: -19n, denom: 1n } },
         { accountGuid: eurReceivable.guid, value: { num: 209n, denom: 1n } },
       ]),

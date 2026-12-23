@@ -1812,6 +1812,7 @@ describe("MCP write tools (workerd)", () => {
     const customer = await callTool(stub, accessToken, "create_customer", {
       name: "Euro Client",
       currency: "EUR",
+      tax_included: "NO",
       address_name: "Billing",
       address_line1: "1 Main St",
       address_line2: "Suite 2",

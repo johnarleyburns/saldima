@@ -130,7 +130,9 @@ export type PieChartKind =
   | "liabilities-pie"
   | "security-pie"
   | "income-pie"
-  | "expense-pie";
+  | "expense-pie"
+  | "income-by-weekday-pie"
+  | "expense-by-weekday-pie";
 
 export interface PieChartSlice {
   readonly label: string;
@@ -167,6 +169,44 @@ export function pieChartReport(
     totals.set(guid, addMoney(totals.get(guid) ?? money(0n), value));
   };
   const asOf = options.asOf ?? options.to;
+  if (
+    options.kind === "income-by-weekday-pie" ||
+    options.kind === "expense-by-weekday-pie"
+  ) {
+    const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const totalsByDay = weekdayNames.map(() => money(0n));
+    const period: ReportPeriod = {
+      ...(options.from ? { from: options.from } : {}),
+      ...(options.to ? { to: options.to } : {}),
+    };
+    const wanted = options.kind === "income-by-weekday-pie" ? "INCOME" : "EXPENSE";
+    for (const split of splits) {
+      if (split.voided || split.closing || !inPeriod(split.date, period)) continue;
+      const account = byGuid.get(split.accountGuid);
+      if (!account || account.account_type !== wanted) continue;
+      const day = split.date.slice(0, 10);
+      const [y, m, d] = day.split("-").map(Number);
+      const days = Math.floor(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1) / 86_400_000);
+      const weekday = (((days + 4) % 7) + 7) % 7;
+      const current = totalsByDay[weekday] ?? money(0n);
+      totalsByDay[weekday] =
+        options.kind === "income-by-weekday-pie"
+          ? subtractMoney(current, split.value)
+          : addMoney(current, split.value);
+    }
+    const weekdaySlices: PieChartSlice[] = weekdayNames
+      .map((label, index) => ({
+        label,
+        accountGuid: "",
+        value: totalsByDay[index] ?? money(0n),
+      }))
+      .filter((slice) => slice.value.num !== 0n);
+    const weekdayTotal = weekdaySlices.reduce(
+      (sum, slice) => addMoney(sum, slice.value),
+      money(0n),
+    );
+    return { kind: options.kind, slices: weekdaySlices, total: weekdayTotal };
+  }
   if (options.kind === "assets-pie" || options.kind === "liabilities-pie") {
     const period = asOf ? { to: asOf } : undefined;
     for (const split of splits) {

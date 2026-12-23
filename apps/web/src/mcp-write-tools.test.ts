@@ -2260,7 +2260,10 @@ describe("deep GnuCash parity write tools", () => {
       name: "Sales 5%",
       entries: [{ account_id: taxAccount.account_id, type: "PERCENT", amount: "5" }],
     });
-    const customer = toolCreateCustomer(document, "USD", { name: "Taxed" });
+    const customer = toolCreateCustomer(document, "USD", {
+      name: "Taxed",
+      tax_included: "NO",
+    });
     const invoice = toolCreateInvoice(document, "USD", {
       customer_id: customer.customer_id,
       invoice_number: "INV-TAX",

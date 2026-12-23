@@ -233,8 +233,14 @@ describe("Sales tax summary report", () => {
       name: "Input 5%",
       entries: [{ account_id: inputTax.guid, amount: "5", type: "PERCENT" }],
     });
-    const customer = toolCreateCustomer(document, "USD", { name: "Client" });
-    const vendor = toolCreateVendor(document, "USD", { name: "Vendor" });
+    const customer = toolCreateCustomer(document, "USD", {
+      name: "Client",
+      tax_included: "NO",
+    });
+    const vendor = toolCreateVendor(document, "USD", {
+      name: "Vendor",
+      tax_included: "NO",
+    });
     const invoice = toolCreateInvoice(document, "USD", {
       customer_id: customer.customer_id,
       invoice_number: "INV-TAX",

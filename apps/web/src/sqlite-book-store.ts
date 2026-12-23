@@ -1424,6 +1424,7 @@ export class SqliteBookDocument extends GncXmlDocument {
   } | null = null;
   private closingGuidCache: Set<string> | null = null;
   private bookGuidCache: string | null = null;
+  private transactionDepth = 0;
 
   constructor(
     private readonly sql: BookSqlLike,
@@ -1433,6 +1434,28 @@ export class SqliteBookDocument extends GncXmlDocument {
     private readonly metaBookId: string = bookId,
   ) {
     super();
+  }
+
+  private inTransaction<T>(fn: () => T): T {
+    if (this.transactionDepth > 0) return fn();
+    const run = (): T => {
+      this.transactionDepth += 1;
+      try {
+        return fn();
+      } finally {
+        this.transactionDepth -= 1;
+      }
+    };
+    return inTransaction(this.sql, run);
+  }
+
+  /**
+   * Runs one multi-step MCP tool atomically. Nested per-method transactions
+   * join this outer SQLite transaction instead of starting a second one, so
+   * any later throw rolls the whole tool's writes back.
+   */
+  runAtomically<T>(fn: () => T): T {
+    return this.inTransaction(fn);
   }
 
   protected override assertRichFeature(feature: string): void {
@@ -2228,7 +2251,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       seen.add(splitGuid);
     }
     const day = input.datePosted.slice(0, 10);
-    inTransaction(this.sql, () => {
+    this.inTransaction(() => {
       this.sql.exec(
         `INSERT INTO gcw_lb_transactions
          (book_id, ${TRANSACTION_COLUMNS})
@@ -2380,7 +2403,7 @@ export class SqliteBookDocument extends GncXmlDocument {
     let nextOrd = this.maxOrd("gcw_lb_splits") + 1;
     const oldDay = existing.datePosted.slice(0, 10);
     const newDay = datePosted.slice(0, 10);
-    inTransaction(this.sql, () => {
+    this.inTransaction(() => {
       for (const old of oldOrdRows) {
         const split = oldByGuid.get(old.guid);
         if (!split) continue;
@@ -2552,7 +2575,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       this.bookId,
       transactionGuid,
     );
-    inTransaction(this.sql, () => {
+    this.inTransaction(() => {
       for (const split of splitRows) {
         const value = readMoney(split.value_num, split.value_den);
         this.sql.exec(
@@ -2603,7 +2626,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       this.bookId,
       transactionGuid,
     );
-    inTransaction(this.sql, () => {
+    this.inTransaction(() => {
       for (const split of splitRows) {
         const currentValue = readMoney(split.value_num, split.value_den);
         const nextValue =
@@ -2683,7 +2706,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       },
       ids,
     );
-    inTransaction(this.sql, () => {
+    this.inTransaction(() => {
       this.sql.exec(
         "UPDATE gcw_lb_transactions SET reversed_by = ? WHERE book_id = ? AND guid = ?",
         reversed.guid,
@@ -2715,7 +2738,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       guid,
     );
     const day = row.date_posted.slice(0, 10);
-    inTransaction(this.sql, () => {
+    this.inTransaction(() => {
       for (const split of splitRows) {
         this.addDailyBalance(
           split.account_guid,
