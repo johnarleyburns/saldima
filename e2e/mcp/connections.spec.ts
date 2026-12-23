@@ -6,7 +6,9 @@ import { expect, type TestInfo, test } from "@playwright/test";
 import {
   authorizeAndApprove,
   bookOrigin,
+  type E2eClock,
   exchangeCodeForTokens,
+  MCP_ORIGIN,
   mcpRequest,
   registerClient,
   setUpVerifiedOwner,
@@ -23,7 +25,7 @@ test.beforeEach(({}, testInfo: TestInfo) => {
 });
 
 function book(prefix: string, testInfo: TestInfo): string {
-  return `${prefix}-${testInfo.project.name}`.toLowerCase();
+  return `${prefix}-${testInfo.project.name.replace("desktop-", "")}`.toLowerCase();
 }
 
 // Duplicated per spec file, matching this directory's own convention (see
@@ -47,8 +49,8 @@ function base32Decode(secret: string): Buffer {
   return Buffer.from(bytes);
 }
 
-function totp(secret: string): string {
-  const counter = Math.floor(Date.now() / 1000 / 30);
+function totp(secret: string, steps = 0): string {
+  const counter = Math.floor(Date.now() / 1000 / 30) + steps;
   const message = Buffer.alloc(8);
   message.writeBigUInt64BE(BigInt(counter));
   const digest = createHmac("sha1", base32Decode(secret)).update(message).digest();
@@ -56,6 +58,11 @@ function totp(secret: string): string {
   const binary = digest.readUInt32BE(offset) & 0x7fffffff;
   return String(binary % 1_000_000).padStart(6, "0");
 }
+
+const clock: E2eClock = {
+  totp,
+  nowSeconds: () => Math.floor(Date.now() / 1000),
+};
 
 test("MCP connections settings page lists a real approval and genuinely revokes it", async ({
   page,
@@ -66,13 +73,12 @@ test("MCP connections settings page lists a real approval and genuinely revokes 
 
   // Real DCR -> login/TOTP -> consent -> code exchange, exactly like
   // oauth-and-protocol.spec.ts, over the real network.
-  const cookie = await setUpVerifiedOwner(b, email, totp);
-  const clientId = await registerClient(b, undefined, "Playwright MCP Client");
+  const owner = await setUpVerifiedOwner(b, email, clock);
+  const clientId = await registerClient(undefined, "Playwright MCP Client");
   const verifier = "mcp-connections-e2e-verifier-0123456789abcdefghijklmno";
   const challenge = sha256Base64Url(verifier);
-  const code = await authorizeAndApprove(b, cookie, clientId, challenge, "s1");
+  const code = await authorizeAndApprove(owner, clock, clientId, challenge, "s1");
   const { accessToken, refreshToken } = await exchangeCodeForTokens(
-    b,
     clientId,
     code,
     verifier,
@@ -85,7 +91,7 @@ test("MCP connections settings page lists a real approval and genuinely revokes 
   // Drive the real Settings UI, in a real browser, using the same session
   // cookie the HTTP flow above authenticated: the owner's own browser
   // session, not a fabricated one.
-  const [cookieName, cookieValue] = cookie.split("=");
+  const [cookieName, cookieValue] = owner.cookie.split("=");
   await context.addCookies([
     {
       name: cookieName ?? "",
@@ -110,11 +116,11 @@ test("MCP connections settings page lists a real approval and genuinely revokes 
   const after = await mcpRequest(b, accessToken, { method: "initialize", params: {} });
   expect(after.status).toBe(401);
 
-  const refreshAttempt = await fetch(`${bookOrigin(b)}/oauth/token`, {
+  const refreshAttempt = await fetch(`${MCP_ORIGIN}/oauth/token`, {
     method: "POST",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
-      Origin: bookOrigin(b),
+      Origin: MCP_ORIGIN,
     },
     body: new URLSearchParams({
       grant_type: "refresh_token",

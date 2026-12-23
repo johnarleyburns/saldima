@@ -50,7 +50,7 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();

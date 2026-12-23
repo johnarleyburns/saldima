@@ -4,6 +4,8 @@ import { createHmac } from "node:crypto";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 
 const PORT = 8789;
+/** One connector address serves every book: `MCP_PUBLIC_URL` in wrangler.jsonc. */
+const SHARED_MCP_URL = "http://mcp.localhost:8787/mcp";
 const SETUP_TOKEN = process.env.E2E_SETUP_TOKEN ?? "local-setup-token";
 const PASSWORD = "correct horse battery staple";
 
@@ -50,7 +52,7 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -107,6 +109,8 @@ const GROUPS: Record<string, Array<{ link: string; heading: string | RegExp }>> 
 test("the grouped main menu reaches every page in its feature set by clicking through it, not just by URL", async ({
   page,
 }, testInfo) => {
+  // Fifteen page loads in one test: more than the default minute on a slow machine.
+  test.slow();
   const book = "hazel";
   const email = `hazel-${testInfo.project.name}@example.test`;
   await setUpOwnerAndSignIn(page, testInfo, book, email);
@@ -149,7 +153,7 @@ test("the Connect AI group opens a real popover per provider with a copy-pasteab
   const group = page.locator(".nav-group", { hasText: "Connect AI" });
   await group.locator("summary").click();
 
-  const expectedMcpUrl = new URL(bookUrl(book, testInfo, "/mcp")).toString();
+  const expectedMcpUrl = SHARED_MCP_URL;
 
   for (const [name, providerSite] of [
     ["Claude", "https://claude.ai"],
@@ -176,7 +180,7 @@ test("the Claude and ChatGPT popovers each link to the full setup guide, which s
   const book = "juno";
   const email = `juno-${testInfo.project.name}@example.test`;
   await setUpOwnerAndSignIn(page, testInfo, book, email);
-  const expectedMcpUrl = new URL(bookUrl(book, testInfo, "/mcp")).toString();
+  const expectedMcpUrl = SHARED_MCP_URL;
 
   for (const [name, anchor] of [
     ["Claude", "claude"],
@@ -204,7 +208,7 @@ test("the Claude and ChatGPT popovers each link to the full setup guide, which s
       page.getByRole("heading", { name: "Approve on Saldima" }),
     ).toBeVisible();
     await expect(
-      page.locator(".card", { hasText: "Your connector address" }).locator("code"),
+      page.locator(".card", { hasText: "Saldima connector address" }).locator("code"),
     ).toHaveText(expectedMcpUrl);
   }
 

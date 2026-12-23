@@ -27,7 +27,7 @@ async function setUpOwnerWithTemplate(
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
   await page.getByLabel("Chart of accounts").selectOption(template);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -95,16 +95,20 @@ test("schedule C: an explicit tax-line mapping shows up on the report, with the 
   await clickNavLink(page, "Accounts");
   await page.getByRole("link", { name: "E2E Consulting Income" }).click();
   await page.getByRole("link", { name: "Edit account" }).click();
-  await page.getByLabel("Tax line (Schedule C/E)").selectOption({
-    label: "Gross receipts or sales",
-  });
+  await page
+    .getByLabel("Tax line (Schedule C/E, or any GnuCash tax code)")
+    .fill("N293"); // Gross receipts or sales
   await page.getByRole("button", { name: "Save account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await clickNavLink(page, "Accounts");
   await page.getByRole("link", { name: "E2E Travel" }).click();
   await page.getByRole("link", { name: "Edit account" }).click();
-  await page.getByLabel("Tax line (Schedule C/E)").selectOption({ label: "Travel" });
+  await page
+    .getByLabel("Tax line (Schedule C/E, or any GnuCash tax code)")
+    .fill("N317"); // Travel
   await page.getByRole("button", { name: "Save account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/reports/schedule-c"));
   await expect(page.getByRole("heading", { name: "Schedule C" })).toBeVisible();
@@ -216,10 +220,11 @@ test("schedule C: the Qualified Joint Venture split shows two filer columns summ
   await clickNavLink(page, "Accounts");
   await page.getByRole("link", { name: "E2E QJV Income" }).click();
   await page.getByRole("link", { name: "Edit account" }).click();
-  await page.getByLabel("Tax line (Schedule C/E)").selectOption({
-    label: "Gross receipts or sales",
-  });
+  await page
+    .getByLabel("Tax line (Schedule C/E, or any GnuCash tax code)")
+    .fill("N293"); // Gross receipts or sales
   await page.getByRole("button", { name: "Save account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/reports/schedule-c"));
   await page.locator("#from").fill("2026-01-01");
@@ -313,8 +318,11 @@ test("schedule E: the property-rental template's default mapping shows a suggest
   // Confirming it through Edit account persists the real slot; the
   // "suggested" flag then disappears for that account.
   await page.getByRole("link", { name: "confirm" }).click();
-  await expect(page.getByLabel("Tax line (Schedule C/E)")).toHaveValue("N326");
+  await expect(
+    page.getByLabel("Tax line (Schedule C/E, or any GnuCash tax code)"),
+  ).toHaveValue("N326");
   await page.getByRole("button", { name: "Save account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/reports/schedule-e"));
   await page.locator("#from").fill("2026-01-01");

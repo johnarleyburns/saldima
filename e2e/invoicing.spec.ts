@@ -50,8 +50,8 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
-  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
+  await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
 
@@ -72,7 +72,7 @@ async function addAccount(
   type: string,
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Type").selectOption(type);
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText(name)).toBeVisible();
@@ -89,13 +89,15 @@ test("invoicing: add a client, create an invoice, add a line and post it", async
   await addAccount(page, testInfo, book, "E2E Premiums", "INCOME");
 
   await page.goto(bookUrl(book, testInfo, "/app/customers/new"));
-  await page.getByLabel("Name").fill("Acme Holdings");
-  await page.getByLabel("Email").fill("billing@acme.test");
+  await page.getByLabel("Name", { exact: true }).fill("Acme Holdings");
+  await page.getByLabel("Email", { exact: true }).fill("billing@acme.test");
   await page.getByRole("button", { name: "Add client" }).click();
   await expect(page.getByText("Acme Holdings")).toBeVisible();
 
   await page.goto(bookUrl(book, testInfo, "/app/invoices/new"));
-  await page.getByLabel("Client").selectOption({ label: "Acme Holdings" });
+  await page
+    .getByLabel("Client or job")
+    .selectOption({ label: "Client: Acme Holdings" });
   await page.getByLabel("Invoice number").fill("INV-1001");
   await page.getByLabel("Date opened").fill("2026-03-01");
   await page.getByRole("button", { name: "Create" }).click();
@@ -106,7 +108,9 @@ test("invoicing: add a client, create an invoice, add a line and post it", async
   await page.getByLabel("Date", { exact: true }).fill("2026-03-01");
   await page.getByLabel("Quantity").fill("1");
   await page.getByLabel("Unit price").fill("250.00");
-  await page.getByLabel("Income account").selectOption({ label: "E2E Premiums" });
+  await page
+    .getByLabel("Income account", { exact: true })
+    .selectOption({ label: "E2E Premiums" });
   await page.getByRole("button", { name: "Add line" }).click();
   await expect(page.getByText("Monthly premium")).toBeVisible();
   await expect(page.getByText("Total: 250.00")).toBeVisible();
@@ -121,7 +125,7 @@ test("invoicing: add a client, create an invoice, add a line and post it", async
   await expect(page.getByRole("button", { name: "Delete draft" })).toHaveCount(0);
 
   await page.goto(bookUrl(book, testInfo, "/app/journal"));
-  await expect(page.getByText("Invoice INV-1001")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Invoice INV-1001" })).toBeVisible();
 });
 
 test("bills: add a vendor, create a bill, add a line and post it", async ({
@@ -135,13 +139,15 @@ test("bills: add a vendor, create a bill, add a line and post it", async ({
   await addAccount(page, testInfo, book, "E2E Office Expense", "EXPENSE");
 
   await page.goto(bookUrl(book, testInfo, "/app/vendors/new"));
-  await page.getByLabel("Name").fill("Staples Supply Co");
-  await page.getByLabel("Email").fill("ap@staples-supply.test");
+  await page.getByLabel("Name", { exact: true }).fill("Staples Supply Co");
+  await page.getByLabel("Email", { exact: true }).fill("ap@staples-supply.test");
   await page.getByRole("button", { name: "Add vendor" }).click();
   await expect(page.getByText("Staples Supply Co")).toBeVisible();
 
   await page.goto(bookUrl(book, testInfo, "/app/bills/new"));
-  await page.getByLabel("Vendor").selectOption({ label: "Staples Supply Co" });
+  await page
+    .getByLabel("Vendor, employee or vendor job")
+    .selectOption({ label: "Vendor: Staples Supply Co" });
   await page.getByLabel("Bill number").fill("BILL-2001");
   await page.getByLabel("Date opened").fill("2026-03-01");
   await page.getByRole("button", { name: "Create" }).click();
@@ -169,7 +175,7 @@ test("bills: add a vendor, create a bill, add a line and post it", async ({
   await expect(page.getByRole("button", { name: "Delete draft" })).toHaveCount(0);
 
   await page.goto(bookUrl(book, testInfo, "/app/journal"));
-  await expect(page.getByText("Bill BILL-2001")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Bill BILL-2001" })).toBeVisible();
 });
 
 test("receipts: capturing a receipt posts an expense and shows the receipt image", async ({

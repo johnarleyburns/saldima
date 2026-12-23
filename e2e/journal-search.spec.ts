@@ -50,7 +50,7 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -72,14 +72,16 @@ test("journal search: finds transactions by description, memo or account, and cl
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Search Bank");
+  await page.getByLabel("Name", { exact: true }).fill("Search Bank");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Search Income");
+  await page.getByLabel("Name", { exact: true }).fill("Search Income");
   await page.getByLabel("Type").selectOption("INCOME");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/journal/new"));
   await page.getByLabel("Description").fill("Grocery run");
@@ -89,6 +91,7 @@ test("journal search: finds transactions by description, memo or account, and cl
   await page.locator("#split-account-1").selectOption({ label: "Search Income" });
   await page.locator("#split-amount-1").fill("40.00");
   await page.getByRole("button", { name: "Post transaction" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/journal/new"));
   await page.getByLabel("Description").fill("Unrelated deposit");
@@ -98,6 +101,7 @@ test("journal search: finds transactions by description, memo or account, and cl
   await page.locator("#split-account-1").selectOption({ label: "Search Income" });
   await page.locator("#split-amount-1").fill("-100.00");
   await page.getByRole("button", { name: "Post transaction" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/journal"));
   await expect(page.getByText("Grocery run")).toBeVisible();

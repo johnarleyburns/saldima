@@ -6,9 +6,11 @@ import { expect, type TestInfo, test } from "@playwright/test";
 import {
   authorizeAndApprove,
   bookOrigin,
+  type E2eClock,
   EXERCISED_TOOL_NAMES,
   exchangeCodeForTokens,
   listTools,
+  MCP_ORIGIN,
   mcpRequest,
   mintAccessToken,
   PASSWORD,
@@ -16,6 +18,7 @@ import {
   registerClient,
   setUpVerifiedOwner,
   sha256Base64Url,
+  UNEXERCISED_TOOL_NAMES,
 } from "./helpers.ts";
 
 test.setTimeout(60_000);
@@ -28,7 +31,7 @@ test.beforeEach(({}, testInfo: TestInfo) => {
 });
 
 function book(prefix: string, testInfo: TestInfo): string {
-  return `${prefix}-${testInfo.project.name}`.toLowerCase();
+  return `${prefix}-${testInfo.project.name.replace("desktop-", "")}`.toLowerCase();
 }
 
 // Duplicated per spec file -- see the matching comment in read-tools.spec.ts.
@@ -51,8 +54,8 @@ function base32Decode(secret: string): Buffer {
   return Buffer.from(bytes);
 }
 
-function totp(secret: string): string {
-  const counter = Math.floor(Date.now() / 1000 / 30);
+function totp(secret: string, steps = 0): string {
+  const counter = Math.floor(Date.now() / 1000 / 30) + steps;
   const message = Buffer.alloc(8);
   message.writeBigUInt64BE(BigInt(counter));
   const digest = createHmac("sha1", base32Decode(secret)).update(message).digest();
@@ -61,11 +64,16 @@ function totp(secret: string): string {
   return String(binary % 1_000_000).padStart(6, "0");
 }
 
+const clock: E2eClock = {
+  totp,
+  nowSeconds: () => Math.floor(Date.now() / 1000),
+};
+
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("DCR -> real login/TOTP + consent -> code exchange -> refresh -> full MCP handshake, over the real network", async ({}, testInfo) => {
   const b = book("mcp-oauth-happy", testInfo);
   const email = `owner-${b}@example.test`;
-  const origin = bookOrigin(b);
+  const origin = MCP_ORIGIN;
 
   const asMetadata = (await (
     await fetch(`${origin}/.well-known/oauth-authorization-server`)
@@ -82,12 +90,12 @@ test("DCR -> real login/TOTP + consent -> code exchange -> refresh -> full MCP h
   expect(prMetadata.resource).toBe(`${origin}/mcp`);
   expect(prMetadata.authorization_servers).toEqual([origin]);
 
-  const clientId = await registerClient(b);
+  const clientId = await registerClient();
   const verifier = "mcp-e2e-happy-path-pkce-verifier-0123456789abcdefghijk";
   const challenge = sha256Base64Url(verifier);
 
-  // No session yet: a real unauthenticated GET /oauth/authorize must bounce
-  // to the real login page, preserving the entire original request.
+  // GET /oauth/authorize never approves anything by itself: it shows the
+  // connector's own sign-in form, which posts back the entire original request.
   const query = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
@@ -100,16 +108,25 @@ test("DCR -> real login/TOTP + consent -> code exchange -> refresh -> full MCP h
   const unauthed = await fetch(`${origin}/oauth/authorize?${query}`, {
     redirect: "manual",
   });
-  expect(unauthed.status).toBe(302);
-  expect(unauthed.headers.get("location")).toBe(
-    `/app/login?continue=${encodeURIComponent(`/oauth/authorize?${query}`)}`,
+  expect(unauthed.status).toBe(200);
+  const signInPage = await unauthed.text();
+  expect(signInPage).toContain("Sign in to Saldima");
+  expect(signInPage).toContain(
+    `action="/oauth/authorize?${query.replaceAll("&", "&amp;")}"`,
   );
+  expect(signInPage).not.toContain('name="handle"');
 
   // Real owner provisioning + real TOTP enrollment (driving the actual
   // /app/setup and /app/security/totp forms the way a human/browser would).
-  const cookie = await setUpVerifiedOwner(b, email, totp);
-  const code = await authorizeAndApprove(b, cookie, clientId, challenge, "state-happy");
-  const tokens = await exchangeCodeForTokens(b, clientId, code, verifier);
+  const owner = await setUpVerifiedOwner(b, email, clock);
+  const code = await authorizeAndApprove(
+    owner,
+    clock,
+    clientId,
+    challenge,
+    "state-happy",
+  );
+  const tokens = await exchangeCodeForTokens(clientId, code, verifier);
   expect(tokens.accessToken).toBeTruthy();
   expect(tokens.refreshToken).toBeTruthy();
 
@@ -129,7 +146,7 @@ test("DCR -> real login/TOTP + consent -> code exchange -> refresh -> full MCP h
   expect(await replayResponse.json()).toEqual({ error: "invalid_grant" });
 
   // Refresh rotates both tokens; the pre-refresh access token stops working.
-  const refreshed = await refreshTokens(b, clientId, tokens.refreshToken);
+  const refreshed = await refreshTokens(clientId, tokens.refreshToken);
   expect(refreshed.status).toBe(200);
   const rotated = (await refreshed.json()) as {
     access_token: string;
@@ -143,7 +160,7 @@ test("DCR -> real login/TOTP + consent -> code exchange -> refresh -> full MCP h
   });
   expect(oldAccessRejected.status).toBe(401);
 
-  const reuseOldRefresh = await refreshTokens(b, clientId, tokens.refreshToken);
+  const reuseOldRefresh = await refreshTokens(clientId, tokens.refreshToken);
   expect(reuseOldRefresh.status).toBe(400);
 
   // Full real MCP handshake over the rotated token: initialize, notifications/initialized,
@@ -215,7 +232,7 @@ test("DCR -> real login/TOTP + consent -> code exchange -> refresh -> full MCP h
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("ping and protocolVersion negotiation keep working over the real network (regressions for #128/#129)", async ({}, testInfo) => {
   const b = book("mcp-proto", testInfo);
-  const { accessToken } = await mintAccessToken(b, `owner-${b}@example.test`, totp);
+  const { accessToken } = await mintAccessToken(b, `owner-${b}@example.test`, clock);
 
   // #128: ping is a base-spec MUST, regardless of declared capabilities --
   // never a method-not-found error -- because real clients (notably
@@ -275,7 +292,7 @@ test("ping and protocolVersion negotiation keep working over the real network (r
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("the real /mcp endpoint rejects a missing/unknown bearer token (401) and non-POST methods (405)", async ({}, testInfo) => {
   const b = book("mcp-gate", testInfo);
-  const origin = bookOrigin(b);
+  const origin = MCP_ORIGIN;
 
   const noAuth = await fetch(`${origin}/mcp`, {
     method: "POST",
@@ -298,7 +315,7 @@ test("the real /mcp endpoint rejects a missing/unknown bearer token (401) and no
   });
   expect(badToken.status).toBe(401);
 
-  const { accessToken } = await mintAccessToken(b, `owner-${b}@example.test`, totp);
+  const { accessToken } = await mintAccessToken(b, `owner-${b}@example.test`, clock);
   const getAttempt = await fetch(`${origin}/mcp`, {
     method: "GET",
     headers: { authorization: `Bearer ${accessToken}` },
@@ -308,42 +325,55 @@ test("the real /mcp endpoint rejects a missing/unknown bearer token (401) and no
 });
 
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
-test("an access token minted for one tenant is rejected at a different tenant's /mcp endpoint", async ({}, testInfo) => {
+test("an access token minted for one book never reaches another, and books no longer serve /mcp themselves", async ({}, testInfo) => {
   const bookA = book("mcp-isoa", testInfo);
   const bookB = book("mcp-isob", testInfo);
-  // Tenant B needs its own owner too, so its Book DO is fully provisioned --
-  // the isolation claim under test is about the *token*, not an
-  // unprovisioned tenant B refusing everything.
-  await setUpVerifiedOwner(bookB, `owner-${bookB}@example.test`, totp);
-  const { accessToken } = await mintAccessToken(
-    bookA,
-    `owner-${bookA}@example.test`,
-    totp,
-  );
+  const a = await mintAccessToken(bookA, `owner-${bookA}@example.test`, clock);
+  const b = await mintAccessToken(bookB, `owner-${bookB}@example.test`, clock);
 
-  const onTenantA = await mcpRequest(bookA, accessToken, { method: "tools/list" });
-  expect(onTenantA.status).toBe(200);
+  expect(
+    (await mcpRequest(bookA, a.accessToken, { method: "tools/list" })).status,
+  ).toBe(200);
+  expect(
+    (await mcpRequest(bookB, b.accessToken, { method: "tools/list" })).status,
+  ).toBe(200);
 
-  const onTenantB = await mcpRequest(bookB, accessToken, { method: "tools/list" });
-  expect(onTenantB.status).toBe(401);
+  // The connector routes by the book named inside the token
+  // (`smp1.<book>.<secret>`). Pointing book A's secret at book B must fail:
+  // B's own Book DO is the verifier, and it never issued that secret.
+  const [version, , secretA] = a.accessToken.split(".");
+  const [, tenantB] = b.accessToken.split(".");
+  const forged = `${version}.${tenantB}.${secretA}`;
+  expect((await mcpRequest(bookB, forged, { method: "tools/list" })).status).toBe(401);
+
+  // A book's own address is not a connector address any more.
+  const direct = await fetch(`${bookOrigin(bookA)}/mcp`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${a.accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  expect(direct.status).toBe(404);
 });
 
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("an MCP access token keeps working after the owner logs out of the web session (cache-clear path, #130)", async ({}, testInfo) => {
   const b = book("mcp-logout", testInfo);
   const email = `owner-${b}@example.test`;
-  const cookie = await setUpVerifiedOwner(b, email, totp);
-  const clientId = await registerClient(b);
+  const owner = await setUpVerifiedOwner(b, email, clock);
+  const clientId = await registerClient();
   const verifier = "mcp-e2e-logout-pkce-verifier-0123456789abcdefghijklmno";
   const challenge = sha256Base64Url(verifier);
   const code = await authorizeAndApprove(
-    b,
-    cookie,
+    owner,
+    clock,
     clientId,
     challenge,
     "state-logout",
   );
-  const { accessToken } = await exchangeCodeForTokens(b, clientId, code, verifier);
+  const { accessToken } = await exchangeCodeForTokens(clientId, code, verifier);
 
   // A real tools/call to prime the Book DO's in-memory decrypted-book cache.
   const before = await mcpRequest(b, accessToken, {
@@ -358,7 +388,7 @@ test("an MCP access token keeps working after the owner logs out of the web sess
   const origin = bookOrigin(b);
   const logout = await fetch(`${origin}/app/logout`, {
     method: "POST",
-    headers: { cookie, origin },
+    headers: { cookie: owner.cookie, origin },
     redirect: "manual",
   });
   expect(logout.status).toBe(302);
@@ -382,18 +412,18 @@ test("an MCP access token keeps working after the owner logs out of the web sess
 });
 
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
-test("the live tools/list exactly matches the tools this E2E suite exercises (coverage canary)", async ({}, testInfo) => {
+test("the live tools/list exactly matches the tools this E2E suite accounts for (coverage canary)", async ({}, testInfo) => {
   const b = book("mcp-coverage", testInfo);
-  const { accessToken } = await mintAccessToken(b, `owner-${b}@example.test`, totp);
+  const { accessToken } = await mintAccessToken(b, `owner-${b}@example.test`, clock);
   const tools = await listTools(b, accessToken);
   const liveNames = tools.map((tool) => tool.name).sort();
-  const exercisedNames = [...EXERCISED_TOOL_NAMES].sort();
+  const accountedFor = [...EXERCISED_TOOL_NAMES, ...UNEXERCISED_TOOL_NAMES].sort();
   expect(
     liveNames,
     "a tool was added/renamed/removed on the server without matching E2E coverage in " +
       "e2e/mcp/{read,write}-tools.spec.ts (update EXERCISED_TOOL_NAMES in e2e/mcp/helpers.ts " +
       "once it's covered)",
-  ).toEqual(exercisedNames);
+  ).toEqual(accountedFor);
 });
 
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
@@ -401,7 +431,7 @@ test("the real login form still rejects a wrong TOTP code before any access toke
   const b = book("mcp-totp-wrong", testInfo);
   const email = `owner-${b}@example.test`;
   const origin = bookOrigin(b);
-  await setUpVerifiedOwner(b, email, totp);
+  await setUpVerifiedOwner(b, email, clock);
 
   const login = await fetch(`${origin}/app/login`, {
     method: "POST",

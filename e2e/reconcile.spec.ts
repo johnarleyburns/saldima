@@ -50,7 +50,7 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -72,15 +72,16 @@ test("reconcile: checking off transactions updates the cleared total, and finish
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("E2E Checking");
+  await page.getByLabel("Name", { exact: true }).fill("E2E Checking");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText("E2E Checking")).toBeVisible();
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("E2E Income");
+  await page.getByLabel("Name", { exact: true }).fill("E2E Income");
   await page.getByLabel("Type").selectOption("INCOME");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/journal/new"));
   await page.getByLabel("Description").fill("E2E Interest payment");

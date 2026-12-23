@@ -3,7 +3,12 @@ import { createHmac } from "node:crypto";
 
 import { expect, type TestInfo, test } from "@playwright/test";
 
-import { callTool, callToolExpectError, mintAccessToken } from "./helpers.ts";
+import {
+  callTool,
+  callToolExpectError,
+  type E2eClock,
+  mintAccessToken,
+} from "./helpers.ts";
 
 test.setTimeout(60_000);
 
@@ -36,8 +41,8 @@ function base32Decode(secret: string): Buffer {
   return Buffer.from(bytes);
 }
 
-function totp(secret: string): string {
-  const counter = Math.floor(Date.now() / 1000 / 30);
+function totp(secret: string, steps = 0): string {
+  const counter = Math.floor(Date.now() / 1000 / 30) + steps;
   const message = Buffer.alloc(8);
   message.writeBigUInt64BE(BigInt(counter));
   const digest = createHmac("sha1", base32Decode(secret)).update(message).digest();
@@ -45,6 +50,11 @@ function totp(secret: string): string {
   const binary = digest.readUInt32BE(offset) & 0x7fffffff;
   return String(binary % 1_000_000).padStart(6, "0");
 }
+
+const clock: E2eClock = {
+  totp,
+  nowSeconds: () => Math.floor(Date.now() / 1000),
+};
 
 interface AccountView {
   readonly guid: string;
@@ -64,11 +74,11 @@ interface AccountView {
  */
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("read-only tools report the personal template's real, known chart of accounts and reports", async ({}, testInfo) => {
-  const book = `mcp-ro-${testInfo.project.name}`.toLowerCase();
+  const book = `mcp-ro-${testInfo.project.name.replace("desktop-", "")}`.toLowerCase();
   const { accessToken } = await mintAccessToken(
     book,
     `owner-${book}@example.test`,
-    totp,
+    clock,
     "personal",
   );
 
@@ -173,6 +183,7 @@ test("read-only tools report the personal template's real, known chart of accoun
     balanced: boolean;
   }>(book, accessToken, "balance_sheet");
   expect(sheet).toEqual({
+    rows: [],
     assets: "0.00",
     liabilities: "0.00",
     equity: "0.00",
@@ -186,7 +197,12 @@ test("read-only tools report the personal template's real, known chart of accoun
     accessToken,
     "income_statement",
   );
-  expect(pnl).toEqual({ revenue: "0.00", expenses: "0.00", netIncome: "0.00" });
+  expect(pnl).toEqual({
+    rows: [],
+    revenue: "0.00",
+    expenses: "0.00",
+    netIncome: "0.00",
+  });
 
   const { transactions } = await callTool<{ transactions: unknown[] }>(
     book,
@@ -224,11 +240,12 @@ test("read-only tools report the personal template's real, known chart of accoun
 
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("read-only tools report a real, informative error for an unknown id (never a 500)", async ({}, testInfo) => {
-  const book = `mcp-ro-err-${testInfo.project.name}`.toLowerCase();
+  const book =
+    `mcp-ro-err-${testInfo.project.name.replace("desktop-", "")}`.toLowerCase();
   const { accessToken } = await mintAccessToken(
     book,
     `owner-${book}@example.test`,
-    totp,
+    clock,
   );
   const bogusGuid = "f".repeat(32);
 

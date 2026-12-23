@@ -109,7 +109,7 @@ test("bank-link sync: real click path -- link a bank account, sync, see real tra
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("E2E Checking");
+    await page.getByLabel("Name", { exact: true }).fill("E2E Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
     await expect(page.getByText("E2E Checking")).toBeVisible();
@@ -340,7 +340,7 @@ test("bank-link backfill: a full multi-month range against a bridge with no hist
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("E2E History Floor Checking");
+    await page.getByLabel("Name", { exact: true }).fill("E2E History Floor Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
     await expect(page.getByText("E2E History Floor Checking")).toBeVisible();
@@ -430,7 +430,7 @@ test("bank-link backfill: real click path -- a normal sync misses older history,
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("E2E Backfill Checking");
+    await page.getByLabel("Name", { exact: true }).fill("E2E Backfill Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
     await expect(page.getByText("E2E Backfill Checking")).toBeVisible();
@@ -523,8 +523,8 @@ test("bank-link backfill: real click path -- a normal sync misses older history,
     await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
     // Both transactions come back from the wider range, but the one
     // already imported is flagged, not silently re-imported.
-    await expect(page.getByText("E2E Old Supplies")).toBeVisible();
-    await expect(page.getByText("E2E Coffee Roasters")).toBeVisible();
+    await expect(page.getByRole("cell", { name: "E2E Old Supplies" })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "E2E Coffee Roasters" })).toBeVisible();
     await expect(page.getByText("1 possible duplicate")).toBeVisible();
     await page.getByRole("button", { name: /Import \d+ transaction/ }).click();
 
@@ -643,7 +643,7 @@ test("bank-link sync: real click path -- a real bridge's act.missingdata errlist
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("E2E Missing-Data Checking");
+    await page.getByLabel("Name", { exact: true }).fill("E2E Missing-Data Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
     await expect(page.getByText("E2E Missing-Data Checking")).toBeVisible();

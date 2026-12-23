@@ -73,7 +73,7 @@ test("password change: evicts every other session, old password stops working, n
   // browser session for the same owner.
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -121,6 +121,7 @@ test("password change: evicts every other session, old password stops working, n
   // Sign out the first session, then prove the old password is dead and
   // the new one works.
   await page.getByRole("button", { name: "Sign out" }).click();
+  await page.waitForURL(/\/app\/login/);
   await page.goto(bookUrl(book, testInfo, "/app/login"));
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
@@ -162,6 +163,7 @@ test("forgot password: reachable from sign-in, enumeration-safe response, reject
   await setUpOwnerAndSignIn(page, testInfo, book, email);
   await clickNavLink(page, "Settings");
   await page.getByRole("button", { name: "Sign out" }).click();
+  await page.waitForURL(/\/app\/login/);
 
   await page.goto(bookUrl(book, testInfo, "/app/login"));
   await page.getByRole("link", { name: "Forgot password?" }).click();

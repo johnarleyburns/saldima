@@ -114,7 +114,7 @@ async function linkOneBankAccount(
 
   await clickNavLink(page, "Accounts");
   await page.getByRole("link", { name: "Add account" }).click();
-  await page.getByLabel("Name").fill("Mobile Layout Checking");
+  await page.getByLabel("Name", { exact: true }).fill("Mobile Layout Checking");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText("Mobile Layout Checking")).toBeVisible();
@@ -181,7 +181,7 @@ test("mobile: the 'Choose an account' step of the same linking flow also keeps i
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("Mobile Layout Checking");
+    await page.getByLabel("Name", { exact: true }).fill("Mobile Layout Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
     await expect(page.getByText("Mobile Layout Checking")).toBeVisible();

@@ -50,7 +50,7 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -72,14 +72,16 @@ test("print check: a bank-account transaction gets a Print check link that rende
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Checking");
+  await page.getByLabel("Name", { exact: true }).fill("Checking");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Rent Expense");
+  await page.getByLabel("Name", { exact: true }).fill("Rent Expense");
   await page.getByLabel("Type").selectOption("EXPENSE");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/journal/new"));
   await page.getByLabel("Description").fill("Landlord LLC");
@@ -110,14 +112,16 @@ test("print check: a deposit (money coming in) has nothing to print", async ({
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Checking");
+  await page.getByLabel("Name", { exact: true }).fill("Checking");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Salary");
+  await page.getByLabel("Name", { exact: true }).fill("Salary");
   await page.getByLabel("Type").selectOption("INCOME");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/journal/new"));
   await page.getByLabel("Description").fill("Paycheck");

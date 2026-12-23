@@ -56,7 +56,7 @@ export async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -82,7 +82,7 @@ export async function setUpOwnerAndSignIn(
 export async function clickNavLink(page: Page, name: string): Promise<void> {
   const toggle = page.locator(".nav-toggle-label");
   if (await toggle.isVisible()) await toggle.click();
-  const link = page.getByRole("navigation").getByRole("link", { name });
+  const link = page.getByRole("navigation").getByRole("link", { name, exact: true });
   if (!(await link.isVisible().catch(() => false))) {
     // Matching by text, same as `nav-hierarchy.spec.ts`/`mobile-nav.spec.ts`
     // do directly: a `has: link` filter here can't work, since `link` is
@@ -103,7 +103,7 @@ export async function addAccount(
   type: string,
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Type").selectOption(type);
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText(name)).toBeVisible();

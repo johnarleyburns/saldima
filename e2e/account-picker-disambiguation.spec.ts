@@ -34,7 +34,7 @@ test("New Transaction form disambiguates two accounts that share a leaf name, so
   // that page is intentionally untouched by this fix. Checking the link
   // *count* instead sidesteps that ambiguity rather than depending on it.
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Checking");
+  await page.getByLabel("Name", { exact: true }).fill("Checking");
   await page.getByLabel("Type").selectOption("CASH");
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByRole("link", { name: "Checking", exact: true })).toHaveCount(
@@ -60,6 +60,7 @@ test("New Transaction form disambiguates two accounts that share a leaf name, so
   await page.locator("#split-account-1").selectOption({ label: "Income:Salary" });
   await page.locator("#split-amount-1").fill("-500.00");
   await page.getByRole("button", { name: "Post transaction" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts"));
   await page.getByRole("link", { name: "Checking", exact: true }).first().click();

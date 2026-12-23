@@ -50,7 +50,7 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -78,17 +78,19 @@ test("budgets: create, set a per-period amount, see the computed actual, edit, a
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Budget Checking");
+  await page.getByLabel("Name", { exact: true }).fill("Budget Checking");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Budget Groceries");
+  await page.getByLabel("Name", { exact: true }).fill("Budget Groceries");
   await page.getByLabel("Type").selectOption("EXPENSE");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/budgets/new"));
-  await page.getByLabel("Name").fill("Household");
+  await page.getByLabel("Name", { exact: true }).fill("Household");
   await page.locator("#description").fill("Monthly household budget");
   await page.locator("#start").fill(firstOfThisMonth());
   await page.locator("#period_type").selectOption("month");
@@ -141,7 +143,7 @@ test("budgets: create, set a per-period amount, see the computed actual, edit, a
     .filter({ hasText: "Household" })
     .getByRole("link", { name: "Edit" })
     .click();
-  await page.getByLabel("Name").fill("Household (renamed)");
+  await page.getByLabel("Name", { exact: true }).fill("Household (renamed)");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("heading", { name: "Budgets" })).toBeVisible();
   await expect(page.getByText("Household (renamed)")).toBeVisible();
