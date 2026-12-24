@@ -56,7 +56,7 @@ Tests use disposable tenants only. Never a real or production book.
 
 ## W1. Ready for the directories
 
-- [ ] **W1.1 Create-account link. E2E.** `renderLoginPage` gains "New to Saldima?
+- [x] **W1.1 Create-account link. E2E.** `renderLoginPage` gains "New to Saldima?
       Create an account", linking to `https://saldima.com/signup` for now. Add `mcp`, `ios`,
       `apple`, `auth`, `static`, `demo`, `reviewer-demo` to `RESERVED_NAMES`. Today someone
       could sign up as `mcp` and pay for an unreachable book.

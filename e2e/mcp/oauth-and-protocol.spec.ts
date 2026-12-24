@@ -115,6 +115,11 @@ test("DCR -> real login/TOTP + consent -> code exchange -> refresh -> full MCP h
     `action="/oauth/authorize?${query.replaceAll("&", "&amp;")}"`,
   );
   expect(signInPage).not.toContain('name="handle"');
+  // Someone who found the connector by searching has no book yet.
+  expect(signInPage).toContain("New to Saldima?");
+  expect(signInPage).toContain(
+    '<a href="https://saldima.com/signup">Create an account</a>',
+  );
 
   // Real owner provisioning + real TOTP enrollment (driving the actual
   // /app/setup and /app/security/totp forms the way a human/browser would).

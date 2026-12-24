@@ -31,6 +31,22 @@ describe("signup names", () => {
     }
     expect(validateEmail("nope")).toBe(false);
   });
+
+  it("reserves every hostname and path word the service itself uses", () => {
+    // `mcp.saldima.com` is the connector: a book bought under that name
+    // could never be reached.
+    for (const name of [
+      "mcp",
+      "ios",
+      "apple",
+      "auth",
+      "static",
+      "demo",
+      "reviewer-demo",
+    ]) {
+      expect(validateName(name), name).toBe("That name is reserved.");
+    }
+  });
 });
 
 describe("extractBookAddress (sign-in's address field)", () => {

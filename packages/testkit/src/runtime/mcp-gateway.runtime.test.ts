@@ -171,7 +171,11 @@ describe("universal MCP gateway (workerd)", () => {
 
     const loginPage = await gatewayRequest(gateway, `/oauth/authorize?${query}`);
     expect(loginPage.status).toBe(200);
-    expect(await loginPage.text()).toContain("Sign in to Saldima");
+    const loginHtml = await loginPage.text();
+    expect(loginHtml).toContain("Sign in to Saldima");
+    expect(loginHtml).toContain(
+      'New to Saldima? <a href="https://saldima.com/signup">Create an account</a>',
+    );
 
     const submitted = await formRequest(gateway, `/oauth/authorize?${query}`, {
       email,
