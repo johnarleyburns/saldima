@@ -50,6 +50,11 @@ ${legalFooter()}
 }
 
 /** The public footer links: AGPL source offer plus Terms and Privacy. */
+const DELETE_TERMS =
+  " If you delete your account yourself (Settings &rarr; Delete account), your data is removed as the Privacy Policy describes, and we can't bring it back.";
+
+const SELF_DELETE = `In Settings &rarr; Delete account, or in the iPhone app. Your account is locked at once and a card subscription is cancelled; Apple subscriptions can only be cancelled by you, with Apple. For seven days, a link we email you undoes it. After that your companies, receipts, settings, change history and daily backups are deleted, and then the monthly archive copies, all within 30 days of your request. This can't be undone. We keep only the date and a scrambled code that doesn't identify you. Stripe, Apple and our email provider keep their own records of payments and messages. If you can't sign in, write to ${CONTACT}.`;
+
 export function legalFooter(): string {
   return `<footer class="appfoot">
 <span>AGPL-3.0-only. Compatible with GnuCash; not affiliated with the GnuCash project.</span>
@@ -64,7 +69,11 @@ export function legalFooter(): string {
 </footer>`;
 }
 
-export function termsPage(): string {
+/**
+ * What the pages say depends on whether owners can really delete an account
+ * themselves, so turning `ACCOUNT_DELETION` on changes the words with it.
+ */
+export function termsPage(selfDelete = false): string {
   return legalPage(
     "Terms of Service",
     "Terms of Service for the hosted Saldima service.",
@@ -125,7 +134,7 @@ export function termsPage(): string {
 <p>Saldima's source code is public at <a href="https://github.com/johnarleyburns/saldima">github.com/johnarleyburns/saldima</a> under AGPL-3.0-only. You can run your own copy, on your own infrastructure, for free, in which case these terms and our hosting don't apply to that copy at all. These terms cover only the hosted service we run. Nothing in them restricts the rights the AGPL gives you.</p>
 
 <h2 id="ending">10. Ending this agreement</h2>
-<p>You can stop using the hosted service at any time by cancelling your subscription. We may also end or suspend your access for the reasons described in <a href="#acceptable-use">Acceptable use</a>, with notice first where practical. Either way, your data isn't deleted when your access ends: you can still sign in, manage billing and export a complete GnuCash file of each company for as long as your data is retained &mdash; seven years, as described in the <a href="/privacy#retention">Privacy Policy</a> &mdash; even though the interactive app (editing, reports, bank sync, the AI connector) is paused.</p>
+<p>You can stop using the hosted service at any time by cancelling your subscription. We may also end or suspend your access for the reasons described in <a href="#acceptable-use">Acceptable use</a>, with notice first where practical. Either way, your data isn't deleted when your access ends: you can still sign in, manage billing and export a complete GnuCash file of each company for as long as your data is retained &mdash; seven years, as described in the <a href="/privacy#retention">Privacy Policy</a> &mdash; even though the interactive app (editing, reports, bank sync, the AI connector) is paused.${selfDelete ? DELETE_TERMS : ""}</p>
 
 <h2 id="warranty">11. Disclaimer of warranties</h2>
 <p>To the maximum extent permitted by applicable law, the hosted service is provided &ldquo;as is&rdquo; and &ldquo;as available,&rdquo; with all faults and without warranties of any kind, whether express, implied or statutory. We disclaim all implied warranties, including merchantability, fitness for a particular purpose, title, non-infringement, accuracy and any warranty arising from course of dealing or usage of trade. We do not warrant that the service will be uninterrupted, timely, secure or error-free, that it will preserve or recover any particular data, or that any file will be compatible with any particular version of GnuCash or other software. Some jurisdictions do not allow the exclusion of certain warranties, so some of the exclusions above may not apply to you; in that case they apply to the greatest extent permitted by law.</p>
@@ -144,7 +153,7 @@ export function termsPage(): string {
   );
 }
 
-export function privacyPage(): string {
+export function privacyPage(selfDelete = false): string {
   return legalPage(
     "Privacy Policy",
     "Privacy Policy for the hosted Saldima service.",
@@ -208,11 +217,11 @@ export function privacyPage(): string {
 
 <h2 id="retention">5. How long data is kept</h2>
 <ul>
-<li><strong>Book versions.</strong> Every save writes a new encrypted version; the 30 most recent versions of each company are kept (and offered in Settings &rarr; Backups), and older ones are deleted automatically. Encrypted copies are also written to a separate rotating backup bucket (30-day retention) and a monthly archive bucket kept indefinitely so books can be recovered after accidental loss.</li>
-<li><strong>Change history.</strong> The audit log is append-only and kept indefinitely: entries can't be edited or deleted, by you or by the app.</li>
+<li><strong>Book versions.</strong> Every save writes a new encrypted version; the 30 most recent versions of each company are kept (and offered in Settings &rarr; Backups), and older ones are deleted automatically. Encrypted copies are also written to a separate rotating backup bucket (30-day retention) and a monthly archive bucket kept ${selfDelete ? "until you delete your account" : "indefinitely"} so books can be recovered after accidental loss.</li>
+<li><strong>Change history.</strong> The audit log is append-only and kept ${selfDelete ? "for as long as the account exists" : "indefinitely"}: entries can't be edited or deleted${selfDelete ? " one by one" : ""}, by you or by the app.</li>
 <li><strong>Deleting a company.</strong> Deleting a company removes its saved book versions, any imports still waiting for review, and its bank links. It currently does not remove that company's receipt images, vault backups or audit-log entries.</li>
 <li><strong>After your subscription ends.</strong> Nothing is deleted right away. The interactive app (editing, reports, bank sync, the AI connector) pauses, but you can still sign in, download a GnuCash file of each company, and manage billing. We keep your data for seven years after your account becomes inactive, after which it may be permanently deleted.</li>
-<li><strong>Deleting your account.</strong> There's no self-service way to delete a whole account yet. To have your account and all of its data deleted, contact us at ${CONTACT}; we'll complete a deletion request within 30 days.</li>
+<li><strong>Deleting your account.</strong> ${selfDelete ? SELF_DELETE : `There's no self-service way to delete a whole account yet. To have your account and all of its data deleted, contact us at ${CONTACT}; we'll complete a deletion request within 30 days.`}</li>
 <li><strong>Security counters</strong> are kept for the periods in section 1.</li>
 </ul>
 
@@ -221,7 +230,7 @@ export function privacyPage(): string {
 <li>Download each company as a .gnucash file any time (Accounts &rarr; Export), plus QIF and CSV exports per account.</li>
 <li>Correct or change anything in your books, and change your password, from the app.</li>
 <li>Disconnect AI assistants and unlink banks whenever you like.</li>
-<li>Ask us for a copy of your data, or for it to be deleted: ${CONTACT}.</li>
+<li>${selfDelete ? "Delete your whole account yourself (Settings &rarr; Delete account), or ask" : "Ask"} us for a copy of your data, or for it to be deleted: ${CONTACT}.</li>
 <li>Depending on where you live, you may have additional privacy rights. If you are a California resident, the CCPA/CPRA gives you the right to know what personal information we collect, use and disclose; to request deletion or correction; to opt out of the sale or sharing of personal information (we do not sell personal information and do not share it for cross-context behavioral advertising); to limit use of sensitive personal information (we do not collect such information for that purpose); and not to be discriminated against for exercising these rights. If you are in the European Economic Area, the United Kingdom or Switzerland, the GDPR as adopted locally gives you the right to access, correct, delete, restrict or object to processing, to data portability, to withdraw consent where processing is based on consent, and to lodge a complaint with your local supervisory authority; we process personal data to perform our contract with you, to comply with law, to protect legitimate interests such as securing the service, and on your consent where required. To exercise any of these rights, contact us at ${CONTACT}; we may need to verify your identity and will respond within the time required by applicable law (generally 30&ndash;45 days). These rights are not absolute and may be limited by law or by our need to retain records such as billing and audit history.</li>
 </ul>
 

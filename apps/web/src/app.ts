@@ -546,11 +546,14 @@ const FAQ_ITEMS: ReadonlyArray<{ question: string; answer: string }> = [
   },
 ];
 
-function faqSection(): string {
+const KEPT = "indefinitely";
+const KEPT_UNTIL_DELETED = "until you delete your account";
+
+function faqSection(selfDelete: boolean): string {
   const items = FAQ_ITEMS.map(
     (item) => `<details>
 <summary><h3>${escapeHtml(item.question)}</h3></summary>
-<p class="answer">${item.answer}</p>
+<p class="answer">${selfDelete ? item.answer.replace(`retained ${KEPT}`, `retained ${KEPT_UNTIL_DELETED}`) : item.answer}</p>
 </details>`,
   ).join("\n");
   return `<section class="marketing" id="faq">
@@ -589,7 +592,7 @@ function demoUrlFor(
   return `${protocol}//${host}${port}/`;
 }
 
-function landingPage(demoUrl: string | null = null): string {
+function landingPage(demoUrl: string | null = null, selfDelete = false): string {
   const demoCta = demoUrl
     ? `<a class="cta secondary" href="${escapeHtml(demoUrl)}">Try the live demo</a>`
     : "";
@@ -667,7 +670,7 @@ ${mobileShotFigures()}
 
 <section class="marketing" id="backups">
 <h2>Automatic backups — and more than one copy</h2>
-<p class="section-lede">Saldima backs up your books automatically, without you having to remember. Every save keeps the 30 most recent encrypted versions of each company under Settings → Backups for rollback. Every save and a daily cron also write an encrypted copy to a separate rotating backup bucket kept for 30 days, and a monthly cron writes one encrypted copy per book per month to a separate write-only archive bucket retained indefinitely — the app has no read, list or delete path into that archive. Backups are encrypted copies of the same book files, never plaintext, and restoring a backup writes a new version rather than overwriting existing data. Your .gnucash export is always one click away too.</p>
+<p class="section-lede">Saldima backs up your books automatically, without you having to remember. Every save keeps the 30 most recent encrypted versions of each company under Settings → Backups for rollback. Every save and a daily cron also write an encrypted copy to a separate rotating backup bucket kept for 30 days, and a monthly cron writes one encrypted copy per book per month to a separate write-only archive bucket retained ${selfDelete ? KEPT_UNTIL_DELETED : KEPT} — the app has no read, list or delete path into that archive${selfDelete ? "; a separate program erases the copies of deleted accounts" : ""}. Backups are encrypted copies of the same book files, never plaintext, and restoring a backup writes a new version rather than overwriting existing data. Your .gnucash export is always one click away too.</p>
 <p class="muted">See the <a href="/privacy#retention">Privacy Policy</a> for complete retention details. A backup is not a substitute for keeping your own copy of your books.</p>
 </section>
 
@@ -692,7 +695,7 @@ ${mobileShotFigures()}
 <p class="section-lede">Every Saldima book includes a built-in AI connector at no extra charge. Once you're signed in, open <strong>Connect AI</strong> in the menu, add Saldima as a custom connector in Claude, ChatGPT or Gemini (or any other MCP-compatible assistant), and ask questions about your real numbers over a secure, sign-in-protected connection you approve and control. Help has a step-by-step setup guide for each.</p>
 </section>
 
-${faqSection()}
+${faqSection(selfDelete)}
 
 <section class="marketing">
 <h2>Ready when you are</h2>
@@ -1078,8 +1081,12 @@ export function createApp(): Hono<AppEnv> {
 
   // Served on every host (the apex and each book's own address), so the
   // signed-in app's footer can link to them without leaving the book.
-  app.get("/terms", (c) => c.html(termsPage(), 200));
-  app.get("/privacy", (c) => c.html(privacyPage(), 200));
+  app.get("/terms", (c) =>
+    c.html(termsPage(featureEnabled(c.env, "ACCOUNT_DELETION")), 200),
+  );
+  app.get("/privacy", (c) =>
+    c.html(privacyPage(featureEnabled(c.env, "ACCOUNT_DELETION")), 200),
+  );
   // Same every-host convention: a logged-out visitor reaches it from the
   // marketing page below, and a signed-in owner reaches the identical page
   // from Help (`book.ts`'s `helpPage`) without leaving their own book's host.
@@ -1711,7 +1718,12 @@ export function createApp(): Hono<AppEnv> {
       if (demoHost && c.get("host") === demoHost) return c.redirect("/app/demo");
       return c.redirect("/app");
     }
-    return c.html(landingPage(demoUrlFor(c.env, c.req.url, c.env.APP_ORIGIN)));
+    return c.html(
+      landingPage(
+        demoUrlFor(c.env, c.req.url, c.env.APP_ORIGIN),
+        featureEnabled(c.env, "ACCOUNT_DELETION"),
+      ),
+    );
   });
 
   const forwardToBook = async (c: Context<AppEnv>) => {

@@ -178,7 +178,10 @@ defers the full `worker/edge/book` split to P1. Boundary rules still apply:
   failsafe); cron `0 3 * * *` writes daily copies and `0 4 1 * *` writes
   monthly copies to the write-only, non-expiring `BOOK_ARCHIVE` bucket
   (`monthly/YYYY-MM/...`, app has only a `put` adapter). Never rotate
-  `MASTER_KEY` or delete primary/backup user data; see `README.md`,
+  `MASTER_KEY` or delete primary/backup user data. The one exception is an
+  account its owner asked to delete, after seven days, through
+  `account-purge.ts` and `apps/eraser` only (`docs/companion/SPEC.md` section 9);
+  no other code, script or agent may remove customer data. See `README.md`,
   `docs/environments.md`, and `docs/ops/LAUNCH-RUNBOOK.md`. Keep the public
   website's `#backups` section/FAQ and README backup policy in sync with the
   real code.

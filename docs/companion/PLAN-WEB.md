@@ -239,9 +239,11 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       first deploy.
       _Test:_ deletes only the listed account's prefix; refuses a storage id that is not
       64 hex (see SPEC section 9), an empty id, and a record younger than seven days.
-- [ ] **W7.5 Words match behaviour.** Privacy, terms, README backup policy, website
+- [x] **W7.5 Words match behaviour.** Privacy, terms, README backup policy, website
       `#backups` and FAQ, and the `CLAUDE.md` rule that data is never deleted.
-      _Test:_ docs-parity: the privacy page no longer says there is no self-service deletion.
+      The public pages follow `ACCOUNT_DELETION`, so they never promise
+      what is switched off.
+      _Test:_ with the flag on, the privacy page no longer says there is no self-service deletion.
 
 ## W8. Prove it and freeze it
 
