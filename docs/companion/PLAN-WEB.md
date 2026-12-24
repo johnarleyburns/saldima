@@ -186,7 +186,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       gateway the SMTP settings.
       _Test:_ expiry, five tries, send limits, identical replies for known and unknown
       addresses. Use the manual clock.
-- [ ] **W5.6 Two billing sources.** Comes before sign-up, because an account without a billing row
+- [x] **W5.6 Two billing sources.** Comes before sign-up, because an account without a billing row
       is free. `gcw_billing_apple` table, `apple-billing.ts` pure rules, `hasAccess(stripe, apple)`,
       used by `billingGate`. Apply the first-party gate from spec 8.3.
       _Test:_ the full table of both sources; no rows means ungated; an existing Stripe
