@@ -118,6 +118,23 @@ async function setUp(name: string) {
     expect(response.status).toBe(200);
     return (await response.json()) as Tokens;
   };
+  const setBooks = (books: unknown) =>
+    runInDurableObject(
+      gateway as unknown as Parameters<typeof runInDurableObject>[0],
+      (instance: unknown) => {
+        const gatewayObject = instance as { env: object };
+        gatewayObject.env = { ...gatewayObject.env, BOOK: books };
+      },
+    );
+  /** Runs `during` with every book answering only this. */
+  const whileBookAnswers = async (status: number, during: () => Promise<void>) => {
+    await setBooks({
+      idFromName: (id: string) => env.BOOK.idFromName(id),
+      get: () => ({ fetch: async () => new Response("no", { status }) }),
+    });
+    await during();
+    await setBooks(env.BOOK);
+  };
   const refresh = (token: string, client = APP) =>
     post("/oauth/token", {
       grant_type: "refresh_token",
@@ -152,6 +169,7 @@ async function setUp(name: string) {
     exchange,
     refresh,
     refreshed,
+    whileBookAnswers,
     rpc,
     use,
     sql,
@@ -351,6 +369,20 @@ describe("staying signed in on the phone", () => {
     expect(await t.sql("SELECT 1 FROM gcw_oauth_tokens")).toHaveLength(2);
     await t.sql("UPDATE gcw_oauth_tokens SET refresh_expires_at = ?", past);
     expect((await t.refresh(third.refresh_token)).status).toBe(400);
+  });
+
+  it("is asked to try again, not signed out, while the book cannot answer", async () => {
+    const t = await setUp("app-outage");
+    const first = await t.signIn();
+    for (const status of [500, 503, 429]) {
+      await t.whileBookAnswers(status, async () => {
+        const response = await t.refresh(first.refresh_token);
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: "temporarily_unavailable" });
+      });
+    }
+    // Nothing was lost: the same token still works.
+    await t.refreshed(first.refresh_token);
   });
 
   it("belongs to the app: another client id cannot refresh or disturb it", async () => {
