@@ -7,8 +7,9 @@ customer book, and real `.gnucash` files in and out. The product is **Saldima**.
 Say "compatible with GnuCash"; never use GnuCash as our product name or logo.
 
 This file is the contract for coding agents on the **web** track. The iPhone
-track lives in `johnarleyburns/saldima-ios` and consumes golden vectors and the
-`/api/v1` contract published here.
+track lives in `johnarleyburns/saldima-ios`: a companion app to a hosted book.
+MCP is the only app interface; there is no separate app API. The app reads the
+tool contract in `docs/companion/contract/tools.v1.json`.
 
 ## Source of truth
 
@@ -20,13 +21,17 @@ track lives in `johnarleyburns/saldima-ios` and consumes golden vectors and the
    toward zero-knowledge client-side encryption. Migration to it is phased
    (see `docs/plans/P0.md` risks); until a given piece lands, the old
    behaviour it describes may still be what's running.
-2. `docs/spec/SPEC.md` and `docs/spec/DESIGN.md` (the checked-in Spec and
+2. `docs/companion/SPEC.md` for the companion app, the MCP tools behind it, and
+   app sign-in, billing and account deletion, with
+   `docs/companion/MCP-CONTRACT.md` and the plan in
+   `docs/companion/PLAN-WEB.md`. It wins over (3) on those subjects.
+3. `docs/spec/SPEC.md` and `docs/spec/DESIGN.md` (the checked-in Spec and
    Design tabs) for product, pricing and phases — ask for a fresh export if
    a tab changes. Their storage/encryption passages are superseded by (1).
-3. `docs/spec/GO-TO-MARKET.md` for positioning and launch constraints.
-4. This file.
-5. `docs/plans/P0.md` and the phase plans in `docs/plans/`.
-6. The GitHub issue being worked. Its acceptance criteria are the definition of
+4. `docs/spec/GO-TO-MARKET.md` for positioning and launch constraints.
+5. This file.
+6. `docs/plans/P0.md` and the phase plans in `docs/plans/`.
+7. The GitHub issue being worked. Its acceptance criteria are the definition of
    done.
 
 If the spec and an issue disagree, stop and ask in the issue. Do not invent
@@ -119,7 +124,6 @@ apps/web/src/
   book/
     book.ts           class Book extends DurableObject
     app.tsx           Hono sub-app at /app
-    api.ts            Hono sub-app at /api/v1 (device token, for apps)
     routes/           accounts, register, reconcile, reports, sync, inbox, settings
     views/            JSX pages and components
     migrations/       gcw_ table migrations
@@ -259,8 +263,9 @@ asked for that in the current conversation; see **Hard limits for agents**.
   MCP clients or manual verification at a customer's real book or any
   production book.
 - Mix target: unit with fakes and workerd runtime in hosted CI; Playwright
-  journeys run locally only (`pnpm e2e`). Do not add browser installs to
-  hosted workflows.
+  journeys also run in hosted CI on every pull request, one job per browser
+  (`e2e` in `ci.yml`), and locally with `pnpm e2e`. A PR merges only when all
+  of them are green.
 - For platform behaviour that cannot be automated, document the limitation in
   the PR and add the narrowest repeatable check plus a manual verification step.
 
@@ -335,9 +340,10 @@ asked for that in the current conversation; see **Hard limits for agents**.
    only, anonymised.
 4. Never guess a missing decision. Stop and ask, or add it to the plan's
    **Risks and open questions**.
-5. Never invent iPhone behaviour: the iOS track consumes vectors and the
-   `/api/v1` contract from a pinned web commit.
-6. Web golden vectors and the API contract merge before iOS code that needs
+5. Never invent iPhone behaviour: the iOS track consumes vectors and the MCP
+   contract (`docs/companion/contract/`) from a pinned web commit. If the app
+   seems to need an endpoint, add a tool.
+6. Web golden vectors and the MCP contract merge before iOS code that needs
    them.
 7. Never run `rm -rf *` or any other wildcard/recursive delete that isn't
    scoped to a specific, named path. Target exact files or directories

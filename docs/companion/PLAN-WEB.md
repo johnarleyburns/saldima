@@ -12,7 +12,7 @@ Do them in order. Tick the box in the same PR that completes it.
    new modules and keep `book.ts` changes to wiring.
 3. Before pushing:
    `pnpm typecheck && pnpm lint && pnpm check:spdx && pnpm check:docs && pnpm test:unit && pnpm test:runtime`
-4. PRs marked **E2E** also need `pnpm e2e` run locally.
+4. GitHub runs the browser tests on every PR. PRs marked **E2E** must add or change one.
 5. `gh pr create`, then `gh pr merge --auto --squash --delete-branch`.
 6. Merging deploys. Wait for it: `gh run watch` on `deploy-production`, then
    `curl -fsS https://www.saldima.com/health`. Only then start the next PR.
@@ -27,7 +27,7 @@ Tests use disposable tenants only. Never a real or production book.
 
 ## W0. Groundwork
 
-- [ ] **W0.1 Adopt the plan.** Update `CLAUDE.md`: add `docs/companion/SPEC.md` as source
+- [x] **W0.1 Adopt the plan.** Update `CLAUDE.md`: add `docs/companion/SPEC.md` as source
       of truth item 2 for the companion, MCP and app sign-in; replace every `/api/v1`
       statement with "MCP is the only app interface"; replace hard limit 5's `/api/v1`
       wording. Mark `/api/v1` as superseded in `docs/spec/DESIGN.md` and
