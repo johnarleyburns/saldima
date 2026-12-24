@@ -167,7 +167,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
 
 ## W5. Passkeys and sign-up
 
-- [ ] **W5.1 WebAuthn module.** `webauthn.ts`: challenge mint and check, registration and
+- [x] **W5.1 WebAuthn module.** `webauthn.ts`: challenge mint and check, registration and
       assertion verification, DER to raw. No new runtime dependency.
       _Test:_ sign real assertions in the test with WebCrypto keys. Reject wrong origin, RP
       id, type, expired or altered challenge, missing UV, bad signature, stale counter.
