@@ -29,8 +29,8 @@ one, because it would hide `CLAUDE.md`.
 **iOS, each session (only after G-WEB)**
 
 > Read CLAUDE.md, docs/companion/SPEC.md, docs/companion/MCP-CONTRACT.md and
-> docs/companion/PLAN-IOS.md. Confirm the tag companion-contract-v1 exists in
-> johnarleyburns/saldima; if not, stop. Do the first unticked item by the plan's rules. You are on
+> docs/companion/PLAN-IOS.md. Confirm fixtures/companion/contract.json exists on
+> main in johnarleyburns/saldima; if not, stop. Do the first unticked item by the plan's rules. You are on
 > Linux: test packages in Docker and use the apple CI job to compile the app. Do not auto-merge
 > a HOLD item. Stop at the end of the phase and list what I should check on my phone.
 
