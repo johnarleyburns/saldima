@@ -5,9 +5,16 @@ import { addDays, parseMoneyHalfUp } from "@saldima/gnucash";
 import type { ImportRow } from "./types.ts";
 
 export class SimplefinError extends Error {
-  constructor(message: string) {
+  /**
+   * `unreachable`: no usable answer, so trying again may work. `refused`:
+   * SimpleFIN answered no, or what was sent could not be right.
+   */
+  readonly kind: "unreachable" | "refused";
+
+  constructor(message: string, kind: "unreachable" | "refused" = "refused") {
     super(message);
     this.name = "SimplefinError";
+    this.kind = kind;
   }
 }
 
@@ -218,11 +225,13 @@ export async function claimSetupToken(
   } catch (error) {
     throw new SimplefinError(
       `Could not reach SimpleFIN to claim the setup token: ${errorDetail(error)}`,
+      "unreachable",
     );
   }
   if (!response.ok) {
     throw new SimplefinError(
       `SimpleFIN returned ${response.status} claiming the setup token.`,
+      response.status >= 500 || response.status === 429 ? "unreachable" : "refused",
     );
   }
   const accessUrl = (await response.text()).trim();

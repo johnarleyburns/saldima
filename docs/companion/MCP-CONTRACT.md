@@ -58,7 +58,7 @@ Listed and callable only for client `saldima-ios`. "Works unpaid" means it skips
 | `get_subscription`          | W6    | none                                                                                                                 | `access`, `source`, `status`, `renews_at`, `will_renew`, `manage`, `app_account_token`, `product_ids` | read, works unpaid        |
 | `redeem_app_store_purchase` | W6    | `transaction_id`                                                                                                     | `access`, `source`, `status`, `renews_at`, `will_renew`, `manage`, `app_account_token`, `product_ids` | write, works unpaid       |
 | `create_export_link`        | W7    | none                                                                                                                 | `url`, `expires_at`, `filename`                                                                       | read, works unpaid        |
-| `delete_account`            | W7    | `confirm`                                                                                                            | `purge_after`, `apple_subscription_active`                                                            | destructive, works unpaid |
+| `delete_saldima_account`    | W7    | `confirm`                                                                                                            | `purge_after`, `apple_subscription_active`                                                            | destructive, works unpaid |
 
 ## What each tool does
 
@@ -78,7 +78,7 @@ Listed and callable only for client `saldima-ios`. "Works unpaid" means it skips
 - **`get_subscription`**: Whether this account has access, who bills it, and the token StoreKit must send with a purchase.
 - **`redeem_app_store_purchase`**: Checks an App Store transaction with Apple and unlocks the account.
 - **`create_export_link`**: A single-use link, valid for five minutes, that downloads the current book as a .gnucash file.
-- **`delete_account`**: Locks the whole account now and permanently deletes it after seven days.
+- **`delete_saldima_account`**: Locks the whole account now and permanently deletes it after seven days.
 
 ## Example: reviewing two transactions
 

@@ -613,6 +613,25 @@ describe("payment tools say what does not happen", () => {
   });
 });
 
+describe("contract tool names", () => {
+  it("never give an app tool the name of a public one", () => {
+    // An app calling "delete my account" must never reach a ledger tool.
+    const contract = JSON.parse(
+      readFileSync(
+        new URL("../../../docs/companion/contract/tools.v1.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { tools: Array<{ name: string; visibility: string; status: string }> };
+    const live = new Set(MCP_TOOL_DEFINITIONS.map((tool) => tool.name));
+    for (const tool of contract.tools) {
+      if (tool.visibility === "app") expect(live.has(tool.name), tool.name).toBe(false);
+    }
+    expect(new Set(MCP_TOOL_DEFINITIONS.map((tool) => tool.name)).size).toBe(
+      MCP_TOOL_DEFINITIONS.length,
+    );
+  });
+});
+
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
     // The one place that states the number outright, so adding or losing a

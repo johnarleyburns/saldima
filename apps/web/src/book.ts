@@ -136,6 +136,7 @@ import { type Context, Hono } from "hono";
 import sqliteWasm from "sql.js/dist/sql-wasm.wasm";
 import {
   accountPath,
+  accountPathOrGuid,
   accountRowPaths,
   filterAccountRowsForFind,
   hasDuplicateAccountPath,
@@ -256,6 +257,7 @@ import {
   updateBankLinkCheckedAt,
   updateBankLinkEarliestSyncedAt,
   updateBankLinkSyncedAt,
+  updateSimplefinConnectionAccounts,
 } from "./data-access/bank-links.ts";
 import {
   CREATE_BILLING_TABLE,
@@ -268,6 +270,11 @@ import {
   insertCheckFormat,
   updateCheckFormat,
 } from "./data-access/check-formats.ts";
+import {
+  createIdempotencyTable,
+  idempotentResponse,
+  rememberResponse,
+} from "./data-access/idempotency.ts";
 import {
   deleteIifImportBatch,
   deleteStaleIifImportBatches,
@@ -343,10 +350,15 @@ import {
   investmentLotsReport,
   priceScatterReport,
 } from "./investment-reports.ts";
+import { APP_TOOL_DEFINITIONS } from "./mcp-app-tools.ts";
 import { accountActivity, overview } from "./mcp-companion.ts";
 import { checkCompanionArguments } from "./mcp-companion-tools.ts";
 import { isExpectedToolError, ToolError, toolErrorResult } from "./mcp-errors.ts";
-import { isAllowedOauthRedirectUri } from "./mcp-gateway-shared.ts";
+import {
+  FIRST_PARTY_CLIENT_ID,
+  isAllowedOauthRedirectUri,
+  tenantGatewayClientId,
+} from "./mcp-gateway-shared.ts";
 import { ToolValueWithImage, toolSuccessResult } from "./mcp-result.ts";
 import {
   billOutstandingBalance,
@@ -550,6 +562,14 @@ import { totpQrSvg } from "./qr.ts";
 import { fetchQuotes } from "./quote-fetch.ts";
 import { receiptPath, sniffReceiptImage } from "./receipt-image.ts";
 import { ReceiptStore } from "./receipt-store.ts";
+import {
+  decodeReceiptImage,
+  planReceiptExpense,
+  postReceiptExpense,
+  type ReceiptExpense,
+  type ReceiptImage,
+  receiptMatches,
+} from "./receipt-tools.ts";
 import {
   budgetReport,
   equityStatement,
@@ -1477,6 +1497,8 @@ const SIMPLEFIN_TARGET_TYPES = new Set(["BANK"]);
  * bound on how far back we ask, never a guarantee of what comes back.
  */
 const SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS = 365 * 24 * 60 * 60;
+/** How long a repeated app call still gets the first call's reply. */
+const IDEMPOTENCY_SECONDS = 24 * 60 * 60;
 /** An app or assistant asking again this soon gets no new bank request. */
 const BANK_SYNC_THROTTLE_SECONDS = 15 * 60;
 /** One-time lookback for a link from before the review queue; see `BankLink.queueStartedAt`. */
@@ -2559,9 +2581,14 @@ export class Book {
       `CREATE TABLE IF NOT EXISTS gcw_simplefin_connections (
         id TEXT PRIMARY KEY,
         encrypted_access_url TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        accounts TEXT,
+        setup_token_hash TEXT
       )`,
     );
+    this.addColumn("gcw_simplefin_connections", "accounts TEXT");
+    this.addColumn("gcw_simplefin_connections", "setup_token_hash TEXT");
+    createIdempotencyTable(this.sql);
     this.sql.exec(
       `CREATE TABLE IF NOT EXISTS gcw_bank_links (
         id TEXT PRIMARY KEY,
@@ -5909,6 +5936,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
 
     const mcpActor = this.actorForMcpToken(row.user_id, row.client_id);
+    const firstParty = row.client_id === tenantGatewayClientId(FIRST_PARTY_CLIENT_ID);
+    const tools = firstParty
+      ? [...MCP_TOOL_DEFINITIONS, ...APP_TOOL_DEFINITIONS]
+      : MCP_TOOL_DEFINITIONS;
     // This token's own book, independent of any `book` cookie -- see
     // `resolveMcpBookId` and `switch_book`.
     const mcpBookId = this.resolveMcpBookId(row.current_book_id);
@@ -6003,11 +6034,11 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         id: request.id ?? null,
         result: modern
           ? modernMcpResult({
-              tools: MCP_TOOL_DEFINITIONS,
+              tools,
               ttlMs: 0,
               cacheScope: "private",
             })
-          : { tools: MCP_TOOL_DEFINITIONS },
+          : { tools },
       });
     }
 
@@ -6028,6 +6059,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         });
       }
       try {
+        if (
+          !firstParty &&
+          APP_TOOL_DEFINITIONS.some((tool) => tool.name === toolName)
+        ) {
+          throw new ToolError("app_only", "Only the Saldima iPhone app can do that.");
+        }
         const value = await this.callMcpTool(
           toolName,
           args,
@@ -6291,6 +6328,29 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           bookId,
           document,
           requiredStringArg(args, "transaction_id"),
+        );
+      case "create_receipt":
+        return this.once(bookId, name, args, () =>
+          this.toolCreateReceipt(bookId, document, args, actor),
+        );
+      case "attach_receipt":
+        return this.once(bookId, name, args, () =>
+          this.toolAttachReceipt(bookId, document, args, actor),
+        );
+      case "claim_simplefin_token":
+        return this.toolClaimSimplefinToken(
+          bookId,
+          requiredStringArg(args, "setup_token"),
+          actor,
+          fetchImpl as typeof fetch,
+        );
+      case "create_bank_link":
+        return this.toolCreateBankLink(bookId, args, actor);
+      case "delete_bank_link":
+        return this.toolDeleteBankLink(
+          bookId,
+          requiredStringArg(args, "link_id"),
+          actor,
         );
       case "list_bank_links":
         return this.toolListBankLinks(bookId, document);
@@ -11227,6 +11287,316 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         size_bytes: bytes.byteLength,
       },
       { mimeType, base64: bytesToBase64(bytes) },
+    );
+  }
+
+  /** Calls with an `idempotency_key` that are running now, by tool and key. */
+  private readonly callsInFlight = new Map<string, Promise<unknown>>();
+
+  /**
+   * Runs a keyed app call once: a repeat within a day, or while the first is
+   * still running, gets the first one's reply. Failures and previews are not
+   * remembered, so either can be tried again with the same key.
+   */
+  private async once(
+    bookId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    run: () => Promise<unknown>,
+  ): Promise<unknown> {
+    if (args.dry_run === true) return run();
+    const id = { bookId, tool, key: requiredStringArg(args, "idempotency_key") };
+    const notBefore = isoAfterSeconds(-IDEMPOTENCY_SECONDS);
+    const earlier = idempotentResponse(this.sql, id, notBefore);
+    if (earlier !== undefined) return earlier;
+    const flight = `${bookId}:${tool}:${id.key}`;
+    const running = this.callsInFlight.get(flight);
+    if (running) return running;
+    const call = run().then((response) => {
+      rememberResponse(this.sql, id, response, nowIso(), notBefore);
+      return response;
+    });
+    this.callsInFlight.set(flight, call);
+    try {
+      return await call;
+    } finally {
+      this.callsInFlight.delete(flight);
+    }
+  }
+
+  private async toolCreateReceipt(
+    bookId: string,
+    document: GncXmlDocument,
+    args: Record<string, unknown>,
+    actor: AuditActor,
+  ): Promise<unknown> {
+    const expense = planReceiptExpense(
+      document,
+      args as unknown as Parameters<typeof planReceiptExpense>[1],
+    );
+    const sent = args.image as Parameters<typeof decodeReceiptImage>[0] | undefined;
+    const image = sent ? decodeReceiptImage(sent) : null;
+    if (args.dry_run === true) {
+      return {
+        transaction_id: null,
+        possible_matches: receiptMatches(document, expense),
+        dry_run: true,
+      };
+    }
+    if (!image) throw new ToolError("invalid_argument", "Add a photo of the receipt.");
+    return {
+      transaction_id: await this.saveReceiptExpense(
+        bookId,
+        document,
+        expense,
+        image,
+        actor,
+      ),
+      possible_matches: [],
+      dry_run: false,
+    };
+  }
+
+  private async toolAttachReceipt(
+    bookId: string,
+    document: GncXmlDocument,
+    args: Record<string, unknown>,
+    actor: AuditActor,
+  ): Promise<unknown> {
+    const guid = requiredStringArg(args, "transaction_id");
+    const transaction = document.transaction(guid);
+    if (!transaction) {
+      throw new ToolError("not_found", "That transaction is no longer in your book.");
+    }
+    if (transaction.docLink && args.replace !== true) {
+      throw new ToolError(
+        "conflict",
+        receiptPath(transaction.docLink)
+          ? "That transaction already has a receipt."
+          : "That transaction already links to another file.",
+      );
+    }
+    const image = decodeReceiptImage(
+      args.image as Parameters<typeof decodeReceiptImage>[0],
+    );
+    const imagePath = await this.receipts.save(bookId, image.bytes, image.extension);
+    try {
+      await this.mcpWrite(
+        bookId,
+        document,
+        false,
+        (doc) => {
+          doc.setTransactionDocLink(guid, imagePath);
+          return { guid };
+        },
+        {
+          actor,
+          action: "attach_receipt",
+          describe: () => ({
+            description: `Attached a receipt to "${transaction.description}"`,
+            refGuid: guid,
+          }),
+        },
+      );
+    } catch (error) {
+      await this.receipts.delete(bookId, imagePath);
+      throw error;
+    }
+    const old = receiptPath(transaction.docLink);
+    if (old) await this.receipts.delete(bookId, old);
+    return { transaction_id: guid, replaced: transaction.docLink !== null };
+  }
+
+  /**
+   * Spends a SimpleFIN setup token. The connection is stored before its
+   * accounts are listed, because the token works only once: if the listing or
+   * the reply is lost, sending the same token again picks the connection up,
+   * for as long as nothing is linked to it.
+   */
+  private async toolClaimSimplefinToken(
+    bookId: string,
+    setupToken: string,
+    actor: AuditActor,
+    fetchImpl: typeof fetch,
+  ): Promise<unknown> {
+    const document = await this.store.get(bookId);
+    const eligible = await this.bankLinkTargetAccounts(bookId);
+    if (!document || eligible.length === 0) {
+      throw new ToolError(
+        "conflict",
+        "Add a bank account to your book first, then connect your bank to it.",
+      );
+    }
+    const allowInsecure = this.allowInsecureSimplefinTargets();
+    const unreachable = () =>
+      new ToolError("bank_unreachable", "SimpleFIN didn't answer. Try again shortly.");
+    const setupTokenHash = await sha256Hex(setupToken.trim());
+    const unfinished = this.rows<{ id: string; encrypted_access_url: string }>(
+      `SELECT id, encrypted_access_url FROM gcw_simplefin_connections AS connection
+       WHERE setup_token_hash = ? AND NOT EXISTS (
+         SELECT 1 FROM gcw_bank_links WHERE connection_id = connection.id
+       ) LIMIT 1`,
+      setupTokenHash,
+    )[0];
+    let connectionId: string;
+    let accessUrl: string;
+    if (unfinished) {
+      connectionId = unfinished.id;
+      accessUrl = await decryptSimplefinAccessUrl(
+        this.env.MASTER_KEY ?? "",
+        this.state.id.toString(),
+        unfinished.encrypted_access_url,
+      );
+    } else {
+      try {
+        accessUrl = await claimSetupToken(fetchImpl, setupToken, allowInsecure);
+      } catch (error) {
+        // Never the error's own text: it can quote the claim address.
+        if (error instanceof SimplefinError && error.kind === "unreachable") {
+          throw unreachable();
+        }
+        throw new ToolError(
+          "bank_token_used",
+          "That setup token was already used or isn't valid. Get a new one from SimpleFIN.",
+        );
+      }
+      connectionId = newGuid();
+      insertSimplefinConnection(this.sql, {
+        id: connectionId,
+        encryptedAccessUrl: await encryptSimplefinAccessUrl(
+          this.env.MASTER_KEY ?? "",
+          this.state.id.toString(),
+          accessUrl,
+        ),
+        createdAt: nowIso(),
+        setupTokenHash,
+      });
+      this.logAudit(bookId, actor, "connect_bank", "Connected SimpleFIN", connectionId);
+    }
+    let accounts: readonly SimplefinAccount[];
+    try {
+      accounts = (
+        await fetchSimplefinAccounts(
+          fetchImpl,
+          accessUrl,
+          undefined,
+          undefined,
+          allowInsecure,
+        )
+      ).accounts;
+    } catch {
+      throw unreachable();
+    }
+    updateSimplefinConnectionAccounts(
+      this.sql,
+      connectionId,
+      Object.fromEntries(accounts.map((account) => [account.id, account.name])),
+    );
+    const linked = new Set(
+      this.bankLinksForBook(bookId).map((link) => link.simplefinAccountId),
+    );
+    return {
+      connection_id: connectionId,
+      bank_accounts: accounts.map((account) => ({
+        simplefin_account_id: account.id,
+        name: account.name,
+        linked: linked.has(account.id),
+      })),
+      eligible_accounts: eligible.map((account) => ({
+        account_id: account.guid,
+        path: accountPathOrGuid(document, account.guid),
+      })),
+    };
+  }
+
+  private async toolCreateBankLink(
+    bookId: string,
+    args: Record<string, unknown>,
+    actor: AuditActor,
+  ): Promise<unknown> {
+    const connectionId = requiredStringArg(args, "connection_id");
+    const simplefinAccountId = requiredStringArg(args, "simplefin_account_id");
+    const accountGuid = requiredStringArg(args, "account_id");
+    const connection = this.rows<{ accounts: string | null }>(
+      "SELECT accounts FROM gcw_simplefin_connections WHERE id = ? LIMIT 1",
+      connectionId,
+    )[0];
+    const names = new Map(
+      Object.entries(
+        JSON.parse(connection?.accounts ?? "{}") as Record<string, string>,
+      ),
+    );
+    // The name is the bank's own, from the connection, never the caller's.
+    const name = names.get(simplefinAccountId);
+    if (name === undefined) {
+      throw new ToolError("not_found", "That bank connection is no longer here.");
+    }
+    const target = (await this.bankLinkTargetAccounts(bookId)).find(
+      (account) => account.guid === accountGuid,
+    );
+    if (!target) {
+      throw new ToolError(
+        "invalid_argument",
+        "Choose a bank account in your book to link to.",
+      );
+    }
+    const existing = this.bankLinksForBook(bookId).find(
+      (link) =>
+        link.connectionId === connectionId &&
+        link.simplefinAccountId === simplefinAccountId,
+    );
+    if (existing) {
+      if (existing.targetAccountGuid === accountGuid) return { link_id: existing.id };
+      throw new ToolError("conflict", `"${name}" is already linked.`);
+    }
+    const linkId = newGuid();
+    insertBankLink(this.sql, {
+      id: linkId,
+      bookId,
+      connectionId,
+      simplefinAccountId,
+      simplefinAccountName: name,
+      targetAccountGuid: target.guid,
+      lastSyncedAt: null,
+      earliestSyncedAt: null,
+      queueStartedAt: null,
+      lastCheckedAt: null,
+      createdAt: nowIso(),
+    });
+    this.logAudit(
+      bookId,
+      actor,
+      "create_bank_link",
+      `Linked bank account "${name}" to "${target.name}"`,
+      linkId,
+    );
+    return { link_id: linkId };
+  }
+
+  private toolDeleteBankLink(
+    bookId: string,
+    linkId: string,
+    actor: AuditActor,
+  ): unknown {
+    const link = this.bankLinksForBook(bookId).find((row) => row.id === linkId);
+    if (!link) {
+      throw new ToolError("not_found", "That bank account is no longer linked.");
+    }
+    const discarded = countPendingRows(this.sql, bookId, "pending", linkId);
+    this.removeBankLink(bookId, link, actor);
+    return { deleted: true, discarded_pending: discarded };
+  }
+
+  private removeBankLink(bookId: string, link: BankLink, actor: AuditActor): void {
+    deletePendingForLink(this.sql, bookId, link.id);
+    deleteBankLink(this.sql, link.id, bookId);
+    deleteSimplefinConnectionIfOrphaned(this.sql, link.connectionId);
+    this.logAudit(
+      bookId,
+      actor,
+      "delete_bank_link",
+      `Deleted bank link "${link.simplefinAccountName}"`,
+      link.id,
     );
   }
 
@@ -27063,18 +27433,7 @@ ${
     const bookId = c.get("bookId");
     const id = c.req.param("id") ?? "";
     const link = this.bankLinksForBook(bookId).find((row) => row.id === id);
-    if (id) deletePendingForLink(this.sql, bookId, id);
-    if (id) deleteBankLink(this.sql, id, bookId);
-    if (link) deleteSimplefinConnectionIfOrphaned(this.sql, link.connectionId);
-    if (link) {
-      this.logAudit(
-        bookId,
-        this.actorForSession(session),
-        "delete_bank_link",
-        `Deleted bank link "${link.simplefinAccountName}"`,
-        id,
-      );
-    }
+    if (link) this.removeBankLink(bookId, link, this.actorForSession(session));
     return c.redirect("/app/settings/bank-accounts");
   }
 
@@ -31186,39 +31545,15 @@ ${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
         "Placeholder accounts group other accounts and cannot receive postings; choose different accounts.",
       );
     }
-    const currency = this.bookById(bookId)?.currency ?? "USD";
     const extension =
       (file.type.split("/")[1] ?? "jpg").replace(/[^a-z0-9]/gi, "") || "jpg";
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const relativePath = await this.receipts.save(bookId, bytes, extension);
-
-    const txGuid = newGuid();
-    document.postTransaction(
-      {
-        currency: { space: "CURRENCY", id: currency },
-        datePosted: gncTimestamp(date),
-        dateEntered: gncTimestamp(date),
-        description,
-        splits: [
-          { accountGuid: expenseAccount, value: amount },
-          { accountGuid: paymentAccount, value: negateMoney(amount) },
-        ],
-      },
-      { transaction: txGuid, splits: [newGuid(), newGuid()] },
-    );
-    document.setTransactionDocLink(txGuid, relativePath);
-    await this.store.save(bookId, document, nowIso());
-    const actor = this.actorForSession(session);
-    this.recordTransactionProvenance(bookId, txGuid, actor, {
-      kind: "receipt",
-      label: "Receipt expense",
-    });
-    this.logAudit(
+    await this.saveReceiptExpense(
       bookId,
-      actor,
-      "create_receipt",
-      `Created receipt expense "${description}" for ${formatMoney(amount, 100n)}`,
-      txGuid,
+      document,
+      { date, description, amount, expenseAccount, paymentAccount },
+      { bytes, extension },
+      this.actorForSession(session),
     );
     const secure = new URL(c.req.url).protocol === "https:";
     c.header(
@@ -31242,6 +31577,51 @@ ${memo ? `<dt>Memo</dt><dd>${escapeHtml(memo)}</dd>` : ""}
       { append: true },
     );
     return c.redirect("/app/receipts");
+  }
+
+  /**
+   * Stores the image, then posts its expense in one save. If the save fails
+   * the image is deleted again, so no receipt is left without a transaction.
+   */
+  private async saveReceiptExpense(
+    bookId: string,
+    document: GncXmlDocument,
+    expense: ReceiptExpense,
+    image: ReceiptImage,
+    actor: AuditActor,
+  ): Promise<string> {
+    const imagePath = await this.receipts.save(bookId, image.bytes, image.extension);
+    try {
+      const { guid } = await this.mcpWrite(
+        bookId,
+        document,
+        false,
+        (doc) => ({
+          guid: postReceiptExpense(doc, expense, {
+            currency: this.bookById(bookId)?.currency ?? "USD",
+            imagePath,
+            newGuid,
+            timestamp: gncTimestamp,
+          }),
+        }),
+        {
+          actor,
+          action: "create_receipt",
+          describe: (result) => ({
+            description: `Created receipt expense "${expense.description}" for ${formatMoney(expense.amount, 100n)}`,
+            refGuid: result.guid,
+          }),
+        },
+      );
+      this.recordTransactionProvenance(bookId, guid, actor, {
+        kind: "receipt",
+        label: "Receipt expense",
+      });
+      return guid;
+    } catch (error) {
+      await this.receipts.delete(bookId, imagePath);
+      throw error;
+    }
   }
 
   private async statementFile(c: BookContext): Promise<Response> {

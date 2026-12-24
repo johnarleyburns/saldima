@@ -23,5 +23,6 @@ export function deleteBook(sql: ExecLike, bookId: string): void {
        SELECT 1 FROM gcw_bank_links WHERE connection_id = gcw_simplefin_connections.id
      )`,
   );
+  sql.exec("DELETE FROM gcw_idempotency WHERE book_id = ?", bookId);
   sql.exec("DELETE FROM gcw_books WHERE id = ?", bookId);
 }

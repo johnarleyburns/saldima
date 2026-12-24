@@ -107,6 +107,8 @@ export const AUDIT_ACTIONS = [
   "unpost_bill",
   "delete_bill",
   "create_receipt",
+  "attach_receipt",
+  "connect_bank",
   "import_book",
   "create_import_batch",
   "commit_import",
