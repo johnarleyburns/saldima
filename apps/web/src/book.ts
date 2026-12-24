@@ -286,6 +286,7 @@ import {
   markPasswordResetTokenUsed,
   upsertPasswordResetAttempt,
 } from "./data-access/password-resets.ts";
+import { createPendingBankTable } from "./data-access/pending-bank.ts";
 import { deleteSavedReport } from "./data-access/saved-reports.ts";
 import {
   insertStatementImport,
@@ -2563,6 +2564,7 @@ export class Book {
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS bank_links_connection_idx ON gcw_bank_links(connection_id)",
     );
+    createPendingBankTable(this.sql);
     // The dedicated Backfill page's own job state (see `backfillNewPage`/
     // `createBackfillJob`/`backfillStep`): an owner-chosen date range split
     // into calendar-month segments, processed one month per request (one
