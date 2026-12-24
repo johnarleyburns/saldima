@@ -39,6 +39,15 @@ Edit this table before the phase begins. The agent follows whatever it says.
 | Auto-lock                            | 5 minutes                                      | I1    |
 | Default assistant                    | Ask the first time                             | I4    |
 
+## First deploy of the archive eraser (O6)
+
+Once, from your own machine, in the repo:
+
+1. `pnpm exec wrangler deploy --config apps/eraser/wrangler.jsonc`
+2. In GitHub, Settings, Variables: add `ERASER_DEPLOYED` with the value `true`.
+
+Later changes deploy themselves. It does nothing until the purge leaves it a record.
+
 ## Turning a flag on
 
 Order: `APPLE_BILLING`, then `ACCOUNT_DELETION`, then `APP_SIGNUP` last, so nobody can join

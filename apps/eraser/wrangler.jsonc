@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The only Worker that may delete from the monthly archive. See src/erase.ts.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "saldima-eraser",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-20",
+  "observability": { "enabled": true },
+  // No address of any kind: it runs on its schedule only.
+  "workers_dev": false,
+  "preview_urls": false,
+  // The main app's own namespace, where it leaves the `erase:` records.
+  "kv_namespaces": [{ "binding": "KV", "id": "354373cf643b456c8a58a8e69460bb2b" }],
+  "r2_buckets": [{ "binding": "BOOK_ARCHIVE", "bucket_name": "saldima-book-archive" }],
+  // After the purge at 03:00 and the monthly archive at 04:00.
+  "triggers": { "crons": ["0 5 * * *"] }
+}

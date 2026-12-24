@@ -234,7 +234,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       _Test:_ before seven days nothing is deleted; after, no key with the tenant id remains
       in primary, backups or KV; **a second tenant is byte for byte untouched**; a crash after
       each step then a re-run finishes; an undone request is never purged.
-- [ ] **W7.4 `saldima-eraser` Worker.** `apps/eraser/`, its own Wrangler config, archive
+- [x] **W7.4 `saldima-eraser` Worker.** `apps/eraser/`, its own Wrangler config, archive
       bucket and the deletion records only, daily cron. Add its deploy job; the owner runs the
       first deploy.
       _Test:_ deletes only the listed account's prefix; refuses a storage id that is not
