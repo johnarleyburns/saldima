@@ -17,7 +17,11 @@ import { accountRowPaths } from "./account-view.ts";
 import { type BookFreshness, type Freshness, NEVER } from "./freshness.ts";
 import { ToolError } from "./mcp-errors.ts";
 import { receiptPath } from "./receipt-image.ts";
-import { accountSummaryFromTotals, type ReportAccount } from "./reports.ts";
+import {
+  accountSummaryFromTotals,
+  incomeStatementFromTotals,
+  type ReportAccount,
+} from "./reports.ts";
 
 /**
  * The iPhone app's two read-everything calls. Pure: `Book` supplies the
@@ -81,21 +85,29 @@ function ownBalance(
   return total;
 }
 
+/** What each account moved since `from`, without closing entries. */
+interface IncomeSoFar {
+  readonly from: string;
+  readonly byAccount: ReadonlyMap<string, Money>;
+}
+
 /** Where GnuCash, and our own imports, put money nobody has placed yet. */
 const UNPLACED = /^(imbalance|orphan)(-[a-z]{3})?$/i;
 
 /**
  * What the account tree's main groups hold, the way people read them. Money
- * nobody has placed is shown by itself, whatever type its account has.
+ * nobody has placed is shown by itself, whatever type its account has. Balances
+ * are as they stand; income and expenses only make sense for a period.
  */
 function mainGroups(
   accounts: readonly CompanionAccount[],
   converted: ReadonlyMap<string, Money>,
+  income: IncomeSoFar,
 ) {
-  let [assets, liabilities, equity, income, expenses, imbalance] = Array.from(
-    { length: 6 },
-    () => money(0n),
-  ) as [Money, Money, Money, Money, Money, Money];
+  let assets = money(0n);
+  let liabilities = money(0n);
+  let equity = money(0n);
+  let imbalance = money(0n);
   for (const { guid, name, account_type: type } of accounts) {
     const value = converted.get(guid);
     if (!value) continue;
@@ -104,17 +116,20 @@ function mainGroups(
     else if (isLiabilityAccountType(type))
       liabilities = subtractMoney(liabilities, value);
     else if (type === "EQUITY") equity = subtractMoney(equity, value);
-    else if (type === "INCOME") income = subtractMoney(income, value);
-    else if (type === "EXPENSE") expenses = addMoney(expenses, value);
   }
+  const year = incomeStatementFromTotals(
+    accounts.filter(({ name }) => !UNPLACED.test(name.trim())),
+    income.byAccount,
+  );
   return {
     assets: formatMoney(assets, CENTS),
     liabilities: formatMoney(liabilities, CENTS),
     equity: formatMoney(equity, CENTS),
-    income: formatMoney(income, CENTS),
-    expenses: formatMoney(expenses, CENTS),
-    net_profit: formatMoney(subtractMoney(income, expenses), CENTS),
+    income: formatMoney(year.revenue, CENTS),
+    expenses: formatMoney(year.expenses, CENTS),
+    net_profit: formatMoney(year.netIncome, CENTS),
     imbalance: formatMoney(imbalance, CENTS),
+    income_from: income.from,
   };
 }
 
@@ -140,6 +155,7 @@ export function overview(
       readonly byAccount: ReadonlyMap<string, Freshness>;
       readonly book: BookFreshness;
     };
+    readonly income: IncomeSoFar;
   },
 ) {
   const bookCurrency: CommodityRef = { space: "CURRENCY", id: input.book.currency };
@@ -194,7 +210,7 @@ export function overview(
     }
   }
 
-  const groups = mainGroups(accounts, converted);
+  const groups = mainGroups(accounts, converted, input.income);
   const byGuid = new Map(accounts.map((account) => [account.guid, account]));
   const paths = accountRowPaths(accounts);
   return {

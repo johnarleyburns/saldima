@@ -11959,7 +11959,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       .flatMap((link) => link.lastCheckedAt ?? link.lastSyncedAt ?? [])
       .sort();
     const now = nowIso();
-    return overview(document, await this.visibleAccountRows(bookId), {
+    const accounts = await this.visibleAccountRows(bookId);
+    const year = { from: yearRange(now).from, to: now.slice(0, 10) };
+    return overview(document, accounts, {
       book: { id: book.id, name: book.name, currency: book.currency },
       today: now.slice(0, 10),
       generatedAt: now,
@@ -11970,6 +11972,10 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         last_synced_at: checked.at(-1) ?? null,
       },
       freshness: this.freshnessOf(bookId, document),
+      income: {
+        from: year.from,
+        byAccount: await this.periodActivityTotals(bookId, accounts, year),
+      },
     });
   }
 

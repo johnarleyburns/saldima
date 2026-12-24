@@ -60,6 +60,32 @@ async function sale(t: Book, date: string, amount: string, docLink = "") {
 }
 
 describe("MCP overview, activity and receipts", () => {
+  it("counts this year's income the way the income statement does", async () => {
+    const t = await book("tenant-mcp-this-year");
+    const year = new Date().getUTCFullYear();
+    const from = `${year}-01-01`;
+    await sale(t, `${year - 1}-12-31`, "50.00");
+    await sale(t, from, "20.00");
+    const page = await request(t.stub, "/app/accounts", {
+      headers: { cookie: t.cookie },
+    });
+    const equity = accountGuid(await page.text(), "Equity");
+    // Closing the books empties the accounts. It does not undo the year.
+    const closed = await t.call("close_book", {
+      date: from,
+      income_equity_account_id: equity,
+      expense_equity_account_id: equity,
+    });
+    expect(closed.isError, JSON.stringify(closed)).toBeFalsy();
+    expect((await t.ok("get_overview")).summary).toMatchObject({
+      assets: "70.00",
+      income: "20.00",
+      expenses: "0.00",
+      net_profit: "20.00",
+      income_from: from,
+    });
+  });
+
   it("says when the bank last updated each account and when it was reconciled", async () => {
     const t = await book("tenant-mcp-freshness");
     const never = {
