@@ -6,6 +6,7 @@ import {
   newGuid,
   parseMoney,
   readBookXmlText,
+  subtractMoney,
   writeGnuCashXml,
 } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
@@ -78,6 +79,19 @@ function fresh(document: GncXmlDocument) {
   return { byAccount, book: { ...book, changed_at: null, closed_through: null } };
 }
 
+/** What income and expense accounts moved since January 1, 2026. */
+function thisYear(document: GncXmlDocument) {
+  return new Map(
+    rows(document).map(({ guid }) => [
+      guid,
+      subtractMoney(
+        document.accountBalanceAsOf(guid, "2026-06-30"),
+        document.accountBalanceAsOf(guid, "2025-12-31"),
+      ),
+    ]),
+  );
+}
+
 function read(document: GncXmlDocument, linked: readonly string[] = []) {
   const result = overview(document, rows(document), {
     book: { id: "book-1", name: "Test", currency: "USD" },
@@ -86,6 +100,7 @@ function read(document: GncXmlDocument, linked: readonly string[] = []) {
     linkedAccounts: new Set(linked),
     bank: { links: linked.length, pending: 0, last_synced_at: null },
     freshness: fresh(document),
+    income: { from: "2026-01-01", byAccount: thisYear(document) },
   });
   expectMatchesContract("get_overview", result);
   return result;
@@ -197,18 +212,24 @@ describe("overview", () => {
     pair(bank, sales, "1000.00");
     pair(rent, card, "300.00");
     pair(bank, imbalance, "12.50");
+    // Last year's sale is in the bank, but it is not this year's income.
+    post("2025-12-31", "Old", [
+      [bank, "80.00"],
+      [sales, "-80.00"],
+    ]);
     const { summary, totals } = read(document);
     expect(summary).toEqual({
-      assets: "1512.50",
+      assets: "1592.50",
       liabilities: "300.00",
       equity: "500.00",
       income: "1000.00",
       expenses: "300.00",
       net_profit: "700.00",
+      income_from: "2026-01-01",
       imbalance: "-12.50",
     });
     // Net worth still counts it, as the website does.
-    expect(totals).toMatchObject({ assets: "1500.00", net_worth: "1200.00" });
+    expect(totals).toMatchObject({ assets: "1580.00", net_worth: "1280.00" });
   });
 
   it("finds an imbalance kept under equity too, but not in a name that only begins like one", () => {
@@ -253,6 +274,7 @@ describe("overview", () => {
       linkedAccounts: new Set(),
       bank: { links: 0, pending: 0, last_synced_at: null },
       freshness: fresh(document),
+      income: { from: "2026-01-01", byAccount: thisYear(document) },
     });
     expectMatchesContract("get_overview", result);
     expect(result.accounts.length).toBeGreaterThan(20);

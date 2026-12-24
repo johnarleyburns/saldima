@@ -83,7 +83,8 @@
           "income": "0.00",
           "expenses": "0.00",
           "net_profit": "0.00",
-          "imbalance": "0.00"
+          "imbalance": "0.00",
+          "income_from": "2025-01-23"
         },
         "accounts": [
           {
@@ -787,7 +788,8 @@
           "income": "0.00",
           "expenses": "130.37",
           "net_profit": "-130.37",
-          "imbalance": "0.00"
+          "imbalance": "0.00",
+          "income_from": "2025-01-23"
         },
         "accounts": [
           {
@@ -1233,7 +1235,8 @@
           "income": "0.00",
           "expenses": "0.00",
           "net_profit": "0.00",
-          "imbalance": "0.00"
+          "imbalance": "0.00",
+          "income_from": "2025-01-23"
         },
         "accounts": [
           {
@@ -1754,7 +1757,8 @@
           "income": "0.00",
           "expenses": "130.37",
           "net_profit": "-130.37",
-          "imbalance": "0.00"
+          "imbalance": "0.00",
+          "income_from": "2025-01-23"
         },
         "accounts": [
           {

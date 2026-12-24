@@ -122,7 +122,7 @@
           },
           "summary": {
             "type": "object",
-            "description": "The book's main groups, in its own currency, over all time, as the account tree shows them",
+            "description": "The book's main groups, in its own currency. Balances are as they stand. Income, expenses and net profit cover this year so far, without closing entries, as the income statement shows them.",
             "properties": {
               "assets": {
                 "type": "string",
@@ -141,12 +141,12 @@
               },
               "income": {
                 "type": "string",
-                "description": "Earned, as a positive number",
+                "description": "Earned since income_from, as a positive number",
                 "pattern": "^-?\\d+(\\.\\d+)?$"
               },
               "expenses": {
                 "type": "string",
-                "description": "Spent, as a positive number",
+                "description": "Spent since income_from, as a positive number",
                 "pattern": "^-?\\d+(\\.\\d+)?$"
               },
               "net_profit": {
@@ -158,6 +158,11 @@
                 "type": "string",
                 "description": "What sits in the top-level Imbalance and Orphan accounts, in GnuCash's raw sign. Anything but zero needs fixing.",
                 "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "income_from": {
+                "type": "string",
+                "description": "YYYY-MM-DD: the first day income, expenses and net profit cover",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
               }
             },
             "required": [
@@ -167,7 +172,8 @@
               "income",
               "expenses",
               "net_profit",
-              "imbalance"
+              "imbalance",
+              "income_from"
             ]
           },
           "accounts": {
@@ -368,7 +374,8 @@
             "income": "48210.00",
             "expenses": "36638.55",
             "net_profit": "11571.45",
-            "imbalance": "0.00"
+            "imbalance": "0.00",
+            "income_from": "2026-01-01"
           },
           "accounts": [
             {
