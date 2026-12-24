@@ -143,6 +143,11 @@ export function renamePasskey(
   );
 }
 
+/** Everything a lost device could still sign in with. */
+export function deleteAllPasskeysForUser(sql: SqlLike, userId: string): void {
+  sql.exec("DELETE FROM gcw_passkeys WHERE user_id = ?", userId);
+}
+
 export function deletePasskey(
   sql: SqlLike,
   userId: string,

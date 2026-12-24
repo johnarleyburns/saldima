@@ -57,7 +57,8 @@ import {
   readPasskeyAnswer,
 } from "./passkey-signin.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
-import { SIGNUP_PATH, SignupFlow } from "./signup-flow.ts";
+import { RECOVER_PATH, RecoverFlow } from "./recover-flow.ts";
+import { SIGNUP_PATH, SignupFlow, type SignupHost } from "./signup-flow.ts";
 import { epochMs, isoAfter, isoAfterSeconds, nowIso } from "./time/system-clock.ts";
 
 const REGISTER_MAX_REDIRECT_URIS = 10;
@@ -258,21 +259,30 @@ function gatewayFormPage(title: string, body: string): Response {
 
 export class McpGateway {
   private readonly signup: SignupFlow;
+  private readonly recover: RecoverFlow;
 
   constructor(
     private readonly state: DurableObjectStateLike,
     private readonly env: McpGatewayEnv,
   ) {
     this.migrate();
-    this.signup = new SignupFlow(this.sql, env, {
+    const host: SignupHost = {
       refuseRequest: (origin, search) => {
         const request = this.authorizeRequest(
           new URL(`${origin}/oauth/authorize${search}`),
         );
         return "error" in request ? request.error : null;
       },
-      tenantsForEmail: async (email) =>
-        (await this.resolveByEmail(email)).map((record) => record.tenantId),
+      booksForEmail: (email) => this.resolveByEmail(email),
+      askBook: (book, path, body) =>
+        this.tenantFetch({ ...book, email: null }, path, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${this.env.PROVISION_SECRET ?? ""}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        }),
       finish: (origin, search, account) => {
         const request = this.authorizeRequest(
           new URL(`${origin}/oauth/authorize${search}`),
@@ -285,11 +295,15 @@ export class McpGateway {
           userId,
           email,
           bookName,
-          `<p>Your book is ready. To use it, <a href="https://${escapeHtml(host)}/app" target="_blank" rel="noopener">choose how to pay</a>. First, finish connecting:</p>`,
+          account.isNew
+            ? `<p>Your book is ready. To use it, <a href="https://${escapeHtml(host)}/app" target="_blank" rel="noopener">choose how to pay</a>. First, finish connecting:</p>`
+            : "",
         );
       },
       page: gatewayFormPage,
-    });
+    };
+    this.signup = new SignupFlow(this.sql, env, host);
+    this.recover = new RecoverFlow(this.sql, env, host);
   }
 
   private get sql(): SqlStorageLike {
@@ -419,15 +433,22 @@ export class McpGateway {
     if (path === "/oauth/passkey" && request.method === "POST") {
       return this.submitPasskey(request, url);
     }
-    if (path.startsWith(SIGNUP_PATH) && request.method === "POST") {
-      if (!featureEnabled(this.env, "APP_SIGNUP")) {
+    if (path === RECOVER_PATH && request.method === "GET") {
+      const request = url.search ? this.authorizeRequest(url) : null;
+      if (request && "error" in request) return request.error;
+      return this.recover.startPage(url.search);
+    }
+    const recovering = path.startsWith(`${RECOVER_PATH}/`);
+    if ((recovering || path.startsWith(SIGNUP_PATH)) && request.method === "POST") {
+      if (!recovering && !featureEnabled(this.env, "APP_SIGNUP")) {
         return new Response("Not found", { status: 404 });
       }
       if (!sameOrigin(request)) return new Response("Forbidden", { status: 403 });
       const body = request.headers.get("content-type")?.includes("application/json")
         ? parseJsonObject(await request.text())
         : await parseFormBody(request);
-      return this.signup.handle(url, body ?? {}, clientIp(request), epochMs());
+      const flow = recovering ? this.recover : this.signup;
+      return flow.handle(url, body ?? {}, clientIp(request), epochMs());
     }
     if (path === "/oauth/authorize/decision" && request.method === "POST") {
       return this.authorizeDecision(request);
@@ -610,6 +631,7 @@ ${bookField}
 <input id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" placeholder="Reviewer demo accounts may leave this blank">
 <div class="actions"><button type="submit">Continue</button></div>
 </form>
+<p><a href="${RECOVER_PATH}${escapeHtml(search)}">Lost your passkey?</a></p>
 <p>New to Saldima? <a href="${joinLink}">Create an account</a></p>
 ${demoForm}
 <p class="muted"><a href="https://saldima.com/">Saldima</a> · your book data stays in your own isolated Saldima book.</p>`,

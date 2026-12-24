@@ -23,6 +23,11 @@ export function deleteOauthToken(sql: ExecLike, accessTokenHash: string): void {
   sql.exec("DELETE FROM gcw_oauth_tokens WHERE access_token_hash = ?", accessTokenHash);
 }
 
+/** Signs a person out of every app and assistant. */
+export function deleteAllOauthTokensForUser(sql: ExecLike, userId: string): void {
+  sql.exec("DELETE FROM gcw_oauth_tokens WHERE user_id = ?", userId);
+}
+
 /**
  * `switch_book`'s write: which book this one access token's MCP tool calls
  * operate on from now on (see `resolveMcpBookId` in `book.ts`). Scoped to

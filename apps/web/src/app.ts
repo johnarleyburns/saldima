@@ -298,6 +298,7 @@ ${passkeySignInForm("/signin/passkey", "/signin/passkey-challenge")}
 <button type="submit">Send</button>
 </form>
 </details>
+<p class="muted"><a href="https://mcp.saldima.com/oauth/recover">Lost your passkey?</a></p>
 <p class="muted">New here? <a href="/signup">Start a book</a></p>
 </main></body></html>`;
 }
