@@ -171,7 +171,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       assertion verification, DER to raw. No new runtime dependency.
       _Test:_ sign real assertions in the test with WebCrypto keys. Reject wrong origin, RP
       id, type, expired or altered challenge, missing UV, bad signature, stale counter.
-- [ ] **W5.2 Add a passkey in Settings. E2E.** `gcw_passkeys`, `gcw_used_challenges`, the
+- [x] **W5.2 Add a passkey in Settings. E2E.** `gcw_passkeys`, `gcw_used_challenges`, the
       `passkey:` KV map, `src/client/passkey.ts` in `build-client.mjs`, Settings, Security:
       add, name, remove. An account must keep at least one way to sign in.
       _Test:_ Playwright's virtual authenticator adds one; removing the last way is refused.

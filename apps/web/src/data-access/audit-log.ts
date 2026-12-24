@@ -154,6 +154,8 @@ export const AUDIT_ACTIONS = [
   "match_bank_transaction",
   "restore_version",
   "change_password",
+  "add_passkey",
+  "remove_passkey",
   "revoke_mcp_connection",
 ] as const;
 

@@ -42,6 +42,7 @@
         "MCP_HOST": "mcp.saldima.com",
         // Public: Apple serves it with every app this team signs.
         "APPLE_TEAM_ID": "3264Y8YUGV",
+        "PASSKEY_RP_ID": "saldima.com",
         "MCP_PUBLIC_URL": "https://mcp.saldima.com/mcp",
         "REVIEWER_DEMO_HOST": "reviewer-demo.saldima.com",
         "DEMO_HOST": "demo.saldima.com",
