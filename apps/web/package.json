@@ -5,6 +5,7 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "dependencies": {
+    "@cfworker/json-schema": "^4.1.9",
     "@saldima/crypto": "workspace:*",
     "@saldima/gnucash": "workspace:*",
     "@saldima/importers": "workspace:*",

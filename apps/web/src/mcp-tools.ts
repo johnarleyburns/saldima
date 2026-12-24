@@ -64,6 +64,7 @@ import {
   investmentLotsReport,
   priceScatterReport,
 } from "./investment-reports.ts";
+import { companionToolDefinitions } from "./mcp-companion-tools.ts";
 import {
   averageBalanceReport,
   type BusinessSummaryKind,
@@ -151,6 +152,7 @@ export interface RawMcpToolDefinition {
 
 export interface McpToolDefinition extends RawMcpToolDefinition {
   readonly title: string;
+  readonly outputSchema?: Readonly<Record<string, unknown>>;
   readonly annotations: McpToolAnnotations;
 }
 
@@ -5014,8 +5016,8 @@ const TOOL_METADATA = {
   { title: string; readOnly: boolean; destructive: boolean }
 >;
 
-export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] =
-  RAW_TOOL_DEFINITIONS.map((tool) => {
+export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
+  ...RAW_TOOL_DEFINITIONS.map((tool) => {
     const metadata = TOOL_METADATA[tool.name];
     return {
       ...tool,
@@ -5026,7 +5028,9 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] =
         openWorldHint: tool.name === "fetch_quotes",
       },
     };
-  });
+  }),
+  ...companionToolDefinitions("public"),
+];
 
 export function toolListAccounts(
   document: GncXmlDocument,

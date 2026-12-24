@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@cfworker/json-schema": "^4.1.9",
     "@saldima/gnucash": "workspace:*",
     "@saldima/importers": "workspace:*"
   }

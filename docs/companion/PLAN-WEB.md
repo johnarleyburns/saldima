@@ -95,12 +95,12 @@ This fixes a live data-loss bug. Do not reorder it behind anything else.
       it is null, the first sync looks back 90 days, then sets it.
       _Test:_ a link last synced yesterday, with a bank transaction from 40 days ago that is
       not in the book: it appears. The next sync asks for the normal window.
-- [ ] **W2.5 Read and sync tools.** `list_bank_links`, `sync_bank_links`,
+- [x] **W2.5 Read and sync tools.** `list_bank_links`, `sync_bank_links`,
       `list_pending_bank_transactions`. Extract the shared sync code so the web route and
       the tool call the same function. 15-minute throttle on success only.
       _Test:_ contract match for each; one failing bank does not stop the others; a sync
       within 15 minutes makes no request; a failed sync can be retried at once.
-- [ ] **W2.6 Commit tool.** `commit_pending_bank_transactions` through `mcpWrite`, in one
+- [x] **W2.6 Commit tool.** `commit_pending_bank_transactions` through `mcpWrite`, in one
       save. Validate every item before writing any.
       _Test:_ import, match, skip and restore; a bad third item leaves all rows and the book
       untouched; a repeat answers `already_done`; matching a different amount is a

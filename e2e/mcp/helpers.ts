@@ -428,6 +428,10 @@ export async function listTools(
  * named in `UNEXERCISED_TOOL_NAMES` below, never silently ignored.
  */
 export const EXERCISED_TOOL_NAMES: readonly string[] = [
+  "list_bank_links",
+  "sync_bank_links",
+  "list_pending_bank_transactions",
+  "commit_pending_bank_transactions",
   "account_summary",
   "add_bill_line",
   "add_invoice_line",

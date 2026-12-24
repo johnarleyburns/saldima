@@ -168,6 +168,17 @@ import {
 import { bookTotals, rolledUpTotals } from "./balances.ts";
 import { toFetchedBankRows, toImportRow } from "./bank-queue.ts";
 import {
+  applyReview,
+  decodePendingCursor,
+  encodePendingCursor,
+  type PendingItem,
+  pendingItem,
+  planReview,
+  type ReviewItem,
+  type ReviewStep,
+  reportedStatus,
+} from "./bank-review.ts";
+import {
   applyBillingUpdate,
   billingExemptPath,
   createBillingPortalSession,
@@ -241,6 +252,7 @@ import {
   insertSimplefinConnection,
   markBankLinkQueueStarted,
   type SimplefinConnection,
+  updateBankLinkCheckedAt,
   updateBankLinkEarliestSyncedAt,
   updateBankLinkSyncedAt,
 } from "./data-access/bank-links.ts";
@@ -290,10 +302,13 @@ import {
 } from "./data-access/password-resets.ts";
 import {
   countByLink as countPendingByLink,
+  countRows as countPendingRows,
   createPendingBankTable,
   deletePendingForLink,
   listPending,
+  pendingBankRow,
   resolve as resolvePendingBankRow,
+  restore as restorePendingBankRow,
   upsertFetched,
 } from "./data-access/pending-bank.ts";
 import { deleteSavedReport } from "./data-access/saved-reports.ts";
@@ -327,7 +342,8 @@ import {
   investmentLotsReport,
   priceScatterReport,
 } from "./investment-reports.ts";
-import { isExpectedToolError, toolErrorResult } from "./mcp-errors.ts";
+import { checkCompanionArguments } from "./mcp-companion-tools.ts";
+import { isExpectedToolError, ToolError, toolErrorResult } from "./mcp-errors.ts";
 import { isAllowedOauthRedirectUri } from "./mcp-gateway-shared.ts";
 import { toolSuccessResult } from "./mcp-result.ts";
 import {
@@ -1458,6 +1474,8 @@ const SIMPLEFIN_TARGET_TYPES = new Set(["BANK"]);
  * bound on how far back we ask, never a guarantee of what comes back.
  */
 const SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS = 365 * 24 * 60 * 60;
+/** An app or assistant asking again this soon gets no new bank request. */
+const BANK_SYNC_THROTTLE_SECONDS = 15 * 60;
 /** One-time lookback for a link from before the review queue; see `BankLink.queueStartedAt`. */
 const SIMPLEFIN_RECOVERY_LOOKBACK_SECONDS = 90 * 24 * 60 * 60;
 
@@ -2552,6 +2570,7 @@ export class Book {
         last_synced_at TEXT,
         earliest_synced_at TEXT,
         queue_started_at TEXT,
+        last_checked_at TEXT,
         created_at TEXT NOT NULL
       )`,
     );
@@ -2579,6 +2598,7 @@ export class Book {
       "CREATE INDEX IF NOT EXISTS bank_links_connection_idx ON gcw_bank_links(connection_id)",
     );
     this.addColumn("gcw_bank_links", "queue_started_at TEXT");
+    this.addColumn("gcw_bank_links", "last_checked_at TEXT");
     createPendingBankTable(this.sql);
     // The dedicated Backfill page's own job state (see `backfillNewPage`/
     // `createBackfillJob`/`backfillStep`): an owner-chosen date range split
@@ -6081,6 +6101,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     actor: AuditActor,
     fetchImpl: (url: string, init?: RequestInit) => Promise<Response>,
   ): Promise<unknown> {
+    checkCompanionArguments(name, args);
     if (name === "list_books") {
       return toolListBooks(this.bookRows(), bookId);
     }
@@ -6251,6 +6272,14 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         if (!data) throw new GncXmlError("book not found");
         return toolEquityStatement(document, data.report);
       }
+      case "list_bank_links":
+        return this.toolListBankLinks(bookId, document);
+      case "sync_bank_links":
+        return this.toolSyncBankLinks(bookId, args, actor, fetchImpl as typeof fetch);
+      case "list_pending_bank_transactions":
+        return this.toolListPendingBankRows(bookId, document, args);
+      case "commit_pending_bank_transactions":
+        return this.toolCommitPendingBankRows(bookId, document, args, actor);
       case "list_lots": {
         const accountId = stringArg(args, "account_id");
         const openOnly = booleanArg(args, "open_only");
@@ -11132,6 +11161,252 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
   }
 
+  private toolListBankLinks(bookId: string, document: GncXmlDocument): unknown {
+    const waiting = countPendingByLink(this.sql, bookId);
+    return {
+      links: this.bankLinksForBook(bookId).map((link) => ({
+        id: link.id,
+        bank_account_name: link.simplefinAccountName,
+        account_id: link.targetAccountGuid,
+        account_name:
+          document.account(link.targetAccountGuid)?.name ?? "(deleted account)",
+        last_synced_at: link.lastCheckedAt ?? link.lastSyncedAt,
+        history_since: link.earliestSyncedAt,
+        pending: waiting.get(link.id) ?? 0,
+      })),
+    };
+  }
+
+  /**
+   * Refreshes links one after another; a bank that fails never stops the
+   * others. A link the bank answered for in the last 15 minutes is left
+   * alone, but a failed one can be tried again at once.
+   */
+  private async toolSyncBankLinks(
+    bookId: string,
+    args: Record<string, unknown>,
+    actor: AuditActor,
+    fetchImpl: typeof fetch,
+  ): Promise<unknown> {
+    const all = this.bankLinksForBook(bookId);
+    const ids = args.link_ids as readonly string[] | undefined;
+    const links = ids ? all.filter((link) => ids.includes(link.id)) : all;
+    if (ids?.some((id) => !all.some((link) => link.id === id))) {
+      throw new ToolError("not_found", "That bank account is no longer linked.");
+    }
+    const recent = isoAfterSeconds(-BANK_SYNC_THROTTLE_SECONDS);
+    const results: Array<Record<string, unknown>> = [];
+    for (const link of links) {
+      if (link.lastCheckedAt !== null && link.lastCheckedAt > recent) {
+        results.push({
+          link_id: link.id,
+          status: "skipped_recent",
+          new: 0,
+          message: null,
+        });
+        continue;
+      }
+      const outcome = (await this.accountByGuid(link.targetAccountGuid, bookId))
+        ? await this.fetchBankLink(
+            bookId,
+            link,
+            this.incrementalStartDateSeconds(link),
+            fetchImpl,
+          )
+        : {
+            ok: false as const,
+            message: "That linked account no longer exists. Unlink and link a new one.",
+          };
+      if (outcome.ok) {
+        this.logAudit(
+          bookId,
+          actor,
+          "sync_bank_link",
+          `Synced bank account "${link.simplefinAccountName}"`,
+          link.id,
+        );
+      }
+      results.push(
+        outcome.ok
+          ? {
+              link_id: link.id,
+              status: "synced",
+              new: outcome.added,
+              message: outcome.warning ?? null,
+            }
+          : { link_id: link.id, status: "failed", new: 0, message: outcome.message },
+      );
+    }
+    return { results, pending: countPendingRows(this.sql, bookId, "pending") };
+  }
+
+  private async toolListPendingBankRows(
+    bookId: string,
+    document: GncXmlDocument,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const linkId = stringArg(args, "link_id");
+    const links = new Map(this.bankLinksForBook(bookId).map((link) => [link.id, link]));
+    if (linkId !== undefined && !links.has(linkId)) {
+      throw new ToolError("not_found", "That bank account is no longer linked.");
+    }
+    const status = stringArg(args, "status") === "skipped" ? "skipped" : "pending";
+    const limit = numberArg(args, "limit") ?? 50;
+    const cursor = stringArg(args, "cursor");
+    const rows = listPending(this.sql, {
+      bookId,
+      status,
+      limit: limit + 1,
+      ...(linkId !== undefined ? { linkId } : {}),
+      ...(cursor !== undefined ? { after: decodePendingCursor(cursor) } : {}),
+    });
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    const postable = new Set(
+      (await this.importAccounts(bookId)).map((row) => row.guid),
+    );
+    const rules = this.rows<{ mapping_json: string }>(
+      "SELECT mapping_json FROM gcw_import_maps WHERE book_id = ? ORDER BY created_at DESC",
+      bookId,
+    ).flatMap((row) => this.parseImportMapJson(row.mapping_json).payeeRules);
+    const history = new Map<string, PastPosting[]>();
+    const items: PendingItem[] = [];
+    for (const row of page) {
+      const accountGuid = links.get(row.linkId)?.targetAccountGuid;
+      if (accountGuid === undefined) continue;
+      let past = history.get(accountGuid);
+      if (!past) {
+        past = await this.importHistoryPostings(bookId, accountGuid);
+        history.set(accountGuid, past);
+      }
+      items.push(
+        pendingItem(document, row, accountGuid, { rules, history: past, postable }),
+      );
+    }
+    return {
+      items,
+      total: countPendingRows(this.sql, bookId, status, linkId),
+      next_cursor: rows.length > limit && last ? encodePendingCursor(last) : null,
+    };
+  }
+
+  private async toolCommitPendingBankRows(
+    bookId: string,
+    document: GncXmlDocument,
+    args: Record<string, unknown>,
+    actor: AuditActor,
+  ): Promise<unknown> {
+    const items = args.items as readonly ReviewItem[];
+    const dryRun = booleanArg(args, "dry_run") ?? false;
+    const links = new Map(this.bankLinksForBook(bookId).map((link) => [link.id, link]));
+    const postable = new Set(
+      (await this.importAccounts(bookId)).map((row) => row.guid),
+    );
+    const steps = planReview(document, items, {
+      row: (id) => pendingBankRow(this.sql, bookId, id),
+      accountForLink: (id) => {
+        const guid = links.get(id)?.targetAccountGuid;
+        return guid !== undefined && document.account(guid) ? guid : null;
+      },
+      postable,
+    });
+    // No `await` between checking the rows above and claiming the links here,
+    // so a second request cannot plan the same import in between.
+    const claimed = [...new Set(steps.map((step) => step.row.linkId))];
+    if (!dryRun && claimed.some((id) => this.importsInFlight.has(id))) {
+      throw new ToolError(
+        "conflict",
+        "An import from this bank is still being saved. Try again in a moment.",
+      );
+    }
+    if (!dryRun) for (const id of claimed) this.importsInFlight.add(id);
+    try {
+      const options = {
+        currency: this.bookById(bookId)?.currency ?? "USD",
+        newGuid,
+        timestamp: gncTimestamp,
+      };
+      const writes = steps.some(
+        (step) =>
+          !step.done && (step.item.action === "import" || step.item.action === "match"),
+      );
+      const transactions = writes
+        ? (
+            await this.mcpWrite(bookId, document, dryRun, (doc) => ({
+              transactions: applyReview(doc, steps, options),
+            }))
+          ).transactions
+        : applyReview(document, steps, options);
+      if (!dryRun) this.settleReview(bookId, steps, transactions, links, actor);
+      return {
+        results: steps.map((step) => ({
+          id: step.row.id,
+          status: reportedStatus(step),
+          // A preview's transaction was never saved, so its id means nothing.
+          transaction_id:
+            dryRun && !step.done && step.item.action === "import"
+              ? null
+              : (transactions.get(step.row.id) ?? null),
+        })),
+        pending: countPendingRows(this.sql, bookId, "pending"),
+        dry_run: dryRun,
+      };
+    } finally {
+      if (!dryRun) for (const id of claimed) this.importsInFlight.delete(id);
+    }
+  }
+
+  /** Settles the queue and writes the trail, once the book itself is saved. */
+  private settleReview(
+    bookId: string,
+    steps: readonly ReviewStep[],
+    transactions: ReadonlyMap<string, string>,
+    links: ReadonlyMap<string, BankLink>,
+    actor: AuditActor,
+  ): void {
+    const now = nowIso();
+    for (const { item, row, done } of steps) {
+      if (done) continue;
+      if (item.action === "restore") {
+        restorePendingBankRow(this.sql, bookId, row.id);
+        continue;
+      }
+      const transactionGuid = transactions.get(row.id) ?? null;
+      resolvePendingBankRow(this.sql, {
+        bookId,
+        id: row.id,
+        status:
+          item.action === "import"
+            ? "imported"
+            : item.action === "match"
+              ? "matched"
+              : "skipped",
+        transactionGuid,
+        now,
+      });
+      if (transactionGuid === null) continue;
+      const bank = links.get(row.linkId)?.simplefinAccountName ?? "";
+      const source = `SimpleFIN bank sync for "${bank}"`;
+      if (item.action === "import") {
+        this.recordTransactionProvenance(bookId, transactionGuid, actor, {
+          kind: "bank_link",
+          label: source,
+          ref: row.linkId,
+          enteredAt: now,
+        });
+      }
+      this.logAudit(
+        bookId,
+        actor,
+        item.action === "import" ? "import_transaction" : "match_bank_transaction",
+        item.action === "import"
+          ? `Imported transaction "${row.payee}" on ${row.date} from ${source}`
+          : `Matched bank transaction "${row.payee}" on ${row.date} from ${source}`,
+        transactionGuid,
+      );
+    }
+  }
+
   /**
    * Runs `fn` atomically: a wrong or failed tool call must leave both the
    * cached live document and its counters exactly as they were. `dry_run`
@@ -11965,7 +12240,7 @@ ${this.renderAccountTree(node.children, depth + 1, balances, limitWarnings)}
     bookId: string,
     link: BankLink,
     rows: readonly ImportRow[],
-  ): Promise<void> {
+  ): Promise<number> {
     const document = await this.store.get(bookId);
     const alreadyInBook = new Map<string, string>();
     for (const transaction of document?.transactionsMatching({
@@ -11976,7 +12251,7 @@ ${this.renderAccountTree(node.children, depth + 1, balances, limitWarnings)}
       }
     }
     const now = nowIso();
-    upsertFetched(this.sql, {
+    const added = upsertFetched(this.sql, {
       bookId,
       linkId: link.id,
       rows: toFetchedBankRows(rows),
@@ -11995,6 +12270,7 @@ ${this.renderAccountTree(node.children, depth + 1, balances, limitWarnings)}
         now,
       });
     }
+    return added;
   }
 
   /** Stages every row waiting on this link for the web review page. */
@@ -25820,11 +26096,12 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
       last_synced_at: string | null;
       earliest_synced_at: string | null;
       queue_started_at: string | null;
+      last_checked_at: string | null;
       created_at: string;
     }>(
       `SELECT id, book_id, connection_id, simplefin_account_id, simplefin_account_name,
               target_account_guid, last_synced_at, earliest_synced_at, queue_started_at,
-              created_at
+              last_checked_at, created_at
        FROM gcw_bank_links WHERE book_id = ? ORDER BY created_at ASC`,
       bookId,
     ).map((row) => ({
@@ -25837,6 +26114,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
       lastSyncedAt: row.last_synced_at,
       earliestSyncedAt: row.earliest_synced_at,
       queueStartedAt: row.queue_started_at,
+      lastCheckedAt: row.last_checked_at,
       createdAt: row.created_at,
     }));
   }
@@ -26159,6 +26437,7 @@ ${
       lastSyncedAt: null,
       earliestSyncedAt: null,
       queueStartedAt: null,
+      lastCheckedAt: null,
       createdAt: nowIso(),
     });
     this.logAudit(
@@ -26306,6 +26585,31 @@ ${
     startDateSeconds: number,
     fetchImpl: typeof fetch,
   ): Promise<BankLinkSyncOutcome> {
+    const outcome = await this.fetchBankLink(bookId, link, startDateSeconds, fetchImpl);
+    if (!outcome.ok) return outcome;
+    // The review page gets everything waiting on this link, not only what
+    // this sync fetched: rows from an earlier sync nobody reviewed are still
+    // there. With nothing waiting it is an honest empty batch.
+    return {
+      ok: true,
+      ...this.stageWaitingBankRows(bookId, link, target),
+      ...(outcome.warning ? { warning: outcome.warning } : {}),
+    };
+  }
+
+  /**
+   * Fetches one link's transactions into the review queue: the part of a sync
+   * the web and the MCP tool share.
+   */
+  private async fetchBankLink(
+    bookId: string,
+    link: BankLink,
+    startDateSeconds: number,
+    fetchImpl: typeof fetch,
+  ): Promise<
+    | { readonly ok: true; readonly added: number; readonly warning?: string }
+    | { readonly ok: false; readonly message: string }
+  > {
     const connection = this.simplefinConnectionById(link.connectionId);
     if (!connection) {
       return {
@@ -26353,6 +26657,7 @@ ${
     const rangeEnd = resuming ? existingEarliestSeconds : nowSeconds + 1;
 
     let fetchedCount = 0;
+    let added = 0;
     let landed = false;
     let achievedEarliestSeconds = rangeEnd;
     let informationalWarning: string | undefined;
@@ -26451,7 +26756,7 @@ ${
       // Queued durably after every chunk, so a later chunk's failure loses
       // nothing. The queue holds each SimpleFIN id once, which also settles
       // any overlap between chunks.
-      await this.queueBankRows(bookId, link, rows);
+      added += await this.queueBankRows(bookId, link, rows);
       fetchedCount += rows.length;
       landed = true;
 
@@ -26494,11 +26799,6 @@ ${
       cursor = effectiveStart;
     }
 
-    // The review page gets everything waiting on this link, not only what
-    // this sync fetched: rows from an earlier sync nobody reviewed are still
-    // there. With nothing waiting it is an honest empty batch.
-    const { batchId, rowCount } = this.stageWaitingBankRows(bookId, link, target);
-
     // Only advance the watermark when this sync actually found a real
     // transaction. PR #151 restored a 90-day lookback on a link's *first*
     // sync (`lastSyncedAt` still null) but unconditionally advanced
@@ -26529,10 +26829,10 @@ ${
     }
     const warning =
       [informationalWarning, stoppedEarlyNote].filter(Boolean).join(" ") || undefined;
+    updateBankLinkCheckedAt(this.sql, link.id, bookId, nowIso());
     return {
       ok: true,
-      batchId,
-      rowCount,
+      added,
       ...(warning ? { warning } : {}),
     };
   }

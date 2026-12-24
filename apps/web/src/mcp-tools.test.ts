@@ -618,7 +618,7 @@ describe("MCP tool titles and annotations", () => {
     // The one place that states the number outright, so adding or losing a
     // tool is always deliberate. `scripts/docs-parity.test.ts` holds every
     // document to the real count.
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(176);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(180);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);
@@ -628,7 +628,9 @@ describe("MCP tool titles and annotations", () => {
       expect(typeof tool.annotations.readOnlyHint).toBe("boolean");
       expect(typeof tool.annotations.destructiveHint).toBe("boolean");
       expect(typeof tool.annotations.openWorldHint).toBe("boolean");
-      expect(tool.annotations.openWorldHint).toBe(tool.name === "fetch_quotes");
+      expect(tool.annotations.openWorldHint, tool.name).toBe(
+        tool.name === "fetch_quotes" || tool.name === "sync_bank_links",
+      );
       if (tool.annotations.readOnlyHint) {
         expect(tool.annotations.destructiveHint).toBe(false);
       }

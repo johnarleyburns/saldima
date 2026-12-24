@@ -236,6 +236,18 @@ test("read-only tools report the personal template's real, known chart of accoun
     scheduled_transactions: unknown[];
   }>(book, accessToken, "list_scheduled_transactions");
   expect(scheduledTransactions).toEqual([]);
+
+  // No bank is linked, so a refresh has nobody to ask.
+  expect(await callTool(book, accessToken, "list_bank_links")).toEqual({ links: [] });
+  expect(await callTool(book, accessToken, "sync_bank_links")).toEqual({
+    results: [],
+    pending: 0,
+  });
+  expect(await callTool(book, accessToken, "list_pending_bank_transactions")).toEqual({
+    items: [],
+    total: 0,
+    next_cursor: null,
+  });
 });
 
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
@@ -268,4 +280,12 @@ test("read-only tools report a real, informative error for an unknown id (never 
     budget_id: bogusGuid,
   });
   expect(budgetError).toContain("unknown budget_id");
+
+  const reviewError = await callToolExpectError(
+    book,
+    accessToken,
+    "commit_pending_bank_transactions",
+    { items: [{ id: bogusGuid, action: "skip" }] },
+  );
+  expect(reviewError).toContain("no longer here");
 });

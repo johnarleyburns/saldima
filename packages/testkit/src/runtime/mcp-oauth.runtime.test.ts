@@ -348,6 +348,10 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
     const toolNames = toolsListBody.result.tools.map((tool) => tool.name).sort();
     expect(toolNames).toEqual(
       [
+        "commit_pending_bank_transactions",
+        "list_bank_links",
+        "list_pending_bank_transactions",
+        "sync_bank_links",
         "account_summary",
         "add_bill_line",
         "add_invoice_line",

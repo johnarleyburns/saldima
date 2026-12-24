@@ -149,6 +149,7 @@ export const AUDIT_ACTIONS = [
   "sync_bank_link",
   "backfill_bank_link",
   "delete_bank_link",
+  "match_bank_transaction",
   "restore_version",
   "change_password",
   "revoke_mcp_connection",

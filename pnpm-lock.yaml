@@ -11,9 +11,6 @@ importers:
       '@biomejs/biome':
         specifier: ^2.3.4
         version: 2.6.8
-      '@cfworker/json-schema':
-        specifier: ^4.1.9
-        version: 4.1.9
       '@cloudflare/vitest-plugin':
         specifier: 1.9.0
         version: 1.9.0(@types/node@22.20.5)(vitest@4.1.12)
@@ -56,6 +53,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@cfworker/json-schema':
+        specifier: ^4.1.9
+        version: 4.1.9
       '@saldima/crypto':
         specifier: workspace:*
         version: link:../../packages/crypto
@@ -97,6 +97,9 @@ importers:
 
   packages/testkit:
     dependencies:
+      '@cfworker/json-schema':
+        specifier: ^4.1.9
+        version: 4.1.9
       '@saldima/gnucash':
         specifier: workspace:*
         version: link:../gnucash
