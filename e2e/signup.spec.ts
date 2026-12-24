@@ -30,7 +30,11 @@ test("someone new signs up, subscribes, signs in again, and recovers a lost pass
   });
   // Nothing listens at the redirect, so the browser shows its own error page.
   // Moving on before that has loaded would cancel the next navigation.
-  const redirectSettled = () => page.waitForURL(/^chrome-error:/);
+  // Not `waitForURL`: it reports the refused connection if it is still under way.
+  const redirectSettled = async () => {
+    await expect.poll(() => page.url()).toMatch(/^chrome-error:/);
+    await page.waitForLoadState();
+  };
   const fits = async () =>
     expect(
       await page.evaluate(

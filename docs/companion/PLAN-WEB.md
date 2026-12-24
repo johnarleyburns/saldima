@@ -253,7 +253,8 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       refresh reply and recover, export, delete. It validates every reply against the contract.
 - [x] **W8.2 Freeze.** `pnpm companion:contract` writes `fixtures/companion/contract.json`
       and one recorded reply per tool, from the real code. CI fails if they change without a
-      bump. After that merge, tag `companion-contract-v1`.
+      bump. No tag: the iPhone repo pins the commit it was
+      built from, and `contractVersion` in the file says which contract it is.
       _Test:_ regenerating is a no-op; removing a field fails.
 - [x] **W8.3 Final docs and listing.** Tool counts, `STATUS.md`, `MCP-GTM.md`, guide page.
       Remove "does not connect to banks" from the plugin listing and describe read-only bank
@@ -265,7 +266,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
 - [ ] Production flags are on for `APP_SIGNUP`, `APPLE_BILLING` and `ACCOUNT_DELETION`
       (owner tasks O3 to O6). `ACCOUNT_PURGE` is on, or J chose to wait.
 - [ ] J signed in to ChatGPT or Claude with a passkey against his own book.
-- [ ] `companion-contract-v1` is tagged.
+- [x] `fixtures/companion/` is on `main` (merged in #348, commit `744907b`).
 - [ ] "Open questions" is empty.
 
 ## Open questions
