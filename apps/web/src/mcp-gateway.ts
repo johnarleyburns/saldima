@@ -259,6 +259,19 @@ function gatewayFormPage(title: string, body: string): Response {
   });
 }
 
+/** How many accounts one sign-in may try. Real emails have one. */
+const MAX_ACCOUNTS = 5;
+
+/** Reasons worth telling apart, the most useful first. */
+const REFUSALS: ReadonlyArray<readonly [string, string]> = [
+  ["invalid_totp", "That 6-digit code is not valid. Try the next one."],
+  [
+    "totp_not_enrolled",
+    "Two-factor setup is required first. Sign in at saldima.com and turn on two-factor authentication.",
+  ],
+  ["locked", "Too many attempts. Try again later."],
+];
+
 export class McpGateway {
   private readonly signup: SignupFlow;
   private readonly recover: RecoverFlow;
@@ -584,8 +597,6 @@ export class McpGateway {
     return this.renderLoginPage(request.value, url.search, {
       error: "",
       email: "",
-      book: "",
-      bookOptions: [],
     });
   }
 
@@ -595,22 +606,8 @@ export class McpGateway {
     options: {
       error: string;
       email: string;
-      book: string;
-      bookOptions: readonly TenantRecord[];
     },
   ): Response {
-    const bookField = options.bookOptions.length
-      ? `<label for="book">Book</label>
-<select id="book" name="book" required>
-${options.bookOptions
-  .map(
-    (record) =>
-      `<option value="${escapeHtml(record.host)}"${record.host === options.book ? " selected" : ""}>${escapeHtml(record.name)} (${escapeHtml(record.host)})</option>`,
-  )
-  .join("")}
-</select>`
-      : `<label for="book">Book address (optional if your email has one book)</label>
-<input id="book" name="book" value="${escapeHtml(options.book)}" placeholder="your-book.saldima.com">`;
     const demoHost =
       typeof this.env.DEMO_HOST === "string"
         ? this.env.DEMO_HOST.trim().toLowerCase()
@@ -630,13 +627,12 @@ ${options.bookOptions
     return gatewayFormPage(
       "Sign in to Saldima MCP",
       `<h1>Sign in to Saldima</h1>
-<p class="muted">Connect <strong>${escapeHtml(auth.client.client_name)}</strong> to your Saldima book. If you use a password, have your 6-digit authenticator code ready.</p>
+<p class="muted">Connect <strong>${escapeHtml(auth.client.client_name)}</strong> to your Saldima account. If you use a password, have your 6-digit authenticator code ready.</p>
 ${options.error ? `<p class="error">${escapeHtml(options.error)}</p>` : ""}
 ${passkeySignInForm(`/oauth/passkey${search}`, "/oauth/passkey-challenge")}
 <form method="post" action="/oauth/authorize${escapeHtml(search)}">
 <label for="email">Email</label>
 <input id="email" name="email" type="email" autocomplete="username" required value="${escapeHtml(options.email)}">
-${bookField}
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
 <label for="totp">6-digit code</label>
@@ -667,7 +663,7 @@ ${demoForm}
         "Approve MCP access",
         `<h1>Approve MCP access</h1>
 ${notice}
-<p><strong>${escapeHtml(clientName)}</strong> wants to connect to your Saldima book <strong>${escapeHtml(pending.book_name)}</strong> (${escapeHtml(pending.user_email)}).</p>
+<p><strong>${escapeHtml(clientName)}</strong> wants to connect to your Saldima account <strong>${escapeHtml(pending.user_email)}</strong>. It can work in every book in the account.</p>
 <p class="muted">Requested access: ${escapeHtml(pending.scope)}. Approving redirects to <code>${escapeHtml(redirectHost)}</code>.</p>
 <form method="post" action="/oauth/authorize/decision">
 <input type="hidden" name="handle" value="${escapeHtml(handle)}">
@@ -806,39 +802,6 @@ ${notice}
     return records;
   }
 
-  private async resolveByBookAddress(input: string): Promise<TenantRecord[]> {
-    const raw = input.trim().toLowerCase();
-    if (!raw) return [];
-    let host = raw;
-    try {
-      if (raw.includes("://")) host = new URL(raw).hostname.toLowerCase();
-    } catch {
-      // leave raw as host
-    }
-    const hostCandidates = new Set<string>([host]);
-    const domain = this.env.TENANT_DOMAIN?.toLowerCase();
-    if (domain && !host.includes(".")) {
-      hostCandidates.add(`${host}.${domain}`);
-      const suffix = this.env.TENANT_SUFFIX?.toLowerCase() ?? "";
-      if (suffix && !host.endsWith(suffix)) {
-        hostCandidates.add(`${host}${suffix}.${domain}`);
-      }
-    }
-    for (const candidate of hostCandidates) {
-      const tenantId = await this.env.KV.get(`host:${candidate}`);
-      if (!tenantId) continue;
-      const record = await this.tenantRecordById(tenantId);
-      if (record) return [record];
-    }
-    const records = await this.allTenantRecords();
-    return records.filter(
-      (record) =>
-        record.name.toLowerCase() === raw ||
-        record.host.toLowerCase() === host ||
-        record.host.toLowerCase().startsWith(`${raw}.`),
-    );
-  }
-
   private async resolveByEmail(emailInput: string): Promise<TenantRecord[]> {
     const email = emailInput.trim().toLowerCase();
     if (!email) return [];
@@ -856,12 +819,7 @@ ${notice}
         // fall back to scanning tenant records below
       }
     }
-    // One Saldima account email can own more than one book (for example an
-    // older test book plus the customer's current book). Resolve EVERY
-    // indexed host instead of stopping at the first one -- otherwise the
-    // gateway silently tries to authenticate against the wrong tenant and
-    // reports "Email, password or code is incorrect." even when the chosen
-    // book's credentials are valid.
+    // A few older emails have more than one account, so every one is returned.
     const records = new Map<string, TenantRecord>();
     for (const host of indexedHosts) {
       const tenantId = await this.env.KV.get(`host:${host}`);
@@ -903,94 +861,51 @@ ${notice}
       return this.submitDemoLogin(auth.value, url, request);
     }
     const email = formValue(body, "email").trim().toLowerCase();
-    const bookInput = formValue(body, "book").trim();
     const password = formValue(body, "password");
     const totp = formValue(body, "totp").trim();
     if (!email || !password) {
       return this.renderLoginPage(auth.value, url.search, {
         error: "Enter your email and password.",
         email,
-        book: bookInput,
-        bookOptions: [],
-      });
-    }
-    let candidates: TenantRecord[];
-    if (bookInput) {
-      candidates = await this.resolveByBookAddress(bookInput);
-      if (candidates.length === 0) {
-        return this.renderLoginPage(auth.value, url.search, {
-          error: "No Saldima book was found at that address.",
-          email,
-          book: bookInput,
-          bookOptions: [],
-        });
-      }
-    } else {
-      candidates = await this.resolveByEmail(email);
-      if (candidates.length === 0) {
-        return this.renderLoginPage(auth.value, url.search, {
-          error: "Email, password, or code is incorrect.",
-          email,
-          book: "",
-          bookOptions: [],
-        });
-      }
-      if (candidates.length > 1) {
-        return this.renderLoginPage(auth.value, url.search, {
-          error:
-            "That email has more than one Saldima book. Choose the book and sign in again.",
-          email,
-          book: "",
-          bookOptions: candidates,
-        });
-      }
-    }
-    const record = candidates[0];
-    if (!record) {
-      return this.renderLoginPage(auth.value, url.search, {
-        error: "Email, password, or code is incorrect.",
-        email,
-        book: bookInput,
-        bookOptions: [],
       });
     }
     if (!this.env.PROVISION_SECRET) {
       return new Response("Gateway is not configured.", { status: 503 });
     }
-    const authResponse = await this.tenantFetch(
-      record,
-      "/internal/mcp-gateway/authenticate",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.env.PROVISION_SECRET}`,
-          "content-type": "application/json",
-          "CF-Connecting-IP": clientIp(request),
+    // One email has one account. A few older emails have more, and then the
+    // password and code say which: each account has its own.
+    const refusals = new Set<unknown>();
+    let signedIn: { record: TenantRecord; response: Response } | undefined;
+    for (const record of (await this.resolveByEmail(email)).slice(0, MAX_ACCOUNTS)) {
+      const response = await this.tenantFetch(
+        record,
+        "/internal/mcp-gateway/authenticate",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${this.env.PROVISION_SECRET}`,
+            "content-type": "application/json",
+            "CF-Connecting-IP": clientIp(request),
+          },
+          body: JSON.stringify({ email, password, totpCode: totp }),
         },
-        body: JSON.stringify({ email, password, totpCode: totp }),
-      },
-    );
-    if (!authResponse.ok) {
-      const errorBody = (await authResponse.json().catch(() => ({}))) as {
-        error?: unknown;
-      };
-      const errorCode = typeof errorBody.error === "string" ? errorBody.error : "";
-      let message = "Email, password, or code is incorrect.";
-      if (authResponse.status === 429 || errorCode === "locked") {
-        message = "Too many attempts. Try again later.";
-      } else if (errorCode === "totp_not_enrolled") {
-        message =
-          "Two-factor setup is required first. Sign in to your Saldima book and enable two-factor authentication.";
-      } else if (errorCode === "invalid_totp") {
-        message = "That 6-digit code is not valid. Try the next one.";
+      );
+      if (response.ok) {
+        signedIn = { record, response };
+        break;
       }
-      return this.renderLoginPage(auth.value, url.search, {
-        error: message,
-        email,
-        book: bookInput || (candidates.length === 1 ? record.host : ""),
-        bookOptions: candidates.length > 1 ? candidates : [],
-      });
+      const body = (await response.json().catch(() => null)) as {
+        error?: unknown;
+      } | null;
+      refusals.add(response.status === 429 ? "locked" : body?.error);
     }
+    if (!signedIn) {
+      const error =
+        REFUSALS.find(([code]) => refusals.has(code))?.[1] ??
+        "Email, password, or code is incorrect.";
+      return this.renderLoginPage(auth.value, url.search, { error, email });
+    }
+    const { record, response: authResponse } = signedIn;
     const result = (await authResponse.json()) as {
       user?: { id?: unknown; email?: unknown };
       bookName?: unknown;
@@ -1015,8 +930,6 @@ ${notice}
       this.renderLoginPage(auth.value, url.search, {
         error: PASSKEY_SIGNIN_ERROR,
         email: "",
-        book: "",
-        bookOptions: [],
       });
     const found = answer ? await passkeyBook(this.env.KV, answer) : null;
     if (!answer || !found) return refused();
@@ -1065,8 +978,6 @@ ${notice}
       this.renderLoginPage(auth, url.search, {
         error: "The demo book is not available right now.",
         email: "",
-        book: "",
-        bookOptions: [],
       });
     if (!demoHost) return unavailable();
     const tenantId = await this.env.KV.get(`host:${demoHost}`);

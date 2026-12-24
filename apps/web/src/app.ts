@@ -18,7 +18,7 @@ import { compareWavePage } from "./compare-wave.ts";
 import { designCss } from "./design.ts";
 import { tryConsumeRateLimit } from "./edge-rate-limit.ts";
 import { smtpEmailPort } from "./email/port.ts";
-import { bookAddressEmailText, hostsForEmail } from "./email-lookup.ts";
+import { hostsForEmail } from "./email-lookup.ts";
 import { featureEnabled } from "./feature-flags.ts";
 import { appleAppSiteAssociation, IOS_CALLBACK_PAGE } from "./first-party-client.ts";
 import { guidePage } from "./guide.ts";
@@ -37,8 +37,8 @@ import { hostClaimer, type ProvisionEmail, provisionTenant } from "./provision.t
 import { robotsTxt, SITE_ORIGIN, sitemapXml } from "./seo.ts";
 import {
   createStripeCheckout,
-  extractBookAddress,
   type SignupPlan,
+  signupAddress,
   tenantHost,
   validateEmail,
   validateName,
@@ -130,15 +130,7 @@ const CHECKOUT_SETUP_URL_TTL_SECONDS = 24 * 60 * 60;
 // longer than Stripe's own retry window.
 const CHECKOUT_TENANT_TTL_SECONDS = 7 * 24 * 60 * 60;
 
-// /signin/email's resource under attack is the *recipient's inbox*, not
-// this Worker -- an attacker who knows (or guesses) a victim's email can
-// otherwise trigger an unlimited stream of "your book address" emails to
-// it. Keyed by the normalized target address, generously high (a real
-// owner mistyping or retrying a few times should never see this) but
-// low enough to make flooding a specific inbox meaningfully harder.
 const APPLE_NOTICES_PER_HOUR = 20;
-const SIGNIN_EMAIL_MAX_PER_WINDOW = 5;
-const SIGNIN_EMAIL_WINDOW_SECONDS = 60 * 60;
 
 // /api/signup/checkout's cost is a real Stripe Checkout Session created
 // per request; the caller's email isn't verified at this point (that
@@ -233,7 +225,7 @@ async function tenantFor(host: string, kv: AppBindings["KV"]): Promise<string | 
   return null;
 }
 
-function signupPage(error = "", exampleHost = "acme.saldima.com"): string {
+function signupPage(error = ""): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Start Saldima</title>
 <style>${designCss}</style></head>
@@ -244,8 +236,8 @@ function signupPage(error = "", exampleHost = "acme.saldima.com"): string {
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <div class="card">
 <form method="post" action="/api/signup/checkout">
-<label for="name">Book address</label>
-<input id="name" name="name" required pattern="[a-z0-9][a-z0-9-]{1,28}[a-z0-9]" placeholder="acme"><p class="muted">Will be ${escapeHtml(exampleHost)}</p>
+<label for="name">Business name</label>
+<input id="name" name="name" required maxlength="60" autocomplete="organization" placeholder="Cedar Street Insurance"><p class="muted">You can add more companies later, in the same account.</p>
 <label for="email">Email</label>
 <input id="email" name="email" type="email" autocomplete="email" required>
 <label for="plan">Plan</label>
@@ -263,19 +255,17 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 // email and password, resolves which book(s) that email owns (the KV
 // `email:<email>` index written at signup), verifies the password inside
 // that tenant's own Book DO, and redirects straight into the tenant to
-// finish two-factor authentication -- no need to remember or type a book
-// address first. The book-address and email-reminder fallbacks remain
-// available for recovery/multiple books, but are deliberately secondary.
-function signinPage(error = "", notice = "", email = "", book = ""): string {
+// finish two-factor authentication. Nobody is asked which account or book: an
+// email has one account, and the books inside it are switched after signing in.
+function signinPage(error = "", email = ""): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in to Saldima</title>
 <style>${designCss}</style></head>
 <body><main class="narrow">
 <a class="brand" href="/">Saldima</a>
 <h1>Sign in to Saldima</h1>
-<p class="muted">Use your account email and password -- you don't need to know your book's own address. We'll take you straight to your book. With a password, you'll enter your 6-digit authenticator code there.</p>
+<p class="muted">One sign-in opens all your books. With a password, you'll enter your 6-digit authenticator code next.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
-${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
 <div class="card">
 ${passkeySignInForm("/signin/passkey", "/signin/passkey-challenge")}
 <form method="post" action="/signin">
@@ -286,23 +276,6 @@ ${passkeySignInForm("/signin/passkey", "/signin/passkey-challenge")}
 <button type="submit">Sign in</button>
 </form>
 </div>
-<details class="card">
-<summary>Know your book address instead?</summary>
-<form method="get" action="/signin/go">
-<label for="name">Book address</label>
-<input id="name" name="name" required minlength="3" maxlength="255" value="${escapeHtml(book)}" placeholder="acme or acme.saldima.com">
-<p class="muted">Enter just your book's name (like <code>acme</code>) or its full address (like <code>acme.saldima.com</code>) -- whatever you type is looked up exactly as entered, nothing added.</p>
-<button type="submit">Continue</button>
-</form>
-</details>
-<details class="card">
-<summary>Forgot your book address?</summary>
-<form method="post" action="/signin/email">
-<label for="email">Or email me my book's address</label>
-<input id="email" name="email" type="email" autocomplete="email" required placeholder="you@example.com">
-<button type="submit">Send</button>
-</form>
-</details>
 <p class="muted"><a href="https://mcp.saldima.com/oauth/recover">Lost your passkey?</a></p>
 <p class="muted">New here? <a href="/signup">Start a book</a></p>
 </main></body></html>`;
@@ -712,7 +685,11 @@ ${legalFooter()}
 }
 
 function bookProvisioner(env: AppBindings) {
-  return async (tenantId: string, email: string): Promise<{ setupToken: string }> => {
+  return async (
+    tenantId: string,
+    email: string,
+    bookName?: string,
+  ): Promise<{ setupToken: string }> => {
     if (!env.PROVISION_SECRET) throw new Error("provisioning is not configured");
     const stub = env.BOOK.get(env.BOOK.idFromName(tenantId));
     const response = await stub.fetch(
@@ -722,7 +699,7 @@ function bookProvisioner(env: AppBindings) {
           Authorization: `Bearer ${env.PROVISION_SECRET}`,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, bookName }),
       }),
     );
     if (!response.ok) throw new Error(`Book provisioning failed (${response.status})`);
@@ -754,26 +731,6 @@ function billingRecorder(env: AppBindings) {
     );
     if (!response.ok) throw new Error(`Billing update failed (${response.status})`);
   };
-}
-
-// Starts `send()` without making the caller's response wait on it, so a
-// slow real SMTP round-trip never shows up as a timing difference between
-// "this email matched a book" and "it didn't" (see /signin/email). Kept on
-// the request's own ExecutionContext via waitUntil() when one exists (the
-// real Workers runtime) so the Worker isn't torn down before it finishes;
-// falls back to just letting it run when there isn't one (Node unit tests
-// have no ExecutionContext, and packages/testkit's FakeEmail resolves
-// synchronously anyway).
-function detachedSend(c: Context<AppEnv>, send: () => Promise<void>): void {
-  const task = send().catch((error) => {
-    console.error("email_send_failed", error);
-  });
-  try {
-    c.executionCtx.waitUntil(task);
-  } catch {
-    // No ExecutionContext in this environment -- `send()` already started
-    // above; nothing more to do.
-  }
 }
 
 interface ReviewerDemoInput {
@@ -1109,12 +1066,7 @@ export function createApp(): Hono<AppEnv> {
 
   app.get("/signup", (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);
-    const exampleHost = tenantHost(
-      "acme",
-      c.env.TENANT_DOMAIN ?? "saldima.com",
-      c.env.TENANT_SUFFIX ?? "",
-    );
-    return c.html(signupPage("", exampleHost), 200);
+    return c.html(signupPage(), 200);
   });
 
   app.get("/signin", (c) => {
@@ -1134,12 +1086,12 @@ export function createApp(): Hono<AppEnv> {
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = typeof body.password === "string" ? body.password : "";
     if (!validateEmail(email) || !password) {
-      return c.html(signinPage("Enter your email and password.", "", email), 400);
+      return c.html(signinPage("Enter your email and password.", email), 400);
     }
     const secret = c.env.PROVISION_SECRET;
     if (!secret) {
       return c.html(
-        signinPage("Sign in is temporarily unavailable. Please try again.", "", email),
+        signinPage("Sign in is temporarily unavailable. Please try again.", email),
         503,
       );
     }
@@ -1211,7 +1163,6 @@ export function createApp(): Hono<AppEnv> {
         locked
           ? "Too many attempts. Try again later."
           : "Email or password is incorrect.",
-        "",
         email,
       ),
       200,
@@ -1257,90 +1208,10 @@ export function createApp(): Hono<AppEnv> {
     );
   });
 
-  // Convenience redirect only, not an authentication step: it looks up the
-  // tenant host and sends the browser there. The destination book's own
-  // login page (and its tenantFor() lookup in the middleware above) is
-  // what actually decides whether that address is real; a wrong guess here
-  // just surfaces that page's own "No book at this address" 404, same as
-  // typing the URL directly.
-  //
-  // Unlike /api/signup/check-name and /api/signup/checkout -- which build a
-  // *new* tenant's host by appending TENANT_SUFFIX to a freshly chosen
-  // short name (keeping dev/staging tenants visually distinguishable and
-  // collision-free at signup time) -- sign-in never appends anything. The
-  // owner typing or pasting in this field already has their real, complete
-  // address (e.g. "acme-dev", because that -dev *is* their literal
-  // subdomain, assigned once at signup); appending TENANT_SUFFIX again
-  // here would double it ("acme-dev-dev"), a real incident this fixes.
-  // extractBookAddress() also accepts a full hostname or URL pasted into
-  // the same field ("acme-dev.saldima.com", "https://acme-dev.saldima.com/
-  // app"), extracting just the subdomain label before doing the one real
-  // validateName() shape check.
-  //
-  // Scheme, hostname fallback and port all come from one real origin --
-  // APP_ORIGIN in staging/production, or this very request's own origin
-  // locally -- the same fallback /api/signup/checkout's Stripe success/
-  // cancel URLs already use. A hardcoded "https://" with no port here would
-  // be wrong for local dev and e2e (http://*.localhost:8789), which never
-  // set APP_ORIGIN.
-  app.get("/signin/go", (c) => {
-    if (c.get("tenantId")) return c.text("Not found", 404);
-    const name = extractBookAddress(c.req.query("name") ?? "");
-    const nameError = validateName(name);
-    if (nameError) return c.html(signinPage(nameError), 400);
-    const origin = new URL(c.env.APP_ORIGIN ?? new URL(c.req.url).origin);
-    const host = tenantHost(name, c.env.TENANT_DOMAIN ?? origin.hostname);
-    const port = origin.port ? `:${origin.port}` : "";
-    return c.redirect(`${origin.protocol}//${host}${port}/app`, 302);
-  });
-
-  // The owner's second, separate recovery path: email instead of the
-  // address itself. Simplest and safest version of "enter your email and
-  // the book login will be sent to you" -- an address reminder, not a
-  // passwordless login link (see email-lookup.ts for why). The response
-  // (content, status, and -- since the possible send is detached, not
-  // awaited, below -- timing) is identical whether or not `email` is
-  // known, so an unauthenticated caller can't learn which from this route.
-  app.post("/signin/email", async (c) => {
-    if (c.get("tenantId")) return c.text("Not found", 404);
-    const body = (await c.req.parseBody()) as Record<string, unknown>;
-    const email = typeof body.email === "string" ? body.email.trim() : "";
-    if (!validateEmail(email)) return c.html(signinPage("Enter a valid email."), 400);
-    // Keyed by the target address (lowercased, matching how it's indexed
-    // elsewhere) so this caps how many emails a given inbox can be sent,
-    // regardless of which caller is asking -- the resource under attack
-    // here is the recipient's inbox, not this Worker. Checked before the
-    // lookup so an attacker gains nothing by racing it, but the response
-    // below stays identical either way: a rate-limited request and an
-    // unknown-email request both silently skip the send and return the
-    // same generic confirmation, so this never becomes a new way to
-    // learn whether an address is linked to a book.
-    const underLimit = await tryConsumeRateLimit(
-      c.env.KV,
-      `ratelimit:signin-email:${email.toLowerCase()}`,
-      SIGNIN_EMAIL_MAX_PER_WINDOW,
-      SIGNIN_EMAIL_WINDOW_SECONDS,
-      epochMs(),
-    );
-    const hosts = underLimit ? await hostsForEmail(c.env.KV, email) : [];
-    const emailPort = smtpEmailPort(c.env);
-    if (hosts.length > 0 && emailPort) {
-      detachedSend(c, () =>
-        emailPort.send({
-          to: email,
-          subject: "Your Saldima book address",
-          text: bookAddressEmailText(hosts),
-        }),
-      );
-    }
-    return c.html(
-      signinPage(
-        "",
-        "If that email is linked to a Saldima book, we've emailed its address to it.",
-      ),
-      200,
-    );
-  });
+  // Where people once typed a book's address. Old bookmarks still arrive.
+  app.get("/signin/go", (c) =>
+    c.get("tenantId") ? c.text("Not found", 404) : c.redirect("/signin", 302),
+  );
 
   app.post("/internal/admin/demo-tenant", async (c) => {
     if (
@@ -1404,19 +1275,6 @@ export function createApp(): Hono<AppEnv> {
     }
   });
 
-  app.post("/api/signup/check-name", async (c) => {
-    const body = (await c.req.parseBody()) as Record<string, unknown>;
-    const name = typeof body.name === "string" ? body.name : "";
-    const error = validateName(name);
-    if (error) return c.json({ available: false, error });
-    const host = tenantHost(
-      name,
-      c.env.TENANT_DOMAIN ?? "localhost",
-      c.env.TENANT_SUFFIX ?? "",
-    );
-    return c.json({ available: !(await c.env.KV.get(`host:${host}`)), host });
-  });
-
   app.post("/api/signup/checkout", async (c) => {
     if (c.get("tenantId")) return c.text("Not found", 404);
     if (
@@ -1445,22 +1303,24 @@ export function createApp(): Hono<AppEnv> {
     const name = typeof body.name === "string" ? body.name : "";
     const email = typeof body.email === "string" ? body.email.trim() : "";
     const plan: SignupPlan = body.plan === "monthly" ? "monthly" : "yearly";
-    const nameError = validateName(name);
-    if (nameError) return c.html(signupPage(nameError), 400);
+    if (!name.trim() || name.trim().length > 60) {
+      return c.html(signupPage("Enter your business name."), 400);
+    }
     if (!validateEmail(email)) return c.html(signupPage("Enter a valid email."), 400);
-    const host = tenantHost(
-      name,
-      c.env.TENANT_DOMAIN ?? "localhost",
-      c.env.TENANT_SUFFIX ?? "",
-    );
-    if (await c.env.KV.get(`host:${host}`)) {
-      return c.html(signupPage("That book address is already taken."), 409);
+    // One email, one account. Said before any money moves.
+    if ((await hostsForEmail(c.env.KV, email)).length > 0) {
+      return c.html(
+        signupPage(
+          "That email already has a Saldima account. Sign in, then open Books to add another company at no extra cost.",
+        ),
+        409,
+      );
     }
     try {
       const session = await createStripeCheckout(
         c.env.FETCH ?? fetch,
         c.env.STRIPE_SECRET_KEY,
-        { name, email, plan },
+        { name: signupAddress(name), bookName: name.trim(), email, plan },
         c.env.APP_ORIGIN ?? new URL(c.req.url).origin,
         {
           monthly: c.env.STRIPE_PRICE_MONTHLY,
@@ -1668,7 +1528,14 @@ export function createApp(): Hono<AppEnv> {
                 ? "http"
                 : "https",
             },
-            { name, email, plan },
+            {
+              name,
+              email,
+              plan,
+              ...(typeof metadata.bookName === "string"
+                ? { bookName: metadata.bookName }
+                : {}),
+            },
           );
           tenantId = result.tenantId;
           await c.env.KV.put(checkoutTenantKey, tenantId, {

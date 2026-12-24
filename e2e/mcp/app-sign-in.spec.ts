@@ -73,7 +73,6 @@ test("the iPhone app signs in without a consent page, refreshes, and signs out",
   await page.goto(`${MCP_ORIGIN}/oauth/authorize?${query}`);
   await expect(page.getByText("Saldima for iPhone")).toBeVisible();
   await page.getByLabel("Email", { exact: true }).fill(owner.email);
-  await page.getByLabel(/^Book address/).fill(`${book}.localhost`);
   await page.getByLabel("Password").fill(PASSWORD);
   // Codes are single-use, and setup may have just used the current one.
   await page.getByLabel("6-digit code").fill(clock.totp(owner.totpSecret, 1));

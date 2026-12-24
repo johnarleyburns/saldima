@@ -41,6 +41,7 @@ export interface ProvisionDeps {
   readonly provisionBook: (
     tenantId: string,
     email: string,
+    bookName?: string,
   ) => Promise<{ setupToken: string }>;
   /**
    * Atomically claims `host` for `tenantId` -- see book.ts's
@@ -107,7 +108,11 @@ export async function provisionTenant(
   if (holder && holder !== input.tenantId) throw new TenantExistsError(host);
 
   const tenantId = input.tenantId ?? randomTenantId();
-  const { setupToken } = await deps.provisionBook(tenantId, input.email);
+  const { setupToken } = await deps.provisionBook(
+    tenantId,
+    input.email,
+    input.bookName,
+  );
   // The real, atomic decision: deliberately placed after `provisionBook`
   // (so a transient provisioning failure never leaves this host claimed
   // forever with no book behind it -- nothing has been claimed yet if
@@ -120,8 +125,7 @@ export async function provisionTenant(
     `tenant:${tenantId}`,
     JSON.stringify({ name: input.name, host, plan: input.plan, email: input.email }),
   );
-  // Lets /signin's email-lookup route map this owner's email back to their
-  // book's real address without a KV scan (see email-lookup.ts).
+  // Lets sign-in find this owner's account from the email alone.
   await indexEmailForHost(deps.kv, input.email, host);
 
   const scheme = deps.scheme ?? "https";
@@ -130,9 +134,9 @@ export async function provisionTenant(
     try {
       await deps.email.send({
         to: input.email,
-        subject: "Your Saldima book is ready",
+        subject: "Your Saldima account is ready",
         text: [
-          `Your Saldima book "${input.name}" is ready.`,
+          `Your Saldima account for "${input.bookName ?? input.name}" is ready.`,
           "",
           "Set your password and two-factor authentication here:",
           setupUrl,

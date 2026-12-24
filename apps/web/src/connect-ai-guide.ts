@@ -34,7 +34,7 @@ export function connectAiGuideBody(mcpUrl: string): string {
 <h2 style="margin-top:0">Before you start</h2>
 <ul>
 <li>You need an account whose plan allows custom connectors (for Claude, ChatGPT or Gemini). Not every plan does. If you can't find the option described below, check your plan with that provider.</li>
-<li>Have your Saldima email, password and authenticator app ready. You'll sign in to Saldima once, during setup; if your email has more than one book, enter this book's address too.</li>
+<li>Have your Saldima email, password and authenticator app ready. You'll sign in to Saldima once, during setup.</li>
 <li>Your assistant's menu names change from time to time. The steps below say what to look for. If a label looks different, look for <strong>Connectors</strong> (or <strong>Apps</strong>) and an option to add a <strong>custom</strong> connector.</li>
 </ul>
 </div>

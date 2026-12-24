@@ -734,6 +734,142 @@
       }
     },
     {
+      "name": "list_books",
+      "visibility": "public",
+      "status": "existing",
+      "phase": "I2",
+      "billing_exempt": false,
+      "description": "EXISTING tool. Every company in the account, and which one the other tools work on now.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "books": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "book_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "template_id": {
+                  "type": "string"
+                },
+                "template": {
+                  "type": "string"
+                },
+                "currency": {
+                  "type": "string",
+                  "description": "ISO 4217 code"
+                },
+                "created_at": {
+                  "type": "string",
+                  "description": "ISO 8601 UTC instant"
+                },
+                "active": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "book_id",
+                "name",
+                "template_id",
+                "template",
+                "currency",
+                "created_at",
+                "active"
+              ]
+            }
+          }
+        },
+        "required": ["books"]
+      },
+      "example": {
+        "arguments": {},
+        "structuredContent": {
+          "books": [
+            {
+              "book_id": "main",
+              "name": "Cedar Street Insurance",
+              "template_id": "insurance-agency",
+              "template": "Insurance agency",
+              "currency": "USD",
+              "created_at": "2026-01-15T12:00:00.000Z",
+              "active": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "switch_book",
+      "visibility": "public",
+      "status": "existing",
+      "phase": "I2",
+      "billing_exempt": false,
+      "description": "EXISTING tool. Points this sign-in's later calls at another company. Other devices and assistants keep theirs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string",
+            "description": "From list_books."
+          }
+        },
+        "required": ["book_id"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "template_id": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO 4217 code"
+          }
+        },
+        "required": ["book_id", "name", "template_id", "template", "currency"]
+      },
+      "example": {
+        "arguments": {
+          "book_id": "main"
+        },
+        "structuredContent": {
+          "book_id": "main",
+          "name": "Cedar Street Insurance",
+          "template_id": "insurance-agency",
+          "template": "Insurance agency",
+          "currency": "USD"
+        }
+      }
+    },
+    {
       "name": "list_bank_links",
       "visibility": "public",
       "status": "new",

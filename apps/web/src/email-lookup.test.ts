@@ -2,11 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { InMemoryKeyValueStore } from "../../../packages/testkit/src/storage/memory-kv.ts";
-import {
-  bookAddressEmailText,
-  hostsForEmail,
-  indexEmailForHost,
-} from "./email-lookup.ts";
+import { hostsForEmail, indexEmailForHost } from "./email-lookup.ts";
 
 describe("email -> book address index", () => {
   it("returns no hosts for an email that was never indexed", async () => {
@@ -52,20 +48,5 @@ describe("email -> book address index", () => {
     const kv = new InMemoryKeyValueStore();
     await kv.put("email:owner@example.test", "not json");
     expect(await hostsForEmail(kv, "owner@example.test")).toEqual([]);
-  });
-});
-
-describe("bookAddressEmailText", () => {
-  it("writes a single address plainly", () => {
-    const text = bookAddressEmailText(["acme-dev.saldima.com"]);
-    expect(text).toContain("https://acme-dev.saldima.com");
-    expect(text).not.toContain("addresses");
-  });
-
-  it("lists every address for an email with more than one book", () => {
-    const text = bookAddressEmailText(["acme-dev.saldima.com", "beta-dev.saldima.com"]);
-    expect(text).toContain("https://acme-dev.saldima.com");
-    expect(text).toContain("https://beta-dev.saldima.com");
-    expect(text).toContain("addresses");
   });
 });

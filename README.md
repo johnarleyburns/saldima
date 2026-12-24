@@ -115,9 +115,9 @@ early-stage foundation. As of this writing, the app has:
   account email and password, resolves the tenant from the email index,
   verifies the password inside that tenant's `Book` DO, and hands off to the
   tenant with a short-lived one-time token. After the normal 6-digit TOTP
-  check the owner lands directly in the active book's Accounts page -- no
-  book address to type and no Books chooser detour. Book-address and
-  email-reminder helpers remain available behind secondary disclosures.
+  check the owner lands directly in the active book's Accounts page -- one
+  email has one account, so nobody is asked for a book or an address. The
+  Books menu switches between the books inside the account.
 - **SimpleFIN bank-linking** with a chunked, month-by-month historical
   backfill.
 - A **security pass** covering login/TOTP brute-force throttling, OAuth/DCR
@@ -444,9 +444,8 @@ for the current day/month.
   public Worker; the tenant `Book` DO's `/mcp`, `/oauth/token`,
   `/oauth/userinfo` and internal gateway endpoints are reachable only through
   the gateway's in-process binding.
-- Login happens on the root gateway: email + password + 6-digit TOTP (or a
-  book address to disambiguate multiple books), then an approval page naming
-  the assistant and book. Each tenant's own `Book` DO verifies credentials/TOTP
+- Login happens on the root gateway: a passkey, or email + password +
+  6-digit TOTP, then an approval page naming the assistant and the account. Each tenant's own `Book` DO verifies credentials/TOTP
   and issues/revokes the underlying tenant token; the gateway never stores
   passwords, TOTP secrets or book data, and access tokens are tenant-prefixed
   wrappers that the tenant `Book` DO must independently verify. Cross-tenant
@@ -455,7 +454,7 @@ for the current day/month.
   `email:<email>` → host lookup indexes were backfilled for all current
   customers (including `test3-dev.saldima.com`) and the gateway also scans
   legacy `tenant:<id>` records if an index is missing, so current customers
-  sign in on `mcp.saldima.com` with their existing email/book address.
+  sign in on `mcp.saldima.com` with their existing email.
 - The web app uses the same email index for its primary sign-in at
   `https://saldima.com/signin`: email + password is verified inside the
   tenant's own `Book` DO via `/internal/web-signin/authenticate`, then the

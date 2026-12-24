@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Secondary KV index letting a returning owner who remembers their email
-// but not their book's own address recover it from /signin. Written once
-// per tenant at provisioning time (provision.ts); read-only from the
-// email-lookup route (app.ts). Keyed by lowercased email because KV keys
-// are case-sensitive and a human may type their own email in any case.
-//
-// This is deliberately the simpler, safer half of the owner's "enter your
-// email and the book login will be sent to you" request: an address
-// reminder, not a passwordless magic login link. A magic link needs its
-// own token generation, expiry and one-time-use design -- a bigger,
-// separate, more security-sensitive feature that should be scoped and
-// built on its own, not guessed at here.
+// Which account an email belongs to: a KV entry from the lowercased email to
+// the hosts of its accounts. One email has one account, and sign-up refuses a
+// second. The entry is still a list because a few older emails have more; at
+// sign-in the password and code decide which of those is meant, so nobody is
+// ever asked for an address.
 
 export interface LookupKv {
   get(key: string): Promise<string | null>;
@@ -57,24 +50,4 @@ export async function hostsForEmail(kv: LookupKv, email: string): Promise<string
   } catch {
     return [];
   }
-}
-
-/** The reminder email's body: just the address(es), nothing that bypasses sign-in. */
-export function bookAddressEmailText(hosts: readonly string[]): string {
-  const urls = hosts.map((host) => `https://${host}`);
-  return hosts.length === 1
-    ? [
-        "Here is the address of your Saldima book:",
-        "",
-        urls[0],
-        "",
-        "Bookmark it -- that's where you sign in.",
-      ].join("\n")
-    : [
-        "Here are the addresses of your Saldima books:",
-        "",
-        ...urls,
-        "",
-        "Bookmark the one you want -- that's where you sign in.",
-      ].join("\n");
 }
