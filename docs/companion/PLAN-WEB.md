@@ -43,7 +43,7 @@ Tests use disposable tenants only. Never a real or production book.
       value is a plain object. Keep the text block byte for byte.
       _Test:_ `mcp-tools.runtime.test.ts`: `list_books` returns `structuredContent` equal to
       the parsed text, for both the legacy and the 2026-07-28 request styles.
-- [ ] **W0.4 Registries, errors and flags.** New `mcp-app-tools.ts`
+- [x] **W0.4 Registries, errors and flags.** New `mcp-app-tools.ts`
       (`APP_TOOL_DEFINITIONS`, empty), `mcp-errors.ts` (`ToolError` with the contract's
       codes) and `feature-flags.ts` (the four flags, default off, only `"on"` enables).
       Unknown failures become `internal` with a generic message.
