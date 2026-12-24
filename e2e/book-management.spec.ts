@@ -12,15 +12,23 @@ test("books: renaming the active company through Settings sticks across a book s
   const email = `ophelia-${testInfo.project.name}@example.test`;
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
+  // The time is the reader's own: the script that turns it from UTC has run.
+  await expect(page.locator(".freshness time[data-local]").first()).toHaveText(
+    /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M$/,
+  );
+
   await clickNavLink(page, "Settings");
   await expect(page.getByText(/Active company: My book/)).toBeVisible();
   await page.getByLabel("Rename company").fill("Ophelia Consulting");
   await page.getByRole("button", { name: "Rename company" }).click();
   await expect(page.getByText(/Active company: Ophelia Consulting/)).toBeVisible();
 
+  // One book is enough for the menu, which leads to the form for the next.
+  await clickNavLink(page, "Add a book");
+  await expect(page).toHaveURL(/\/app\/books#new-book$/);
   // The renamed book shows its new name on the Books list too.
   await clickNavLink(page, "Books");
-  await expect(page.getByText("Ophelia Consulting")).toBeVisible();
+  await expect(page.locator("[data-book-id]")).toContainText("Ophelia Consulting");
   await expect(page.getByText("My book")).toHaveCount(0);
 
   // A second company, created from the Books page form, doesn't rename the

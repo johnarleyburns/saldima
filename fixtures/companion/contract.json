@@ -154,6 +154,29 @@
                 },
                 "bank_linked": {
                   "type": "boolean"
+                },
+                "bank_updated_at": {
+                  "type": ["string", "null"],
+                  "description": "ISO 8601 UTC instant the bank last updated it: SimpleFIN answered, or a statement was imported"
+                },
+                "bank_updated_by": {
+                  "type": ["string", "null"],
+                  "enum": ["simplefin", "statement", null]
+                },
+                "reconciled_on": {
+                  "type": ["string", "null"],
+                  "description": "YYYY-MM-DD, the last day it was reconciled on",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "latest_transaction_on": {
+                  "type": ["string", "null"],
+                  "description": "YYYY-MM-DD, the newest transaction, never later than today",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "waiting_since": {
+                  "type": ["string", "null"],
+                  "description": "YYYY-MM-DD, the oldest bank transaction still waiting for review",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
                 }
               },
               "required": [
@@ -168,7 +191,12 @@
                 "credit_normal",
                 "placeholder",
                 "hidden",
-                "bank_linked"
+                "bank_linked",
+                "bank_updated_at",
+                "bank_updated_by",
+                "reconciled_on",
+                "latest_transaction_on",
+                "waiting_since"
               ]
             },
             "description": "Tree order: every parent comes before its children"
@@ -188,6 +216,53 @@
               }
             },
             "required": ["links", "pending", "last_synced_at"]
+          },
+          "freshness": {
+            "type": "object",
+            "description": "Over all accounts: the newest of each, but the longest wait",
+            "properties": {
+              "bank_updated_at": {
+                "type": ["string", "null"],
+                "description": "ISO 8601 UTC instant the bank last updated it: SimpleFIN answered, or a statement was imported"
+              },
+              "bank_updated_by": {
+                "type": ["string", "null"],
+                "enum": ["simplefin", "statement", null]
+              },
+              "reconciled_on": {
+                "type": ["string", "null"],
+                "description": "YYYY-MM-DD, the last day it was reconciled on",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "latest_transaction_on": {
+                "type": ["string", "null"],
+                "description": "YYYY-MM-DD, the newest transaction, never later than today",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "waiting_since": {
+                "type": ["string", "null"],
+                "description": "YYYY-MM-DD, the oldest bank transaction still waiting for review",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "changed_at": {
+                "type": ["string", "null"],
+                "description": "ISO 8601 UTC instant anything in the book last changed"
+              },
+              "closed_through": {
+                "type": ["string", "null"],
+                "description": "YYYY-MM-DD, the last closing entry",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              }
+            },
+            "required": [
+              "bank_updated_at",
+              "bank_updated_by",
+              "reconciled_on",
+              "latest_transaction_on",
+              "waiting_since",
+              "changed_at",
+              "closed_through"
+            ]
           }
         },
         "required": [
@@ -197,7 +272,8 @@
           "generated_at",
           "totals",
           "accounts",
-          "bank"
+          "bank",
+          "freshness"
         ]
       }
     },
@@ -501,6 +577,83 @@
           }
         },
         "required": ["books"]
+      }
+    },
+    {
+      "name": "create_book",
+      "visibility": "public",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The book's own name, e.g. \"Acme Ltd\"."
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "small-business",
+              "insurance-agency",
+              "property-rental",
+              "airbnb-host",
+              "dropshipper",
+              "tax-preparer",
+              "freelancer",
+              "restaurant",
+              "contractor",
+              "retail-storefront",
+              "professional-services"
+            ],
+            "description": "Starting chart of accounts; defaults to \"personal\"."
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO 4217 code, e.g. \"USD\"; defaults to \"USD\"."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "If true, validate and preview without creating. Default false."
+          }
+        },
+        "required": ["name"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "template_id": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO 4217 code"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "ISO 8601 UTC instant"
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "book_id",
+          "name",
+          "template_id",
+          "template",
+          "currency",
+          "created_at",
+          "dry_run"
+        ]
       }
     },
     {

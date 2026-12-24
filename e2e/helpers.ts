@@ -88,8 +88,8 @@ export async function setUpOwnerAndSignIn(
 export async function clickNavLink(page: Page, name: string): Promise<void> {
   const toggle = page.locator(".nav-toggle-label");
   if (await toggle.isVisible()) await toggle.click();
-  // With more than one book, "Books" is a menu and its page is "Manage books".
-  const wanted = name === "Books" ? /^(Manage books|Books)$/ : name;
+  // "Books" is a menu of them all, and its page is "Manage books".
+  const wanted = name === "Books" ? "Manage books" : name;
   const link = page
     .getByRole("navigation")
     .getByRole("link", { name: wanted, exact: true });

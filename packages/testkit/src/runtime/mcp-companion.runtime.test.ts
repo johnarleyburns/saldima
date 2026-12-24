@@ -60,6 +60,93 @@ async function sale(t: Book, date: string, amount: string, docLink = "") {
 }
 
 describe("MCP overview, activity and receipts", () => {
+  it("says when the bank last updated each account and when it was reconciled", async () => {
+    const t = await book("tenant-mcp-freshness");
+    const never = {
+      bank_updated_at: null,
+      bank_updated_by: null,
+      reconciled_on: null,
+      latest_transaction_on: null,
+      waiting_since: null,
+    };
+    expect((await t.ok("get_overview")).freshness).toMatchObject(never);
+    const page = async () =>
+      (
+        await request(t.stub, "/app/accounts", { headers: { cookie: t.cookie } })
+      ).text();
+    expect(await page()).toContain("Last bank update: never");
+
+    const upload = new FormData();
+    upload.set("target", t.checking);
+    upload.set(
+      "file",
+      new File(["!Type:Bank\nD01/15/2026\nT100.00\nPClient\nLSales\n^\n"], "jan.qif"),
+    );
+    const batch = await request(t.stub, "/app/import/transactions", {
+      method: "POST",
+      headers: { cookie: t.cookie },
+      body: upload,
+    });
+    const review = batch.headers.get("location") ?? "";
+    expect(review).toMatch(/^\/app\/import\/transactions\/[0-9a-f]{32}/);
+    // Uploaded, not imported yet: still nothing new in the book.
+    expect((await t.ok("get_overview")).freshness).toMatchObject(never);
+    const imported = await form(t.stub, review, t.cookie, { default_account: t.sales });
+    expect(imported.status).toBe(302);
+
+    const activity = await t.ok("get_account_activity", { account_id: t.checking });
+    const split = await t.call("reconcile_split", {
+      transaction_id: activity.entries[0].transaction_id,
+      account_id: t.checking,
+      state: "y",
+      reconcile_date: "2026-01-31",
+    });
+    expect(split.isError, JSON.stringify(split)).toBeFalsy();
+
+    const overview = await t.ok("get_overview");
+    const checking = overview.accounts.find(
+      (row: { id: string }) => row.id === t.checking,
+    );
+    expect(checking).toMatchObject({
+      bank_updated_by: "statement",
+      reconciled_on: "2026-01-31",
+      latest_transaction_on: "2026-01-15",
+      waiting_since: null,
+    });
+    expect(Date.now() - Date.parse(checking.bank_updated_at)).toBeLessThan(60_000);
+    expect(overview.freshness).toEqual({
+      bank_updated_at: checking.bank_updated_at,
+      bank_updated_by: "statement",
+      reconciled_on: "2026-01-31",
+      latest_transaction_on: "2026-01-15",
+      waiting_since: null,
+      changed_at: expect.any(String),
+      closed_through: null,
+    });
+    // A transaction dated ahead does not make the book look newer than it is.
+    await sale(t, "2099-01-01", "5.00");
+    expect((await t.ok("get_overview")).freshness.latest_transaction_on).toBe(
+      "2026-01-15",
+    );
+    // Nor does an older one, entered later, make it look older.
+    await sale(t, "2026-01-02", "7.00");
+    const equity = accountGuid(await page(), "Equity");
+    const closed = await t.call("close_book", {
+      date: "2026-01-31",
+      income_equity_account_id: equity,
+      expense_equity_account_id: equity,
+    });
+    expect(closed.isError, JSON.stringify(closed)).toBeFalsy();
+    expect((await t.ok("get_overview")).freshness).toMatchObject({
+      latest_transaction_on: "2026-01-31",
+      closed_through: "2026-01-31",
+    });
+    const html = await page();
+    expect(html).toContain(checking.bank_updated_at);
+    expect(html).toContain("Jan 31, 2026");
+    expect(html).toContain("As of");
+  });
+
   it("reads the whole small-business book in one call, to the cent with the balance sheet", async () => {
     const t = await book("tenant-mcp-overview");
     await sale(t, "2026-01-05", "1000.10");

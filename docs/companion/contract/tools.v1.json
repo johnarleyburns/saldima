@@ -171,6 +171,29 @@
                 },
                 "bank_linked": {
                   "type": "boolean"
+                },
+                "bank_updated_at": {
+                  "type": ["string", "null"],
+                  "description": "ISO 8601 UTC instant the bank last updated it: SimpleFIN answered, or a statement was imported"
+                },
+                "bank_updated_by": {
+                  "type": ["string", "null"],
+                  "enum": ["simplefin", "statement", null]
+                },
+                "reconciled_on": {
+                  "type": ["string", "null"],
+                  "description": "YYYY-MM-DD, the last day it was reconciled on",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "latest_transaction_on": {
+                  "type": ["string", "null"],
+                  "description": "YYYY-MM-DD, the newest transaction, never later than today",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "waiting_since": {
+                  "type": ["string", "null"],
+                  "description": "YYYY-MM-DD, the oldest bank transaction still waiting for review",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
                 }
               },
               "required": [
@@ -185,7 +208,12 @@
                 "credit_normal",
                 "placeholder",
                 "hidden",
-                "bank_linked"
+                "bank_linked",
+                "bank_updated_at",
+                "bank_updated_by",
+                "reconciled_on",
+                "latest_transaction_on",
+                "waiting_since"
               ]
             },
             "description": "Tree order: every parent comes before its children"
@@ -205,6 +233,53 @@
               }
             },
             "required": ["links", "pending", "last_synced_at"]
+          },
+          "freshness": {
+            "type": "object",
+            "description": "Over all accounts: the newest of each, but the longest wait",
+            "properties": {
+              "bank_updated_at": {
+                "type": ["string", "null"],
+                "description": "ISO 8601 UTC instant the bank last updated it: SimpleFIN answered, or a statement was imported"
+              },
+              "bank_updated_by": {
+                "type": ["string", "null"],
+                "enum": ["simplefin", "statement", null]
+              },
+              "reconciled_on": {
+                "type": ["string", "null"],
+                "description": "YYYY-MM-DD, the last day it was reconciled on",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "latest_transaction_on": {
+                "type": ["string", "null"],
+                "description": "YYYY-MM-DD, the newest transaction, never later than today",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "waiting_since": {
+                "type": ["string", "null"],
+                "description": "YYYY-MM-DD, the oldest bank transaction still waiting for review",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "changed_at": {
+                "type": ["string", "null"],
+                "description": "ISO 8601 UTC instant anything in the book last changed"
+              },
+              "closed_through": {
+                "type": ["string", "null"],
+                "description": "YYYY-MM-DD, the last closing entry",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              }
+            },
+            "required": [
+              "bank_updated_at",
+              "bank_updated_by",
+              "reconciled_on",
+              "latest_transaction_on",
+              "waiting_since",
+              "changed_at",
+              "closed_through"
+            ]
           }
         },
         "required": [
@@ -214,7 +289,8 @@
           "generated_at",
           "totals",
           "accounts",
-          "bank"
+          "bank",
+          "freshness"
         ]
       },
       "example": {
@@ -247,7 +323,12 @@
               "credit_normal": false,
               "placeholder": true,
               "hidden": false,
-              "bank_linked": false
+              "bank_linked": false,
+              "bank_updated_at": null,
+              "bank_updated_by": null,
+              "reconciled_on": null,
+              "latest_transaction_on": null,
+              "waiting_since": null
             },
             {
               "id": "11111111111111111111111111111111",
@@ -261,7 +342,12 @@
               "credit_normal": false,
               "placeholder": false,
               "hidden": false,
-              "bank_linked": true
+              "bank_linked": true,
+              "bank_updated_at": "2026-12-22T14:05:00.000Z",
+              "bank_updated_by": "simplefin",
+              "reconciled_on": "2026-11-30",
+              "latest_transaction_on": "2026-12-21",
+              "waiting_since": "2026-12-20"
             },
             {
               "id": "22222222222222222222222222222222",
@@ -275,7 +361,12 @@
               "credit_normal": false,
               "placeholder": false,
               "hidden": false,
-              "bank_linked": true
+              "bank_linked": true,
+              "bank_updated_at": "2026-12-22T14:05:00.000Z",
+              "bank_updated_by": "simplefin",
+              "reconciled_on": "2026-11-30",
+              "latest_transaction_on": "2026-12-18",
+              "waiting_since": null
             },
             {
               "id": "33333333333333333333333333333333",
@@ -289,7 +380,12 @@
               "credit_normal": false,
               "placeholder": false,
               "hidden": false,
-              "bank_linked": false
+              "bank_linked": false,
+              "bank_updated_at": "2026-12-02T16:40:00.000Z",
+              "bank_updated_by": "statement",
+              "reconciled_on": "2026-11-30",
+              "latest_transaction_on": "2026-11-30",
+              "waiting_since": null
             },
             {
               "id": "99999999999999999999999999999999",
@@ -303,7 +399,12 @@
               "credit_normal": true,
               "placeholder": true,
               "hidden": false,
-              "bank_linked": false
+              "bank_linked": false,
+              "bank_updated_at": null,
+              "bank_updated_by": null,
+              "reconciled_on": null,
+              "latest_transaction_on": null,
+              "waiting_since": null
             },
             {
               "id": "44444444444444444444444444444444",
@@ -317,7 +418,12 @@
               "credit_normal": true,
               "placeholder": false,
               "hidden": false,
-              "bank_linked": false
+              "bank_linked": false,
+              "bank_updated_at": null,
+              "bank_updated_by": null,
+              "reconciled_on": "2026-10-31",
+              "latest_transaction_on": "2026-12-19",
+              "waiting_since": null
             },
             {
               "id": "55555555555555555555555555555555",
@@ -331,7 +437,12 @@
               "credit_normal": true,
               "placeholder": false,
               "hidden": false,
-              "bank_linked": false
+              "bank_linked": false,
+              "bank_updated_at": null,
+              "bank_updated_by": null,
+              "reconciled_on": null,
+              "latest_transaction_on": null,
+              "waiting_since": null
             },
             {
               "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -345,7 +456,12 @@
               "credit_normal": false,
               "placeholder": true,
               "hidden": false,
-              "bank_linked": false
+              "bank_linked": false,
+              "bank_updated_at": null,
+              "bank_updated_by": null,
+              "reconciled_on": null,
+              "latest_transaction_on": null,
+              "waiting_since": null
             },
             {
               "id": "66666666666666666666666666666666",
@@ -359,7 +475,12 @@
               "credit_normal": false,
               "placeholder": false,
               "hidden": false,
-              "bank_linked": false
+              "bank_linked": false,
+              "bank_updated_at": null,
+              "bank_updated_by": null,
+              "reconciled_on": null,
+              "latest_transaction_on": null,
+              "waiting_since": null
             },
             {
               "id": "77777777777777777777777777777777",
@@ -373,13 +494,27 @@
               "credit_normal": false,
               "placeholder": false,
               "hidden": false,
-              "bank_linked": false
+              "bank_linked": false,
+              "bank_updated_at": null,
+              "bank_updated_by": null,
+              "reconciled_on": null,
+              "latest_transaction_on": null,
+              "waiting_since": null
             }
           ],
           "bank": {
             "links": 2,
             "pending": 3,
             "last_synced_at": "2026-12-22T14:05:00.000Z"
+          },
+          "freshness": {
+            "bank_updated_at": "2026-12-22T14:05:00.000Z",
+            "bank_updated_by": "simplefin",
+            "reconciled_on": "2026-11-30",
+            "latest_transaction_on": "2026-12-21",
+            "waiting_since": "2026-12-20",
+            "changed_at": "2026-12-22T15:10:00.000Z",
+            "closed_through": "2025-12-31"
           }
         }
       }
@@ -809,6 +944,103 @@
               "active": true
             }
           ]
+        }
+      }
+    },
+    {
+      "name": "create_book",
+      "visibility": "public",
+      "status": "existing",
+      "phase": "I2",
+      "billing_exempt": false,
+      "description": "EXISTING tool. Adds a company to the account. Does not switch to it: call switch_book for that.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "small-business",
+              "insurance-agency",
+              "property-rental",
+              "airbnb-host",
+              "dropshipper",
+              "tax-preparer",
+              "freelancer",
+              "restaurant",
+              "contractor",
+              "retail-storefront",
+              "professional-services"
+            ],
+            "description": "Starting chart of accounts; defaults to personal."
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO 4217 code; defaults to USD."
+          }
+        },
+        "required": ["name"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "template_id": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO 4217 code"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "ISO 8601 UTC instant"
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "book_id",
+          "name",
+          "template_id",
+          "template",
+          "currency",
+          "created_at",
+          "dry_run"
+        ]
+      },
+      "example": {
+        "arguments": {
+          "name": "Harbor Rentals",
+          "template": "property-rental",
+          "currency": "USD"
+        },
+        "structuredContent": {
+          "book_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "name": "Harbor Rentals",
+          "template_id": "property-rental",
+          "template": "Property rental",
+          "currency": "USD",
+          "created_at": "2026-12-24T18:00:00.000Z",
+          "dry_run": false
         }
       }
     },

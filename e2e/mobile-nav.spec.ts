@@ -75,7 +75,7 @@ test("mobile: the nav bar stays collapsed behind a Menu toggle instead of pushin
   const email = `nadia-${testInfo.project.name}@example.test`;
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
-  const navLinks = page.locator(".nav-panel a");
+  const navLinks = page.locator(".nav-panel summary");
   await expect(navLinks.first()).toBeHidden();
 
   const toggle = page.locator(".nav-toggle-label");

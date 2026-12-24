@@ -14,6 +14,7 @@ import {
   type XmlTransaction,
 } from "@saldima/gnucash";
 import { accountRowPaths } from "./account-view.ts";
+import { type BookFreshness, type Freshness, NEVER } from "./freshness.ts";
 import { ToolError } from "./mcp-errors.ts";
 import { receiptPath } from "./receipt-image.ts";
 import { accountSummaryFromTotals, type ReportAccount } from "./reports.ts";
@@ -97,6 +98,10 @@ export function overview(
       readonly links: number;
       readonly pending: number;
       readonly last_synced_at: string | null;
+    };
+    readonly freshness: {
+      readonly byAccount: ReadonlyMap<string, Freshness>;
+      readonly book: BookFreshness;
     };
   },
 ) {
@@ -186,10 +191,12 @@ export function overview(
           placeholder: Boolean(account.placeholder),
           hidden: account.hidden,
           bank_linked: input.linkedAccounts.has(account.guid),
+          ...(input.freshness.byAccount.get(account.guid) ?? NEVER),
         },
       ];
     }),
     bank: input.bank,
+    freshness: input.freshness.book,
   };
 }
 

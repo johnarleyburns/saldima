@@ -234,6 +234,18 @@ export function countByLink(sql: SqlLike, bookId: string): Map<string, number> {
   return counts;
 }
 
+/** The date of the oldest row still waiting, by link. */
+export function waitingSinceByLink(sql: SqlLike, bookId: string): Map<string, string> {
+  const rows = sql
+    .exec(
+      `SELECT link_id, MIN(date) AS since FROM gcw_pending_bank_rows
+       WHERE book_id = ? AND status = 'pending' GROUP BY link_id`,
+      bookId,
+    )
+    .toArray() as Array<{ link_id: string; since: string }>;
+  return new Map(rows.map((row) => [row.link_id, row.since.slice(0, 10)]));
+}
+
 /** Unlinking a bank account is the one thing that empties its queue. */
 export function deletePendingForLink(
   sql: SqlLike,

@@ -13,7 +13,11 @@ import { resolve } from "node:path";
 import { build } from "esbuild";
 
 await build({
-  entryPoints: ["apps/web/src/client/vault.ts", "apps/web/src/client/passkey.ts"],
+  entryPoints: [
+    "apps/web/src/client/vault.ts",
+    "apps/web/src/client/passkey.ts",
+    "apps/web/src/client/local-time.ts",
+  ],
   bundle: true,
   minify: true,
   format: "esm",

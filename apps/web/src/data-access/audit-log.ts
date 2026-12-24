@@ -282,6 +282,32 @@ export function buildAuditLogQuery(options: AuditLogQueryOptions): {
   return { sql, bindings };
 }
 
+/** Entries that say nothing about the numbers in a book. */
+const NOT_A_BOOK_CHANGE: readonly AuditAction[] = [
+  "add_passkey",
+  "change_password",
+  "recover_passkey",
+  "remove_passkey",
+  "request_account_deletion",
+  "revoke_mcp_connection",
+  "switch_book",
+  "sync_bank_link",
+  "undo_account_deletion",
+  "update_preferences",
+  "update_subscription",
+];
+
+/** When anything in the book was last changed, by anyone. */
+export function lastBookChange(sql: ReadLike, bookId: string): string | null {
+  const [row] = sql.exec(
+    `SELECT MAX(created_at) AS at FROM gcw_audit_log
+     WHERE book_id = ? AND action NOT IN (${NOT_A_BOOK_CHANGE.map(() => "?").join(", ")})`,
+    bookId,
+    ...NOT_A_BOOK_CHANGE,
+  ) as Iterable<{ at: string | null }>;
+  return row?.at ?? null;
+}
+
 interface ReadLike {
   exec(query: string, ...bindings: Array<string | number | null>): Iterable<unknown>;
 }

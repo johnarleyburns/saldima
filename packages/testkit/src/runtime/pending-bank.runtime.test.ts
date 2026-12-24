@@ -88,6 +88,12 @@ describe("SimpleFIN: a synced but unreviewed transaction is never lost", () => {
 
     // First sync finds both. The owner looks, but doesn't import.
     expect(await review(await sync())).toContain("OFFICE DEPOT 1123");
+    const accounts = await (
+      await request(stub, "/app/accounts", { headers: { cookie } })
+    ).text();
+    const oldest = new Date((now - 10 * 86400) * 1000).toISOString().slice(0, 10);
+    expect(accounts).toContain(`Bank items waiting since: <time datetime="${oldest}">`);
+    expect(accounts).toContain("(SimpleFIN)");
     await ageStagedSync(stub, new Date(Date.now() - 2 * 86400_000).toISOString());
 
     // Two days later: the unreviewed transaction must still be offered.
