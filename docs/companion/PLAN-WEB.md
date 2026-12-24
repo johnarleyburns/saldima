@@ -182,7 +182,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
 - [x] **W5.4 Passkey sign-in on the website. E2E.** On `/signin`, using the existing
       one-time handoff to the book host.
       _Test:_ lands signed in on Accounts with no TOTP step.
-- [ ] **W5.5 Email codes.** `email-codes.ts`: hashed codes, limits from spec 7.4. Give the
+- [x] **W5.5 Email codes.** `data-access/email-codes.ts`: hashed codes, limits from spec 7.4. Give the
       gateway the SMTP settings.
       _Test:_ expiry, five tries, send limits, identical replies for known and unknown
       addresses. Use the manual clock.
