@@ -82,6 +82,56 @@ async function callToolExpectingError(
 }
 
 describe("MCP read-only tools (workerd)", () => {
+  it("returns an object result as structuredContent too, for legacy and 2026-07-28 clients", async () => {
+    const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-tools-structured"));
+    const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());
+    const accessToken = await mintAccessTokenForExistingOwner(stub, cookie);
+    const modernVersion = "2026-07-28";
+    const requests = [
+      { headers: {}, meta: {} },
+      {
+        headers: {
+          "mcp-protocol-version": modernVersion,
+          "mcp-method": "tools/call",
+          "mcp-name": "list_books",
+        },
+        meta: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": modernVersion,
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      },
+    ];
+    const results: Array<Record<string, unknown>> = [];
+    for (const { headers, meta } of requests) {
+      const response = await request(stub, "/mcp", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json",
+          ...headers,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "list_books", arguments: {}, ...meta },
+        }),
+      });
+      const { result } = (await response.json()) as {
+        result: Record<string, unknown> & { content: Array<{ text: string }> };
+      };
+      expect(result.structuredContent).toEqual(
+        JSON.parse(result.content[0]?.text ?? "null"),
+      );
+      expect(result.structuredContent).toHaveProperty("books");
+      results.push(result);
+    }
+    expect(results[0]).not.toHaveProperty("resultType");
+    expect(results[1]).toHaveProperty("resultType", "complete");
+  });
+
   it("covers list/find/search/balance/report tools end to end over a seeded book", async () => {
     const stub = env.BOOK.get(env.BOOK.idFromName("tenant-mcp-tools-happy-path"));
     const cookie = await setUpVerifiedOwner(stub, "owner@example.test", Date.now());

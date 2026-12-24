@@ -39,7 +39,7 @@ Tests use disposable tenants only. Never a real or production book.
       names they care about. Change no behaviour.
       _Test:_ the existing suite, plus the docs-parity test still comparing each document
       with the real count.
-- [ ] **W0.3 Structured results.** In `mcpDispatch`, add `structuredContent` when the
+- [x] **W0.3 Structured results.** In `mcpDispatch`, add `structuredContent` when the
       value is a plain object. Keep the text block byte for byte.
       _Test:_ `mcp-tools.runtime.test.ts`: `list_books` returns `structuredContent` equal to
       the parsed text, for both the legacy and the 2026-07-28 request styles.
