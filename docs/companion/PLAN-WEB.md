@@ -121,15 +121,15 @@ This fixes a live data-loss bug. Do not reorder it behind anything else.
 - [x] **W3.3 `get_transaction` and `get_receipt`.** Freeze and publish the first. The
       second returns an MCP image block. A `docLink` not starting `receipts/` is `not_found`.
       _Test:_ contract match; a link such as `../` or an `https` address reads nothing.
-- [ ] **W3.4 `create_receipt`.** App registry. Move the posting code out of
+- [x] **W3.4 `create_receipt`.** App registry. Move the posting code out of
       `createReceiptExpense` so the web form shares it. Add `gcw_idempotency` with 24-hour
       expiry.
       _Test:_ same key twice posts once; PNG bytes labelled JPEG are rejected; over 4 MiB is
       `too_large`; a placeholder account is refused; a failed save deletes the image;
       `dry_run` returns a possible match.
-- [ ] **W3.5 `attach_receipt`.**
+- [x] **W3.5 `attach_receipt`.**
       _Test:_ attaches; a second attach is a `conflict`; `replace` deletes the old image.
-- [ ] **W3.6 Bank connection tools.** `claim_simplefin_token`, `create_bank_link`,
+- [x] **W3.6 Bank connection tools.** `claim_simplefin_token`, `create_bank_link`,
       `delete_bank_link`. The bank account name comes from the stored connection, not the
       caller.
       _Test:_ a reused token is `bank_token_used`; the token never appears in logs or the

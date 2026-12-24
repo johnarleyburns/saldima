@@ -8,6 +8,10 @@ export interface SimplefinConnection {
   readonly id: string;
   readonly encryptedAccessUrl: string;
   readonly createdAt: string;
+  /** The bank accounts it listed when claimed, by SimpleFIN id. */
+  readonly accounts?: Readonly<Record<string, string>>;
+  /** SHA-256 of the setup token, so a lost reply can be picked up again. */
+  readonly setupTokenHash?: string;
 }
 
 export interface BankLink {
@@ -52,11 +56,14 @@ export function insertSimplefinConnection(
   connection: SimplefinConnection,
 ): void {
   sql.exec(
-    `INSERT INTO gcw_simplefin_connections (id, encrypted_access_url, created_at)
-     VALUES (?, ?, ?)`,
+    `INSERT INTO gcw_simplefin_connections
+     (id, encrypted_access_url, created_at, accounts, setup_token_hash)
+     VALUES (?, ?, ?, ?, ?)`,
     connection.id,
     connection.encryptedAccessUrl,
     connection.createdAt,
+    connection.accounts ? JSON.stringify(connection.accounts) : null,
+    connection.setupTokenHash ?? null,
   );
 }
 
@@ -165,5 +172,17 @@ export function updateBankLinkCheckedAt(
     at,
     id,
     bookId,
+  );
+}
+
+export function updateSimplefinConnectionAccounts(
+  sql: ExecLike,
+  id: string,
+  accounts: Readonly<Record<string, string>>,
+): void {
+  sql.exec(
+    "UPDATE gcw_simplefin_connections SET accounts = ? WHERE id = ?",
+    JSON.stringify(accounts),
+    id,
   );
 }

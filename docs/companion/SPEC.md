@@ -321,7 +321,7 @@ Apple requires deletion inside any app that offers sign-up, and customer-service
 deletion is not accepted. Today there is no self-service deletion, the monthly archive
 has no delete path, and the audit log is kept forever. All three change.
 
-1. `delete_account` revokes every session and token, marks the tenant locked, and sends
+1. `delete_saldima_account` revokes every session and token, marks the tenant locked, and sends
    an email with an undo link. Purge is seven days later.
 2. A Stripe subscription is cancelled at once. **Apple's cannot be cancelled by us**,
    so the app says so before deletion and opens Apple's subscription screen.

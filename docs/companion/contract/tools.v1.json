@@ -1905,7 +1905,7 @@
       }
     },
     {
-      "name": "delete_account",
+      "name": "delete_saldima_account",
       "visibility": "app",
       "status": "new",
       "phase": "W7",

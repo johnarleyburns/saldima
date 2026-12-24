@@ -18,6 +18,11 @@ const LIVE_TOOL_TITLES: Readonly<Record<string, string>> = {
   get_overview: "Get the whole-book overview",
   get_account_activity: "Get an account's recent activity",
   get_receipt: "Get a transaction's receipt image",
+  create_receipt: "Record a receipt",
+  attach_receipt: "Attach a receipt photo",
+  claim_simplefin_token: "Connect SimpleFIN",
+  create_bank_link: "Link a bank account",
+  delete_bank_link: "Unlink a bank account",
 };
 
 interface ContractTool {
