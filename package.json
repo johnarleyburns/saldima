@@ -36,7 +36,6 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.3.4",
-    "@cfworker/json-schema": "^4.1.9",
     "@cloudflare/vitest-plugin": "1.9.0",
     "@cloudflare/workers-types": "^5.20261120.1",
     "@playwright/test": "^1.65.1",

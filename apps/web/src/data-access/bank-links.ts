@@ -37,6 +37,12 @@ export interface BankLink {
    * further, once.
    */
   readonly queueStartedAt: string | null;
+  /**
+   * The last time the bank answered, whether or not it had anything new.
+   * Kept apart from `lastSyncedAt`, which moves only when transactions
+   * arrive because the next sync's window is measured from it.
+   */
+  readonly lastCheckedAt: string | null;
   readonly createdAt: string;
 }
 
@@ -75,8 +81,8 @@ export function insertBankLink(sql: ExecLike, link: BankLink): void {
   sql.exec(
     `INSERT INTO gcw_bank_links
      (id, book_id, connection_id, simplefin_account_id, simplefin_account_name,
-      target_account_guid, last_synced_at, earliest_synced_at, queue_started_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      target_account_guid, last_synced_at, earliest_synced_at, queue_started_at, last_checked_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     link.id,
     link.bookId,
     link.connectionId,
@@ -86,6 +92,7 @@ export function insertBankLink(sql: ExecLike, link: BankLink): void {
     link.lastSyncedAt,
     link.earliestSyncedAt,
     link.queueStartedAt,
+    link.lastCheckedAt,
     link.createdAt,
   );
 }
@@ -141,6 +148,20 @@ export function markBankLinkQueueStarted(
   sql.exec(
     `UPDATE gcw_bank_links SET queue_started_at = ?
      WHERE id = ? AND book_id = ? AND queue_started_at IS NULL`,
+    at,
+    id,
+    bookId,
+  );
+}
+
+export function updateBankLinkCheckedAt(
+  sql: ExecLike,
+  id: string,
+  bookId: string,
+  at: string,
+): void {
+  sql.exec(
+    "UPDATE gcw_bank_links SET last_checked_at = ? WHERE id = ? AND book_id = ?",
     at,
     id,
     bookId,

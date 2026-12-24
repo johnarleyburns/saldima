@@ -59,7 +59,8 @@ export function createPendingBankTable(sql: SqlLike): void {
 }
 
 /**
- * Adds rows the queue has not seen before and returns how many were new. A
+ * Adds rows the queue has not seen before and returns how many of those now
+ * wait for review. A
  * row already there is left exactly as it is, whatever its status, so a
  * skipped or imported one never comes back. `alreadyInBook` maps the ids this
  * account's transactions are tagged with to those transactions: such a row is
@@ -101,7 +102,7 @@ export function upsertFetched(
         inBook === null ? null : input.now,
       )
       .toArray();
-    added += inserted.length;
+    if (inBook === null) added += inserted.length;
   }
   return added;
 }
@@ -193,6 +194,25 @@ export function restore(sql: SqlLike, bookId: string, id: string): boolean {
       )
       .toArray().length > 0
   );
+}
+
+export function countRows(
+  sql: SqlLike,
+  bookId: string,
+  status: PendingBankStatus,
+  linkId?: string,
+): number {
+  const [row] = sql
+    .exec(
+      `SELECT COUNT(*) AS total FROM gcw_pending_bank_rows
+       WHERE book_id = ? AND status = ? AND (? IS NULL OR link_id = ?)`,
+      bookId,
+      status,
+      linkId ?? null,
+      linkId ?? null,
+    )
+    .toArray() as Array<{ total: number }>;
+  return row?.total ?? 0;
 }
 
 /** How many rows wait for review, by link. A link with none is absent. */

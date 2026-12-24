@@ -49,8 +49,9 @@ What already exists in this repo:
   logging of MCP writes. Each tenant has one `Book` Durable Object holding isolated data for that
   tenant's books (`book_id`-scoped) and remains the credential/token
   authority; the gateway only routes tenant-scoped tokens.
-- 176 tools (`apps/web/src/mcp-tools.ts`):
-  - read/query (71): `list_accounts`, `find_account`,
+- 180 tools (`apps/web/src/mcp-tools.ts`):
+  - read/query (73): `list_bank_links`, `list_pending_bank_transactions`,
+    `list_accounts`, `find_account`,
     `search_transactions`, `get_transaction`, `get_account_balance`,
     `trial_balance`, `balance_sheet`, `income_statement`,
     `cash_flow_statement`, `account_summary`, `transaction_report`,
@@ -73,7 +74,8 @@ What already exists in this repo:
     `due_reminders`, `budget_flow`, `budget_chart`, `general_journal`,
     `income_gst_statement`, `dashboard_report`, `custom_multicolumn_report`,
     `list_billable_entries`;
-  - write/action (105): `create_book`, `switch_book`, `create_account`,
+  - write/action (107): `sync_bank_links`, `commit_pending_bank_transactions`,
+    `create_book`, `switch_book`, `create_account`,
     `update_account`, `delete_account`, `close_book`, `create_transaction`,
     `update_transaction`, `duplicate_transaction`, `delete_transaction`,
     `void_transaction`,
@@ -134,7 +136,7 @@ MCP universal gateway branch):
    production `email:` indexes, including `test3-dev.saldima.com`).
 2. **[Closed] No tool `title` or annotations.** `McpToolDefinition` now carries
    `title` and explicit `annotations` (`readOnlyHint`, `destructiveHint`,
-   `openWorldHint`) for all 176 tools; `fetch_quotes` is the one external-network
+   `openWorldHint`) for all 180 tools; `fetch_quotes` is the one external-network
    tool (`openWorldHint: true`), the rest are `openWorldHint: false`; tests
    assert every tool has them.
 3. **[Closed] No reviewer-friendly login path.** Book DO internal gateway
@@ -364,7 +366,7 @@ login without moving or losing their data.
 
 - Extend `McpToolDefinition` with optional `title` and
   `annotations: { readOnlyHint, destructiveHint, openWorldHint }`, and populate
-  every one of the 176 tools:
+  every one of the 180 tools:
   - Read-only tools (`list_*`, `find_account`, `search_transactions`,
     `get_*`, reports, `convert_money`): `readOnlyHint: true`,
     `destructiveHint: false`, `openWorldHint: false`; add human-readable
@@ -524,7 +526,7 @@ for the vertical plan.
       callback `https://claude.ai/api/mcp/auth_callback`; loopback ports for
       Claude Code.
 - [x] Add `title` + `readOnlyHint`/`destructiveHint` annotations to every tool
-      and test them (done for all 176 tools).
+      and test them (done for all 180 tools).
 - [ ] Public docs/privacy/support URLs, icon, listing copy (no pricing
       promotion), use cases, company/contact, seven compliance attestations.
 - [x] Isolated public demo (`https://demo.saldima.com`) and reviewer demo
@@ -613,7 +615,7 @@ for the vertical plan.
 - Existing production KV email indexes backfilled for 7 tenants / 3 distinct
   customer emails; gateway fallback scans `tenant:<id>` records; test3-dev
   existing book covered by workerd test and manual KV migration.
-- Tool annotations/titles added for all MCP tools at the time (37, now 176);
+- Tool annotations/titles added for all MCP tools at the time (37, now 180);
   descriptions adjusted to remove model-instruction wording.
 - Tests added: `apps/web/src/mcp-gateway.test.ts`,
   `packages/testkit/src/runtime/mcp-gateway.runtime.test.ts`, MCP tool
@@ -838,7 +840,7 @@ for the vertical plan.
   does not depend on approval timing.
 - **MCP spec evolution:** keep Streamable HTTP and current OAuth discovery
   metadata; avoid legacy SSE-only paths; monitor directory tool-scan changes.
-- **Tool count/quality:** 176 tools covers the shipped web book operations;
+- **Tool count/quality:** 180 tools covers the shipped web book operations;
   every tool must keep narrow descriptions and accurate side-effect
   annotations. Consider grouping or hiding rarely used write tools only if
   review feedback shows confusion, and keep the README limitations list
