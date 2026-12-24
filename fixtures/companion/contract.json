@@ -103,6 +103,56 @@
             },
             "required": ["assets", "liabilities", "net_worth", "complete"]
           },
+          "summary": {
+            "type": "object",
+            "description": "The book's main groups, in its own currency, over all time, as the account tree shows them",
+            "properties": {
+              "assets": {
+                "type": "string",
+                "description": "Without any Imbalance or Orphan account",
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "liabilities": {
+                "type": "string",
+                "description": "Amount owed, as a positive number",
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "equity": {
+                "type": "string",
+                "description": "Positive when the owner put in more than was taken out",
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "income": {
+                "type": "string",
+                "description": "Earned, as a positive number",
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "expenses": {
+                "type": "string",
+                "description": "Spent, as a positive number",
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "net_profit": {
+                "type": "string",
+                "description": "Income less expenses",
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              },
+              "imbalance": {
+                "type": "string",
+                "description": "What sits in the top-level Imbalance and Orphan accounts, in GnuCash's raw sign. Anything but zero needs fixing.",
+                "pattern": "^-?\\d+(\\.\\d+)?$"
+              }
+            },
+            "required": [
+              "assets",
+              "liabilities",
+              "equity",
+              "income",
+              "expenses",
+              "net_profit",
+              "imbalance"
+            ]
+          },
           "accounts": {
             "type": "array",
             "items": {
@@ -271,6 +321,7 @@
           "as_of",
           "generated_at",
           "totals",
+          "summary",
           "accounts",
           "bank",
           "freshness"
@@ -523,6 +574,146 @@
           }
         },
         "required": ["transaction"]
+      }
+    },
+    {
+      "name": "search_transactions",
+      "visibility": "public",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Substring to match against description, check number, notes, split memo or account name."
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Only transactions touching this account guid; amount and reconcile filters then apply to this account's split (or descendant splits when include_subaccounts is true)."
+          },
+          "include_subaccounts": {
+            "type": "boolean",
+            "description": "With account_id, include transactions touching descendant accounts too (desktop GnuCash Open Subaccount). Default false."
+          },
+          "from": {
+            "type": "string",
+            "description": "Inclusive lower bound, YYYY-MM-DD."
+          },
+          "to": {
+            "type": "string",
+            "description": "Inclusive upper bound, YYYY-MM-DD."
+          },
+          "min_amount": {
+            "type": "string",
+            "description": "Match a split whose absolute value is at least this decimal amount, e.g. 50.00."
+          },
+          "max_amount": {
+            "type": "string",
+            "description": "Match a split whose absolute value is at most this decimal amount, e.g. 500.00."
+          },
+          "reconcile_state": {
+            "type": "string",
+            "enum": ["n", "c", "y", "f"],
+            "description": "Match split reconcile state: \"n\"/\"c\"/\"y\"/\"f\"."
+          },
+          "has_doc_link": {
+            "type": "boolean",
+            "description": "Only transactions with (true) or without (false) a GnuCash Associate File/Location (doc_link)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Default 50, newest first."
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "transactions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "guid": {
+                  "type": "string",
+                  "description": "32 lowercase hex characters",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                "date": {
+                  "type": "string",
+                  "description": "YYYY-MM-DD",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "num": {
+                  "type": "string"
+                },
+                "notes": {
+                  "type": "string"
+                },
+                "currency": {
+                  "type": ["string", "null"]
+                },
+                "docLink": {
+                  "type": ["string", "null"],
+                  "description": "Starts with receipts/ when a Saldima receipt image is attached"
+                },
+                "voided": {
+                  "type": "boolean"
+                },
+                "splits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "accountGuid": {
+                        "type": "string",
+                        "description": "32 lowercase hex characters",
+                        "pattern": "^[0-9a-f]{32}$"
+                      },
+                      "accountPath": {
+                        "type": "string"
+                      },
+                      "memo": {
+                        "type": "string"
+                      },
+                      "amount": {
+                        "type": "string",
+                        "description": "Signed decimal string in GnuCash's raw sign. Never a JSON number.",
+                        "pattern": "^-?\\d+(\\.\\d+)?$"
+                      },
+                      "reconcileState": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "accountGuid",
+                      "accountPath",
+                      "memo",
+                      "amount",
+                      "reconcileState"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "guid",
+                "date",
+                "description",
+                "num",
+                "notes",
+                "currency",
+                "docLink",
+                "voided",
+                "splits"
+              ]
+            }
+          }
+        },
+        "required": ["transactions"]
       }
     },
     {

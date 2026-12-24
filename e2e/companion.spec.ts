@@ -290,6 +290,12 @@ test("the iPhone app does everything it promises, from sign-up to goodbye", asyn
       mime_type: "image/png",
     });
     const detail = await app.ok("get_transaction", { transaction_id: imported });
+    const withFile = await app.ok("search_transactions", { has_doc_link: true });
+    expect(
+      withFile.transactions.map(
+        (each: { docLink: string }) => each.docLink.split("/")[0],
+      ),
+    ).toEqual(["receipts", "receipts"]);
     expect(detail.transaction).toMatchObject({ simplefinId: "t-fuel" });
 
     // 84.17 once, not twice, and nothing for the one that was skipped.
