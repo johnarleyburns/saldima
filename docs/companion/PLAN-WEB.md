@@ -247,7 +247,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
 
 ## W8. Prove it and freeze it
 
-- [ ] **W8.1 Simulated app. E2E.** `e2e/companion.spec.ts` acts as the phone over real HTTP:
+- [x] **W8.1 Simulated app. E2E.** `e2e/companion.spec.ts` acts as the phone over real HTTP:
       sign up with a virtual passkey, get refused, redeem with the fake App Store, overview,
       connect the fake bank, sync, import, match, skip, receipt, attach, activity, lose a
       refresh reply and recover, export, delete. It validates every reply against the contract.
