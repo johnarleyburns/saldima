@@ -349,6 +349,9 @@ describe("MCP OAuth 2.1 authorization server (workerd)", () => {
     expect(toolNames).toEqual(
       [
         "commit_pending_bank_transactions",
+        "get_account_activity",
+        "get_overview",
+        "get_receipt",
         "list_bank_links",
         "list_pending_bank_transactions",
         "sync_bank_links",

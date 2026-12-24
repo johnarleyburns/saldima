@@ -64,7 +64,8 @@ import {
   investmentLotsReport,
   priceScatterReport,
 } from "./investment-reports.ts";
-import { companionToolDefinitions } from "./mcp-companion-tools.ts";
+import { companionToolDefinitions, frozenOutputSchema } from "./mcp-companion-tools.ts";
+import { ToolError } from "./mcp-errors.ts";
 import {
   averageBalanceReport,
   type BusinessSummaryKind,
@@ -5021,6 +5022,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     const metadata = TOOL_METADATA[tool.name];
     return {
       ...tool,
+      ...frozenOutputSchema(tool.name),
       title: metadata.title,
       annotations: {
         readOnlyHint: metadata.readOnly,
@@ -5190,7 +5192,9 @@ export function toolGetTransaction(
   };
 } {
   const tx = document.transaction(args.transaction_id);
-  if (!tx) throw new GncXmlError(`unknown transaction_id "${args.transaction_id}"`);
+  if (!tx) {
+    throw new ToolError("not_found", `unknown transaction_id "${args.transaction_id}"`);
+  }
   const displayNum = document.transactionDisplayNumber(tx.guid);
   return {
     transaction: {

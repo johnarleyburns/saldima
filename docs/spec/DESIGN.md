@@ -30,7 +30,7 @@ High-level and low-level design behind the spec. TypeScript on Cloudflare Worker
 > **Current production deltas (2026-12-22):** one existing `saldima-dev`
 > Worker serves apex `saldima.com/*` + wildcard `*.saldima.com/*`; new signups
 > use `<name>.saldima.com` (no `-dev` suffix) while old hosts remain intact.
-> Universal MCP at `https://mcp.saldima.com/mcp` has 180 annotated tools
+> Universal MCP at `https://mcp.saldima.com/mcp` has 183 annotated tools
 > (including transaction detail/edit/delete, full customer/vendor fields and
 > full employee/job fields including Job Rate, invoice/bill Document Links and
 > Active flags, invoice chargeback project/amount, line Action/Notes and bill

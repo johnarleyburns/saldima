@@ -618,7 +618,7 @@ describe("MCP tool titles and annotations", () => {
     // The one place that states the number outright, so adding or losing a
     // tool is always deliberate. `scripts/docs-parity.test.ts` holds every
     // document to the real count.
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(180);
+    expect(MCP_TOOL_DEFINITIONS).toHaveLength(183);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
       expect(names.has(tool.name)).toBe(false);

@@ -97,7 +97,7 @@ what is stated.
 
 ## Notes on workspace and MCP coverage
 
-- The universal MCP connector at `https://mcp.saldima.com/mcp` exposes **180
+- The universal MCP connector at `https://mcp.saldima.com/mcp` exposes **183
   annotated tools** covering the shipped book operations, reports and writes
   listed above. Every tool has `title`/annotations; `fetch_quotes` is the one
   `openWorldHint: true` external-network tool (fixed provider URL, no user

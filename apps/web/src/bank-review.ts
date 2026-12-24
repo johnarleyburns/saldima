@@ -18,6 +18,7 @@ import {
 import { toImportRow } from "./bank-queue.ts";
 import type { PendingBankRow, PendingBankStatus } from "./data-access/pending-bank.ts";
 import { ToolError } from "./mcp-errors.ts";
+import { receiptPath } from "./receipt-image.ts";
 
 /** Pure logic for reviewing the bank queue; `Book` supplies the data and saves. */
 
@@ -120,7 +121,7 @@ function possibleMatch(
         transaction_id: transaction.guid,
         date,
         description: transaction.description,
-        has_receipt: transaction.docLink?.startsWith("receipts/") ?? false,
+        has_receipt: receiptPath(transaction.docLink) !== null,
       },
     };
   }

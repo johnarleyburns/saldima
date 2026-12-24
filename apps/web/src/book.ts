@@ -142,6 +142,7 @@ import {
 } from "./account-view.ts";
 import {
   bearerSecretMatches,
+  bytesToBase64,
   clearedSessionCookie,
   decryptSimplefinAccessUrl,
   decryptTotpSecret,
@@ -342,10 +343,11 @@ import {
   investmentLotsReport,
   priceScatterReport,
 } from "./investment-reports.ts";
+import { accountActivity, overview } from "./mcp-companion.ts";
 import { checkCompanionArguments } from "./mcp-companion-tools.ts";
 import { isExpectedToolError, ToolError, toolErrorResult } from "./mcp-errors.ts";
 import { isAllowedOauthRedirectUri } from "./mcp-gateway-shared.ts";
-import { toolSuccessResult } from "./mcp-result.ts";
+import { ToolValueWithImage, toolSuccessResult } from "./mcp-result.ts";
 import {
   billOutstandingBalance,
   invoiceOutstandingBalance,
@@ -546,6 +548,7 @@ import {
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { totpQrSvg } from "./qr.ts";
 import { fetchQuotes } from "./quote-fetch.ts";
+import { receiptPath, sniffReceiptImage } from "./receipt-image.ts";
 import { ReceiptStore } from "./receipt-store.ts";
 import {
   budgetReport,
@@ -6272,6 +6275,23 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         if (!data) throw new GncXmlError("book not found");
         return toolEquityStatement(document, data.report);
       }
+      case "get_overview":
+        return this.toolGetOverview(bookId, document);
+      case "get_account_activity": {
+        const limit = numberArg(args, "limit");
+        const cursor = stringArg(args, "cursor");
+        return accountActivity(document, this.bookById(bookId)?.currency ?? "USD", {
+          account_id: requiredStringArg(args, "account_id"),
+          ...(limit !== undefined ? { limit } : {}),
+          ...(cursor !== undefined ? { cursor } : {}),
+        });
+      }
+      case "get_receipt":
+        return this.toolGetReceipt(
+          bookId,
+          document,
+          requiredStringArg(args, "transaction_id"),
+        );
       case "list_bank_links":
         return this.toolListBankLinks(bookId, document);
       case "sync_bank_links":
@@ -11159,6 +11179,55 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       default:
         throw new UnknownMcpToolError(name);
     }
+  }
+
+  private async toolGetOverview(
+    bookId: string,
+    document: GncXmlDocument,
+  ): Promise<unknown> {
+    const book = this.bookById(bookId);
+    if (!book) throw new ToolError("not_found", "That book no longer exists.");
+    const links = this.bankLinksForBook(bookId);
+    const checked = links
+      .flatMap((link) => link.lastCheckedAt ?? link.lastSyncedAt ?? [])
+      .sort();
+    const now = nowIso();
+    return overview(document, await this.visibleAccountRows(bookId), {
+      book: { id: book.id, name: book.name, currency: book.currency },
+      today: now.slice(0, 10),
+      generatedAt: now,
+      linkedAccounts: new Set(links.map((link) => link.targetAccountGuid)),
+      bank: {
+        links: links.length,
+        pending: countPendingRows(this.sql, bookId, "pending"),
+        last_synced_at: checked.at(-1) ?? null,
+      },
+    });
+  }
+
+  private async toolGetReceipt(
+    bookId: string,
+    document: GncXmlDocument,
+    transactionId: string,
+  ): Promise<ToolValueWithImage> {
+    const transaction = document.transaction(transactionId);
+    if (!transaction) {
+      throw new ToolError("not_found", "That transaction is no longer in your book.");
+    }
+    const path = receiptPath(transaction.docLink);
+    const bytes = path ? await this.receipts.load(bookId, path) : null;
+    const mimeType = bytes ? sniffReceiptImage(bytes) : null;
+    if (!bytes || !mimeType) {
+      throw new ToolError("not_found", "That transaction has no receipt image.");
+    }
+    return new ToolValueWithImage(
+      {
+        transaction_id: transactionId,
+        mime_type: mimeType,
+        size_bytes: bytes.byteLength,
+      },
+      { mimeType, base64: bytesToBase64(bytes) },
+    );
   }
 
   private toolListBankLinks(bookId: string, document: GncXmlDocument): unknown {

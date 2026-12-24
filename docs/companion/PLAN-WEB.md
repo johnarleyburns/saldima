@@ -108,17 +108,17 @@ This fixes a live data-loss bug. Do not reorder it behind anything else.
 
 ## W3. Overview, activity and receipts
 
-- [ ] **W3.1 `get_overview`.** Pure builder in `mcp-companion.ts` using
+- [x] **W3.1 `get_overview`.** Pure builder in `mcp-companion.ts` using
       `accountSummaryFromTotals` and the balance index, never a full split scan.
       _Test:_ contract match; totals equal `balance_sheet` for the small-business fixture;
       a foreign account with no price sets `complete: false`; the large Gronewald fixture
       still answers.
-- [ ] **W3.2 `get_account_activity`.** Newest first, running balance, cursor on
+- [x] **W3.2 `get_account_activity`.** Newest first, running balance, cursor on
       `(date, guid)`.
       _Test:_ walking all pages gives every split once; the first running balance equals the
       account balance; two transactions on one day keep a stable order; a new transaction
       added between pages causes no repeats.
-- [ ] **W3.3 `get_transaction` and `get_receipt`.** Freeze and publish the first. The
+- [x] **W3.3 `get_transaction` and `get_receipt`.** Freeze and publish the first. The
       second returns an MCP image block. A `docLink` not starting `receipts/` is `not_found`.
       _Test:_ contract match; a link such as `../` or an `https` address reads nothing.
 - [ ] **W3.4 `create_receipt`.** App registry. Move the posting code out of
