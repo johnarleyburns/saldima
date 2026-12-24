@@ -31,8 +31,14 @@ import {
 } from "./data-access/mcp-gateway.ts";
 import { indexEmailForHost } from "./email-lookup.ts";
 import {
+  firstPartyClient,
+  isReservedClientName,
+  RESERVED_CLIENT_NAME_ERROR,
+} from "./first-party-client.ts";
+import {
   decodeGatewayToken,
   encodeGatewayToken,
+  FIRST_PARTY_CLIENT_ID,
   GATEWAY_CODE_SECONDS,
   GATEWAY_DEFAULT_SCOPE,
   GATEWAY_PENDING_AUTHORIZATION_SECONDS,
@@ -69,6 +75,7 @@ export interface GatewayBookNamespaceLike {
 export interface McpGatewayEnv {
   KV: Pick<KvNamespaceLike, "get" | "put" | "list">;
   BOOK: GatewayBookNamespaceLike;
+  ENVIRONMENT?: string;
   MASTER_KEY?: string;
   PROVISION_SECRET?: string;
   TENANT_DOMAIN?: string;
@@ -328,6 +335,8 @@ export class McpGateway {
         token_endpoint: `${url.origin}/oauth/token`,
         registration_endpoint: `${url.origin}/oauth/register`,
         userinfo_endpoint: `${url.origin}/oauth/userinfo`,
+        revocation_endpoint: `${url.origin}/oauth/revoke`,
+        revocation_endpoint_auth_methods_supported: ["none"],
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
@@ -350,6 +359,9 @@ export class McpGateway {
     if (path === "/oauth/token" && request.method === "POST") {
       return this.token(request);
     }
+    if (path === "/oauth/revoke" && request.method === "POST") {
+      return this.revoke(request);
+    }
     if (
       path === "/oauth/userinfo" &&
       (request.method === "GET" || request.method === "POST")
@@ -363,6 +375,8 @@ export class McpGateway {
   }
 
   private gatewayClient(clientId: string): GatewayClient | null {
+    if (clientId === FIRST_PARTY_CLIENT_ID)
+      return firstPartyClient(this.env.ENVIRONMENT);
     const row = this.rows<GatewayClientRow>(
       "SELECT client_id, client_name, redirect_uris FROM mcp_gateway_clients WHERE client_id = ? LIMIT 1",
       clientId,
@@ -588,6 +602,9 @@ ${demoForm}
       typeof payload.client_name === "string" && payload.client_name.trim()
         ? payload.client_name.trim().slice(0, 200)
         : "MCP client";
+    if (isReservedClientName(clientName)) {
+      return Response.json(RESERVED_CLIENT_NAME_ERROR, { status: 400 });
+    }
     const clientId = crypto.randomUUID();
     this.sql.exec(
       `INSERT INTO mcp_gateway_clients (client_id, client_name, redirect_uris, created_at)
@@ -935,6 +952,22 @@ ${demoForm}
     userEmail: string,
     bookName: string,
   ): Promise<Response> {
+    if (auth.client.client_id === FIRST_PARTY_CLIENT_ID) {
+      // The app is Saldima, and only the app can receive this redirect, so
+      // there is nobody else to approve.
+      return this.finishAuthorization({
+        client_id: auth.client.client_id,
+        redirect_uri: auth.redirectUri,
+        scope: auth.scope,
+        state: auth.state || null,
+        code_challenge: auth.codeChallenge,
+        tenant_id: record.tenantId,
+        tenant_host: record.host,
+        user_id: userId,
+        user_email: userEmail,
+        book_name: bookName,
+      });
+    }
     const handle = await newSessionToken();
     const handleHash = await sha256Hex(handle);
     const expiresAt = isoAfterSeconds(GATEWAY_PENDING_AUTHORIZATION_SECONDS);
@@ -1052,6 +1085,13 @@ ${demoForm}
         ? new Response(null, { status: 302, headers: { location: redirect } })
         : new Response("Access denied.", { status: 200 });
     }
+    return this.finishAuthorization(pending);
+  }
+
+  /** Issues the book's tokens and sends the client its one-time code. */
+  private async finishAuthorization(
+    pending: Omit<PendingAuthorizationRow, "handle_hash" | "expires_at">,
+  ): Promise<Response> {
     if (!this.env.PROVISION_SECRET) {
       return new Response("Gateway is not configured.", { status: 503 });
     }
@@ -1220,6 +1260,31 @@ ${demoForm}
       expires_in: issued.expires_in,
       refresh_token: encodeGatewayToken(record.tenantId, issued.refresh_token),
       scope: typeof issued.scope === "string" ? issued.scope : GATEWAY_DEFAULT_SCOPE,
+    });
+  }
+
+  /** RFC 7009. Always 200, so it never says whether a token was real. */
+  private async revoke(request: Request): Promise<Response> {
+    const body = await parseFormBody(request);
+    const decoded = decodeGatewayToken(formValue(body, "token"));
+    const clientId = formValue(body, "client_id");
+    const record = decoded ? await this.tenantRecordById(decoded.tenantId) : null;
+    if (decoded && record && clientId) {
+      const response = await this.tenantFetch(record, "/oauth/revoke", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          token: decoded.tenantToken,
+          client_id: tenantGatewayClientId(clientId),
+        }).toString(),
+      });
+      // A sign-out that did not happen must not look like one that did.
+      if (!response.ok)
+        return Response.json({ error: "server_error" }, { status: 503 });
+    }
+    return new Response(null, {
+      status: 200,
+      headers: { "cache-control": "no-store" },
     });
   }
 

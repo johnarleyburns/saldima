@@ -140,28 +140,28 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
 
 ## W4. The first-party client
 
-- [ ] **W4.1 Associated domain. E2E.** On `saldima.com` and `www`, serve
+- [x] **W4.1 Associated domain. E2E.** On `saldima.com` and `www`, serve
       `/.well-known/apple-app-site-association` as `application/json`, no redirect, with
       `webcredentials.apps` = `["<TEAM_ID>.guru.parso.saldima"]` from var `APPLE_TEAM_ID`.
       404 when unset. Register it **before** the `/.well-known/*` gateway-only route. Add
       `/ios/callback`: a static "Return to the Saldima app" page that echoes nothing.
       _Test:_ content type, body, no redirect on both hosts; the callback page never prints
       its query.
-- [ ] **W4.2 Fixed client. E2E.** `gatewayClient("saldima-ios")` returns a constant with
+- [x] **W4.2 Fixed client. E2E.** `gatewayClient("saldima-ios")` returns a constant with
       the exact redirect. After sign-in it skips `renderConsent` and issues the code. Local
       development may add `http://127.0.0.1:4321/callback`, only when `ENVIRONMENT` is
       `local`.
       _Test:_ another redirect, a trailing slash or an extra query is refused; no consent
       page for this client; still a consent page for others; missing PKCE is refused.
-- [ ] **W4.3 App-tool gate.** Work out first-party from the token row's `client_id`.
+- [x] **W4.3 App-tool gate.** Work out first-party from the token row's `client_id`.
       `tools/list` adds the app registry; `tools/call` enforces `app_only`.
       _Test:_ an ordinary client neither sees nor can call `create_receipt`; the first-party
       client can; a client that registers the name "Saldima for iPhone" cannot.
-- [ ] **W4.4 Refresh policy.** Spec 7.2. Add nullable `family_id` and `superseded_at` to
+- [x] **W4.4 Refresh policy.** Spec 7.2. Add nullable `family_id` and `superseded_at` to
       `gcw_oauth_tokens`. Other clients keep today's behaviour exactly.
       _Test:_ lost reply then retry works; retry after the new token was used revokes the
       family; 90-day window with no 180-day limit; the existing ceiling tests are unchanged.
-- [ ] **W4.5 `POST /oauth/revoke`.** Always 200, revokes the family, and is advertised in
+- [x] **W4.5 `POST /oauth/revoke`.** Always 200, revokes the family, and is advertised in
       the server metadata.
       _Test:_ both tokens stop working; an unknown token still gets 200.
 

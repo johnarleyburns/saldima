@@ -48,7 +48,7 @@ async function book(tenant: string) {
     ) as Promise<Array<Record<string, unknown>>>;
   const assistantToken = await mintAccessTokenForExistingOwner(stub, cookie);
   const appToken = await mintAccessTokenForExistingOwner(stub, cookie);
-  // Until sign-in for the app itself exists, make one connection the app's.
+  // Shortcut: the real sign-in is covered by mcp-app-signin.runtime.test.ts.
   await sql(
     `UPDATE gcw_oauth_tokens SET client_id = ?
      WHERE rowid = (SELECT MAX(rowid) FROM gcw_oauth_tokens)`,
