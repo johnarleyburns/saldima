@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
 import {
   GncXmlDocument,
   type Money,
@@ -586,6 +587,29 @@ describe("create_book tool schema stays in sync with the template registry", () 
     // dropdown (apps/web/src/book.ts, both `<select>`s) stay derived from the
     // same TEMPLATE_IDS array rather than a hand-copied list that can drift.
     expect(templateProperty?.enum).toEqual([...TEMPLATE_IDS]);
+  });
+});
+
+describe("payment tools say what does not happen", () => {
+  it.each([
+    "pay_invoice",
+    "pay_bill",
+    "record_prepayment",
+    "refund_prepayment",
+    "apply_credit",
+    "record_interest_payment",
+  ])("%s records an entry and moves no money", (name) => {
+    const tool = MCP_TOOL_DEFINITIONS.find((candidate) => candidate.name === name);
+    expect(tool?.description).toMatch(/^Records /);
+    expect(tool?.description).toContain("does not move money");
+  });
+
+  it("the OpenAI listing says the same", () => {
+    const listing = readFileSync(
+      new URL("../../../marketplace/openai/saldima/plugin.json", import.meta.url),
+      "utf8",
+    );
+    expect(listing).toContain("only record entries in the book and do not move money");
   });
 });
 
