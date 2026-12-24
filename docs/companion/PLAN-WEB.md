@@ -73,7 +73,7 @@ Tests use disposable tenants only. Never a real or production book.
 
 This fixes a live data-loss bug. Do not reorder it behind anything else.
 
-- [ ] **W2.1 Table and module.** `data-access/pending-bank.ts` with the schema in spec
+- [x] **W2.1 Table and module.** `data-access/pending-bank.ts` with the schema in spec
       5.2 and pure functions: `upsertFetched`, `listPending`, `resolve`, `restore`,
       `countByLink`. Create the table in `migrate()`.
       _Test:_ upserting twice adds nothing; a skipped or imported row is never reopened by
