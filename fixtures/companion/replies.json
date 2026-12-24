@@ -76,9 +76,18 @@
           "net_worth": "0.00",
           "complete": true
         },
+        "summary": {
+          "assets": "0.00",
+          "liabilities": "0.00",
+          "equity": "0.00",
+          "income": "0.00",
+          "expenses": "0.00",
+          "net_profit": "0.00",
+          "imbalance": "0.00"
+        },
         "accounts": [
           {
-            "id": "00000000000000000000000000000003",
+            "id": "00000000000000000000000000000004",
             "parent_id": null,
             "name": "Assets",
             "path": "Assets",
@@ -97,8 +106,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000004",
-            "parent_id": "00000000000000000000000000000003",
+            "id": "00000000000000000000000000000005",
+            "parent_id": "00000000000000000000000000000004",
             "name": "Commissions Receivable",
             "path": "Assets:Commissions Receivable",
             "type": "RECEIVABLE",
@@ -116,8 +125,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000005",
-            "parent_id": "00000000000000000000000000000003",
+            "id": "00000000000000000000000000000006",
+            "parent_id": "00000000000000000000000000000004",
             "name": "Trust",
             "path": "Assets:Trust",
             "type": "BANK",
@@ -135,8 +144,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000006",
-            "parent_id": "00000000000000000000000000000005",
+            "id": "00000000000000000000000000000007",
+            "parent_id": "00000000000000000000000000000006",
             "name": "Operating",
             "path": "Assets:Trust:Operating",
             "type": "BANK",
@@ -154,8 +163,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000007",
-            "parent_id": "00000000000000000000000000000005",
+            "id": "00000000000000000000000000000008",
+            "parent_id": "00000000000000000000000000000006",
             "name": "Premium Trust",
             "path": "Assets:Trust:Premium Trust",
             "type": "BANK",
@@ -173,7 +182,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000008",
+            "id": "00000000000000000000000000000009",
             "parent_id": null,
             "name": "Equity",
             "path": "Equity",
@@ -192,8 +201,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000009",
-            "parent_id": "00000000000000000000000000000008",
+            "id": "00000000000000000000000000000010",
+            "parent_id": "00000000000000000000000000000009",
             "name": "Owner's Equity",
             "path": "Equity:Owner's Equity",
             "type": "EQUITY",
@@ -211,7 +220,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000011",
             "parent_id": null,
             "name": "Expenses",
             "path": "Expenses",
@@ -230,8 +239,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000011",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000012",
+            "parent_id": "00000000000000000000000000000011",
             "name": "E&O Insurance",
             "path": "Expenses:E&O Insurance",
             "type": "EXPENSE",
@@ -249,8 +258,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000012",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000013",
+            "parent_id": "00000000000000000000000000000011",
             "name": "Licensing",
             "path": "Expenses:Licensing",
             "type": "EXPENSE",
@@ -268,8 +277,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000013",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000014",
+            "parent_id": "00000000000000000000000000000011",
             "name": "Marketing",
             "path": "Expenses:Marketing",
             "type": "EXPENSE",
@@ -287,8 +296,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000014",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000015",
+            "parent_id": "00000000000000000000000000000011",
             "name": "Office",
             "path": "Expenses:Office",
             "type": "EXPENSE",
@@ -306,7 +315,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000015",
+            "id": "00000000000000000000000000000016",
             "parent_id": null,
             "name": "Income",
             "path": "Income",
@@ -325,8 +334,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000016",
-            "parent_id": "00000000000000000000000000000015",
+            "id": "00000000000000000000000000000017",
+            "parent_id": "00000000000000000000000000000016",
             "name": "Commissions",
             "path": "Income:Commissions",
             "type": "INCOME",
@@ -344,8 +353,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000017",
-            "parent_id": "00000000000000000000000000000015",
+            "id": "00000000000000000000000000000018",
+            "parent_id": "00000000000000000000000000000016",
             "name": "Policy Fees",
             "path": "Income:Policy Fees",
             "type": "INCOME",
@@ -363,7 +372,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000018",
+            "id": "00000000000000000000000000000019",
             "parent_id": null,
             "name": "Liabilities",
             "path": "Liabilities",
@@ -382,8 +391,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000019",
-            "parent_id": "00000000000000000000000000000018",
+            "id": "00000000000000000000000000000020",
+            "parent_id": "00000000000000000000000000000019",
             "name": "Commissions Payable",
             "path": "Liabilities:Commissions Payable",
             "type": "PAYABLE",
@@ -401,8 +410,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000020",
-            "parent_id": "00000000000000000000000000000018",
+            "id": "00000000000000000000000000000021",
+            "parent_id": "00000000000000000000000000000019",
             "name": "Premiums Payable",
             "path": "Liabilities:Premiums Payable",
             "type": "PAYABLE",
@@ -439,7 +448,7 @@
     {
       "tool": "create_receipt",
       "structuredContent": {
-        "transaction_id": "00000000000000000000000000000021",
+        "transaction_id": "00000000000000000000000000000022",
         "possible_matches": [],
         "dry_run": false
       }
@@ -447,7 +456,7 @@
     {
       "tool": "create_receipt",
       "structuredContent": {
-        "transaction_id": "00000000000000000000000000000021",
+        "transaction_id": "00000000000000000000000000000022",
         "possible_matches": [],
         "dry_run": false
       }
@@ -455,7 +464,7 @@
     {
       "tool": "claim_simplefin_token",
       "structuredContent": {
-        "connection_id": "00000000000000000000000000000022",
+        "connection_id": "00000000000000000000000000000023",
         "bank_accounts": [
           {
             "simplefin_account_id": "acct-1",
@@ -465,15 +474,15 @@
         ],
         "eligible_accounts": [
           {
-            "account_id": "00000000000000000000000000000006",
+            "account_id": "00000000000000000000000000000007",
             "path": "Assets:Trust:Operating"
           },
           {
-            "account_id": "00000000000000000000000000000007",
+            "account_id": "00000000000000000000000000000008",
             "path": "Assets:Trust:Premium Trust"
           },
           {
-            "account_id": "00000000000000000000000000000005",
+            "account_id": "00000000000000000000000000000006",
             "path": "Assets:Trust"
           }
         ]
@@ -482,7 +491,7 @@
     {
       "tool": "create_bank_link",
       "structuredContent": {
-        "link_id": "00000000000000000000000000000023"
+        "link_id": "00000000000000000000000000000024"
       }
     },
     {
@@ -490,7 +499,7 @@
       "structuredContent": {
         "results": [
           {
-            "link_id": "00000000000000000000000000000023",
+            "link_id": "00000000000000000000000000000024",
             "status": "synced",
             "new": 3,
             "message": null
@@ -504,9 +513,9 @@
       "structuredContent": {
         "links": [
           {
-            "id": "00000000000000000000000000000023",
+            "id": "00000000000000000000000000000024",
             "bank_account_name": "Business Checking 4417",
-            "account_id": "00000000000000000000000000000005",
+            "account_id": "00000000000000000000000000000006",
             "account_name": "Trust",
             "last_synced_at": "2026-01-15T12:00:00.000Z",
             "history_since": "2026-01-15T12:00:00.000Z",
@@ -520,9 +529,9 @@
       "structuredContent": {
         "items": [
           {
-            "id": "00000000000000000000000000000024",
-            "link_id": "00000000000000000000000000000023",
-            "account_id": "00000000000000000000000000000005",
+            "id": "00000000000000000000000000000025",
+            "link_id": "00000000000000000000000000000024",
+            "account_id": "00000000000000000000000000000006",
             "date": "2026-01-14",
             "amount": "-12.00",
             "description": "NOT FOR THE BOOKS",
@@ -531,28 +540,28 @@
             "possible_match": null
           },
           {
-            "id": "00000000000000000000000000000025",
-            "link_id": "00000000000000000000000000000023",
-            "account_id": "00000000000000000000000000000005",
+            "id": "00000000000000000000000000000026",
+            "link_id": "00000000000000000000000000000024",
+            "account_id": "00000000000000000000000000000006",
             "date": "2026-01-13",
             "amount": "-84.17",
             "description": "HARBOR OFFICE",
             "memo": "",
             "suggestion": {
-              "account_id": "00000000000000000000000000000010",
+              "account_id": "00000000000000000000000000000011",
               "source": "history"
             },
             "possible_match": {
-              "transaction_id": "00000000000000000000000000000021",
+              "transaction_id": "00000000000000000000000000000022",
               "date": "2026-01-11",
               "description": "Harbor Office Supply",
               "has_receipt": true
             }
           },
           {
-            "id": "00000000000000000000000000000026",
-            "link_id": "00000000000000000000000000000023",
-            "account_id": "00000000000000000000000000000005",
+            "id": "00000000000000000000000000000027",
+            "link_id": "00000000000000000000000000000024",
+            "account_id": "00000000000000000000000000000006",
             "date": "2026-01-12",
             "amount": "-46.20",
             "description": "QUICK STOP FUEL 0231",
@@ -570,17 +579,17 @@
       "structuredContent": {
         "results": [
           {
-            "id": "00000000000000000000000000000026",
+            "id": "00000000000000000000000000000027",
             "status": "imported",
-            "transaction_id": "00000000000000000000000000000027"
+            "transaction_id": "00000000000000000000000000000028"
+          },
+          {
+            "id": "00000000000000000000000000000026",
+            "status": "matched",
+            "transaction_id": "00000000000000000000000000000022"
           },
           {
             "id": "00000000000000000000000000000025",
-            "status": "matched",
-            "transaction_id": "00000000000000000000000000000021"
-          },
-          {
-            "id": "00000000000000000000000000000024",
             "status": "skipped",
             "transaction_id": null
           }
@@ -592,14 +601,14 @@
     {
       "tool": "attach_receipt",
       "structuredContent": {
-        "transaction_id": "00000000000000000000000000000027",
+        "transaction_id": "00000000000000000000000000000028",
         "replaced": false
       }
     },
     {
       "tool": "get_receipt",
       "structuredContent": {
-        "transaction_id": "00000000000000000000000000000027",
+        "transaction_id": "00000000000000000000000000000028",
         "mime_type": "image/png",
         "size_bytes": 70
       }
@@ -608,7 +617,7 @@
       "tool": "get_transaction",
       "structuredContent": {
         "transaction": {
-          "guid": "00000000000000000000000000000027",
+          "guid": "00000000000000000000000000000028",
           "date": "2026-01-12",
           "dateEntered": "2026-12-21 10:59:00 +0000",
           "description": "QUICK STOP FUEL 0231",
@@ -624,8 +633,8 @@
           "reversedBy": null,
           "splits": [
             {
-              "splitId": "00000000000000000000000000000028",
-              "accountGuid": "00000000000000000000000000000005",
+              "splitId": "00000000000000000000000000000029",
+              "accountGuid": "00000000000000000000000000000006",
               "accountPath": "Assets:Trust",
               "memo": "",
               "action": "",
@@ -636,8 +645,8 @@
               "lotGuid": null
             },
             {
-              "splitId": "00000000000000000000000000000029",
-              "accountGuid": "00000000000000000000000000000011",
+              "splitId": "00000000000000000000000000000030",
+              "accountGuid": "00000000000000000000000000000012",
               "accountPath": "Expenses:E&O Insurance",
               "memo": "",
               "action": "",
@@ -652,38 +661,99 @@
       }
     },
     {
+      "tool": "search_transactions",
+      "structuredContent": {
+        "transactions": [
+          {
+            "guid": "00000000000000000000000000000028",
+            "date": "2026-01-12",
+            "description": "QUICK STOP FUEL 0231",
+            "num": "",
+            "notes": "",
+            "currency": "USD",
+            "docLink": "receipts/00000000-0000-4000-8000-000000000002.png",
+            "voided": false,
+            "reversedBy": null,
+            "splits": [
+              {
+                "accountGuid": "00000000000000000000000000000006",
+                "accountPath": "Assets:Trust",
+                "memo": "",
+                "amount": "-46.20",
+                "reconcileState": "n"
+              },
+              {
+                "accountGuid": "00000000000000000000000000000012",
+                "accountPath": "Expenses:E&O Insurance",
+                "memo": "",
+                "amount": "46.20",
+                "reconcileState": "n"
+              }
+            ]
+          },
+          {
+            "guid": "00000000000000000000000000000022",
+            "date": "2026-01-11",
+            "description": "Harbor Office Supply",
+            "num": "",
+            "notes": "",
+            "currency": "USD",
+            "docLink": "receipts/00000000-0000-4000-8000-000000000003.png",
+            "voided": false,
+            "reversedBy": null,
+            "splits": [
+              {
+                "accountGuid": "00000000000000000000000000000011",
+                "accountPath": "Expenses",
+                "memo": "",
+                "amount": "84.17",
+                "reconcileState": "n"
+              },
+              {
+                "accountGuid": "00000000000000000000000000000006",
+                "accountPath": "Assets:Trust",
+                "memo": "",
+                "amount": "-84.17",
+                "reconcileState": "n"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "tool": "get_account_activity",
       "structuredContent": {
-        "account_id": "00000000000000000000000000000005",
+        "account_id": "00000000000000000000000000000006",
         "currency": "USD",
         "balance": "-130.37",
         "credit_normal": false,
         "entries": [
           {
-            "transaction_id": "00000000000000000000000000000027",
-            "split_id": "00000000000000000000000000000028",
+            "transaction_id": "00000000000000000000000000000028",
+            "split_id": "00000000000000000000000000000029",
             "date": "2026-01-12",
             "description": "QUICK STOP FUEL 0231",
             "amount": "-46.20",
             "running_balance": "-130.37",
             "reconcile_state": "n",
             "counter_account": {
-              "id": "00000000000000000000000000000011",
+              "id": "00000000000000000000000000000012",
               "name": "E&O Insurance"
             },
             "has_receipt": true,
             "voided": false
           },
           {
-            "transaction_id": "00000000000000000000000000000021",
-            "split_id": "00000000000000000000000000000030",
+            "transaction_id": "00000000000000000000000000000022",
+            "split_id": "00000000000000000000000000000031",
             "date": "2026-01-11",
             "description": "Harbor Office Supply",
             "amount": "-84.17",
             "running_balance": "-84.17",
             "reconcile_state": "n",
             "counter_account": {
-              "id": "00000000000000000000000000000010",
+              "id": "00000000000000000000000000000011",
               "name": "Expenses"
             },
             "has_receipt": true,
@@ -710,9 +780,18 @@
           "net_worth": "-130.37",
           "complete": true
         },
+        "summary": {
+          "assets": "-130.37",
+          "liabilities": "0.00",
+          "equity": "0.00",
+          "income": "0.00",
+          "expenses": "130.37",
+          "net_profit": "-130.37",
+          "imbalance": "0.00"
+        },
         "accounts": [
           {
-            "id": "00000000000000000000000000000003",
+            "id": "00000000000000000000000000000004",
             "parent_id": null,
             "name": "Assets",
             "path": "Assets",
@@ -731,8 +810,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000004",
-            "parent_id": "00000000000000000000000000000003",
+            "id": "00000000000000000000000000000005",
+            "parent_id": "00000000000000000000000000000004",
             "name": "Commissions Receivable",
             "path": "Assets:Commissions Receivable",
             "type": "RECEIVABLE",
@@ -750,8 +829,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000005",
-            "parent_id": "00000000000000000000000000000003",
+            "id": "00000000000000000000000000000006",
+            "parent_id": "00000000000000000000000000000004",
             "name": "Trust",
             "path": "Assets:Trust",
             "type": "BANK",
@@ -769,8 +848,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000006",
-            "parent_id": "00000000000000000000000000000005",
+            "id": "00000000000000000000000000000007",
+            "parent_id": "00000000000000000000000000000006",
             "name": "Operating",
             "path": "Assets:Trust:Operating",
             "type": "BANK",
@@ -788,8 +867,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000007",
-            "parent_id": "00000000000000000000000000000005",
+            "id": "00000000000000000000000000000008",
+            "parent_id": "00000000000000000000000000000006",
             "name": "Premium Trust",
             "path": "Assets:Trust:Premium Trust",
             "type": "BANK",
@@ -807,7 +886,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000008",
+            "id": "00000000000000000000000000000009",
             "parent_id": null,
             "name": "Equity",
             "path": "Equity",
@@ -826,8 +905,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000009",
-            "parent_id": "00000000000000000000000000000008",
+            "id": "00000000000000000000000000000010",
+            "parent_id": "00000000000000000000000000000009",
             "name": "Owner's Equity",
             "path": "Equity:Owner's Equity",
             "type": "EQUITY",
@@ -845,7 +924,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000011",
             "parent_id": null,
             "name": "Expenses",
             "path": "Expenses",
@@ -864,8 +943,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000011",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000012",
+            "parent_id": "00000000000000000000000000000011",
             "name": "E&O Insurance",
             "path": "Expenses:E&O Insurance",
             "type": "EXPENSE",
@@ -883,8 +962,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000012",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000013",
+            "parent_id": "00000000000000000000000000000011",
             "name": "Licensing",
             "path": "Expenses:Licensing",
             "type": "EXPENSE",
@@ -902,8 +981,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000013",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000014",
+            "parent_id": "00000000000000000000000000000011",
             "name": "Marketing",
             "path": "Expenses:Marketing",
             "type": "EXPENSE",
@@ -921,8 +1000,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000014",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000015",
+            "parent_id": "00000000000000000000000000000011",
             "name": "Office",
             "path": "Expenses:Office",
             "type": "EXPENSE",
@@ -940,7 +1019,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000015",
+            "id": "00000000000000000000000000000016",
             "parent_id": null,
             "name": "Income",
             "path": "Income",
@@ -959,8 +1038,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000016",
-            "parent_id": "00000000000000000000000000000015",
+            "id": "00000000000000000000000000000017",
+            "parent_id": "00000000000000000000000000000016",
             "name": "Commissions",
             "path": "Income:Commissions",
             "type": "INCOME",
@@ -978,8 +1057,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000017",
-            "parent_id": "00000000000000000000000000000015",
+            "id": "00000000000000000000000000000018",
+            "parent_id": "00000000000000000000000000000016",
             "name": "Policy Fees",
             "path": "Income:Policy Fees",
             "type": "INCOME",
@@ -997,7 +1076,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000018",
+            "id": "00000000000000000000000000000019",
             "parent_id": null,
             "name": "Liabilities",
             "path": "Liabilities",
@@ -1016,8 +1095,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000019",
-            "parent_id": "00000000000000000000000000000018",
+            "id": "00000000000000000000000000000020",
+            "parent_id": "00000000000000000000000000000019",
             "name": "Commissions Payable",
             "path": "Liabilities:Commissions Payable",
             "type": "PAYABLE",
@@ -1035,8 +1114,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000020",
-            "parent_id": "00000000000000000000000000000018",
+            "id": "00000000000000000000000000000021",
+            "parent_id": "00000000000000000000000000000019",
             "name": "Premiums Payable",
             "path": "Liabilities:Premiums Payable",
             "type": "PAYABLE",
@@ -1086,7 +1165,7 @@
     {
       "tool": "create_book",
       "structuredContent": {
-        "book_id": "00000000000000000000000000000031",
+        "book_id": "00000000000000000000000000000032",
         "name": "Harbor Rentals",
         "template_id": "property-rental",
         "template": "Property rental",
@@ -1109,7 +1188,7 @@
             "active": true
           },
           {
-            "book_id": "00000000000000000000000000000031",
+            "book_id": "00000000000000000000000000000032",
             "name": "Harbor Rentals",
             "template_id": "property-rental",
             "template": "Property rental",
@@ -1123,7 +1202,7 @@
     {
       "tool": "switch_book",
       "structuredContent": {
-        "book_id": "00000000000000000000000000000031",
+        "book_id": "00000000000000000000000000000032",
         "name": "Harbor Rentals",
         "template_id": "property-rental",
         "template": "Property rental",
@@ -1135,7 +1214,7 @@
       "structuredContent": {
         "contract_version": 1,
         "book": {
-          "id": "00000000000000000000000000000031",
+          "id": "00000000000000000000000000000032",
           "name": "Harbor Rentals",
           "currency": "USD"
         },
@@ -1147,9 +1226,18 @@
           "net_worth": "0.00",
           "complete": true
         },
+        "summary": {
+          "assets": "0.00",
+          "liabilities": "0.00",
+          "equity": "0.00",
+          "income": "0.00",
+          "expenses": "0.00",
+          "net_profit": "0.00",
+          "imbalance": "0.00"
+        },
         "accounts": [
           {
-            "id": "00000000000000000000000000000032",
+            "id": "00000000000000000000000000000033",
             "parent_id": null,
             "name": "Assets",
             "path": "Assets",
@@ -1168,8 +1256,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000033",
-            "parent_id": "00000000000000000000000000000032",
+            "id": "00000000000000000000000000000034",
+            "parent_id": "00000000000000000000000000000033",
             "name": "Accumulated Depreciation",
             "path": "Assets:Accumulated Depreciation",
             "type": "ASSET",
@@ -1187,8 +1275,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000034",
-            "parent_id": "00000000000000000000000000000032",
+            "id": "00000000000000000000000000000035",
+            "parent_id": "00000000000000000000000000000033",
             "name": "Bank",
             "path": "Assets:Bank",
             "type": "BANK",
@@ -1206,8 +1294,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000035",
-            "parent_id": "00000000000000000000000000000034",
+            "id": "00000000000000000000000000000036",
+            "parent_id": "00000000000000000000000000000035",
             "name": "Operating Account",
             "path": "Assets:Bank:Operating Account",
             "type": "BANK",
@@ -1225,8 +1313,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000036",
-            "parent_id": "00000000000000000000000000000032",
+            "id": "00000000000000000000000000000037",
+            "parent_id": "00000000000000000000000000000033",
             "name": "Rent Receivable",
             "path": "Assets:Rent Receivable",
             "type": "RECEIVABLE",
@@ -1244,8 +1332,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000037",
-            "parent_id": "00000000000000000000000000000032",
+            "id": "00000000000000000000000000000038",
+            "parent_id": "00000000000000000000000000000033",
             "name": "Rental Property",
             "path": "Assets:Rental Property",
             "type": "ASSET",
@@ -1263,7 +1351,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000038",
+            "id": "00000000000000000000000000000039",
             "parent_id": null,
             "name": "Equity",
             "path": "Equity",
@@ -1282,8 +1370,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000039",
-            "parent_id": "00000000000000000000000000000038",
+            "id": "00000000000000000000000000000040",
+            "parent_id": "00000000000000000000000000000039",
             "name": "Owner's Equity",
             "path": "Equity:Owner's Equity",
             "type": "EQUITY",
@@ -1301,7 +1389,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000040",
+            "id": "00000000000000000000000000000041",
             "parent_id": null,
             "name": "Expenses",
             "path": "Expenses",
@@ -1320,8 +1408,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000041",
-            "parent_id": "00000000000000000000000000000040",
+            "id": "00000000000000000000000000000042",
+            "parent_id": "00000000000000000000000000000041",
             "name": "Depreciation",
             "path": "Expenses:Depreciation",
             "type": "EXPENSE",
@@ -1339,8 +1427,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000042",
-            "parent_id": "00000000000000000000000000000040",
+            "id": "00000000000000000000000000000043",
+            "parent_id": "00000000000000000000000000000041",
             "name": "HOA Fees",
             "path": "Expenses:HOA Fees",
             "type": "EXPENSE",
@@ -1358,8 +1446,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000043",
-            "parent_id": "00000000000000000000000000000040",
+            "id": "00000000000000000000000000000044",
+            "parent_id": "00000000000000000000000000000041",
             "name": "Insurance",
             "path": "Expenses:Insurance",
             "type": "EXPENSE",
@@ -1377,8 +1465,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000044",
-            "parent_id": "00000000000000000000000000000040",
+            "id": "00000000000000000000000000000045",
+            "parent_id": "00000000000000000000000000000041",
             "name": "Mortgage Interest",
             "path": "Expenses:Mortgage Interest",
             "type": "EXPENSE",
@@ -1396,8 +1484,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000045",
-            "parent_id": "00000000000000000000000000000040",
+            "id": "00000000000000000000000000000046",
+            "parent_id": "00000000000000000000000000000041",
             "name": "Property Management Fees",
             "path": "Expenses:Property Management Fees",
             "type": "EXPENSE",
@@ -1415,8 +1503,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000046",
-            "parent_id": "00000000000000000000000000000040",
+            "id": "00000000000000000000000000000047",
+            "parent_id": "00000000000000000000000000000041",
             "name": "Property Tax",
             "path": "Expenses:Property Tax",
             "type": "EXPENSE",
@@ -1434,8 +1522,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000047",
-            "parent_id": "00000000000000000000000000000040",
+            "id": "00000000000000000000000000000048",
+            "parent_id": "00000000000000000000000000000041",
             "name": "Repairs & Maintenance",
             "path": "Expenses:Repairs & Maintenance",
             "type": "EXPENSE",
@@ -1453,8 +1541,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000048",
-            "parent_id": "00000000000000000000000000000040",
+            "id": "00000000000000000000000000000049",
+            "parent_id": "00000000000000000000000000000041",
             "name": "Utilities",
             "path": "Expenses:Utilities",
             "type": "EXPENSE",
@@ -1472,7 +1560,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000049",
+            "id": "00000000000000000000000000000050",
             "parent_id": null,
             "name": "Income",
             "path": "Income",
@@ -1491,8 +1579,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000050",
-            "parent_id": "00000000000000000000000000000049",
+            "id": "00000000000000000000000000000051",
+            "parent_id": "00000000000000000000000000000050",
             "name": "Late Fees",
             "path": "Income:Late Fees",
             "type": "INCOME",
@@ -1510,8 +1598,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000051",
-            "parent_id": "00000000000000000000000000000049",
+            "id": "00000000000000000000000000000052",
+            "parent_id": "00000000000000000000000000000050",
             "name": "Rental Income",
             "path": "Income:Rental Income",
             "type": "INCOME",
@@ -1529,7 +1617,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000052",
+            "id": "00000000000000000000000000000053",
             "parent_id": null,
             "name": "Liabilities",
             "path": "Liabilities",
@@ -1548,8 +1636,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000053",
-            "parent_id": "00000000000000000000000000000052",
+            "id": "00000000000000000000000000000054",
+            "parent_id": "00000000000000000000000000000053",
             "name": "Accounts Payable",
             "path": "Liabilities:Accounts Payable",
             "type": "PAYABLE",
@@ -1567,8 +1655,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000054",
-            "parent_id": "00000000000000000000000000000052",
+            "id": "00000000000000000000000000000055",
+            "parent_id": "00000000000000000000000000000053",
             "name": "Mortgage Payable",
             "path": "Liabilities:Mortgage Payable",
             "type": "LIABILITY",
@@ -1586,8 +1674,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000055",
-            "parent_id": "00000000000000000000000000000052",
+            "id": "00000000000000000000000000000056",
+            "parent_id": "00000000000000000000000000000053",
             "name": "Security Deposits Held",
             "path": "Liabilities:Security Deposits Held",
             "type": "LIABILITY",
@@ -1659,9 +1747,18 @@
           "net_worth": "-130.37",
           "complete": true
         },
+        "summary": {
+          "assets": "-130.37",
+          "liabilities": "0.00",
+          "equity": "0.00",
+          "income": "0.00",
+          "expenses": "130.37",
+          "net_profit": "-130.37",
+          "imbalance": "0.00"
+        },
         "accounts": [
           {
-            "id": "00000000000000000000000000000003",
+            "id": "00000000000000000000000000000004",
             "parent_id": null,
             "name": "Assets",
             "path": "Assets",
@@ -1680,8 +1777,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000004",
-            "parent_id": "00000000000000000000000000000003",
+            "id": "00000000000000000000000000000005",
+            "parent_id": "00000000000000000000000000000004",
             "name": "Commissions Receivable",
             "path": "Assets:Commissions Receivable",
             "type": "RECEIVABLE",
@@ -1699,8 +1796,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000005",
-            "parent_id": "00000000000000000000000000000003",
+            "id": "00000000000000000000000000000006",
+            "parent_id": "00000000000000000000000000000004",
             "name": "Trust",
             "path": "Assets:Trust",
             "type": "BANK",
@@ -1718,8 +1815,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000006",
-            "parent_id": "00000000000000000000000000000005",
+            "id": "00000000000000000000000000000007",
+            "parent_id": "00000000000000000000000000000006",
             "name": "Operating",
             "path": "Assets:Trust:Operating",
             "type": "BANK",
@@ -1737,8 +1834,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000007",
-            "parent_id": "00000000000000000000000000000005",
+            "id": "00000000000000000000000000000008",
+            "parent_id": "00000000000000000000000000000006",
             "name": "Premium Trust",
             "path": "Assets:Trust:Premium Trust",
             "type": "BANK",
@@ -1756,7 +1853,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000008",
+            "id": "00000000000000000000000000000009",
             "parent_id": null,
             "name": "Equity",
             "path": "Equity",
@@ -1775,8 +1872,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000009",
-            "parent_id": "00000000000000000000000000000008",
+            "id": "00000000000000000000000000000010",
+            "parent_id": "00000000000000000000000000000009",
             "name": "Owner's Equity",
             "path": "Equity:Owner's Equity",
             "type": "EQUITY",
@@ -1794,7 +1891,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000011",
             "parent_id": null,
             "name": "Expenses",
             "path": "Expenses",
@@ -1813,8 +1910,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000011",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000012",
+            "parent_id": "00000000000000000000000000000011",
             "name": "E&O Insurance",
             "path": "Expenses:E&O Insurance",
             "type": "EXPENSE",
@@ -1832,8 +1929,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000012",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000013",
+            "parent_id": "00000000000000000000000000000011",
             "name": "Licensing",
             "path": "Expenses:Licensing",
             "type": "EXPENSE",
@@ -1851,8 +1948,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000013",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000014",
+            "parent_id": "00000000000000000000000000000011",
             "name": "Marketing",
             "path": "Expenses:Marketing",
             "type": "EXPENSE",
@@ -1870,8 +1967,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000014",
-            "parent_id": "00000000000000000000000000000010",
+            "id": "00000000000000000000000000000015",
+            "parent_id": "00000000000000000000000000000011",
             "name": "Office",
             "path": "Expenses:Office",
             "type": "EXPENSE",
@@ -1889,7 +1986,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000015",
+            "id": "00000000000000000000000000000016",
             "parent_id": null,
             "name": "Income",
             "path": "Income",
@@ -1908,8 +2005,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000016",
-            "parent_id": "00000000000000000000000000000015",
+            "id": "00000000000000000000000000000017",
+            "parent_id": "00000000000000000000000000000016",
             "name": "Commissions",
             "path": "Income:Commissions",
             "type": "INCOME",
@@ -1927,8 +2024,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000017",
-            "parent_id": "00000000000000000000000000000015",
+            "id": "00000000000000000000000000000018",
+            "parent_id": "00000000000000000000000000000016",
             "name": "Policy Fees",
             "path": "Income:Policy Fees",
             "type": "INCOME",
@@ -1946,7 +2043,7 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000018",
+            "id": "00000000000000000000000000000019",
             "parent_id": null,
             "name": "Liabilities",
             "path": "Liabilities",
@@ -1965,8 +2062,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000019",
-            "parent_id": "00000000000000000000000000000018",
+            "id": "00000000000000000000000000000020",
+            "parent_id": "00000000000000000000000000000019",
             "name": "Commissions Payable",
             "path": "Liabilities:Commissions Payable",
             "type": "PAYABLE",
@@ -1984,8 +2081,8 @@
             "waiting_since": null
           },
           {
-            "id": "00000000000000000000000000000020",
-            "parent_id": "00000000000000000000000000000018",
+            "id": "00000000000000000000000000000021",
+            "parent_id": "00000000000000000000000000000019",
             "name": "Premiums Payable",
             "path": "Liabilities:Premiums Payable",
             "type": "PAYABLE",

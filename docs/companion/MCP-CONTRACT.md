@@ -1,4 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
 # MCP contract, version 1
 
 `contract/tools.v1.json` is the source of truth: full JSON Schemas (draft 2020-12), annotations and a valid example for each tool. This page is the readable index. `?` marks an optional field.
@@ -33,16 +34,17 @@
 
 Seen by ChatGPT, Claude and the app.
 
-| Tool                               | Phase | Input                                      | Output                                                                            | Kind           |
-| ---------------------------------- | ----- | ------------------------------------------ | --------------------------------------------------------------------------------- | -------------- |
-| `get_overview`                     | W3    | none                                       | `contract_version`, `book`, `as_of`, `generated_at`, `totals`, `accounts`, `bank` | read           |
-| `get_account_activity`             | W3    | `account_id`, `limit`?, `cursor`?          | `account_id`, `currency`, `balance`, `credit_normal`, `entries`, `next_cursor`    | read           |
-| `get_transaction`                  | W3    | `transaction_id`                           | `transaction`                                                                     | read, existing |
-| `list_bank_links`                  | W2    | none                                       | `links`                                                                           | read           |
-| `sync_bank_links`                  | W2    | `link_ids`?                                | `results`, `pending`                                                              | write          |
-| `list_pending_bank_transactions`   | W2    | `link_id`?, `status`?, `limit`?, `cursor`? | `items`, `total`, `next_cursor`                                                   | read           |
-| `commit_pending_bank_transactions` | W2    | `items`, `dry_run`?                        | `results`, `pending`, `dry_run`                                                   | write          |
-| `get_receipt`                      | W3    | `transaction_id`                           | `transaction_id`, `mime_type`, `size_bytes`                                       | read           |
+| Tool                               | Phase | Input                                      | Output                                                                                                    | Kind           |
+| ---------------------------------- | ----- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- | -------------- |
+| `get_overview`                     | W3    | none                                       | `contract_version`, `book`, `as_of`, `generated_at`, `totals`, `summary`, `accounts`, `bank`, `freshness` | read           |
+| `get_account_activity`             | W3    | `account_id`, `limit`?, `cursor`?          | `account_id`, `currency`, `balance`, `credit_normal`, `entries`, `next_cursor`                            | read           |
+| `search_transactions`              | I3    | `query`?, `has_doc_link`?, `limit`?        | `transactions`                                                                                            | read, existing |
+| `get_transaction`                  | W3    | `transaction_id`                           | `transaction`                                                                                             | read, existing |
+| `list_bank_links`                  | W2    | none                                       | `links`                                                                                                   | read           |
+| `sync_bank_links`                  | W2    | `link_ids`?                                | `results`, `pending`                                                                                      | write          |
+| `list_pending_bank_transactions`   | W2    | `link_id`?, `status`?, `limit`?, `cursor`? | `items`, `total`, `next_cursor`                                                                           | read           |
+| `commit_pending_bank_transactions` | W2    | `items`, `dry_run`?                        | `results`, `pending`, `dry_run`                                                                           | write          |
+| `get_receipt`                      | W3    | `transaction_id`                           | `transaction_id`, `mime_type`, `size_bytes`                                                               | read           |
 
 ## App-only tools
 
@@ -64,6 +66,7 @@ Listed and callable only for client `saldima-ios`. "Works unpaid" means it skips
 
 - **`get_overview`**: One-call home view: every visible account with its balance, net worth, and how many bank transactions are waiting for review.
 - **`get_account_activity`**: One account's transactions, newest first, with a running balance after each and a cursor for older ones.
+- **`search_transactions`**: EXISTING tool. The Receipts tab asks for transactions with a linked file.
 - **`get_transaction`**: EXISTING tool. Its output shape is frozen as it is today; only structuredContent and this outputSchema are added.
 - **`list_bank_links`**: Linked bank accounts, when each last synced, and how many of its transactions await review.
 - **`sync_bank_links`**: Fetches new transactions from the linked banks (read-only at the bank) and queues them for review. Posts nothing to the book and moves no money.

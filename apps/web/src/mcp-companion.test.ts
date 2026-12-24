@@ -180,6 +180,58 @@ describe("overview", () => {
     expect(read(document).totals).toMatchObject({ assets: "510.00", complete: true });
   });
 
+  it("sums up the main groups the way people read them", () => {
+    const { document, make, post } = book();
+    const bank = make("Checking", "BANK", make("Assets", "ASSET"));
+    const card = make("Card", "CREDIT", make("Liabilities", "LIABILITY"));
+    const owner = make("Owner", "EQUITY", make("Equity", "EQUITY"));
+    const sales = make("Sales", "INCOME", make("Income", "INCOME"));
+    const rent = make("Rent", "EXPENSE", make("Expenses", "EXPENSE"));
+    const imbalance = make("Imbalance-USD", "BANK");
+    const pair = (into: string, from: string, amount: string) =>
+      post("2026-01-02", "Entry", [
+        [into, amount],
+        [from, `-${amount}`],
+      ]);
+    pair(bank, owner, "500.00");
+    pair(bank, sales, "1000.00");
+    pair(rent, card, "300.00");
+    pair(bank, imbalance, "12.50");
+    const { summary, totals } = read(document);
+    expect(summary).toEqual({
+      assets: "1512.50",
+      liabilities: "300.00",
+      equity: "500.00",
+      income: "1000.00",
+      expenses: "300.00",
+      net_profit: "700.00",
+      imbalance: "-12.50",
+    });
+    // Net worth still counts it, as the website does.
+    expect(totals).toMatchObject({ assets: "1500.00", net_worth: "1200.00" });
+  });
+
+  it("finds an imbalance kept under equity too, but not in a name that only begins like one", () => {
+    const { document, make, post } = book();
+    const bank = make("Checking", "BANK");
+    const loose = make("Imbalance", "EQUITY");
+    const named = make("Imbalance fees", "EXPENSE", make("Expenses", "EXPENSE"));
+    post("2026-01-02", "Unknown", [
+      [bank, "40.00"],
+      [loose, "-40.00"],
+    ]);
+    post("2026-01-03", "Fee", [
+      [named, "5.00"],
+      [bank, "-5.00"],
+    ]);
+    expect(read(document).summary).toMatchObject({
+      assets: "35.00",
+      equity: "0.00",
+      expenses: "5.00",
+      imbalance: "-40.00",
+    });
+  });
+
   // Opening this very large book takes seconds; the overview itself, milliseconds.
   it("answers for a large real-shaped ledger", async () => {
     const document = GncXmlDocument.parse(

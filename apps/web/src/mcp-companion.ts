@@ -81,6 +81,43 @@ function ownBalance(
   return total;
 }
 
+/** Where GnuCash, and our own imports, put money nobody has placed yet. */
+const UNPLACED = /^(imbalance|orphan)(-[a-z]{3})?$/i;
+
+/**
+ * What the account tree's main groups hold, the way people read them. Money
+ * nobody has placed is shown by itself, whatever type its account has.
+ */
+function mainGroups(
+  accounts: readonly CompanionAccount[],
+  converted: ReadonlyMap<string, Money>,
+) {
+  let [assets, liabilities, equity, income, expenses, imbalance] = Array.from(
+    { length: 6 },
+    () => money(0n),
+  ) as [Money, Money, Money, Money, Money, Money];
+  for (const { guid, name, account_type: type } of accounts) {
+    const value = converted.get(guid);
+    if (!value) continue;
+    if (UNPLACED.test(name.trim())) imbalance = addMoney(imbalance, value);
+    else if (isAssetAccountType(type)) assets = addMoney(assets, value);
+    else if (isLiabilityAccountType(type))
+      liabilities = subtractMoney(liabilities, value);
+    else if (type === "EQUITY") equity = subtractMoney(equity, value);
+    else if (type === "INCOME") income = subtractMoney(income, value);
+    else if (type === "EXPENSE") expenses = addMoney(expenses, value);
+  }
+  return {
+    assets: formatMoney(assets, CENTS),
+    liabilities: formatMoney(liabilities, CENTS),
+    equity: formatMoney(equity, CENTS),
+    income: formatMoney(income, CENTS),
+    expenses: formatMoney(expenses, CENTS),
+    net_profit: formatMoney(subtractMoney(income, expenses), CENTS),
+    imbalance: formatMoney(imbalance, CENTS),
+  };
+}
+
 export function overview(
   document: GncXmlDocument,
   accounts: readonly CompanionAccount[],
@@ -157,6 +194,7 @@ export function overview(
     }
   }
 
+  const groups = mainGroups(accounts, converted);
   const byGuid = new Map(accounts.map((account) => [account.guid, account]));
   const paths = accountRowPaths(accounts);
   return {
@@ -170,6 +208,7 @@ export function overview(
       net_worth: formatMoney(subtractMoney(assets, liabilities), CENTS),
       complete,
     },
+    summary: groups,
     // `accountSummaryFromTotals` lists every parent before its children.
     accounts: summary.rows.flatMap((row) => {
       const account = byGuid.get(row.guid);
