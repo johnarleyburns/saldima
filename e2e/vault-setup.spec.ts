@@ -163,7 +163,19 @@ test("vault: set up a passphrase and recovery code, back up and verify a real bo
   // A wrong passphrase must not unlock the vault.
   await page.locator("#vault-verify-secret-kind").selectOption("passphrase");
   await page.locator("#vault-verify-secret").fill("the wrong passphrase entirely");
+  // While it checks, the last answer must be gone and a second check must wait.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/app/vault/**", async (route) => {
+    await held;
+    await route.continue();
+  });
   await page.locator("#vault-verify-button").click();
+  await expect(page.locator("#vault-verify-button")).toBeDisabled();
+  await expect(page.locator("#vault-verify-result")).toHaveText("Checking…");
+  release();
   await expect(page.locator("#vault-verify-result")).toHaveAttribute(
     "data-verify-result",
     "error",
