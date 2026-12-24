@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { type Schema, Validator } from "@cfworker/json-schema";
-import contractFile from "../../../docs/companion/contract/tools.v1.json";
+import contractFile from "../../../docs/companion/contract/tools.v1.json" with {
+  type: "json",
+};
 
 export interface ContractTool {
   readonly name: string;
