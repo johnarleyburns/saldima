@@ -102,6 +102,12 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
       - name: Browser
-        run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
+        # A download that stalls would otherwise hold the job for its full limit.
+        run: |
+          for attempt in 1 2 3; do
+            timeout --kill-after=10 180 pnpm exec playwright install --with-deps ${{ matrix.browser }} && exit 0
+            echo "browser install attempt ${attempt} failed or stalled"
+          done
+          exit 1
       - name: Playwright
         run: pnpm e2e --project=${{ matrix.project }}
