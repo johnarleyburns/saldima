@@ -34,6 +34,17 @@ export async function indexEmailForHost(
   await kv.put(key, JSON.stringify([...hosts, host]));
 }
 
+/** Takes `host` off the list kept for `email`, and the list with the last one. */
+export async function removeHostFromEmail(
+  kv: LookupKv & { delete(key: string): Promise<void> },
+  email: string,
+  host: string,
+): Promise<void> {
+  const left = (await hostsForEmail(kv, email)).filter((other) => other !== host);
+  if (left.length > 0) await kv.put(emailKey(email), JSON.stringify(left));
+  else await kv.delete(emailKey(email));
+}
+
 /** Returns the book addresses recorded for `email`, or `[]` if there are none. */
 export async function hostsForEmail(kv: LookupKv, email: string): Promise<string[]> {
   const raw = await kv.get(emailKey(email));

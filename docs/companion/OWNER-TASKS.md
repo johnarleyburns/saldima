@@ -42,7 +42,7 @@ Edit this table before the phase begins. The agent follows whatever it says.
 ## Turning a flag on
 
 Order: `APPLE_BILLING`, then `ACCOUNT_DELETION`, then `APP_SIGNUP` last, so nobody can join
-before they can pay or leave. `ACCOUNT_PURGE` any time after its check.
+before they can pay or leave. `ACCOUNT_PURGE` after its check, and only once `saldima-eraser` is deployed.
 
 One PR that changes one word in `wrangler.jsonc`, in `env.production.vars`. To undo it,
 revert that PR.

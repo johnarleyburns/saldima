@@ -145,6 +145,7 @@ import {
   UNDO_PATH,
   undoPageBody,
 } from "./account-deletion.ts";
+import { type PurgeFacts, purgeDue } from "./account-purge.ts";
 import {
   accountPath,
   accountPathOrGuid,
@@ -241,6 +242,8 @@ import {
   CREATE_ACCOUNT_DELETION_TABLES,
   insertExportLink,
   readDeletion,
+  readPeople,
+  releaseHostClaim,
   takeExportLink,
   unlockAccount,
 } from "./data-access/account-deletion.ts";
@@ -1069,6 +1072,7 @@ interface DurableObjectStateLike {
     readonly sql: SqlStorageLike;
     readonly transactionSync?: <T>(closure: () => T) => T;
     setAlarm(scheduledTime: number | Date): Promise<void>;
+    deleteAll(): Promise<void>;
   };
 }
 
@@ -2299,6 +2303,8 @@ export class Book {
   private readonly receipts: ReceiptStore;
   private readonly statements: StatementStore;
   private readonly vault: VaultStore;
+  /** Emptied by a purge: there are no tables left to answer from. */
+  private wiped = false;
 
   constructor(
     private readonly state: DurableObjectStateLike,
@@ -3316,6 +3322,9 @@ export class Book {
     app.get(UNDO_PATH, (c) => this.undoDeletionPage(c));
     app.post(UNDO_PATH, (c) => this.undoDeletion(c));
     app.post("/internal/deletion/tick", (c) => this.internalDeletionTick(c));
+    app.post("/internal/purge/facts", (c) => this.internalPurgeFacts(c));
+    app.post("/internal/purge/wipe", (c) => this.internalPurgeWipe(c));
+    app.post("/internal/purge/release-claim", (c) => this.internalReleaseClaim(c));
     app.get("/app/export/sqlite.gnucash", (c) => this.exportSqlite(c));
     app.get("/app/export/accounts.csv", (c) => this.exportAccountTreeCsv(c));
     app.get("/app/export/accounts.gnucash", (c) => this.exportAccountsGnuCash(c));
@@ -17859,6 +17868,10 @@ ${
     host: string,
     fetchImpl: typeof fetch,
   ): Promise<{ purge_after: string; apple_subscription_active: boolean }> {
+    const shared = [this.env.DEMO_HOST, this.env.REVIEWER_DEMO_HOST];
+    if (shared.some((demo) => demo?.trim().toLowerCase() === host.toLowerCase())) {
+      throw new ToolError("conflict", "The shared demo account can't be deleted.");
+    }
     const applePays = this.applePays();
     // First, so the daily job can find a lock that got no further.
     await this.env.KV?.put(
@@ -17900,12 +17913,17 @@ ${
     ) {
       return refuse("Your account was not deleted: the password is incorrect.");
     }
-    await this.requestDeletion(
-      user,
-      this.actorForSession(session),
-      new URL(c.req.url).hostname,
-      c.env.FETCH ?? fetch,
-    );
+    try {
+      await this.requestDeletion(
+        user,
+        this.actorForSession(session),
+        new URL(c.req.url).hostname,
+        c.env.FETCH ?? fetch,
+      );
+    } catch (error) {
+      if (error instanceof ToolError) return refuse(error.message);
+      throw error;
+    }
     return c.redirect("/app/login");
   }
 
@@ -17977,7 +17995,61 @@ ${
       readBillingState(this.sql),
       this.applePays(),
     );
-    return c.json({ waiting: true });
+    return c.json({ waiting: true, due: purgeDue(readDeletion(this.sql), nowIso()) });
+  }
+
+  /** Whether this caller, on this server, may ask a book to give up its data. */
+  private purgeRefused(c: BookContext): Response | null {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    return featureEnabled(this.env, "ACCOUNT_PURGE")
+      ? null
+      : c.json({ error: "purge_off" }, 409);
+  }
+
+  private async internalPurgeFacts(c: BookContext): Promise<Response> {
+    const refused = this.purgeRefused(c);
+    if (refused) return refused;
+    const row = readDeletion(this.sql);
+    if (!purgeDue(row, nowIso())) return c.json({ error: "not_due" }, 409);
+    const facts: PurgeFacts = {
+      storageId: this.state.id.toString(),
+      email: row.email,
+      requestedAt: row.requestedAt,
+      applePays: this.applePays(),
+      ...readPeople(this.sql),
+      stripeCustomerId: readBillingState(this.sql)?.customerId ?? null,
+      appleTransactionId: readAppleBilling(this.sql)?.originalTransactionId ?? null,
+    };
+    return c.json(facts);
+  }
+
+  /** Empties this book for good. Its files are already gone by now. */
+  private async internalPurgeWipe(c: BookContext): Promise<Response> {
+    const refused = this.purgeRefused(c);
+    if (refused) return refused;
+    const row = readDeletion(this.sql);
+    // Emptied before, then woken again: nobody lives here.
+    const empty = row === null && readPeople(this.sql).emails.length === 0;
+    if (!empty && !purgeDue(row, nowIso())) return c.json({ error: "not_due" }, 409);
+    this.store.clearAll();
+    await this.state.storage.deleteAll();
+    this.wiped = true;
+    return Response.json({ ok: true });
+  }
+
+  /** Asked of the object that holds an address; see `internalClaimHost`. */
+  private async internalReleaseClaim(c: BookContext): Promise<Response> {
+    const secret = this.env.PROVISION_SECRET;
+    if (!bearerSecretMatches(c.req.header("authorization"), secret)) {
+      return c.text("Forbidden", 403);
+    }
+    const { tenantId } = (await c.req.json()) as { tenantId: string };
+    releaseHostClaim(this.sql, tenantId);
+    return c.json({ ok: true });
   }
 
   private async exportXml(c: BookContext): Promise<Response> {
@@ -35866,6 +35938,11 @@ ${this.securityExtraFields(commodity)}
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (this.wiped) {
+      return new URL(request.url).pathname === "/internal/purge/wipe"
+        ? Response.json({ ok: true })
+        : new Response("This account was deleted.", { status: 410 });
+    }
     return this.app.fetch(request, this.env);
   }
 }

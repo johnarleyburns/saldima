@@ -230,15 +230,15 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       Delete account. Lock, revoke, email with undo, cancel Stripe.
       _Test:_ every old token and session fails; undo within seven days restores sign-in; the
       Stripe failure path retries and does not block the lock.
-- [ ] **W7.3 Purge, behind `ACCOUNT_PURGE`.** In the daily cron.
+- [x] **W7.3 Purge, behind `ACCOUNT_PURGE`.** In the daily cron.
       _Test:_ before seven days nothing is deleted; after, no key with the tenant id remains
       in primary, backups or KV; **a second tenant is byte for byte untouched**; a crash after
       each step then a re-run finishes; an undone request is never purged.
 - [ ] **W7.4 `saldima-eraser` Worker.** `apps/eraser/`, its own Wrangler config, archive
       bucket and the deletion records only, daily cron. Add its deploy job; the owner runs the
       first deploy.
-      _Test:_ deletes only the listed tenant's prefix; refuses an id not matching
-      `tenant-` plus 32 hex, an empty id, and a record younger than seven days.
+      _Test:_ deletes only the listed account's prefix; refuses a storage id that is not
+      64 hex (see SPEC section 9), an empty id, and a record younger than seven days.
 - [ ] **W7.5 Words match behaviour.** Privacy, terms, README backup policy, website
       `#backups` and FAQ, and the `CLAUDE.md` rule that data is never deleted.
       _Test:_ docs-parity: the privacy page no longer says there is no self-service deletion.

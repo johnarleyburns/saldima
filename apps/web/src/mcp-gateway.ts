@@ -17,6 +17,7 @@
 
 import {
   base64ToBytes,
+  bearerSecretMatches,
   bytesToBase64,
   escapeHtml,
   newSessionToken,
@@ -25,6 +26,7 @@ import {
   timingSafeStringEqual,
 } from "./auth.ts";
 import { decryptBookBytes, encryptBookBytes } from "./book-encryption.ts";
+import { purgeGatewayTenant } from "./data-access/gateway-purge.ts";
 import {
   deleteGatewayCode,
   deleteGatewayPendingAuthorization,
@@ -382,6 +384,16 @@ export class McpGateway {
     const path = url.pathname;
     if (path === "/health") {
       return Response.json({ ok: true, gateway: true, host: url.hostname });
+    }
+    if (path === "/internal/purge/gateway") {
+      const given = request.headers.get("authorization") ?? undefined;
+      if (!bearerSecretMatches(given, this.env.PROVISION_SECRET)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const { tenantId } = (await request.json()) as { tenantId: string };
+      const nowMs = epochMs();
+      purgeGatewayTenant(this.sql, tenantId, nowMs, nowMs - 24 * 60 * 60 * 1000);
+      return Response.json({ ok: true });
     }
     if (path === "/.well-known/openai-apps-challenge") {
       const token = this.env.OPENAI_APPS_CHALLENGE_TOKEN;
