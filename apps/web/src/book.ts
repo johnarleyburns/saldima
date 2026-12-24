@@ -317,6 +317,7 @@ import {
   priceScatterReport,
 } from "./investment-reports.ts";
 import { isAllowedOauthRedirectUri } from "./mcp-gateway-shared.ts";
+import { toolSuccessResult } from "./mcp-result.ts";
 import {
   billOutstandingBalance,
   invoiceOutstandingBalance,
@@ -6020,10 +6021,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           jsonrpc: "2.0",
           id: request.id,
           result: modern
-            ? modernMcpResult({
-                content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
-              })
-            : { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] },
+            ? modernMcpResult({ ...toolSuccessResult(value) })
+            : toolSuccessResult(value),
         });
       } catch (error) {
         if (error instanceof UnknownMcpToolError) {
