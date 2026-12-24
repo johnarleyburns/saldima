@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+export * from "./companion-contract.ts";
 export * from "./contracts.ts";
 export type { FakePorts } from "./create-fake-ports.ts";
 export { createFakePorts } from "./create-fake-ports.ts";

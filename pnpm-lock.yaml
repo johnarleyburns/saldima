@@ -11,6 +11,9 @@ importers:
       '@biomejs/biome':
         specifier: ^2.3.4
         version: 2.6.8
+      '@cfworker/json-schema':
+        specifier: ^4.1.9
+        version: 4.1.9
       '@cloudflare/vitest-plugin':
         specifier: 1.9.0
         version: 1.9.0(@types/node@22.20.5)(vitest@4.1.12)
@@ -192,6 +195,9 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
+
+  '@cfworker/json-schema@4.1.9':
+    resolution: {integrity: sha512-H7IlKgkw7PsiKYpvVEPPZgQAv7kEKuobC4LWVdOW3REgcedGVx214jIwIOWlLSIrKl7497rUlr8upIZG5YqPRQ==}
 
   '@cloudflare/kv-asset-handler@0.5.1':
     resolution: {integrity: sha512-48OysfSW3MkQY1XjkhkpPkgrEkOvgfoyHzA2eyX5wpzFpijC02uWigv3hkNdJdT3C7ybW/U17yYHXeR68pLeww==}
@@ -1458,6 +1464,8 @@ snapshots:
 
   '@biomejs/cli-win32-x64@2.6.8':
     optional: true
+
+  '@cfworker/json-schema@4.1.9': {}
 
   '@cloudflare/kv-asset-handler@0.5.1': {}
 
