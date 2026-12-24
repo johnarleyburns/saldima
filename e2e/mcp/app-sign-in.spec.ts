@@ -80,7 +80,9 @@ test("the iPhone app signs in without a consent page, refreshes, and signs out",
   const returned = page.waitForRequest((request) =>
     request.url().startsWith(REDIRECT_URI),
   );
-  await page.getByRole("button", { name: "Continue" }).click({ noWaitAfter: true });
+  await page
+    .getByRole("button", { name: "Continue", exact: true })
+    .click({ noWaitAfter: true });
   const back = new URL((await returned).url());
   expect(back.searchParams.get("state")).toBe(`state-${book}`);
 

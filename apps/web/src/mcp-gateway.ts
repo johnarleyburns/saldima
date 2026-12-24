@@ -46,6 +46,13 @@ import {
   isAllowedOauthRedirectUri,
   tenantGatewayClientId,
 } from "./mcp-gateway-shared.ts";
+import {
+  PASSKEY_SIGNIN_ERROR,
+  passkeyBook,
+  passkeyChallenge,
+  passkeySignInForm,
+  readPasskeyAnswer,
+} from "./passkey-signin.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
 import { epochMs, isoAfter, isoAfterSeconds, nowIso } from "./time/system-clock.ts";
 
@@ -77,6 +84,7 @@ export interface McpGatewayEnv {
   BOOK: GatewayBookNamespaceLike;
   ENVIRONMENT?: string;
   MASTER_KEY?: string;
+  PASSKEY_RP_ID?: string;
   PROVISION_SECRET?: string;
   TENANT_DOMAIN?: string;
   TENANT_SUFFIX?: string;
@@ -209,6 +217,11 @@ function errorRedirect(
   if (state) url.searchParams.set("state", state);
   return url.toString();
 }
+
+// No `form-action`: signing in ends in a redirect to the client's own address,
+// which that directive would block. See `BOOK_TS_CSP`.
+const GATEWAY_LOGIN_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 function gatewayPage(title: string, body: string): string {
   return `<!doctype html>
@@ -352,6 +365,12 @@ export class McpGateway {
     }
     if (path === "/oauth/authorize" && request.method === "POST") {
       return this.submitLogin(request, url);
+    }
+    if (path === "/oauth/passkey-challenge" && request.method === "POST") {
+      return passkeyChallenge(this.env, url, epochMs());
+    }
+    if (path === "/oauth/passkey" && request.method === "POST") {
+      return this.submitPasskey(request, url);
     }
     if (path === "/oauth/authorize/decision" && request.method === "POST") {
       return this.authorizeDecision(request);
@@ -511,8 +530,9 @@ ${options.bookOptions
       gatewayPage(
         "Sign in to Saldima MCP",
         `<h1>Sign in to Saldima</h1>
-<p class="muted">Connect <strong>${escapeHtml(auth.client.client_name)}</strong> to your Saldima book. Use your Saldima email, password and 6-digit authenticator code. If you have more than one book, enter its address.</p>
+<p class="muted">Connect <strong>${escapeHtml(auth.client.client_name)}</strong> to your Saldima book. If you use a password, have your 6-digit authenticator code ready.</p>
 ${options.error ? `<p class="error">${escapeHtml(options.error)}</p>` : ""}
+${passkeySignInForm(`/oauth/passkey${search}`, "/oauth/passkey-challenge")}
 <form method="post" action="/oauth/authorize${escapeHtml(search)}">
 <label for="email">Email</label>
 <input id="email" name="email" type="email" autocomplete="username" required value="${escapeHtml(options.email)}">
@@ -527,7 +547,13 @@ ${bookField}
 ${demoForm}
 <p class="muted"><a href="https://saldima.com/">Saldima</a> · your book data stays in your own isolated Saldima book.</p>`,
       ),
-      { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+      {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-security-policy": GATEWAY_LOGIN_CSP,
+        },
+      },
     );
   }
 
@@ -880,6 +906,46 @@ ${demoForm}
         ? result.bookName
         : record.name;
     return this.beginPendingAuthorization(auth.value, record, userId, email, bookName);
+  }
+
+  private async submitPasskey(request: Request, url: URL): Promise<Response> {
+    if (!sameOrigin(request)) return new Response("Forbidden", { status: 403 });
+    const auth = this.authorizeRequest(url);
+    if ("error" in auth) return auth.error;
+    const answer = readPasskeyAnswer(await parseFormBody(request));
+    const refused = () =>
+      this.renderLoginPage(auth.value, url.search, {
+        error: PASSKEY_SIGNIN_ERROR,
+        email: "",
+        book: "",
+        bookOptions: [],
+      });
+    const found = answer ? await passkeyBook(this.env.KV, answer) : null;
+    if (!answer || !found) return refused();
+    const record: TenantRecord = { ...found, name: found.host, email: null };
+    if (!this.env.PROVISION_SECRET) {
+      return new Response("Gateway is not configured.", { status: 503 });
+    }
+    const response = await this.tenantFetch(record, "/internal/passkey/authenticate", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.env.PROVISION_SECRET}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ ...answer, origin: url.origin }),
+    });
+    if (!response.ok) return refused();
+    const { user, bookName } = (await response.json()) as {
+      user: { id: string; email: string };
+      bookName: string;
+    };
+    return this.beginPendingAuthorization(
+      auth.value,
+      record,
+      user.id,
+      user.email,
+      bookName || record.name,
+    );
   }
 
   /**

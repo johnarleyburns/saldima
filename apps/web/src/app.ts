@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { type Context, Hono } from "hono";
-import { bearerSecretMatches, MIN_PASSWORD_LENGTH, totpCode } from "./auth.ts";
+import {
+  bearerSecretMatches,
+  isSameOrigin,
+  MIN_PASSWORD_LENGTH,
+  totpCode,
+} from "./auth.ts";
 import {
   type BillingUpdate,
   checkoutBillingLink,
@@ -16,6 +21,13 @@ import { appleAppSiteAssociation, IOS_CALLBACK_PAGE } from "./first-party-client
 import { guidePage } from "./guide.ts";
 import { legalFooter, privacyPage, termsPage } from "./legal.ts";
 import { llmsTxt, mcpLandingPage } from "./mcp-landing.ts";
+import {
+  PASSKEY_SIGNIN_ERROR,
+  passkeyBook,
+  passkeyChallenge,
+  passkeySignInForm,
+  readPasskeyAnswer,
+} from "./passkey-signin.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
 import type { R2BucketLike } from "./ports/cloudflare-r2.ts";
 import { type ProvisionEmail, provisionTenant } from "./provision.ts";
@@ -50,6 +62,8 @@ export interface AppBindings {
   OPENAI_APPS_CHALLENGE_TOKEN?: string;
   /** Apple Developer team that signs the iPhone app; unset until it exists. */
   APPLE_TEAM_ID?: string;
+  MASTER_KEY?: string;
+  PASSKEY_RP_ID?: string;
   /** One-time owner-only secret enabling the isolated reviewer/demo setup route. */
   DEMO_ADMIN_TOKEN?: string;
   /** Exact hostname of the isolated reviewer/demo tenant (password-only gateway login). */
@@ -196,6 +210,9 @@ function isForwardedPath(pathname: string, gatewayHost = false): boolean {
 const APP_TS_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
+// The one page here with a script: `/passkey.js`, from our own origin.
+const SIGNIN_CSP = `${APP_TS_CSP}; script-src 'self'; connect-src 'self'`;
+
 async function tenantFor(host: string, kv: AppBindings["KV"]): Promise<string | null> {
   const stored = await kv.get(`host:${host}`);
   if (stored) return stored;
@@ -251,10 +268,11 @@ function signinPage(error = "", notice = "", email = "", book = ""): string {
 <body><main class="narrow">
 <a class="brand" href="/">Saldima</a>
 <h1>Sign in to Saldima</h1>
-<p class="muted">Use your account email and password -- you don't need to know your book's own address. We'll take you straight to your book, where you'll enter your 6-digit authenticator code.</p>
+<p class="muted">Use your account email and password -- you don't need to know your book's own address. We'll take you straight to your book. With a password, you'll enter your 6-digit authenticator code there.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
 <div class="card">
+${passkeySignInForm("/signin/passkey", "/signin/passkey-challenge")}
 <form method="post" action="/signin">
 <label for="signin-email">Email address</label>
 <input id="signin-email" name="email" type="email" autocomplete="username" required value="${escapeHtml(email)}" placeholder="you@example.com">
@@ -1058,7 +1076,9 @@ export function createApp(): Hono<AppEnv> {
     if (!isForwardedPath(new URL(c.req.url).pathname, c.get("gatewayHost"))) {
       c.header("X-Content-Type-Options", "nosniff");
       c.header("X-Frame-Options", "DENY");
-      c.header("Content-Security-Policy", APP_TS_CSP);
+      const { pathname } = new URL(c.req.url);
+      const signin = pathname === "/signin" || pathname.startsWith("/signin/");
+      c.header("Content-Security-Policy", signin ? SIGNIN_CSP : APP_TS_CSP);
     }
   });
 
@@ -1226,6 +1246,45 @@ export function createApp(): Hono<AppEnv> {
         email,
       ),
       200,
+    );
+  });
+
+  app.post("/signin/passkey-challenge", (c) => {
+    if (c.get("tenantId")) return c.text("Not found", 404);
+    return passkeyChallenge(c.env, new URL(c.req.url), epochMs());
+  });
+
+  // Like the password form above, but the passkey itself names the book, and
+  // the session that follows needs no 6-digit code.
+  app.post("/signin/passkey", async (c) => {
+    if (c.get("tenantId")) return c.text("Not found", 404);
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const answer = readPasskeyAnswer(await c.req.parseBody());
+    const found = answer ? await passkeyBook(c.env.KV, answer) : null;
+    const refused = () => c.html(signinPage(PASSKEY_SIGNIN_ERROR), 200);
+    if (!answer || !found || !c.env.PROVISION_SECRET) return refused();
+    const { tenantId, host } = found;
+    const response = await c.env.BOOK.get(c.env.BOOK.idFromName(tenantId)).fetch(
+      new Request("https://book.internal/internal/passkey/authenticate", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${c.env.PROVISION_SECRET}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          ...answer,
+          origin: new URL(c.req.url).origin,
+          handoff: true,
+        }),
+      }),
+    );
+    if (!response.ok) return refused();
+    const { token } = (await response.json()) as { token: string };
+    const origin = new URL(c.env.APP_ORIGIN ?? new URL(c.req.url).origin);
+    const port = origin.port && !host.includes(":") ? `:${origin.port}` : "";
+    return c.redirect(
+      `${origin.protocol}//${host}${port}/app/login/handoff?token=${encodeURIComponent(token)}`,
+      302,
     );
   });
 

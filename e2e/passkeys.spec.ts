@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { expect, test } from "@playwright/test";
+import { type CDPSession, expect, type Page, test } from "@playwright/test";
 
 import { bookUrl, PASSWORD, setUpOwnerAndSignIn } from "./helpers.ts";
+import { MCP_ORIGIN, PORT, REDIRECT_URI, sha256Base64Url } from "./mcp/helpers.ts";
 
-test.setTimeout(60_000);
-
-test("the owner adds, renames and removes a passkey", async ({
-  page,
-  browserName,
-}, testInfo) => {
-  test.skip(browserName !== "chromium", "only Chromium has a virtual authenticator");
-  await setUpOwnerAndSignIn(page, testInfo, "passkeys", "passkeys@example.test");
+/** Gives this browser a phone's passkey store, answered without a prompt. */
+async function virtualPhone(page: Page): Promise<[CDPSession, string]> {
   const session = await page.context().newCDPSession(page);
   await session.send("WebAuthn.enable");
-  await session.send("WebAuthn.addVirtualAuthenticator", {
+  const { authenticatorId } = await session.send("WebAuthn.addVirtualAuthenticator", {
     options: {
       protocol: "ctap2",
       transport: "internal",
@@ -23,6 +18,18 @@ test("the owner adds, renames and removes a passkey", async ({
       automaticPresenceSimulation: true,
     },
   });
+  return [session, authenticatorId];
+}
+
+test.setTimeout(60_000);
+
+test("the owner adds, renames and removes a passkey", async ({
+  page,
+  browserName,
+}, testInfo) => {
+  test.skip(browserName !== "chromium", "only Chromium has a virtual authenticator");
+  await setUpOwnerAndSignIn(page, testInfo, "passkeys", "passkeys@example.test");
+  await virtualPhone(page);
 
   await page.goto(bookUrl("passkeys", testInfo, "/app/settings"));
   await page.locator('main a[href="/app/settings/passkeys"]').click();
@@ -60,4 +67,80 @@ test("the owner adds, renames and removes a passkey", async ({
   await page.getByRole("button", { name: "Remove Work phone" }).click();
   await expect(page.getByText("Passkey removed.")).toBeVisible();
   await expect(page.getByText("You have no passkeys yet")).toBeVisible();
+});
+
+test("a passkey signs in to the book, the website and the connector", async ({
+  page,
+  browserName,
+}, testInfo) => {
+  test.skip(browserName !== "chromium", "only Chromium has a virtual authenticator");
+  const book = "passkey-signin";
+  await setUpOwnerAndSignIn(page, testInfo, book, "passkey-signin@example.test");
+  const [session, authenticatorId] = await virtualPhone(page);
+  await page.goto(bookUrl(book, testInfo, "/app/settings/passkeys"));
+  await page.locator("#passkey-password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await page.waitForURL("**/app/settings/passkeys?added=1");
+
+  // In production one passkey serves every saldima.com page. Browsers forbid
+  // that under localhost, so give the phone a copy for each page's own host.
+  const { credentials } = await session.send("WebAuthn.getCredentials", {
+    authenticatorId,
+  });
+  // Each copy counts on from the last, or the server would call it a clone.
+  let signCount = 0;
+  const copyFor = async (rpId: string) => {
+    signCount += 100;
+    const [credential] = credentials;
+    if (!credential) throw new Error("the phone has no passkey");
+    await session.send("WebAuthn.clearCredentials", { authenticatorId });
+    await session.send("WebAuthn.addCredential", {
+      authenticatorId,
+      credential: { ...credential, rpId, isResidentCredential: true, signCount },
+    });
+  };
+  const button = page.getByRole("button", { name: "Continue with a passkey" });
+
+  await page.context().clearCookies();
+  // A phone with no passkey for us is told so, and the password form is there.
+  await page.goto(`http://localhost:${PORT}/signin`);
+  await button.click();
+  await expect(page.locator("#passkey-signin-status")).toContainText(
+    "No passkey was used",
+  );
+  await expect(button).toBeEnabled();
+  await expect(page.locator("#signin-password")).toBeVisible();
+
+  await copyFor("localhost");
+  await page.goto(`http://localhost:${PORT}/signin`);
+  await button.click();
+  await page.waitForURL("**/app/accounts");
+  await expect(page.getByRole("heading", { name: "Accounts" }).first()).toBeVisible();
+
+  await copyFor("mcp.localhost");
+  const query = new URLSearchParams({
+    response_type: "code",
+    client_id: "saldima-ios",
+    redirect_uri: REDIRECT_URI,
+    state: "passkey",
+    code_challenge: sha256Base64Url("passkey-browser-verifier-0123456789abcdefghij"),
+    code_challenge_method: "S256",
+  });
+  await page.goto(`${MCP_ORIGIN}/oauth/authorize?${query}`);
+  const returned = page.waitForRequest((request) =>
+    request.url().startsWith(REDIRECT_URI),
+  );
+  await button.click({ noWaitAfter: true });
+  const back = new URL((await returned).url());
+  expect(back.searchParams.get("state")).toBe("passkey");
+  expect(back.searchParams.get("code")).toBeTruthy();
+});
+
+test("a browser without passkeys sees only the password form", async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, "PublicKeyCredential");
+  });
+  await page.goto(`http://localhost:${PORT}/signin`);
+  await expect(page.locator("#signin-password")).toBeVisible();
+  await expect(page.locator("#passkey-signin")).toBeHidden();
 });

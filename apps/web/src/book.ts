@@ -318,9 +318,11 @@ import {
 import {
   CREATE_PASSKEY_TABLES,
   deletePasskey,
+  findPasskey,
   insertPasskey,
   listPasskeys,
   passkeyUserHandle,
+  recordPasskeyUse,
   renamePasskey,
   spendChallenge,
 } from "./data-access/passkeys.ts";
@@ -580,6 +582,14 @@ import {
   salesTaxSummaryReport,
 } from "./parity-reports.ts";
 import {
+  PASSKEY_SIGNIN_ERROR,
+  PASSKEY_SIGNIN_PURPOSE,
+  type PasskeyAnswer,
+  passkeyChallenge,
+  passkeySignInForm,
+  readPasskeyAnswer,
+} from "./passkey-signin.ts";
+import {
   isLastWayIn,
   MAX_PASSKEYS,
   NO_PASSWORD,
@@ -675,6 +685,7 @@ import {
   type NewPasskey,
   PasskeyError,
   verifyNewPasskey,
+  verifyPasskey,
 } from "./webauthn.ts";
 
 // MARK: - Report period presets
@@ -2419,6 +2430,10 @@ export class Book {
         created_at TEXT NOT NULL
       )`,
     );
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_login_handoffs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0",
+    );
     // A real check-and-set for the signup race described on
     // `internalClaimHost` below: a singleton row (`id = 1`), present on
     // only the one real "claim lock" DO this table's own real tenant book
@@ -2955,6 +2970,13 @@ export class Book {
     app.post("/internal/web-signin/authenticate", (c) =>
       this.internalWebSignInAuthenticate(c),
     );
+    app.post("/internal/passkey/authenticate", (c) =>
+      this.internalPasskeyAuthenticate(c),
+    );
+    app.post("/app/login/passkey-challenge", (c) =>
+      passkeyChallenge(this.env, new URL(c.req.url), epochMs()),
+    );
+    app.post("/app/login/passkey", (c) => this.passkeyLogin(c));
     app.post("/internal/mcp-gateway/authenticate", (c) =>
       this.internalMcpGatewayAuthenticate(c),
     );
@@ -3983,6 +4005,7 @@ ${
     : ""
 }
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${passkeySignInForm("/app/login/passkey", "/app/login/passkey-challenge", continueTarget)}
 <form method="post" action="/app/login">
 ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(continueTarget)}">` : ""}
 <label for="email">Email</label>
@@ -4083,8 +4106,8 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       );
     if (!rawToken) return invalid();
     const hash = await sha256Hex(rawToken);
-    const row = this.rows<{ user_id: string; expires_at: string }>(
-      "SELECT user_id, expires_at FROM gcw_login_handoffs WHERE token_hash = ? LIMIT 1",
+    const row = this.rows<{ user_id: string; expires_at: string; verified: number }>(
+      "SELECT user_id, expires_at, verified FROM gcw_login_handoffs WHERE token_hash = ? LIMIT 1",
       hash,
     )[0];
     if (!row) return invalid();
@@ -4092,8 +4115,108 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     if (row.expires_at <= nowIso()) return invalid();
     const user = this.userById(row.user_id);
     if (!user) return invalid();
-    await this.startSession(c, user.id);
-    return c.redirect("/app/security/totp");
+    await this.startSession(c, user.id, row.verified === 1);
+    return c.redirect(row.verified === 1 ? "/app/accounts" : "/app/security/totp");
+  }
+
+  /**
+   * Whose passkey signed this answer, or null. Every reason for refusing goes
+   * to the log alone. A passkey proves the device and the person holding it, so
+   * it stands for both the password and the 6-digit code.
+   */
+  private async passkeyUser(
+    answer: PasskeyAnswer,
+    origin: string,
+  ): Promise<UserRow | null> {
+    const refused = (reason: string) => {
+      console.error("passkey_signin_refused", reason);
+      return null;
+    };
+    const key = this.env.MASTER_KEY;
+    const { challenge } = answer;
+    if (
+      !isValidMasterKey(key) ||
+      !(await challengeIsGenuine(key, PASSKEY_SIGNIN_PURPOSE, challenge, epochMs()))
+    ) {
+      return refused("challenge");
+    }
+    const passkey = findPasskey(this.sql, answer.userHandle, answer.credentialId);
+    const user = passkey ? this.userById(passkey.userId) : null;
+    if (!passkey || !user) return refused("unknown passkey");
+    const forget = isoAfterSeconds(-2 * CHALLENGE_SECONDS);
+    if (!spendChallenge(this.sql, challenge, nowIso(), forget)) {
+      return refused("challenge used before");
+    }
+    try {
+      const { counter } = await verifyPasskey(answer, passkey, {
+        challenge,
+        origins: [origin],
+        rpId: passkeyRpId(new URL(origin).hostname, this.env.PASSKEY_RP_ID),
+      });
+      if (!recordPasskeyUse(this.sql, passkey, counter, nowIso())) {
+        return refused("counter moved");
+      }
+    } catch (error) {
+      if (!(error instanceof PasskeyError)) throw error;
+      return refused(error.message);
+    }
+    return user;
+  }
+
+  /** A passkey used on this book's own sign-in page. */
+  private async passkeyLogin(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const body = (await c.req.parseBody()) as Record<string, unknown>;
+    const continueTarget = oauthContinueTarget(formValue(body, "continue"));
+    const answer = readPasskeyAnswer(body);
+    const user = answer
+      ? await this.passkeyUser(answer, new URL(c.req.url).origin)
+      : null;
+    if (!user) return this.loginPage(c, PASSKEY_SIGNIN_ERROR, "", continueTarget);
+    await this.startSession(c, user.id, true);
+    return c.redirect(continueTarget || "/app/accounts");
+  }
+
+  /**
+   * Secret-gated: the connector's and the website's sign-in pages pass on an
+   * answer with the exact origin they were served from. `handoff` asks for a
+   * one-time token that opens a session here.
+   */
+  private async internalPasskeyAuthenticate(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const answer = readPasskeyAnswer(body);
+    const origin = typeof body.origin === "string" ? body.origin : "";
+    const user =
+      answer && URL.canParse(origin) ? await this.passkeyUser(answer, origin) : null;
+    if (!user) return c.json({ error: "invalid_passkey" }, 401);
+    if (body.handoff === true) {
+      const token = await newSessionToken();
+      insertLoginHandoff(
+        this.sql,
+        await sha256Hex(token),
+        user.id,
+        isoAfterSeconds(60),
+        nowIso(),
+        true,
+      );
+      return c.json({ ok: true, token });
+    }
+    const book = this.rows<{ name: string }>(
+      "SELECT name FROM gcw_books ORDER BY created_at, id LIMIT 1",
+    )[0];
+    return c.json({
+      ok: true,
+      user: { id: user.id, email: user.email, name: user.name },
+      bookName: book?.name ?? "My book",
+    });
   }
 
   /**
@@ -26564,14 +26687,15 @@ ${passwordNotice ? `<p class="notice">${escapeHtml(passwordNotice)}</p>` : ""}
     }
     // Sign-in starts with no email, so the handle must lead back to this book
     // before the passkey counts.
-    const tenantId = await this.env.KV?.get(`host:${url.hostname.toLowerCase()}`);
+    const host = url.hostname.toLowerCase();
+    const tenantId = await this.env.KV?.get(`host:${host}`);
     if (!this.env.KV || !tenantId) {
       return c.json({ error: "Passkeys are not set up on this server." }, 503);
     }
     const handle = passkeyUserHandle(this.sql, user.id, await newSessionToken());
     await this.env.KV.put(
       `passkey:${handle}`,
-      JSON.stringify({ tenantId, userId: user.id }),
+      JSON.stringify({ tenantId, host, userId: user.id }),
     );
     if (listPasskeys(this.sql, user.id).length >= MAX_PASSKEYS) {
       return c.json({ error: "Remove a passkey before adding another." }, 409);
