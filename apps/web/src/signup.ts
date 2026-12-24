@@ -60,6 +60,30 @@ export function tenantHost(name: string, domain: string, suffix = ""): string {
   return `${normalizeName(name)}${suffix}.${domain}`;
 }
 
+/**
+ * An address nobody has to think of, such as `cedar-street-7k2m`. The random
+ * ending keeps it clear of reserved names and other people's books.
+ */
+export function signupAddress(bookName: string): string {
+  const words = bookName
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[\u0300-\u036f']/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .reduce((name, word) => {
+      const longer = name ? `${name}-${word}` : word.slice(0, 20);
+      return longer.length <= 20 ? longer : name;
+    }, "");
+  // No letters or digits that look alike.
+  const letters = "abcdefghjkmnpqrstuvwxyz23456789";
+  const ending = Array.from(
+    crypto.getRandomValues(new Uint8Array(4)),
+    (byte) => letters[byte % letters.length],
+  ).join("");
+  return `${words || "book"}-${ending}`;
+}
+
 // Sign-in's "Book address" field, unlike signup's "name" field, must accept
 // whatever shape a returning owner already knows their real, complete
 // address in: a bare subdomain label ("acme-dev"), a full hostname

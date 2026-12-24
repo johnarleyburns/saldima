@@ -8,7 +8,13 @@
  */
 import { createHmac } from "node:crypto";
 
-import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import {
+  type CDPSession,
+  expect,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from "@playwright/test";
 
 export const PORT = 8789;
 export const SETUP_TOKEN = process.env.E2E_SETUP_TOKEN ?? "local-setup-token";
@@ -134,4 +140,21 @@ export async function visualRowsOf(items: Locator, tolerance = 16): Promise<numb
     last = centre;
   }
   return rows;
+}
+
+/** Gives this browser a phone's passkey store, answered without a prompt. */
+export async function virtualPhone(page: Page): Promise<[CDPSession, string]> {
+  const session = await page.context().newCDPSession(page);
+  await session.send("WebAuthn.enable");
+  const { authenticatorId } = await session.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return [session, authenticatorId];
 }

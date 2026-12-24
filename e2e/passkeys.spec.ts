@@ -1,25 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { type CDPSession, expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-import { bookUrl, PASSWORD, setUpOwnerAndSignIn } from "./helpers.ts";
+import { bookUrl, PASSWORD, setUpOwnerAndSignIn, virtualPhone } from "./helpers.ts";
 import { MCP_ORIGIN, PORT, REDIRECT_URI, sha256Base64Url } from "./mcp/helpers.ts";
-
-/** Gives this browser a phone's passkey store, answered without a prompt. */
-async function virtualPhone(page: Page): Promise<[CDPSession, string]> {
-  const session = await page.context().newCDPSession(page);
-  await session.send("WebAuthn.enable");
-  const { authenticatorId } = await session.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  return [session, authenticatorId];
-}
 
 test.setTimeout(60_000);
 

@@ -5,6 +5,7 @@ import {
   checkoutParams,
   createStripeCheckout,
   extractBookAddress,
+  signupAddress,
   tenantHost,
   validateEmail,
   validateName,
@@ -180,5 +181,24 @@ describe("Stripe webhook signatures", () => {
     await expect(
       verifyStripeSignature(payload, await sign(payload, 1_799_999_000), secret, now),
     ).resolves.toBe(false);
+  });
+});
+
+describe("the address made from a business name", () => {
+  it("is short, whole words, and always valid", () => {
+    for (const [name, start] of [
+      ["Cedar Street Insurance", "cedar-street"],
+      ["Café Zoë & Sons, LLC", "cafe-zoe-sons-llc"],
+      ["Joe's", "joes"],
+      ["Supercalifragilisticexpialidocious", "supercalifragilistic"],
+      ["株式会社", "book"],
+      ["---", "book"],
+      ["Admin", "admin"],
+    ] as const) {
+      const address = signupAddress(name);
+      expect(address).toMatch(new RegExp(`^${start}-[a-z2-9]{4}$`));
+      expect(validateName(address), address).toBeNull();
+    }
+    expect(signupAddress("Same")).not.toBe(signupAddress("Same"));
   });
 });

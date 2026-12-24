@@ -192,7 +192,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       _Test:_ the full table of both sources; no rows means ungated; an existing Stripe
       customer is unaffected; a lapsed first-party client can refresh its token, call exempt
       tools and nothing else; a lapsed third-party client still gets 402.
-- [ ] **W5.7 Hosted sign-up, behind `APP_SIGNUP`. E2E.** The three steps in the mockups,
+- [x] **W5.7 Hosted sign-up, behind `APP_SIGNUP`. E2E.** The three steps in the mockups,
       `/internal/app-signup`, derived book address, the gateway's own tenant row, then resume
       OAuth. `screen_hint=signup` opens it directly. **Writes the `pending` Apple row**
       before anything else can use the account. Point W1.1's link at it when the flag is on.

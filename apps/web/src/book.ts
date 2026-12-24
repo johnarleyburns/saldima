@@ -268,6 +268,7 @@ import {
 import {
   CREATE_APPLE_BILLING_TABLE,
   readAppleBilling,
+  writeAppleBilling,
 } from "./data-access/billing-apple.ts";
 import { deleteBook } from "./data-access/books.ts";
 import {
@@ -2965,6 +2966,7 @@ export class Book {
 
     app.onError((error, c) => this.handleUnhandledError(error, c));
     app.post("/internal/provision", (c) => this.internalProvision(c));
+    app.post("/internal/app-signup", (c) => this.internalAppSignup(c));
     app.post("/internal/claim-host", (c) => this.internalClaimHost(c));
     app.post("/internal/billing", (c) => this.internalBilling(c));
     app.post("/internal/web-signin/authenticate", (c) =>
@@ -4378,6 +4380,74 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       user: { id: user.id, email: user.email, name: user.name },
       bookName: book?.name ?? "My book",
     });
+  }
+
+  /**
+   * Sets up a book for someone who signed up with a passkey. Safe to repeat
+   * with the same `userId`; refused once anyone else owns the book.
+   */
+  private async internalAppSignup(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    const signup = (await c.req.json()) as {
+      userId: string;
+      email: string;
+      bookName: string;
+      template: string;
+      userHandle: string;
+      passkey: NewPasskey;
+      billingToken: string;
+    };
+    const { userId, passkey } = signup;
+    const someoneElse = () => this.userCount() > 0 && !this.userById(userId);
+    if (someoneElse()) return c.json({ error: "already_set_up" }, 409);
+    // First of all: a book with no billing record is free to use.
+    if (!readAppleBilling(this.sql)) {
+      writeAppleBilling(
+        this.sql,
+        {
+          originalTransactionId: null,
+          productId: null,
+          status: "pending",
+          expiresAt: null,
+          willRenew: false,
+          environment: null,
+          appAccountToken: signup.billingToken,
+        },
+        nowIso(),
+      );
+    }
+    if (!this.userById(userId)) {
+      const template = templateById(signup.template);
+      const bookId = c.get("bookId");
+      this.sql.exec(
+        "UPDATE gcw_books SET name = ?, template_id = ? WHERE id = ?",
+        signup.bookName,
+        template.id,
+        bookId,
+      );
+      await this.seedAccounts(template, bookId);
+      if (someoneElse()) return c.json({ error: "already_set_up" }, 409);
+    }
+    // Nothing below awaits. The owner appears last, complete, so a call that
+    // stopped earlier is simply repeated, and one that finished never reseeds.
+    if (!this.userById(userId)) {
+      this.sql.exec(
+        `INSERT INTO gcw_users (id, email, name, role, password_hash, created_at)
+         VALUES (?, ?, ?, 'owner', ?, ?)`,
+        userId,
+        signup.email,
+        signup.bookName,
+        NO_PASSWORD,
+        nowIso(),
+      );
+    }
+    passkeyUserHandle(this.sql, userId, signup.userHandle);
+    insertPasskey(this.sql, userId, passkeyName(""), passkey, nowIso());
+    return c.json({ ok: true });
   }
 
   /**

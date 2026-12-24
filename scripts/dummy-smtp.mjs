@@ -7,6 +7,9 @@
 // It answers enough of SMTP for Saldima's client to connect, then refuses
 // STARTTLS/AUTH/mail delivery cleanly -- test flows detach email sends and
 // do not depend on delivery, so nothing is ever actually sent.
+//
+// Mail the app sends over `EMAIL_SINK_URL` (local only) is kept in memory for
+// the tests to read: POST and GET /messages.
 import http from "node:http";
 import net from "node:net";
 
@@ -56,7 +59,19 @@ const smtp = net.createServer((socket) => {
   socket.on("error", () => {});
 });
 
-const health = http.createServer((request, response) => {
+const messages = [];
+
+const health = http.createServer(async (request, response) => {
+  if (request.url === "/messages") {
+    if (request.method === "POST") {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      messages.push(JSON.parse(body));
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(request.method === "POST" ? {} : messages));
+    return;
+  }
   if (request.url === "/health") {
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({ ok: true, connections, messagesRefused }));

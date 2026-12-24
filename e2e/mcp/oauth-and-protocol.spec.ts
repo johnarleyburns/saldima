@@ -118,7 +118,8 @@ test("DCR -> real login/TOTP + consent -> code exchange -> refresh -> full MCP h
   // Someone who found the connector by searching has no book yet.
   expect(signInPage).toContain("New to Saldima?");
   expect(signInPage).toContain(
-    '<a href="https://saldima.com/signup">Create an account</a>',
+    // The test server has sign-up on; the link while it is off is unit tested.
+    'screen_hint=signup">Create an account</a>',
   );
 
   // Real owner provisioning + real TOTP enrollment (driving the actual
