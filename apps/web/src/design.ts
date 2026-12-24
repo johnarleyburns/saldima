@@ -121,6 +121,12 @@ a { color: var(--accent-strong); }
 .nav-group > summary::after { content: "▾"; font-size: .75em; color: var(--muted); }
 .nav-group[open] > summary::after { content: "▴"; }
 .nav-group > summary:hover { background: var(--accent-soft); color: var(--accent-strong); }
+.nav-group-items .nav-ai-link {
+  max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.nav-group-items .nav-ai-link { display: block; line-height: 2.5rem; text-align: left; }
+.nav-open-book { color: var(--accent-strong); cursor: default; }
+.nav-open-book::before { content: "✓"; margin-right: .4rem; }
 .nav-group-items {
   display: flex; flex-direction: column; gap: .1rem; padding: .3rem 0 .3rem 1.3rem;
 }

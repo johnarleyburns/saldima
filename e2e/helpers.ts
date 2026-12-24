@@ -88,7 +88,11 @@ export async function setUpOwnerAndSignIn(
 export async function clickNavLink(page: Page, name: string): Promise<void> {
   const toggle = page.locator(".nav-toggle-label");
   if (await toggle.isVisible()) await toggle.click();
-  const link = page.getByRole("navigation").getByRole("link", { name, exact: true });
+  // With more than one book, "Books" is a menu and its page is "Manage books".
+  const wanted = name === "Books" ? /^(Manage books|Books)$/ : name;
+  const link = page
+    .getByRole("navigation")
+    .getByRole("link", { name: wanted, exact: true });
   if (!(await link.isVisible().catch(() => false))) {
     // Matching by text, same as `nav-hierarchy.spec.ts`/`mobile-nav.spec.ts`
     // do directly: a `has: link` filter here can't work, since `link` is

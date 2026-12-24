@@ -30,11 +30,11 @@ disturbs local data. It also starts a local-only dummy SMTP sink
 even when `.dev.vars` contains real Zoho credentials.
 
 The public sign-in page at `saldima.com/signin` logs an owner in with email +
-password (no book address needed): the edge resolves the tenant through the
+password (nothing else: one email has one account): the edge resolves the tenant through the
 email index, the tenant's `Book` DO verifies the password and returns a
 single-use handoff token, and the owner finishes TOTP on the tenant host and
-lands in the active book's Accounts page. Book-address and email-reminder
-forms remain as secondary helpers.
+lands in the active book's Accounts page. Old
+`/signin/go` links lead to the same page.
 
 Local `wrangler dev` plus the full local Playwright e2e suite (`pnpm e2e`) is
 the real pre-production gate. `ci.yml` runs the automated guards (typecheck,
@@ -67,7 +67,7 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
     revocation. The login page also offers "Try the demo book" for the isolated
     `DEMO_HOST` tenant. Existing books (including legacy hosts such as
     `test3-dev.saldima.com`) stay in place and are findable by their existing
-    email/book address; `email:<email>` indexes were backfilled additively.
+    email; `email:<email>` indexes were backfilled additively.
 - Durable Object `Book`: existing namespace (holds `gcw_*` tables); keep the
   existing `v1` SQLite migration history. Migration tag `v2` additively adds
   `McpGateway` (gateway OAuth/flow coordination only; no book data/passwords).

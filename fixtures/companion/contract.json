@@ -450,6 +450,96 @@
       }
     },
     {
+      "name": "list_books",
+      "visibility": "public",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "books": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "book_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "template_id": {
+                  "type": "string"
+                },
+                "template": {
+                  "type": "string"
+                },
+                "currency": {
+                  "type": "string",
+                  "description": "ISO 4217 code"
+                },
+                "created_at": {
+                  "type": "string",
+                  "description": "ISO 8601 UTC instant"
+                },
+                "active": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "book_id",
+                "name",
+                "template_id",
+                "template",
+                "currency",
+                "created_at",
+                "active"
+              ]
+            }
+          }
+        },
+        "required": ["books"]
+      }
+    },
+    {
+      "name": "switch_book",
+      "visibility": "public",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string",
+            "description": "From list_books."
+          }
+        },
+        "required": ["book_id"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "template_id": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO 4217 code"
+          }
+        },
+        "required": ["book_id", "name", "template_id", "template", "currency"]
+      }
+    },
+    {
       "name": "list_bank_links",
       "visibility": "public",
       "inputSchema": {

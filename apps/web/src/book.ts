@@ -4681,12 +4681,21 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     if (!bearerSecretMatches(c.req.header("authorization"), secret)) {
       return c.text("Forbidden", 403);
     }
-    const body = (await c.req.json()) as { email?: unknown };
+    const body = (await c.req.json()) as { email?: unknown; bookName?: unknown };
     if (
       typeof body.email !== "string" ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)
     ) {
       return c.json({ error: "valid email required" }, 400);
+    }
+    // Only before anyone has signed in: later, the name is the owner's to change.
+    const name = typeof body.bookName === "string" ? body.bookName.trim() : "";
+    if (name && this.userCount() === 0) {
+      this.sql.exec(
+        "UPDATE gcw_books SET name = ? WHERE id = ?",
+        name.slice(0, 60),
+        c.get("bookId"),
+      );
     }
     const token = await newSessionToken();
     const hash = await sha256Hex(token);
@@ -6866,7 +6875,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     if (name === "switch_book") {
       const targetId = requiredStringArg(args, "book_id");
       const book = this.bookById(targetId);
-      if (!book) throw new GncXmlError(`unknown book_id "${targetId}"`);
+      if (!book) throw new ToolError("not_found", `unknown book_id "${targetId}"`);
       setTokenCurrentBookId(this.sql, tokenAccessHash, targetId);
       this.logAudit(
         book.id,
@@ -26562,8 +26571,23 @@ ${renderAccountPropertyFields()}
     return this.env.MCP_PUBLIC_URL ?? "https://mcp.saldima.com/mcp";
   }
 
+  /** The books in the menu: the open one ticked, the others one tap away. */
+  private booksMenu(c: BookContext): string {
+    const books = this.bookRows();
+    if (books.length < 2) return `<a href="/app/books">Books</a>`;
+    const items = books.map((book) =>
+      book.id === c.get("bookId")
+        ? `<span class="nav-ai-link nav-open-book" aria-current="true">${escapeHtml(book.name)}</span>`
+        : `<form method="post" action="/app/books/${escapeHtml(book.id)}/select"><button type="submit" class="nav-ai-link">${escapeHtml(book.name)}</button></form>`,
+    );
+    return `<details class="nav-group"><summary>Books</summary><div class="nav-group-items">
+${items.join("\n")}
+<a href="/app/books">Manage books</a>
+</div></details>`;
+  }
+
   private appPage(
-    _c: BookContext,
+    c: BookContext,
     title: string,
     body: string,
     options: { htmx?: boolean } = {},
@@ -26576,7 +26600,7 @@ ${renderAccountPropertyFields()}
 <input type="checkbox" id="nav-toggle" class="nav-toggle-checkbox">
 <label for="nav-toggle" class="nav-toggle-label"><span>Menu</span></label>
 <nav class="nav-panel">
-<a href="/app/books">Books</a>
+${this.booksMenu(c)}
 <details class="nav-group"><summary>Accounts</summary><div class="nav-group-items">
 <a href="/app/accounts">Accounts</a>
 <a href="/app/journal">Journal</a>

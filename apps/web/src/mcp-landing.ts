@@ -65,7 +65,7 @@ Saldima is a hosted, GnuCash-compatible accounting app. Canonical book files are
 ## Connect an AI assistant (MCP)
 - Universal MCP endpoint: https://mcp.saldima.com/mcp
 - Connect as a custom remote MCP connector in Claude, ChatGPT or Gemini using OAuth.
-- Sign in with your Saldima email, password and 6-digit code; if your email has more than one book, enter the book address. Approve access for your chosen book.
+- Sign in with your Saldima email, password and 6-digit code, then approve access. If you keep several books, ask for the one you want by name.
 - Documentation: https://saldima.com/mcp
 - Sign up: https://saldima.com/signup
 - Sign in: https://saldima.com/signin

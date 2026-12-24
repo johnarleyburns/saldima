@@ -123,6 +123,7 @@ function appClient(token: () => string) {
       });
       return result.structuredContent.error.code;
     },
+    raw: send,
     status: async (name: string) => (await send(name, {})).status,
   };
 }
@@ -325,6 +326,22 @@ test("the iPhone app does everything it promises, from sign-up to goodbye", asyn
   } finally {
     bank.close();
   }
+
+  // A second company, made in ChatGPT or on the website. The phone switches to it
+  // and back without signing in again.
+  const made = await app.raw("create_book", {
+    name: "Harbor Rentals",
+    template: "property-rental",
+  });
+  expect(made.isError, JSON.stringify(made)).toBeFalsy();
+  const { books } = await app.ok("list_books");
+  const bookNamed = (name: string) =>
+    books.find((row: { name: string }) => row.name === name);
+  await app.ok("switch_book", { book_id: bookNamed("Harbor Rentals").book_id });
+  expect((await app.ok("get_overview")).book.name).toBe("Harbor Rentals");
+  expect(await app.refused("switch_book", { book_id: "nope" })).toBe("not_found");
+  await app.ok("switch_book", { book_id: overview.book.id });
+  expect((await app.ok("get_overview")).book.name).toBe("Alder Lane Insurance");
 
   const link = await app.ok("create_export_link");
   const file = await fetch(link.url);

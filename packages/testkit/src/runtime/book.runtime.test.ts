@@ -251,12 +251,19 @@ describe("Book provisioning in workerd", () => {
           Authorization: `Bearer ${env.PROVISION_SECRET}`,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ email: "provisioned@example.test" }),
+        body: JSON.stringify({
+          email: "provisioned@example.test",
+          bookName: "Cedar Street Insurance",
+        }),
       }),
     );
     expect(provision.status).toBe(200);
     const { token } = (await provision.json()) as { token: string };
     expect(token).toBeTruthy();
+    const named = await runInDurableObject(stub, (_book, state) =>
+      state.storage.sql.exec("SELECT name FROM gcw_books").toArray(),
+    );
+    expect(named).toEqual([{ name: "Cedar Street Insurance" }]);
 
     const page = await request(stub, `/app/setup?token=${encodeURIComponent(token)}`);
     expect(page.status).toBe(200);

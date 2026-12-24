@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// KV-based rate limiting for the two pre-login routes in app.ts that have
+// KV-based rate limiting for the pre-login routes in app.ts that have
 // no Durable Object behind them to hold a real SQLite rolling-window
 // counter the way book.ts's totp-reset/login-throttle/DCR limiters do
-// (totp-reset.ts, requestTotpReset): /signin/email (inbox flooding -- an
-// attacker repeatedly sending "your book address" email to a victim) and
+// (totp-reset.ts, requestTotpReset), such as
 // /api/signup/checkout (Stripe Checkout session flooding). Kept
 // framework-free, the same shape as totp-reset.ts, so the window/count
 // decision is unit-testable with packages/testkit's InMemoryKeyValueStore;

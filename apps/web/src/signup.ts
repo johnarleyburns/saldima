@@ -6,6 +6,8 @@ export interface SignupInput {
   readonly name: string;
   readonly email: string;
   readonly plan: SignupPlan;
+  /** What the owner calls the business. The first book gets this name. */
+  readonly bookName?: string;
 }
 
 export interface CheckoutSession {
@@ -84,34 +86,6 @@ export function signupAddress(bookName: string): string {
   return `${words || "book"}-${ending}`;
 }
 
-// Sign-in's "Book address" field, unlike signup's "name" field, must accept
-// whatever shape a returning owner already knows their real, complete
-// address in: a bare subdomain label ("acme-dev"), a full hostname
-// ("acme-dev.saldima.com"), or a full URL pasted in
-// ("https://acme-dev.saldima.com/app"). In every case the literal
-// subdomain label -- the part before the first dot -- is what was actually
-// assigned at signup (tenantHost() applies any environment suffix exactly
-// once, there) and is the only thing to look up; this never re-derives or
-// re-applies a suffix. Parsing goes through the platform's own URL
-// hostname parser (prefixing a scheme when one wasn't given) so a port,
-// path, query string or userinfo pasted alongside the host is stripped the
-// same way a browser would, rather than by ad hoc string surgery.
-export function extractBookAddress(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed === "") return trimmed;
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
-    ? trimmed
-    : `http://${trimmed}`;
-  let hostname: string;
-  try {
-    hostname = new URL(withScheme).hostname;
-  } catch {
-    hostname = trimmed;
-  }
-  const firstDot = hostname.indexOf(".");
-  return firstDot === -1 ? hostname : hostname.slice(0, firstDot);
-}
-
 export function validateEmail(email: string): boolean {
   return EMAIL.test(email.trim());
 }
@@ -132,6 +106,7 @@ export function checkoutParams(
     "metadata[tenantName]": normalizeName(input.name),
     "metadata[plan]": input.plan,
     "metadata[email]": input.email,
+    ...(input.bookName ? { "metadata[bookName]": input.bookName } : {}),
   });
 }
 

@@ -181,7 +181,6 @@ describe("universal MCP gateway (workerd)", () => {
       email,
       password: PASSWORD,
       totp: await totpCode(secret, Date.now() + 30_000),
-      book: "",
     });
     expect(submitted.status).toBe(200);
     const submittedHtml = await submitted.text();
@@ -342,7 +341,7 @@ describe("universal MCP gateway (workerd)", () => {
     expect(refreshAfterRevoke.status).toBe(400);
   });
 
-  it("offers the book chooser when one email owns multiple indexed books, then signs in to the selected book", async () => {
+  it("signs an email with two old accounts in to the one its code belongs to, without asking which", async () => {
     const email = "multi-book@example.test";
     const firstHost = "first-multi-dev.saldima.com";
     const secondHost = "second-multi-dev.saldima.com";
@@ -378,34 +377,26 @@ describe("universal MCP gateway (workerd)", () => {
       code_challenge: challenge,
       code_challenge_method: "S256",
     }).toString();
-    const code = await totpCode(second.secret, Date.now() + 30_000);
-
-    // Leaving the optional book field blank must not guess the first book.
-    const selector = await formRequest(gateway, `/oauth/authorize?${query}`, {
-      email,
-      password: PASSWORD,
-      totp: code,
-      book: "",
-    });
-    expect(selector.status).toBe(200);
-    const selectorHtml = await selector.text();
-    expect(selectorHtml).toContain(
-      "That email has more than one Saldima book. Choose the book and sign in again.",
+    const login = await gateway.fetch(
+      new Request(`${GATEWAY_ORIGIN}/oauth/authorize?${query}`),
     );
-    expect(selectorHtml).toContain(`<option value="${firstHost}"`);
-    expect(selectorHtml).toContain(`<option value="${secondHost}"`);
+    expect(await login.text()).not.toMatch(/book address|name="book"/i);
 
-    // Choosing the matching book with the same credentials succeeds.
-    const chosen = await formRequest(gateway, `/oauth/authorize?${query}`, {
+    const wrong = await formRequest(gateway, `/oauth/authorize?${query}`, {
       email,
       password: PASSWORD,
-      totp: code,
-      book: secondHost,
+      totp: "000000",
     });
-    expect(chosen.status).toBe(200);
-    const chosenHtml = await chosen.text();
-    expect(chosenHtml).toContain("Approve MCP access");
-    expect(chosenHtml).toContain(email);
+    expect(await wrong.text()).toContain("That 6-digit code is not valid");
+
+    const signedIn = await formRequest(gateway, `/oauth/authorize?${query}`, {
+      email,
+      password: PASSWORD,
+      totp: await totpCode(second.secret, Date.now() + 30_000),
+    });
+    const html = await signedIn.text();
+    expect(html).toContain("Approve MCP access");
+    expect(html).toContain("every book in the account");
   });
 
   it("allows password-only gateway login only for the configured isolated reviewer demo host", async () => {
@@ -439,7 +430,6 @@ describe("universal MCP gateway (workerd)", () => {
       email: otherEmail,
       password: PASSWORD,
       totp: "",
-      book: "normal-dev.saldima.com",
     });
     expect(normal.status).toBe(200);
     expect(await normal.text()).not.toContain("Approve MCP access");
@@ -449,7 +439,6 @@ describe("universal MCP gateway (workerd)", () => {
       email,
       password: PASSWORD,
       totp: "",
-      book: host,
     });
     expect(reviewer.status).toBe(200);
     expect(await reviewer.text()).toContain("Approve MCP access");

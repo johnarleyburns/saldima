@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
 
-import { FakeEmail } from "../../../packages/testkit/src/email/fake-email.ts";
 import { InMemoryKeyValueStore } from "../../../packages/testkit/src/storage/memory-kv.ts";
 import { signStripeWebhook } from "../../../packages/testkit/src/stripe/fake-stripe.ts";
 import { createApp } from "./app.ts";
@@ -816,104 +815,27 @@ describe("the public getting-started guide", () => {
   });
 });
 
-describe("sign in to your own book's address", () => {
-  it("explains book addresses and redirects a valid name to its tenant host", async () => {
-    const app = createApp();
-    const page = await app.request("http://localhost/signin", {}, env());
-    expect(page.status).toBe(200);
-    expect(await page.text()).toContain("own address");
-
-    const redirect = await app.request(
+describe("the old book-address sign-in", () => {
+  it("sends old bookmarks to the one sign-in page", async () => {
+    const response = await createApp().request(
       "http://localhost/signin/go?name=acme",
       { redirect: "manual" },
       env(),
     );
-    expect(redirect.status).toBe(302);
-    // No APP_ORIGIN configured, so it falls back to this request's own
-    // origin -- http://localhost, no port, matching the request made above.
-    expect(redirect.headers.get("location")).toBe("http://acme.localhost/app");
-    // Regression guard: a `form-action 'self'` CSP directive on this
-    // response would make Chrome block the real browser from following
-    // this redirect at all, since `form-action` is enforced against a
-    // form submission's post-redirect destination, and that destination
-    // (a different subdomain) is never 'self' -- caught in a real e2e run
-    // (landing-page.spec.ts), not just here. See app.ts's APP_TS_CSP.
-    expect(redirect.headers.get("content-security-policy")).not.toContain(
-      "form-action",
-    );
-  });
-
-  it("rejects an invalid book name with the same validation signup uses", async () => {
-    const app = createApp();
-    const response = await app.request(
-      "http://localhost/signin/go?name=not_valid!",
-      {},
-      env(),
-    );
-    expect(response.status).toBe(400);
-    expect(await response.text()).toContain("lowercase letters");
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("/signin");
   });
 
   it("404s on a tenant host, same as /signup", async () => {
-    const app = createApp();
     const kv = new InMemoryKeyValueStore();
-    const response = await app.request("http://alice.localhost/signin", {}, env(kv));
-    expect(response.status).toBe(404);
-  });
-
-  it("looks up a real, already-suffixed tenant name without doubling the suffix (#169)", async () => {
-    // Real incident: TENANT_SUFFIX="-dev" means a tenant signed up as
-    // "test3" really lives at "test3-dev.saldima.com" (tenantHost() applies
-    // the suffix once, at signup). Typing that same real, complete label
-    // back in at sign-in must resolve to that same host, not
-    // "test3-dev-dev.saldima.com".
-    const app = createApp();
-    const redirect = await app.request(
-      "http://dev.saldima.com/signin/go?name=test3-dev",
-      { redirect: "manual" },
-      {
-        ...env(),
-        TENANT_DOMAIN: "saldima.com",
-        TENANT_SUFFIX: "-dev",
-        APP_ORIGIN: "https://dev.saldima.com",
-      },
-    );
-    expect(redirect.status).toBe(302);
-    expect(redirect.headers.get("location")).toBe("https://test3-dev.saldima.com/app");
-  });
-
-  it("accepts a full hostname pasted into the same field", async () => {
-    const app = createApp();
-    const redirect = await app.request(
-      "http://dev.saldima.com/signin/go?name=test3-dev.saldima.com",
-      { redirect: "manual" },
-      {
-        ...env(),
-        TENANT_DOMAIN: "saldima.com",
-        TENANT_SUFFIX: "-dev",
-        APP_ORIGIN: "https://dev.saldima.com",
-      },
-    );
-    expect(redirect.status).toBe(302);
-    expect(redirect.headers.get("location")).toBe("https://test3-dev.saldima.com/app");
-  });
-
-  it("accepts a full URL pasted into the same field", async () => {
-    const app = createApp();
-    const redirect = await app.request(
-      `http://dev.saldima.com/signin/go?name=${encodeURIComponent(
-        "https://test3-dev.saldima.com/app",
-      )}`,
-      { redirect: "manual" },
-      {
-        ...env(),
-        TENANT_DOMAIN: "saldima.com",
-        TENANT_SUFFIX: "-dev",
-        APP_ORIGIN: "https://dev.saldima.com",
-      },
-    );
-    expect(redirect.status).toBe(302);
-    expect(redirect.headers.get("location")).toBe("https://test3-dev.saldima.com/app");
+    for (const path of ["/signin", "/signin/go"]) {
+      const response = await createApp().request(
+        `http://alice.localhost${path}`,
+        {},
+        env(kv),
+      );
+      expect(response.status, path).toBe(404);
+    }
   });
 });
 
@@ -1088,138 +1010,13 @@ describe("unified email/password sign-in", () => {
     expect(calls.map((call) => call.tenantId)).toEqual(["tenant-acme", "signin-dummy"]);
   });
 
-  it("shows the email/password form as the primary sign-in action and keeps book-address fallback", async () => {
-    const app = createApp();
-    const response = await app.request("https://saldima.com/signin", {}, env());
+  it("asks only for an email and password, never which book", async () => {
+    const response = await createApp().request("https://saldima.com/signin", {}, env());
     expect(response.status).toBe(200);
     const html = await response.text();
     expect(html).toContain('action="/signin"');
     expect(html).toContain('name="password"');
-    expect(html).toContain('action="/signin/go"');
-    expect(html).toContain('action="/signin/email"');
-    expect(html.indexOf('action="/signin"')).toBeLessThan(
-      html.indexOf('action="/signin/go"'),
-    );
-  });
-});
-
-describe("email me my book's address", () => {
-  it("emails the real book address for a known email, via the fake email port", async () => {
-    const app = createApp();
-    const kv = new InMemoryKeyValueStore();
-    await indexEmailForHost(kv, "owner@example.test", "acme-dev.saldima.com");
-    const fakeEmail = new FakeEmail();
-
-    const response = await app.request(
-      "http://dev.saldima.com/signin/email",
-      {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ email: "owner@example.test" }),
-      },
-      { ...env(kv), EMAIL: fakeEmail },
-    );
-
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain(
-      "If that email is linked to a Saldima book, we've emailed its address",
-    );
-    expect(fakeEmail.messages).toHaveLength(1);
-    expect(fakeEmail.messages[0]?.to).toBe("owner@example.test");
-    expect(fakeEmail.messages[0]?.text).toContain("https://acme-dev.saldima.com");
-  });
-
-  it("sends nothing and reveals nothing for an unknown email, with the identical response", async () => {
-    const app = createApp();
-    const kv = new InMemoryKeyValueStore();
-    await indexEmailForHost(kv, "owner@example.test", "acme-dev.saldima.com");
-    const fakeEmail = new FakeEmail();
-
-    const known = await app.request(
-      "http://dev.saldima.com/signin/email",
-      {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ email: "owner@example.test" }),
-      },
-      { ...env(kv), EMAIL: fakeEmail },
-    );
-    const unknown = await app.request(
-      "http://dev.saldima.com/signin/email",
-      {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ email: "nobody@example.test" }),
-      },
-      { ...env(kv), EMAIL: fakeEmail },
-    );
-
-    expect(unknown.status).toBe(known.status);
-    expect(await unknown.text()).toBe(await known.text());
-    // Only the one real send from the first (known-email) request above.
-    expect(fakeEmail.messages).toHaveLength(1);
-  });
-
-  it("rejects a syntactically invalid email without touching the lookup or the email port", async () => {
-    const app = createApp();
-    const fakeEmail = new FakeEmail();
-    const response = await app.request(
-      "http://dev.saldima.com/signin/email",
-      {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ email: "not-an-email" }),
-      },
-      { ...env(), EMAIL: fakeEmail },
-    );
-    expect(response.status).toBe(400);
-    expect(await response.text()).toContain("Enter a valid email.");
-    expect(fakeEmail.messages).toHaveLength(0);
-  });
-
-  it("404s on a tenant host, same as /signin", async () => {
-    const app = createApp();
-    const response = await app.request(
-      "http://alice.localhost/signin/email",
-      { method: "POST" },
-      env(),
-    );
-    expect(response.status).toBe(404);
-  });
-
-  it("caps how many emails a single inbox can be sent per hour, without changing the response", async () => {
-    const app = createApp();
-    const kv = new InMemoryKeyValueStore();
-    await indexEmailForHost(kv, "owner@example.test", "acme-dev.saldima.com");
-    const fakeEmail = new FakeEmail();
-
-    const requestOnce = () =>
-      app.request(
-        "http://dev.saldima.com/signin/email",
-        {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ email: "owner@example.test" }),
-        },
-        { ...env(kv), EMAIL: fakeEmail },
-      );
-
-    // SIGNIN_EMAIL_MAX_PER_WINDOW is 5 -- the first 5 requests each send.
-    for (let i = 0; i < 5; i += 1) {
-      const response = await requestOnce();
-      expect(response.status).toBe(200);
-    }
-    expect(fakeEmail.messages).toHaveLength(5);
-
-    // The 6th request within the same hour is rate-limited: no new send,
-    // but the exact same response as every other request to this route --
-    // a rate-limited request must look identical to a successful one.
-    const sixth = await requestOnce();
-    expect(sixth.status).toBe(200);
-    expect(await sixth.text()).toContain(
-      "If that email is linked to a Saldima book, we've emailed its address",
-    );
-    expect(fakeEmail.messages).toHaveLength(5);
+    expect(html).not.toMatch(/book address|book's address|\/signin\/(go|email)/i);
   });
 });
 
@@ -1330,7 +1127,7 @@ describe("Stripe signup", () => {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
-          name: "acme",
+          name: " Cedar Street ",
           email: "owner@example.test",
           plan: "yearly",
         }),
@@ -1339,8 +1136,34 @@ describe("Stripe signup", () => {
     );
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("https://checkout.stripe.test/1");
+    const metadata = new URLSearchParams(body);
+    expect(metadata.get("metadata[tenantName]")).toMatch(/^cedar-street-[a-z0-9]{4}$/);
+    expect(metadata.get("metadata[bookName]")).toBe("Cedar Street");
     expect(body).toContain("price_year");
     expect(body).toContain("dev.saldima.com%2Fbilling%2Fsuccess");
+  });
+
+  it("refuses a second account for an email that has one, before any payment", async () => {
+    const kv = new InMemoryKeyValueStore();
+    await indexEmailForHost(kv, "owner@example.test", "acme-dev.saldima.com");
+    const noStripe = (async () => {
+      throw new Error("Stripe must not be asked");
+    }) as unknown as typeof fetch;
+    const response = await createApp().request(
+      "http://dev.saldima.com/api/signup/checkout",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          name: "Second Company",
+          email: "Owner@example.test",
+          plan: "yearly",
+        }),
+      },
+      stripeEnv(kv, noStripe),
+    );
+    expect(response.status).toBe(409);
+    expect(await response.text()).toContain("already has a Saldima account");
   });
 
   it("caps Checkout Session creation per caller IP per hour, independently per IP", async () => {
@@ -1375,7 +1198,7 @@ describe("Stripe signup", () => {
       expect((await requestFrom("203.0.113.1")).status).toBe(303);
     }
     // The 11th from that same IP within the hour is rejected, with a
-    // clear (not silently-identical) error -- unlike /signin/email, this
+    // clear (not silently-identical) error -- unlike sign-in, this
     // route has no enumeration secret to protect, so an honest 429 is
     // the more useful response for a real caller to see.
     const eleventh = await requestFrom("203.0.113.1");

@@ -33,9 +33,31 @@ test("books: renaming the active company through Settings sticks across a book s
   await page.getByRole("button", { name: "Create book" }).click();
   await expect(page.getByText(/Company: Second Co/)).toBeVisible();
 
+  // The menu ticks the open book and switches to the other in one step.
+  const menu = page.locator(".nav-group").first();
+  const openMenu = async () => {
+    const toggle = page.locator(".nav-toggle-label");
+    if (await toggle.isVisible()) await toggle.click();
+  };
+  await openMenu();
+  await menu.locator("summary").click();
+  await menu.getByRole("button", { name: "Ophelia Consulting" }).click();
+  await expect(page.getByText(/Company: Ophelia Consulting/)).toBeVisible();
+  await openMenu();
+  await menu.locator("summary").click();
+  await expect(menu.locator("[aria-current]")).toHaveText("Ophelia Consulting");
+  await menu.getByRole("button", { name: "Second Co" }).click();
+  await expect(page.getByText(/Company: Second Co/)).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+
   await clickNavLink(page, "Books");
-  await expect(page.getByText("Second Co")).toBeVisible();
-  await expect(page.getByText("Ophelia Consulting")).toBeVisible();
+  const rows = page.locator("[data-book-id]");
+  await expect(rows.filter({ hasText: "Second Co" })).toBeVisible();
+  await expect(rows.filter({ hasText: "Ophelia Consulting" })).toBeVisible();
 
   const firstBook = page
     .locator("[data-book-id]")
@@ -119,8 +141,8 @@ test("books: Delete is hidden for your only book and requires confirmation once 
   // Cancelling leaves both books untouched.
   await page.getByRole("link", { name: "Cancel" }).click();
   await expect(page.getByRole("heading", { name: "Books" })).toBeVisible();
-  await expect(page.getByText("Second Co")).toBeVisible();
-  await expect(page.getByText("My book")).toBeVisible();
+  await expect(secondBookRow).toBeVisible();
+  await expect(firstBookRow).toBeVisible();
 
   await secondBookRow.getByRole("link", { name: "Delete" }).click();
   await page.getByRole("button", { name: "Yes, delete this company" }).click();
