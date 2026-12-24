@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {
+  type FeatureFlag,
+  type FeatureFlagEnv,
+  featureEnabled,
+} from "./feature-flags.ts";
 import { companionToolDefinitions } from "./mcp-companion-tools.ts";
 import type { McpToolDefinition } from "./mcp-tools.ts";
 
@@ -10,3 +15,16 @@ import type { McpToolDefinition } from "./mcp-tools.ts";
  */
 export const APP_TOOL_DEFINITIONS: readonly McpToolDefinition[] =
   companionToolDefinitions("app");
+
+/** Finished tools that stay hidden until the owner turns their feature on. */
+const FLAGGED_TOOLS: Readonly<Record<string, FeatureFlag>> = {
+  get_subscription: "APPLE_BILLING",
+  redeem_app_store_purchase: "APPLE_BILLING",
+};
+
+export function appToolsFor(env: FeatureFlagEnv): readonly McpToolDefinition[] {
+  return APP_TOOL_DEFINITIONS.filter((tool) => {
+    const flag = FLAGGED_TOOLS[tool.name];
+    return flag === undefined || featureEnabled(env, flag);
+  });
+}

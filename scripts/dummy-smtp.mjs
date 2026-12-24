@@ -9,7 +9,8 @@
 // do not depend on delivery, so nothing is ever actually sent.
 //
 // Mail the app sends over `EMAIL_SINK_URL` (local only) is kept in memory for
-// the tests to read: POST and GET /messages.
+// the tests to read: POST and GET /messages. It also stands in for the App Store
+// at `APP_STORE_TEST_URL`: POST /purchases, then ask as Apple is asked.
 import http from "node:http";
 import net from "node:net";
 
@@ -60,6 +61,9 @@ const smtp = net.createServer((socket) => {
 });
 
 const messages = [];
+const purchases = new Map();
+const jws = (value) =>
+  `x.${Buffer.from(JSON.stringify(value)).toString("base64url")}.x`;
 
 const health = http.createServer(async (request, response) => {
   if (request.url === "/messages") {
@@ -70,6 +74,41 @@ const health = http.createServer(async (request, response) => {
     }
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify(request.method === "POST" ? {} : messages));
+    return;
+  }
+  if (request.url === "/purchases") {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const purchase = JSON.parse(body);
+    purchases.set(purchase.originalTransactionId, purchase);
+    response.writeHead(200).end();
+    return;
+  }
+  const asked = /^\/inApps\/v1\/subscriptions\/(\d+)$/.exec(request.url ?? "")?.[1];
+  if (asked) {
+    const purchase = purchases.get(asked);
+    const bundleId = "guru.parso.saldima";
+    response.writeHead(purchase ? 200 : 404, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify(
+        purchase
+          ? {
+              bundleId,
+              data: [
+                {
+                  lastTransactions: [
+                    {
+                      status: purchase.status,
+                      signedTransactionInfo: jws({ ...purchase, bundleId }),
+                      signedRenewalInfo: jws({ autoRenewStatus: 1 }),
+                    },
+                  ],
+                },
+              ],
+            }
+          : { errorCode: 4040010 },
+      ),
+    );
     return;
   }
   if (request.url === "/health") {
