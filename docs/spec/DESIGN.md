@@ -3,6 +3,10 @@
 
 High-level and low-level design behind the spec. TypeScript on Cloudflare Workers end to end; GnuCash's SQLite schema is the data model.
 
+> **Superseded (`/api/v1`):** the sync API for apps described in this document
+> was never built and will not be. The iPhone app uses the MCP connector and
+> nothing else; see `docs/companion/SPEC.md`.
+
 > **Superseded (storage/encryption):** GnuCash XML, not a SQLite schema, is
 > the canonical book model; the Durable Object's SQLite is not the accounting
 > store; the live service holds encrypted R2 snapshots under a server-held key

@@ -67,6 +67,21 @@ describe("documentation stays aligned with the shipped MCP/web surface", () => {
     }
   });
 
+  it("points agents at the companion spec and MCP, never at a separate app API", () => {
+    const claude = read("CLAUDE.md");
+    expect(claude).toContain("docs/companion/SPEC.md");
+    expect(claude).toContain("MCP is the only app interface");
+    expect(claude).not.toContain("/api/v1");
+    // The older documents keep their /api/v1 design as history, marked as such.
+    for (const path of ["docs/spec/DESIGN.md", "docs/plans/mobile-parity.md"]) {
+      const text = read(path);
+      const notice = text.indexOf("Superseded (`/api/v1`)");
+      expect(notice, path).toBeGreaterThan(-1);
+      expect(notice, path).toBeLessThan(2500);
+      expect(text, path).toContain("docs/companion/SPEC.md");
+    }
+  });
+
   it("keeps markdown parity matrix rows well-formed", () => {
     for (const line of read("docs/plans/gnucash-parity.md").split("\n")) {
       if (!line.trim().startsWith("|")) continue;

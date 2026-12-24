@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Web ↔ mobile feature parity
 
+> **Superseded (`/api/v1`):** the sync API for apps described in this document
+> was never built and will not be. The iPhone app uses the MCP connector and
+> nothing else; see `docs/companion/SPEC.md`.
+
 Audit date: 2026-11-23. Sources: `apps/web/src/app.ts`,
 `apps/web/src/book.ts`, `packages/gnucash/src/`, `saldima-ios/Saldima*`,
 `saldima-android/core|app`.
