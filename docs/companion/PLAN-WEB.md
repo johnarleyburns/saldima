@@ -91,7 +91,7 @@ This fixes a live data-loss bug. Do not reorder it behind anything else.
       becomes `matched`.
       _Test:_ import, then sync the same id again: nothing pending, no second transaction.
       Round-trip the book through export and import, sync again: still nothing.
-- [ ] **W2.4 Recovery sweep.** Add nullable `queue_started_at` to `gcw_bank_links`. When
+- [x] **W2.4 Recovery sweep.** Add nullable `queue_started_at` to `gcw_bank_links`. When
       it is null, the first sync looks back 90 days, then sets it.
       _Test:_ a link last synced yesterday, with a bank transaction from 40 days ago that is
       not in the book: it appears. The next sync asks for the normal window.

@@ -30,6 +30,13 @@ export interface BankLink {
    * resume from here instead of re-fetching already-covered history.
    */
   readonly earliestSyncedAt: string | null;
+  /**
+   * When this link's fetched transactions began going to the review queue, or
+   * `null` if it has not synced since the queue shipped. Until then, some may
+   * have been fetched, never reviewed and lost, so its next sync looks back
+   * further, once.
+   */
+  readonly queueStartedAt: string | null;
   readonly createdAt: string;
 }
 
@@ -68,8 +75,8 @@ export function insertBankLink(sql: ExecLike, link: BankLink): void {
   sql.exec(
     `INSERT INTO gcw_bank_links
      (id, book_id, connection_id, simplefin_account_id, simplefin_account_name,
-      target_account_guid, last_synced_at, earliest_synced_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      target_account_guid, last_synced_at, earliest_synced_at, queue_started_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     link.id,
     link.bookId,
     link.connectionId,
@@ -78,6 +85,7 @@ export function insertBankLink(sql: ExecLike, link: BankLink): void {
     link.targetAccountGuid,
     link.lastSyncedAt,
     link.earliestSyncedAt,
+    link.queueStartedAt,
     link.createdAt,
   );
 }
@@ -118,6 +126,22 @@ export function updateBankLinkEarliestSyncedAt(
   sql.exec(
     "UPDATE gcw_bank_links SET earliest_synced_at = ? WHERE id = ? AND book_id = ?",
     earliestSyncedAt,
+    id,
+    bookId,
+  );
+}
+
+/** Records that nothing this link fetches from now on can be lost unreviewed. */
+export function markBankLinkQueueStarted(
+  sql: ExecLike,
+  id: string,
+  bookId: string,
+  at: string,
+): void {
+  sql.exec(
+    `UPDATE gcw_bank_links SET queue_started_at = ?
+     WHERE id = ? AND book_id = ? AND queue_started_at IS NULL`,
+    at,
     id,
     bookId,
   );

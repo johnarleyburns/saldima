@@ -239,6 +239,7 @@ import {
   deleteSimplefinConnectionIfOrphaned,
   insertBankLink,
   insertSimplefinConnection,
+  markBankLinkQueueStarted,
   type SimplefinConnection,
   updateBankLinkEarliestSyncedAt,
   updateBankLinkSyncedAt,
@@ -1457,6 +1458,8 @@ const SIMPLEFIN_TARGET_TYPES = new Set(["BANK"]);
  * bound on how far back we ask, never a guarantee of what comes back.
  */
 const SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS = 365 * 24 * 60 * 60;
+/** One-time lookback for a link from before the review queue; see `BankLink.queueStartedAt`. */
+const SIMPLEFIN_RECOVERY_LOOKBACK_SECONDS = 90 * 24 * 60 * 60;
 
 /**
  * Overlap requested on every sync after the first, so a transaction that
@@ -2398,17 +2401,7 @@ export class Book {
         link_id TEXT
       )`,
     );
-    // Added later; same pattern as `gcw_bank_links`' `earliest_synced_at`.
-    try {
-      this.sql.exec("ALTER TABLE gcw_import_batches ADD COLUMN link_id TEXT");
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.includes("duplicate column name")
-      ) {
-        throw error;
-      }
-    }
+    this.addColumn("gcw_import_batches", "link_id TEXT");
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS import_batches_book_idx ON gcw_import_batches(book_id)",
     );
@@ -2558,6 +2551,7 @@ export class Book {
         target_account_guid TEXT NOT NULL,
         last_synced_at TEXT,
         earliest_synced_at TEXT,
+        queue_started_at TEXT,
         created_at TEXT NOT NULL
       )`,
     );
@@ -2584,6 +2578,7 @@ export class Book {
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS bank_links_connection_idx ON gcw_bank_links(connection_id)",
     );
+    this.addColumn("gcw_bank_links", "queue_started_at TEXT");
     createPendingBankTable(this.sql);
     // The dedicated Backfill page's own job state (see `backfillNewPage`/
     // `createBackfillJob`/`backfillStep`): an owner-chosen date range split
@@ -11892,6 +11887,24 @@ ${this.renderAccountTree(node.children, depth + 1, balances, limitWarnings)}
     );
     await this.store.save(bookId, document, nowIso());
     return created.guid;
+  }
+
+  /**
+   * Adds a column to a table that may predate it. `CREATE TABLE IF NOT EXISTS`
+   * is a no-op against an existing table, so an added column needs this too; a
+   * new table already has it, which is the one error ignored.
+   */
+  private addColumn(table: string, definition: string): void {
+    try {
+      this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes("duplicate column name")
+      ) {
+        throw error;
+      }
+    }
   }
 
   private stagedImport(id: string, bookId: string): StagedImport | null {
@@ -25806,10 +25819,12 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
       target_account_guid: string;
       last_synced_at: string | null;
       earliest_synced_at: string | null;
+      queue_started_at: string | null;
       created_at: string;
     }>(
       `SELECT id, book_id, connection_id, simplefin_account_id, simplefin_account_name,
-              target_account_guid, last_synced_at, earliest_synced_at, created_at
+              target_account_guid, last_synced_at, earliest_synced_at, queue_started_at,
+              created_at
        FROM gcw_bank_links WHERE book_id = ? ORDER BY created_at ASC`,
       bookId,
     ).map((row) => ({
@@ -25821,6 +25836,7 @@ ${notice ? `<p class="muted">${escapeHtml(notice)}</p>` : ""}
       targetAccountGuid: row.target_account_guid,
       lastSyncedAt: row.last_synced_at,
       earliestSyncedAt: row.earliest_synced_at,
+      queueStartedAt: row.queue_started_at,
       createdAt: row.created_at,
     }));
   }
@@ -26142,6 +26158,7 @@ ${
       targetAccountGuid: target.guid,
       lastSyncedAt: null,
       earliestSyncedAt: null,
+      queueStartedAt: null,
       createdAt: nowIso(),
     });
     this.logAudit(
@@ -26316,8 +26333,12 @@ ${
       link.earliestSyncedAt !== null
         ? Math.floor(epochMsOf(link.earliestSyncedAt) / 1000)
         : null;
+    // A recovery sweep re-reads the whole window: history an earlier sync
+    // "covered" is exactly where unreviewed transactions were lost.
     const resuming =
-      existingEarliestSeconds !== null && targetStartSeconds < existingEarliestSeconds;
+      link.queueStartedAt !== null &&
+      existingEarliestSeconds !== null &&
+      targetStartSeconds < existingEarliestSeconds;
     // `+ 1` only on the live "now" boundary (never when resuming from a
     // previously-computed `earliestSyncedAt`, which needs no slack --
     // see below): SimpleFIN's `end-date` is exclusive ("before, but not
@@ -26502,6 +26523,9 @@ ${
     // 1-day overlap rather than re-requesting the wider window again.
     if (fetchedCount > 0) {
       updateBankLinkSyncedAt(this.sql, link.id, bookId, nowIso());
+      if (stoppedEarlyNote === undefined) {
+        markBankLinkQueueStarted(this.sql, link.id, bookId, nowIso());
+      }
     }
     const warning =
       [informationalWarning, stoppedEarlyNote].filter(Boolean).join(" ") || undefined;
@@ -26566,12 +26590,16 @@ ${
    */
   private incrementalStartDateSeconds(link: BankLink): number {
     const nowSeconds = Math.floor(epochMs() / 1000);
+    if (!link.lastSyncedAt) {
+      return Math.max(0, nowSeconds - SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS);
+    }
+    const sinceLastSync =
+      Math.floor(epochMsOf(link.lastSyncedAt) / 1000) - SIMPLEFIN_SYNC_OVERLAP_SECONDS;
     return Math.max(
       0,
-      link.lastSyncedAt
-        ? Math.floor(epochMsOf(link.lastSyncedAt) / 1000) -
-            SIMPLEFIN_SYNC_OVERLAP_SECONDS
-        : nowSeconds - SIMPLEFIN_FIRST_SYNC_LOOKBACK_SECONDS,
+      link.queueStartedAt
+        ? sinceLastSync
+        : Math.min(sinceLastSync, nowSeconds - SIMPLEFIN_RECOVERY_LOOKBACK_SECONDS),
     );
   }
 
