@@ -306,6 +306,7 @@ import {
 } from "./data-access/transaction-provenance.ts";
 import { designCss } from "./design.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
+import type { FeatureFlagEnv } from "./feature-flags.ts";
 import {
   balanceForecastReport,
   transactionBreakdownReport,
@@ -316,6 +317,7 @@ import {
   investmentLotsReport,
   priceScatterReport,
 } from "./investment-reports.ts";
+import { isExpectedToolError, toolErrorResult } from "./mcp-errors.ts";
 import { isAllowedOauthRedirectUri } from "./mcp-gateway-shared.ts";
 import { toolSuccessResult } from "./mcp-result.ts";
 import {
@@ -867,7 +869,7 @@ ${bodyHtml}
 </html>`;
 }
 
-export interface BookEnv {
+export interface BookEnv extends FeatureFlagEnv {
   ENVIRONMENT?: string;
   SETUP_TOKEN?: string;
   PROVISION_SECRET?: string;
@@ -1191,26 +1193,6 @@ interface JsonRpcRequest {
 
 /** A `tools/call` request named a tool `tools/list` never advertised. */
 class UnknownMcpToolError extends Error {}
-
-/**
- * What `tools/call`'s catch-all shows an MCP client for a thrown error.
- * `GncXmlError` is this codebase's own typed, intentional validation
- * error -- every argument check and domain-rule check `callMcpTool`
- * itself and the pure tool functions it calls throw is one of these
- * (`missing required argument "name"`, `unknown book_id "..."`, and so
- * on), so its `.message` is always safe and useful to show verbatim.
- * Anything else reaching this catch -- a crypto decrypt failure from a
- * corrupted or wrong-tenant R2 object, a raw SQLite error, a bug -- is
- * exactly the kind of internal detail `handleUnhandledError` already
- * keeps server-side-only for every other route in this file; `tools/call`
- * had its own separate catch block and had grown its own separate way to
- * leak that, which this closes by routing every other error through the
- * same generic message instead of its own `.message`.
- */
-export function mcpToolErrorMessage(error: unknown): string {
-  if (error instanceof GncXmlError) return error.message;
-  return "Internal error processing this tool call.";
-}
 
 function stringArg(args: Record<string, unknown>, key: string): string | undefined {
   const value = args[key];
@@ -6035,22 +6017,18 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         // The client only ever sees mcpToolErrorMessage()'s result below;
         // the real error (which may be exactly the internal detail that
         // message withholds) still reaches the logs.
-        if (!(error instanceof GncXmlError)) {
+        if (!isExpectedToolError(error)) {
           console.error(
             "mcp_tool_call_failed",
             toolName,
             error instanceof Error ? error.message : String(error),
           );
         }
-        const errorContent = [
-          { type: "text", text: `Error: ${mcpToolErrorMessage(error)}` },
-        ];
+        const failure = toolErrorResult(error);
         return c.json({
           jsonrpc: "2.0",
           id: request.id,
-          result: modern
-            ? modernMcpResult({ content: errorContent, isError: true })
-            : { content: errorContent, isError: true },
+          result: modern ? modernMcpResult({ ...failure }) : failure,
         });
       }
     }

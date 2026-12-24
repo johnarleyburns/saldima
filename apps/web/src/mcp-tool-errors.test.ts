@@ -2,7 +2,7 @@
 
 import { GncXmlError } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
-import { mcpToolErrorMessage } from "./book.ts";
+import { mcpToolErrorMessage } from "./mcp-errors.ts";
 
 // `tools/call`'s catch-all used to show an MCP client *any* thrown
 // error's raw `.message` -- not just this codebase's own typed,
