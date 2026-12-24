@@ -29,7 +29,10 @@ import {
   deleteGatewayCode,
   deleteGatewayPendingAuthorization,
 } from "./data-access/mcp-gateway.ts";
+import { rememberedTenant } from "./data-access/signups.ts";
+import type { EmailEnv } from "./email/port.ts";
 import { indexEmailForHost } from "./email-lookup.ts";
+import { featureEnabled } from "./feature-flags.ts";
 import {
   firstPartyClient,
   isReservedClientName,
@@ -54,6 +57,7 @@ import {
   readPasskeyAnswer,
 } from "./passkey-signin.ts";
 import type { KvNamespaceLike } from "./ports/cloudflare-kv.ts";
+import { SIGNUP_PATH, SignupFlow } from "./signup-flow.ts";
 import { epochMs, isoAfter, isoAfterSeconds, nowIso } from "./time/system-clock.ts";
 
 const REGISTER_MAX_REDIRECT_URIS = 10;
@@ -79,10 +83,11 @@ export interface GatewayBookNamespaceLike {
   get(id: unknown): { fetch(request: Request): Promise<Response> };
 }
 
-export interface McpGatewayEnv {
+export interface McpGatewayEnv extends EmailEnv {
   KV: Pick<KvNamespaceLike, "get" | "put" | "list">;
   BOOK: GatewayBookNamespaceLike;
   ENVIRONMENT?: string;
+  APP_SIGNUP?: string;
   MASTER_KEY?: string;
   PASSKEY_RP_ID?: string;
   PROVISION_SECRET?: string;
@@ -230,19 +235,61 @@ function gatewayPage(title: string, body: string): string {
 <title>${escapeHtml(title)}</title>
 <style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f6fb;color:#17171d;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
-main{width:min(28rem,calc(100% - 2rem));background:#fff;border:1px solid rgba(23,23,29,.10);border-radius:16px;padding:1.5rem;box-shadow:0 10px 30px rgba(24,24,40,.08)}
+main{box-sizing:border-box;width:min(31rem,calc(100% - 2rem));background:#fff;border:1px solid rgba(23,23,29,.10);border-radius:16px;padding:1.5rem;box-shadow:0 10px 30px rgba(24,24,40,.08)}
 h1{font-size:1.35rem;margin:0 0 .75rem}label{display:block;margin-top:.75rem;font-weight:600}input,select{width:100%;box-sizing:border-box;margin-top:.25rem;padding:.55rem;border:1px solid #c7c7d6;border-radius:8px;font:inherit}
 button{margin-top:1rem;padding:.55rem .9rem;border:0;border-radius:8px;background:#4f46e5;color:#fff;font:inherit;cursor:pointer}
 button.secondary{background:#eef0ff;color:#17171d}.error{color:#b42318}.muted{color:#5d5d6b;font-size:.9rem}.actions{display:flex;gap:.5rem}
 </style></head><body><main>${body}</main></body></html>`;
 }
 
+/** A page with a form of ours, and perhaps `/passkey.js`. */
+function gatewayFormPage(title: string, body: string): Response {
+  return new Response(gatewayPage(title, body), {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": GATEWAY_LOGIN_CSP,
+      "cache-control": "no-store",
+      // Not `no-referrer`: browsers then post our forms with `Origin: null`.
+      "referrer-policy": "same-origin",
+    },
+  });
+}
+
 export class McpGateway {
+  private readonly signup: SignupFlow;
+
   constructor(
     private readonly state: DurableObjectStateLike,
     private readonly env: McpGatewayEnv,
   ) {
     this.migrate();
+    this.signup = new SignupFlow(this.sql, env, {
+      refuseRequest: (origin, search) => {
+        const request = this.authorizeRequest(
+          new URL(`${origin}/oauth/authorize${search}`),
+        );
+        return "error" in request ? request.error : null;
+      },
+      tenantsForEmail: async (email) =>
+        (await this.resolveByEmail(email)).map((record) => record.tenantId),
+      finish: (origin, search, account) => {
+        const request = this.authorizeRequest(
+          new URL(`${origin}/oauth/authorize${search}`),
+        );
+        if ("error" in request) return Promise.resolve(request.error);
+        const { tenantId, host, userId, email, bookName } = account;
+        return this.beginPendingAuthorization(
+          request.value,
+          { tenantId, host, name: bookName, email },
+          userId,
+          email,
+          bookName,
+          `<p>Your book is ready. To use it, <a href="https://${escapeHtml(host)}/app" target="_blank" rel="noopener">choose how to pay</a>. First, finish connecting:</p>`,
+        );
+      },
+      page: gatewayFormPage,
+    });
   }
 
   private get sql(): SqlStorageLike {
@@ -372,6 +419,16 @@ export class McpGateway {
     if (path === "/oauth/passkey" && request.method === "POST") {
       return this.submitPasskey(request, url);
     }
+    if (path.startsWith(SIGNUP_PATH) && request.method === "POST") {
+      if (!featureEnabled(this.env, "APP_SIGNUP")) {
+        return new Response("Not found", { status: 404 });
+      }
+      if (!sameOrigin(request)) return new Response("Forbidden", { status: 403 });
+      const body = request.headers.get("content-type")?.includes("application/json")
+        ? parseJsonObject(await request.text())
+        : await parseFormBody(request);
+      return this.signup.handle(url, body ?? {}, clientIp(request), epochMs());
+    }
     if (path === "/oauth/authorize/decision" && request.method === "POST") {
       return this.authorizeDecision(request);
     }
@@ -485,6 +542,12 @@ export class McpGateway {
   private authorizePage(url: URL): Response {
     const request = this.authorizeRequest(url);
     if ("error" in request) return request.error;
+    if (
+      featureEnabled(this.env, "APP_SIGNUP") &&
+      url.searchParams.get("screen_hint") === "signup"
+    ) {
+      return this.signup.startPage(url.search);
+    }
     return this.renderLoginPage(request.value, url.search, {
       error: "",
       email: "",
@@ -526,10 +589,14 @@ ${options.bookOptions
 </form>
 <p class="muted">Or just looking around? Try the shared demo book with sample accounts and transactions.</p>`
       : "";
-    return new Response(
-      gatewayPage(
-        "Sign in to Saldima MCP",
-        `<h1>Sign in to Saldima</h1>
+    const join = new URLSearchParams(search);
+    join.set("screen_hint", "signup");
+    const joinLink = featureEnabled(this.env, "APP_SIGNUP")
+      ? `/oauth/authorize?${escapeHtml(join.toString())}`
+      : "https://saldima.com/signup";
+    return gatewayFormPage(
+      "Sign in to Saldima MCP",
+      `<h1>Sign in to Saldima</h1>
 <p class="muted">Connect <strong>${escapeHtml(auth.client.client_name)}</strong> to your Saldima book. If you use a password, have your 6-digit authenticator code ready.</p>
 ${options.error ? `<p class="error">${escapeHtml(options.error)}</p>` : ""}
 ${passkeySignInForm(`/oauth/passkey${search}`, "/oauth/passkey-challenge")}
@@ -543,17 +610,9 @@ ${bookField}
 <input id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" placeholder="Reviewer demo accounts may leave this blank">
 <div class="actions"><button type="submit">Continue</button></div>
 </form>
-<p>New to Saldima? <a href="https://saldima.com/signup">Create an account</a></p>
+<p>New to Saldima? <a href="${joinLink}">Create an account</a></p>
 ${demoForm}
 <p class="muted"><a href="https://saldima.com/">Saldima</a> · your book data stays in your own isolated Saldima book.</p>`,
-      ),
-      {
-        status: 200,
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "content-security-policy": GATEWAY_LOGIN_CSP,
-        },
-      },
     );
   }
 
@@ -561,6 +620,7 @@ ${demoForm}
     handle: string,
     clientName: string,
     pending: PendingAuthorizationRow,
+    notice = "",
   ): Response {
     let redirectHost = pending.redirect_uri;
     try {
@@ -572,6 +632,7 @@ ${demoForm}
       gatewayPage(
         "Approve MCP access",
         `<h1>Approve MCP access</h1>
+${notice}
 <p><strong>${escapeHtml(clientName)}</strong> wants to connect to your Saldima book <strong>${escapeHtml(pending.book_name)}</strong> (${escapeHtml(pending.user_email)}).</p>
 <p class="muted">Requested access: ${escapeHtml(pending.scope)}. Approving redirects to <code>${escapeHtml(redirectHost)}</code>.</p>
 <form method="post" action="/oauth/authorize/decision">
@@ -685,6 +746,9 @@ ${demoForm}
   }
 
   private async tenantRecordById(tenantId: string): Promise<TenantRecord | null> {
+    // A book made here a moment ago, which KV may not show yet.
+    const made = rememberedTenant(this.sql, tenantId);
+    if (made) return made;
     const raw = await this.env.KV.get(`tenant:${tenantId}`);
     const record = parseJsonObject(raw);
     if (!record) return null;
@@ -1017,6 +1081,7 @@ ${demoForm}
     userId: string,
     userEmail: string,
     bookName: string,
+    notice = "",
   ): Promise<Response> {
     if (auth.client.client_id === FIRST_PARTY_CLIENT_ID) {
       // The app is Saldima, and only the app can receive this redirect, so
@@ -1064,7 +1129,7 @@ ${demoForm}
     )[0];
     if (!pending)
       return new Response("Could not start authorization.", { status: 500 });
-    return this.renderConsent(handle, auth.client.client_name, pending);
+    return this.renderConsent(handle, auth.client.client_name, pending, notice);
   }
 
   private async encryptTenantTokens(

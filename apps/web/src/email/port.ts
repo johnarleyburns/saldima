@@ -9,6 +9,9 @@ export interface EmailEnv {
   SMTP_USER?: string;
   SMTP_PASS?: string;
   FROM_EMAIL?: string;
+  ENVIRONMENT?: string;
+  /** Local browser tests read mail here. Ignored outside `ENVIRONMENT=local`. */
+  EMAIL_SINK_URL?: string;
   /** Test-only stand-in for a real SMTP connection. */
   EMAIL?: ProvisionEmail;
 }
@@ -16,6 +19,18 @@ export interface EmailEnv {
 /** The SMTP sender this deployment is configured for, if it is. */
 export function smtpEmailPort(env: EmailEnv): ProvisionEmail | undefined {
   if (env.EMAIL) return env.EMAIL;
+  const sink = env.EMAIL_SINK_URL;
+  if (sink && env.ENVIRONMENT === "local") {
+    return {
+      send: async (message) => {
+        const reply = await fetch(sink, {
+          method: "POST",
+          body: JSON.stringify(message),
+        });
+        if (!reply.ok) throw new Error(`email sink answered ${reply.status}`);
+      },
+    };
+  }
   const host = env.SMTP_HOST;
   const user = env.SMTP_USER;
   const pass = env.SMTP_PASS;

@@ -37,7 +37,7 @@ export default defineConfig({
       // edge-to-Book internal calls so e2e/billing-lifecycle.spec.ts can
       // send real, signed Stripe events.
       command:
-        "pnpm exec wrangler dev --ip :: --port 8789 --persist-to .wrangler/e2e-state --var STRIPE_WEBHOOK_SECRET:whsec_e2e_local_only --var PROVISION_SECRET:e2e-provision-secret-local-only --var SMTP_HOST:127.0.0.1 --var SMTP_PORT:2525 --var SMTP_USER:test --var SMTP_PASS:test --var FROM_EMAIL:noreply@saldima.local --var APP_ORIGIN:http://localhost:8789 --var TENANT_DOMAIN:localhost",
+        "pnpm exec wrangler dev --ip :: --port 8789 --persist-to .wrangler/e2e-state --var STRIPE_WEBHOOK_SECRET:whsec_e2e_local_only --var PROVISION_SECRET:e2e-provision-secret-local-only --var SMTP_HOST:127.0.0.1 --var SMTP_PORT:2525 --var SMTP_USER:test --var SMTP_PASS:test --var FROM_EMAIL:noreply@saldima.local --var EMAIL_SINK_URL:http://127.0.0.1:2526/messages --var APP_SIGNUP:on --var APP_ORIGIN:http://localhost:8789 --var TENANT_DOMAIN:localhost",
       url: "http://localhost:8789/health",
       reuseExistingServer: false,
       timeout: 120_000,

@@ -46,11 +46,8 @@ function explain(error: unknown): string {
   return error.message;
 }
 
-async function addPasskey(form: HTMLFormElement): Promise<void> {
-  const field = (name: string) => String(new FormData(form).get(name) ?? "");
-  const options = (await send("/app/settings/passkeys/options", {
-    password: field("password"),
-  })) as AddOptions;
+/** Has the device make a passkey and returns the public half, ready to post. */
+async function createPasskey(options: AddOptions): Promise<Record<string, string>> {
   const credential = (await navigator.credentials.create({
     publicKey: {
       challenge: fromBase64Url(options.challenge),
@@ -74,11 +71,33 @@ async function addPasskey(form: HTMLFormElement): Promise<void> {
   })) as PublicKeyCredential | null;
   if (!credential) throw new Error("No passkey was added. Try again.");
   const answer = credential.response as AuthenticatorAttestationResponse;
-  await send("/app/settings/passkeys", {
-    name: field("name"),
+  return {
     challenge: options.challenge,
     clientDataJSON: toBase64Url(answer.clientDataJSON),
     attestationObject: toBase64Url(answer.attestationObject),
+  };
+}
+
+/** Posts `fields` as if they had been typed into the form. */
+function submitWith(form: HTMLFormElement, fields: Record<string, string>): void {
+  for (const [name, value] of Object.entries(fields)) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    form.append(input);
+  }
+  form.submit();
+}
+
+async function addPasskey(form: HTMLFormElement): Promise<void> {
+  const field = (name: string) => String(new FormData(form).get(name) ?? "");
+  const options = (await send("/app/settings/passkeys/options", {
+    password: field("password"),
+  })) as AddOptions;
+  await send("/app/settings/passkeys", {
+    name: field("name"),
+    ...(await createPasskey(options)),
   });
 }
 
@@ -120,22 +139,14 @@ async function signIn(form: HTMLFormElement): Promise<void> {
   if (!credential || !answer?.userHandle) {
     throw new Error("No passkey was used. Try again, or use your password.");
   }
-  const fields = {
+  submitWith(form, {
     challenge,
     credentialId: credential.id,
     userHandle: toBase64Url(answer.userHandle),
     clientDataJSON: toBase64Url(answer.clientDataJSON),
     authenticatorData: toBase64Url(answer.authenticatorData),
     signature: toBase64Url(answer.signature),
-  };
-  for (const [name, value] of Object.entries(fields)) {
-    const input = document.createElement("input");
-    input.type = "hidden";
-    input.name = name;
-    input.value = value;
-    form.append(input);
-  }
-  form.submit();
+  });
 }
 
 const signInForm = document.querySelector<HTMLFormElement>("#passkey-signin");
@@ -161,5 +172,30 @@ if (signInForm && signInStatus && signInButton && window.PublicKeyCredential) {
   window.addEventListener("pageshow", () => {
     signInButton.disabled = false;
     signInStatus.textContent = "";
+  });
+}
+
+const signUpForm = document.querySelector<HTMLFormElement>("#passkey-signup");
+const signUpStatus = document.querySelector<HTMLElement>("#passkey-signup-status");
+const signUpButton = signUpForm?.querySelector("button");
+if (signUpForm && signUpStatus && signUpButton) {
+  if (!window.PublicKeyCredential) {
+    signUpButton.disabled = true;
+    signUpStatus.textContent =
+      "This browser does not support passkeys. Try Safari or Chrome, up to date.";
+  }
+  signUpForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    signUpButton.disabled = true;
+    signUpStatus.textContent = "Follow the steps on your device…";
+    try {
+      const flow = String(new FormData(signUpForm).get("flow") ?? "");
+      const options = await send(signUpForm.dataset.options ?? "", { flow });
+      submitWith(signUpForm, await createPasskey(options as AddOptions));
+      signUpStatus.textContent = "Setting up your book…";
+    } catch (error) {
+      signUpStatus.textContent = explain(error);
+      signUpButton.disabled = false;
+    }
   });
 }

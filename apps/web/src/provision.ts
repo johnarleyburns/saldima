@@ -15,6 +15,23 @@ export interface ProvisionKv {
   put(key: string, value: string): Promise<void>;
 }
 
+export interface ProvisionBookEnv {
+  readonly BOOK: {
+    idFromName(name: string): unknown;
+    get(id: unknown): { fetch(request: Request): Promise<Response> };
+  };
+  readonly PROVISION_SECRET?: string;
+}
+
+/**
+ * `tenantId` is given by a caller that saved it first and may be repeating
+ * itself after a crash; without one, each call makes a new book.
+ */
+export type ProvisionInput = Omit<SignupInput, "plan"> & {
+  readonly plan: SignupInput["plan"] | "app";
+  readonly tenantId?: string;
+};
+
 export interface ProvisionEmail {
   send(message: { to: string; subject: string; text: string }): Promise<void>;
 }
@@ -46,14 +63,39 @@ export interface ProvisionResult {
   readonly setupUrl: string;
 }
 
-function randomTenantId(): string {
+// Calls through to book.ts's `internalClaimHost` on a second, dedicated
+// Book DO identity (`idFromName("claim:"+host)`, never a real tenant id)
+// -- the real, atomic fix for provisionTenant's signup race (see
+// provision.ts's `ProvisionDeps.claimHost` doc comment). Same bearer-secret
+// convention as `bookProvisioner`'s `/internal/provision` call above.
+export function hostClaimer(env: ProvisionBookEnv) {
+  return async (host: string, tenantId: string): Promise<boolean> => {
+    if (!env.PROVISION_SECRET) throw new Error("provisioning is not configured");
+    const stub = env.BOOK.get(env.BOOK.idFromName(`claim:${host}`));
+    const response = await stub.fetch(
+      new Request("https://book.internal/internal/claim-host", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.PROVISION_SECRET}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ host, tenantId }),
+      }),
+    );
+    if (response.status === 409) return false;
+    if (!response.ok) throw new Error(`Host claim failed (${response.status})`);
+    return true;
+  };
+}
+
+export function randomTenantId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return `tenant-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
 export async function provisionTenant(
   deps: ProvisionDeps,
-  input: SignupInput,
+  input: ProvisionInput,
 ): Promise<ProvisionResult> {
   const host = tenantHost(input.name, deps.domain, deps.suffix);
   // Fast pre-check only: a stale/racy KV read, cheap enough to reject
@@ -61,9 +103,10 @@ export async function provisionTenant(
   // provision below. The *authoritative* check is `claimHost` after
   // `provisionBook` -- seeing `null` here is never enough on its own to
   // conclude the host is actually free.
-  if (await deps.kv.get(`host:${host}`)) throw new TenantExistsError(host);
+  const holder = await deps.kv.get(`host:${host}`);
+  if (holder && holder !== input.tenantId) throw new TenantExistsError(host);
 
-  const tenantId = randomTenantId();
+  const tenantId = input.tenantId ?? randomTenantId();
   const { setupToken } = await deps.provisionBook(tenantId, input.email);
   // The real, atomic decision: deliberately placed after `provisionBook`
   // (so a transient provisioning failure never leaves this host claimed
