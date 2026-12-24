@@ -11,20 +11,23 @@ export interface StagedImport {
   readonly source: string;
   readonly payload: string;
   readonly createdAt: string;
+  /** Set when the rows come from a linked bank's review queue. */
+  readonly linkId?: string | null;
 }
 
 /** Imports are staged between upload and the mapping screen. */
 export function insertImportBatch(sql: ExecLike, batch: StagedImport): void {
   sql.exec(
     `INSERT INTO gcw_import_batches
-     (id, book_id, target_account_guid, source, payload, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+     (id, book_id, target_account_guid, source, payload, created_at, link_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     batch.id,
     batch.bookId,
     batch.targetAccountGuid,
     batch.source,
     batch.payload,
     batch.createdAt,
+    batch.linkId ?? null,
   );
 }
 
