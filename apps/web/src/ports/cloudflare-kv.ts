@@ -13,7 +13,11 @@ export interface KvNamespaceLike {
   get(key: string): Promise<string | null>;
   put(key: string, value: string, options?: KvPutOptions): Promise<void>;
   delete(key: string): Promise<void>;
-  list(options: { prefix: string }): Promise<{ keys: Array<{ name: string }> }>;
+  list(options: { prefix: string; cursor?: string }): Promise<{
+    keys: Array<{ name: string }>;
+    list_complete?: boolean;
+    cursor?: string;
+  }>;
 }
 
 export function cloudflareKv(namespace: KvNamespaceLike): KeyValueStore {

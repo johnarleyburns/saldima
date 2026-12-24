@@ -226,7 +226,9 @@ export function billingExemptPath(method: string, pathname: string): boolean {
     pathname === "/app/security/totp" ||
     pathname.startsWith("/app/security/totp/") ||
     pathname.startsWith("/app/settings/billing/") ||
-    pathname === "/app/export/xml"
+    pathname === "/app/export/xml" ||
+    pathname.startsWith("/app/export/once/") ||
+    pathname === "/app/settings/delete-account"
   ) {
     return true;
   }

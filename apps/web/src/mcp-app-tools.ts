@@ -20,6 +20,7 @@ export const APP_TOOL_DEFINITIONS: readonly McpToolDefinition[] =
 const FLAGGED_TOOLS: Readonly<Record<string, FeatureFlag>> = {
   get_subscription: "APPLE_BILLING",
   redeem_app_store_purchase: "APPLE_BILLING",
+  delete_saldima_account: "ACCOUNT_DELETION",
 };
 
 export function appToolsFor(env: FeatureFlagEnv): readonly McpToolDefinition[] {

@@ -135,6 +135,17 @@ import {
 import { type Context, Hono } from "hono";
 import sqliteWasm from "sql.js/dist/sql-wasm.wasm";
 import {
+  type DeletionDeps,
+  deleteAccountCard,
+  deletionKey,
+  finishRequest,
+  lockedPageBody,
+  lockForDeletion,
+  openWhileLocked,
+  UNDO_PATH,
+  undoPageBody,
+} from "./account-deletion.ts";
+import {
   accountPath,
   accountPathOrGuid,
   accountRowPaths,
@@ -226,6 +237,13 @@ import {
   parseCheckFormat,
 } from "./check-formats.ts";
 import { connectAiGuideBody } from "./connect-ai-guide.ts";
+import {
+  CREATE_ACCOUNT_DELETION_TABLES,
+  insertExportLink,
+  readDeletion,
+  takeExportLink,
+  unlockAccount,
+} from "./data-access/account-deletion.ts";
 import {
   AUDIT_ACTIONS,
   type AuditAction,
@@ -376,6 +394,7 @@ import {
   type TransactionProvenanceRow,
 } from "./data-access/transaction-provenance.ts";
 import { designCss } from "./design.ts";
+import { smtpEmailPort } from "./email/port.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
 import { type FeatureFlagEnv, featureEnabled } from "./feature-flags.ts";
 import {
@@ -997,7 +1016,10 @@ export interface BookEnv extends FeatureFlagEnv, AppStoreEnv {
   KV?: {
     get(key: string): Promise<string | null>;
     put(key: string, value: string): Promise<void>;
+    delete?(key: string): Promise<void>;
   };
+  /** The public site; its scheme and port are also every book's. */
+  APP_ORIGIN?: string;
   MASTER_KEY?: string;
   /** Same Worker secret app.ts's Checkout uses; here for Settings -> Manage
    * billing's Customer Portal session (`billingPortal`) and a lapsed
@@ -1721,6 +1743,7 @@ type BankLinkSyncOutcome =
  * unreachable from another tenant's Book DO instance -- there is no shared
  * KV or cross-tenant storage to isolate.
  */
+const EXPORT_LINK_SECONDS = 5 * 60;
 /** Changes Apple told us about, with nobody signed in. */
 const APP_STORE_ACTOR: AuditActor = {
   kind: "user",
@@ -2476,7 +2499,12 @@ export class Book {
     this.sql.exec(CREATE_BILLING_TABLE);
     this.sql.exec(CREATE_APPLE_BILLING_TABLE);
     addColumnIfMissing(this.sql, ADD_APPLE_TENANT_COLUMN);
-    for (const statement of CREATE_PASSKEY_TABLES) this.sql.exec(statement);
+    for (const statement of [
+      ...CREATE_PASSKEY_TABLES,
+      ...CREATE_ACCOUNT_DELETION_TABLES,
+    ]) {
+      this.sql.exec(statement);
+    }
     // Forgot-password reset tokens for a visitor who is NOT signed in --
     // same shape and never-deleted-rows convention as `gcw_totp_resets`
     // above, see `password-reset.ts`'s file doc comment for why this is a
@@ -2986,6 +3014,14 @@ export class Book {
     });
 
     app.onError((error, c) => this.handleUnhandledError(error, c));
+    app.use("*", async (c, next) => {
+      const { pathname } = new URL(c.req.url);
+      const deletion = openWhileLocked(pathname) ? null : readDeletion(this.sql);
+      if (!deletion) return next();
+      return pathname === "/app" || pathname.startsWith("/app/")
+        ? c.html(page("Account closed", lockedPageBody(deletion)), 410)
+        : c.json({ error: "account_deleted" }, 401);
+    });
     app.post("/internal/provision", (c) => this.internalProvision(c));
     app.post("/internal/app-signup", (c) => this.internalAppSignup(c));
     app.post("/internal/claim-host", (c) => this.internalClaimHost(c));
@@ -3275,6 +3311,11 @@ export class Book {
       this.receiptDetailPage(c, c.req.param("txGuid") ?? ""),
     );
     app.get("/app/export/xml", (c) => this.exportXml(c));
+    app.get("/app/export/once/:token", (c) => this.exportOnce(c));
+    app.post("/app/settings/delete-account", (c) => this.deleteAccountForm(c));
+    app.get(UNDO_PATH, (c) => this.undoDeletionPage(c));
+    app.post(UNDO_PATH, (c) => this.undoDeletion(c));
+    app.post("/internal/deletion/tick", (c) => this.internalDeletionTick(c));
     app.get("/app/export/sqlite.gnucash", (c) => this.exportSqlite(c));
     app.get("/app/export/accounts.csv", (c) => this.exportAccountTreeCsv(c));
     app.get("/app/export/accounts.gnucash", (c) => this.exportAccountsGnuCash(c));
@@ -6751,6 +6792,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     checkCompanionArguments(name, args);
     if (name === "list_books") {
       return toolListBooks(this.bookRows(), bookId);
+    }
+    if (name === "create_export_link") return this.toolCreateExportLink(bookId, host);
+    if (name === "delete_saldima_account") {
+      const user = this.userById(actor.userId);
+      if (!user) throw new ToolError("not_found", "That account no longer exists.");
+      return this.requestDeletion(user, actor, host, fetchImpl as typeof fetch);
     }
     if (name === "redeem_app_store_purchase") {
       await redeemPurchase(
@@ -17752,6 +17799,187 @@ ${
    * GnuCash writes), so export is just handing over its current bytes --
    * no snapshot rebuild needed.
    */
+  /** This book's public address, with the site's own scheme and port. */
+  private publicOrigin(host: string): string {
+    const site = new URL(this.env.APP_ORIGIN ?? "https://saldima.com");
+    return `${site.protocol}//${host}${site.port ? `:${site.port}` : ""}`;
+  }
+
+  private async toolCreateExportLink(bookId: string, host: string) {
+    const token = await newSessionToken();
+    const expiresAt = isoAfterSeconds(EXPORT_LINK_SECONDS);
+    const tokenHash = await sha256Hex(token);
+    insertExportLink(this.sql, tokenHash, bookId, expiresAt, nowIso());
+    return {
+      url: `${this.publicOrigin(host)}/app/export/once/${token}`,
+      expires_at: expiresAt,
+      filename: bookExportFilename(this.bookById(bookId)?.name ?? ""),
+    };
+  }
+
+  /** The app's download link. The link itself is the permission, once. */
+  private async exportOnce(c: BookContext): Promise<Response> {
+    // A preview that only asks for headers must not use the link up.
+    if (c.req.method !== "GET") return c.body(null, 405);
+    const hash = await sha256Hex(c.req.param("token") ?? "");
+    const bookId = takeExportLink(this.sql, hash, nowIso());
+    const document = bookId ? await this.store.get(bookId) : null;
+    if (!bookId || !document) {
+      return c.text("This link has expired or was already used. Get a new one.", 404);
+    }
+    const name = bookExportFilename(this.bookById(bookId)?.name ?? "");
+    return new Response(gzipTextChunks(document.serializeChunks()), {
+      headers: {
+        "content-type": "application/gzip",
+        "content-disposition": `attachment; filename="${name}"`,
+      },
+    });
+  }
+
+  private deletionDeps(host: string, fetchImpl: typeof fetch): DeletionDeps {
+    return {
+      sql: this.sql,
+      email: smtpEmailPort(this.env),
+      fetch: fetchImpl,
+      stripeKey: this.env.STRIPE_SECRET_KEY,
+      nowMs: epochMs(),
+      origin: this.publicOrigin(host),
+    };
+  }
+
+  private applePays(): boolean {
+    const apple = readAppleBilling(this.sql);
+    return apple !== null && appleGrantsAccess(appleStatusNow(apple, nowIso()));
+  }
+
+  /** Locks the account now; see `account-deletion.ts`. */
+  private async requestDeletion(
+    user: UserRow,
+    actor: AuditActor,
+    host: string,
+    fetchImpl: typeof fetch,
+  ): Promise<{ purge_after: string; apple_subscription_active: boolean }> {
+    const applePays = this.applePays();
+    // First, so the daily job can find a lock that got no further.
+    await this.env.KV?.put(
+      deletionKey(await this.ownTenantId(host)),
+      JSON.stringify({ host }),
+    );
+    const deps = this.deletionDeps(host, fetchImpl);
+    const locked = await lockForDeletion(deps, user);
+    if (locked) {
+      this.logAudit(
+        this.resolveMcpBookId(null),
+        actor,
+        "request_account_deletion",
+        `Asked to delete the account after ${locked.row.purgeAfter.slice(0, 10)}`,
+        null,
+      );
+      const stripe = readBillingState(this.sql);
+      await finishRequest(deps, stripe, applePays, locked.undoToken);
+    }
+    const row = readDeletion(this.sql);
+    if (!row) throw new Error("the account could not be locked");
+    return { purge_after: row.purgeAfter, apple_subscription_active: applePays };
+  }
+
+  private async deleteAccountForm(c: BookContext): Promise<Response> {
+    if (!featureEnabled(this.env, "ACCOUNT_DELETION")) return c.text("Not found", 404);
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const owner = await this.passkeyOwner(c);
+    if (!owner) return c.redirect("/app/login");
+    const { user, session } = owner;
+    const body = await c.req.parseBody();
+    const refuse = (message: string) => this.settingsPage(c, message, "", "", 409);
+    if (formValue(body, "confirm") !== "DELETE") {
+      return refuse("Your account was not deleted: type DELETE to confirm.");
+    }
+    if (
+      user.password_hash !== NO_PASSWORD &&
+      !(await verifyPassword(formValue(body, "password"), user.password_hash))
+    ) {
+      return refuse("Your account was not deleted: the password is incorrect.");
+    }
+    await this.requestDeletion(
+      user,
+      this.actorForSession(session),
+      new URL(c.req.url).hostname,
+      c.env.FETCH ?? fetch,
+    );
+    return c.redirect("/app/login");
+  }
+
+  private undoDeletionPage(c: BookContext): Response {
+    const token = c.req.query("token") ?? "";
+    const waiting = readDeletion(this.sql) !== null;
+    return c.html(
+      page(
+        "Keep your account",
+        token && waiting
+          ? undoPageBody(token)
+          : `<h1>Nothing to undo</h1><p>This account isn't being deleted. <a href="/app/login">Sign in</a></p>`,
+      ),
+    );
+  }
+
+  private async undoDeletion(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const hash = await sha256Hex(formValue(await c.req.parseBody(), "token"));
+    const row = readDeletion(this.sql);
+    if (
+      !row ||
+      row.purgeAfter <= nowIso() ||
+      !timingSafeStringEqual(hash, row.undoHash)
+    ) {
+      return c.html(
+        page(
+          "Link not valid",
+          "<h1>This link is not valid</h1><p>It may be an old one. Use the newest email we sent.</p>",
+        ),
+        400,
+      );
+    }
+    unlockAccount(this.sql);
+    const user = this.userByEmail(row.email);
+    this.logAudit(
+      this.resolveMcpBookId(null),
+      { kind: "user", userId: user?.id ?? "", label: row.email },
+      "undo_account_deletion",
+      "Kept the account",
+      null,
+    );
+    try {
+      const tenantId = await this.ownTenantId(new URL(c.req.url).hostname);
+      await this.env.KV?.delete?.(deletionKey(tenantId));
+    } catch (error) {
+      // The daily job removes the marker when it finds the account unlocked.
+      console.error("deletion_marker_not_removed", error);
+    }
+    return c.html(
+      page(
+        "Your account is back",
+        `<h1>Your account is back</h1><p>Nothing was deleted. If you paid by card, that subscription was cancelled, so you may need to subscribe again.</p><p><a class="button" href="/app/login">Sign in</a></p>`,
+      ),
+    );
+  }
+
+  private async internalDeletionTick(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    if (!readDeletion(this.sql)) return c.json({ waiting: false });
+    const marker = await c.req.json().catch(() => ({}));
+    const host = String((marker as { host?: unknown }).host ?? "");
+    await finishRequest(
+      this.deletionDeps(host, c.env.FETCH ?? fetch),
+      readBillingState(this.sql),
+      this.applePays(),
+    );
+    return c.json({ waiting: true });
+  }
+
   private async exportXml(c: BookContext): Promise<Response> {
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
@@ -26634,6 +26862,7 @@ ${businessSaved ? `<p class="notice">Company, invoice and Book Options settings 
 <button type="submit" class="secondary">Save company details</button>
 </form>
 ${this.billingSection(billingError)}
+${featureEnabled(this.env, "ACCOUNT_DELETION") ? deleteAccountCard(user?.password_hash !== NO_PASSWORD, this.applePays()) : ""}
 <form method="post" action="/app/settings/business" class="card form-card" id="book-options">
 <input type="hidden" name="book_options_form" value="1">
 <h2 style="margin-top:0">GnuCash Book Options</h2>

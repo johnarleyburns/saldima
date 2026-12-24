@@ -224,9 +224,9 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
 
 ## W7. Export and deletion
 
-- [ ] **W7.1 `create_export_link`.** Token hashed, single use, five minutes, works unpaid.
+- [x] **W7.1 `create_export_link`.** Token hashed, single use, five minutes, works unpaid.
       _Test:_ second use is 404; expired is 404; the file opens and round-trips.
-- [ ] **W7.2 Delete request, behind `ACCOUNT_DELETION`. E2E.** The tool plus Settings,
+- [x] **W7.2 Delete request, behind `ACCOUNT_DELETION`. E2E.** The tool plus Settings,
       Delete account. Lock, revoke, email with undo, cancel Stripe.
       _Test:_ every old token and session fails; undo within seven days restores sign-in; the
       Stripe failure path retries and does not block the lock.

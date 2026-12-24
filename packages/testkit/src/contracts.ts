@@ -23,8 +23,13 @@ export function clockContract(name: string, make: Factory<Clock>): void {
       const first = clock.now();
       const second = clock.now();
       expect(first).toBeInstanceOf(Date);
-      expect(second.getTime()).toBe(first.getTime());
+      // A real clock may tick between the two readings.
+      expect(second.getTime()).toBeGreaterThanOrEqual(first.getTime());
       expect(first).not.toBe(second);
+      const before = second.getTime();
+      first.setTime(0);
+      expect(second.getTime()).toBe(before);
+      expect(clock.now().getTime()).toBeGreaterThanOrEqual(before);
     });
   });
 }
