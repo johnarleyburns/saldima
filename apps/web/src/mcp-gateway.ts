@@ -509,6 +509,7 @@ ${bookField}
 <input id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" placeholder="Reviewer demo accounts may leave this blank">
 <div class="actions"><button type="submit">Continue</button></div>
 </form>
+<p>New to Saldima? <a href="https://saldima.com/signup">Create an account</a></p>
 ${demoForm}
 <p class="muted"><a href="https://saldima.com/">Saldima</a> · your book data stays in your own isolated Saldima book.</p>`,
       ),
