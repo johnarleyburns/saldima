@@ -89,7 +89,7 @@ The one hosted, live environment, bound to the existing `saldima-dev` Worker:
   `MCP_PUBLIC_URL=https://mcp.saldima.com/mcp`,
   `REVIEWER_DEMO_HOST=reviewer-demo.saldima.com` and
   `DEMO_HOST=demo.saldima.com`; optional `OPENAI_APPS_CHALLENGE_TOKEN`.
-  All 180 MCP tools carry `title` and explicit annotations. The surface
+  All 183 MCP tools carry `title` and explicit annotations. The surface
   includes invoice/bill Document Links, Active flags, invoice chargeback
   project/amount, line Action/Notes and bill Payment type, Job Rate and saved
   report configurations for all 34 report pages.

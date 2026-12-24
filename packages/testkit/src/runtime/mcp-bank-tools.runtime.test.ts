@@ -2,11 +2,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import type { SimplefinTransaction } from "@saldima/importers";
-import {
-  expectMatchesContract,
-  expectMatchesContractError,
-  FakeSimplefin,
-} from "@saldima/testkit";
+import { FakeSimplefin } from "@saldima/testkit";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   accountGuid,
@@ -15,6 +11,7 @@ import {
   request,
   setupTenant,
 } from "./bank-helpers.ts";
+import { mcpClient } from "./mcp-client.ts";
 import {
   type BookStubLike,
   mintAccessTokenForExistingOwner,
@@ -92,26 +89,6 @@ describe("MCP bank review tools", () => {
       await request(stub, "/app/accounts", { headers: { cookie } })
     ).text();
     const token = await mintAccessTokenForExistingOwner(stub, cookie);
-    const call = async (name: string, args: Record<string, unknown> = {}) => {
-      const response = await request(stub, "/mcp", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name, arguments: args },
-        }),
-      });
-      const { result } = (await response.json()) as {
-        // biome-ignore lint/suspicious/noExplicitAny: each tool's shape differs; the contract checks it.
-        result: { structuredContent: any; isError?: true };
-      };
-      return result;
-    };
     return {
       stub,
       cookie,
@@ -119,23 +96,7 @@ describe("MCP bank review tools", () => {
       linkId,
       accessUrl,
       supplies: accountGuid(accounts, "Rent"),
-      /** A successful call, checked against the contract. */
-      ok: async (name: string, args: Record<string, unknown> = {}) => {
-        const result = await call(name, args);
-        expect(
-          result.isError,
-          JSON.stringify(result.structuredContent),
-        ).toBeUndefined();
-        expectMatchesContract(name, result.structuredContent);
-        return result.structuredContent;
-      },
-      /** A refused call's error, checked against the contract. */
-      refused: async (name: string, args: Record<string, unknown> = {}) => {
-        const result = await call(name, args);
-        expect(result.isError, JSON.stringify(result.structuredContent)).toBe(true);
-        expectMatchesContractError(result.structuredContent);
-        return result.structuredContent.error;
-      },
+      ...mcpClient(stub, token),
       sql: (query: string, ...bindings: unknown[]) =>
         runInDurableObject(
           stub as unknown as Parameters<typeof runInDurableObject>[0],

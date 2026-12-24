@@ -24,7 +24,7 @@ Nov 20, 2026 · @j
 >
 > **Current product/GTM deltas (2026-12-22):** live production is the existing
 > `saldima-dev` Worker at `https://saldima.com` with auto-deploy after owner
-> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 180
+> PRs, one universal MCP connector at `https://mcp.saldima.com/mcp` with 183
 > annotated tools, public demo at `https://demo.saldima.com`, reviewer demo at
 > `https://reviewer-demo.saldima.com`, and automatic encrypted backups
 > (30 recent versions + 30-day rotating daily copies + write-only monthly

@@ -237,6 +237,18 @@ test("read-only tools report the personal template's real, known chart of accoun
   }>(book, accessToken, "list_scheduled_transactions");
   expect(scheduledTransactions).toEqual([]);
 
+  const overview = await callTool<{
+    totals: { net_worth: string; complete: boolean };
+    accounts: Array<{ id: string; path: string }>;
+  }>(book, accessToken, "get_overview");
+  expect(overview.totals).toMatchObject({ net_worth: "0.00", complete: true });
+  const [firstAccount] = overview.accounts;
+  expect(
+    await callTool(book, accessToken, "get_account_activity", {
+      account_id: firstAccount?.id,
+    }),
+  ).toMatchObject({ balance: "0.00", entries: [], next_cursor: null });
+
   // No bank is linked, so a refresh has nobody to ask.
   expect(await callTool(book, accessToken, "list_bank_links")).toEqual({ links: [] });
   expect(await callTool(book, accessToken, "sync_bank_links")).toEqual({
@@ -288,4 +300,9 @@ test("read-only tools report a real, informative error for an unknown id (never 
     { items: [{ id: bogusGuid, action: "skip" }] },
   );
   expect(reviewError).toContain("no longer here");
+
+  const receiptError = await callToolExpectError(book, accessToken, "get_receipt", {
+    transaction_id: bogusGuid,
+  });
+  expect(receiptError).toContain("no longer in your book");
 });

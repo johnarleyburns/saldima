@@ -15,7 +15,7 @@
 > balance limits/Auto interest transfer and the Opening Balance helper, Book
 > Options company details, invoice/bill Document Links and Active flags,
 > invoice chargeback project/amount, line Action/Notes and bill Payment type,
-> Job Rate, Business Linked Documents, the 180-tool universal MCP connector, built-in
+> Job Rate, Business Linked Documents, the 183-tool universal MCP connector, built-in
 > invoice/bill print layouts (including Receipt), Customer Summary, Register
 > report and the Register Account Report are shipped; saved report
 > configurations cover all 34 report pages, save same-name updates in place
