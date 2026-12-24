@@ -1403,6 +1403,10 @@ ${notice}
         client_id: tenantGatewayClientId(clientId),
       }).toString(),
     });
+    // `invalid_grant` ends a sign-in for good, so it must never mean "busy".
+    if (response.status >= 500 || response.status === 429) {
+      return Response.json({ error: "temporarily_unavailable" }, { status: 503 });
+    }
     if (!response.ok) {
       return Response.json({ error: "invalid_grant" }, { status: 400 });
     }
