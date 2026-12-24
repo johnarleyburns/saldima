@@ -7,6 +7,15 @@ const read = (path: string): string =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 describe("documentation stays aligned with the shipped MCP/web surface", () => {
+  it("tells the plugin directory about bank access, and that it is read-only", () => {
+    const listing = JSON.parse(read("marketplace/openai/saldima/plugin.json"));
+    const { longDescription, capabilities } =
+      listing.extensions["com.openai"].interface;
+    expect(longDescription).toContain("the bank connection is read-only");
+    expect(longDescription).not.toMatch(/not connect to (any )?banks?/i);
+    expect(capabilities.join()).toContain("bank accounts (read-only)");
+  });
+
   it("keeps every doc's tool count equal to the actual MCP tool definitions", () => {
     const count = MCP_TOOL_DEFINITIONS.length;
     const toolNames = new Set(MCP_TOOL_DEFINITIONS.map((tool) => tool.name));

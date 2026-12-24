@@ -185,6 +185,7 @@ const STEPS: readonly GuideStep[] = [
     id: "bank-link",
     heading: "Link a bank account (optional)",
     body: `<p class="section-lede">Settings &rarr; Linked bank accounts connects a real bank or card through <a href="https://bridge.simplefin.org">SimpleFIN Bridge</a>, a separate service you sign up for and pay directly -- Saldima never asks for your online-banking password. SimpleFIN gives you a one-time Setup Token; paste it in here and choose which Saldima account (an existing Bank/Cash/Credit account, or a new one you add first) it feeds.</p>
+<p>Once it is linked, a connected AI assistant can refresh it too: ask it to refresh your bank accounts and show what is new, then say what to record. The connection only reads, so it can never move your money.</p>
 <p>Nothing syncs on its own: you tap Sync (or Backfill, for history further back) whenever you want new transactions pulled in, and they're matched against what's already posted with duplicate detection before anything lands in your book.</p>`,
     shots: [
       {

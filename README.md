@@ -348,10 +348,10 @@ early-stage foundation. As of this writing, the app has:
   confirmation prompt for every tool call; whether an assistant asks before
   acting depends on the assistant/client's own approval settings.
 
-The iPhone track, `johnarleyburns/saldima-ios`, existed and reached its own
-early milestones, but it was deprecated on 2026-12-05; development is web and
-MCP only now (see that repo's own README for the exact wording). Don't confuse
-it with `johnarleyburns/saldima-mcp`, a separate, file-based MCP server over
+The iPhone app, `johnarleyburns/saldima-ios`, is being rebuilt as a companion that
+talks to this server over MCP only (`docs/companion/`). The web side is finished;
+the app itself comes next, built against `fixtures/companion/`. Don't confuse it
+with `johnarleyburns/saldima-mcp`, a separate, file-based MCP server over
 local `.gnucash` files — the MCP connector described above is this repo's own
 universal `mcp.saldima.com/mcp` gateway, not that project.
 
@@ -363,7 +363,7 @@ universal `mcp.saldima.com/mcp` gateway, not that project.
   localisation), and [`MCP-GTM.md`](docs/plans/MCP-GTM.md) for the MCP
   marketplace go-to-market research, generic-connector architecture and
   recommendation. `docs/plans/STATUS.md` is the current cross-repo snapshot
-  (updated 2026-12-22).
+  (updated 2026-12-24).
 - Contributions: [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CLA.md`](CLA.md)
 
 ## Development

@@ -255,7 +255,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       and one recorded reply per tool, from the real code. CI fails if they change without a
       bump. After that merge, tag `companion-contract-v1`.
       _Test:_ regenerating is a no-op; removing a field fails.
-- [ ] **W8.3 Final docs and listing.** Tool counts, `STATUS.md`, `MCP-GTM.md`, guide page.
+- [x] **W8.3 Final docs and listing.** Tool counts, `STATUS.md`, `MCP-GTM.md`, guide page.
       Remove "does not connect to banks" from the plugin listing and describe read-only bank
       sync. Rebuild the ZIP instructions.
 
