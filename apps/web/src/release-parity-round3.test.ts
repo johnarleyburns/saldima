@@ -65,8 +65,7 @@ function accountRows(document: GncXmlDocument) {
 }
 
 describe("release parity round 3 MCP tools and web data", () => {
-  it("registers the new lot tools with annotations (176 tools total)", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(176);
+  it("registers the new lot tools with annotations", () => {
     const byName = new Map(
       MCP_TOOL_DEFINITIONS.map((tool) => [tool.name, tool] as const),
     );

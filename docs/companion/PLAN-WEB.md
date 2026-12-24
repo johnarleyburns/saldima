@@ -34,7 +34,7 @@ Tests use disposable tenants only. Never a real or production book.
       `docs/plans/mobile-parity.md`.
       _Test:_ extend `scripts/docs-parity.test.ts`: `CLAUDE.md` links the spec and has no
       live `/api/v1` instruction.
-- [ ] **W0.2 One tool count.** About 38 places hard-code 176. Keep one explicit
+- [x] **W0.2 One tool count.** About 38 places hard-code 176. Keep one explicit
       expected number in `mcp-tools.test.ts`; make the `release-parity-*` tests check the
       names they care about. Change no behaviour.
       _Test:_ the existing suite, plus the docs-parity test still comparing each document

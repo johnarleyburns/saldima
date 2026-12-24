@@ -591,6 +591,9 @@ describe("create_book tool schema stays in sync with the template registry", () 
 
 describe("MCP tool titles and annotations", () => {
   it("every tool has a non-empty title, description, and explicit boolean annotations", () => {
+    // The one place that states the number outright, so adding or losing a
+    // tool is always deliberate. `scripts/docs-parity.test.ts` holds every
+    // document to the real count.
     expect(MCP_TOOL_DEFINITIONS).toHaveLength(176);
     const names = new Set<string>();
     for (const tool of MCP_TOOL_DEFINITIONS) {
