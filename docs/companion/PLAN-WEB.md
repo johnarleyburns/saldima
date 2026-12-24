@@ -206,7 +206,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
 
 ## W6. Apple subscriptions (server side)
 
-- [ ] **W6.1 App Store client.** `app-store-api.ts`: ES256 JWT with WebCrypto, production
+- [x] **W6.1 App Store client.** `app-store-api.ts`: ES256 JWT with WebCrypto, production
       then sandbox on `4040010`, timeouts. Secrets `APPLE_IAP_KEY`, `APPLE_IAP_KEY_ID`,
       `APPLE_IAP_ISSUER_ID`. Add `FakeAppStore` to the testkit.
       _Test:_ verify the JWT with the public key; fallback order; 401, 429, 5xx and timeout
