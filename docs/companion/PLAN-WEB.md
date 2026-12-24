@@ -251,7 +251,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       sign up with a virtual passkey, get refused, redeem with the fake App Store, overview,
       connect the fake bank, sync, import, match, skip, receipt, attach, activity, lose a
       refresh reply and recover, export, delete. It validates every reply against the contract.
-- [ ] **W8.2 Freeze.** `pnpm companion:contract` writes `fixtures/companion/contract.json`
+- [x] **W8.2 Freeze.** `pnpm companion:contract` writes `fixtures/companion/contract.json`
       and one recorded reply per tool, from the real code. CI fails if they change without a
       bump. After that merge, tag `companion-contract-v1`.
       _Test:_ regenerating is a no-op; removing a field fails.

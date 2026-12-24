@@ -17,6 +17,7 @@ import {
   expectMatchesContract,
   expectMatchesContractError,
 } from "../packages/testkit/src/companion-contract.ts";
+import { checkReplies, type RecordedReply } from "./companion-replies.ts";
 import { virtualPhone } from "./helpers.ts";
 import {
   exchangeCodeForTokens,
@@ -34,16 +35,32 @@ const isoDay = (date: Date) => date.toISOString().slice(0, 10);
 
 /** The bank: one account, and three things that happened in it. */
 async function fakeBank() {
-  const posted = Math.floor(daysAgo(3).getTime() / 1000);
+  // On different days, because the order within one day is not fixed.
+  const posted = (days: number) => Math.floor(daysAgo(days).getTime() / 1000);
   const accounts = [
     {
       id: "acct-1",
       name: "Business Checking 4417",
       balance: "1000.00",
       transactions: [
-        { id: "t-fuel", posted, amount: "-46.20", description: "QUICK STOP FUEL 0231" },
-        { id: "t-supply", posted, amount: "-84.17", description: "HARBOR OFFICE" },
-        { id: "t-mine", posted, amount: "-12.00", description: "NOT FOR THE BOOKS" },
+        {
+          id: "t-fuel",
+          posted: posted(3),
+          amount: "-46.20",
+          description: "QUICK STOP FUEL 0231",
+        },
+        {
+          id: "t-supply",
+          posted: posted(2),
+          amount: "-84.17",
+          description: "HARBOR OFFICE",
+        },
+        {
+          id: "t-mine",
+          posted: posted(1),
+          amount: "-12.00",
+          description: "NOT FOR THE BOOKS",
+        },
       ],
     },
   ];
@@ -64,7 +81,7 @@ async function fakeBank() {
 
 /** Calls tools the way the app does, and refuses any reply off the contract. */
 function appClient(token: () => string) {
-  const used = new Set<string>();
+  const replies: RecordedReply[] = [];
   // biome-ignore lint/suspicious/noExplicitAny: the contract checks each shape.
   type Reply = { status: number; structuredContent?: any; isError?: boolean };
   const send = async (name: string, args: object): Promise<Reply> => {
@@ -86,19 +103,24 @@ function appClient(token: () => string) {
     return { ...result, status: 200 };
   };
   return {
-    used,
+    replies,
     ok: async (name: string, args: object = {}) => {
       const result = await send(name, args);
       expect(result.isError, JSON.stringify(result)).toBeFalsy();
       expect(result.status, name).toBe(200);
       expectMatchesContract(name, result.structuredContent);
-      used.add(name);
+      replies.push({ tool: name, structuredContent: result.structuredContent });
       return result.structuredContent;
     },
     refused: async (name: string, args: object = {}): Promise<string> => {
       const result = await send(name, args);
       expect(result.isError, JSON.stringify(result)).toBe(true);
       expectMatchesContractError(result.structuredContent);
+      replies.push({
+        tool: name,
+        isError: true,
+        structuredContent: result.structuredContent,
+      });
       return result.structuredContent.error.code;
     },
     status: async (name: string) => (await send(name, {})).status,
@@ -160,6 +182,7 @@ test("the iPhone app does everything it promises, from sign-up to goodbye", asyn
 }, testInfo) => {
   test.skip(browserName !== "chromium", "only Chromium has a virtual authenticator");
   const project = testInfo.project.name;
+  const startedAt = new Date();
   const email = `companion-${project}@example.test`;
   await virtualPhone(page);
   let { accessToken, refreshToken } = await signUp(page, email, project);
@@ -318,5 +341,7 @@ test("the iPhone app does everything it promises, from sign-up to goodbye", asyn
   expect(await lastMail(page, email)).toContain("/app/account/undo?token=");
 
   const all = companionContract.tools.map((tool) => tool.name);
-  expect([...app.used].sort()).toEqual([...all].sort());
+  const used = app.replies.filter((reply) => !reply.isError).map(({ tool }) => tool);
+  expect([...new Set(used)].sort()).toEqual([...all].sort());
+  checkReplies(app.replies, startedAt);
 });
