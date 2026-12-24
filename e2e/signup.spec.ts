@@ -11,12 +11,12 @@ import {
 
 test.setTimeout(60_000);
 
-test("someone new signs up from the app and comes back connected", async ({
+test("someone new signs up, signs in again, and recovers a lost passkey", async ({
   page,
   browserName,
 }, testInfo) => {
   test.skip(browserName !== "chromium", "only Chromium has a virtual authenticator");
-  await virtualPhone(page);
+  const [phone, authenticatorId] = await virtualPhone(page);
   const email = `new-${testInfo.project.name}@example.test`;
   const verifier = `${testInfo.project.name}-signup-verifier-0123456789abcdefghijkl`;
   const query = new URLSearchParams({
@@ -27,6 +27,9 @@ test("someone new signs up from the app and comes back connected", async ({
     code_challenge: sha256Base64Url(verifier),
     code_challenge_method: "S256",
   });
+  // Nothing listens at the redirect, so the browser shows its own error page.
+  // Moving on before that has loaded would cancel the next navigation.
+  const redirectSettled = () => page.waitForURL(/^chrome-error:/);
   const fits = async () =>
     expect(
       await page.evaluate(
@@ -45,10 +48,12 @@ test("someone new signs up from the app and comes back connected", async ({
   await page.getByRole("button", { name: "Continue" }).click();
 
   await expect(page.getByRole("heading", { name: "Enter the code" })).toBeVisible();
-  const mail = (await (
-    await page.request.get("http://127.0.0.1:2526/messages")
-  ).json()) as Array<{ to: string; text: string }>;
-  const code = /code is (\d{6})/.exec(mail.findLast((m) => m.to === email)?.text ?? "");
+  const lastMail = async () => {
+    const reply = await page.request.get("http://127.0.0.1:2526/messages");
+    const mail = (await reply.json()) as Array<{ to: string; text: string }>;
+    return mail.findLast((message) => message.to === email)?.text ?? "";
+  };
+  const code = /code is (\d{6})/.exec(await lastMail());
   await page.getByLabel("6-digit code").fill("no");
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("alert")).toHaveText("That code isn't right. Try again.");
@@ -95,7 +100,7 @@ test("someone new signs up from the app and comes back connected", async ({
   expect(await reply.text()).toContain("subscription_required");
 
   // Next time, the passkey made here is all it takes.
-  await page.goto("about:blank").catch(() => undefined);
+  await redirectSettled();
   await page.goto(`${MCP_ORIGIN}/oauth/authorize?${query}`);
   const again = page.waitForRequest((request) =>
     request.url().startsWith(REDIRECT_URI),
@@ -104,4 +109,34 @@ test("someone new signs up from the app and comes back connected", async ({
     .getByRole("button", { name: "Continue with a passkey" })
     .click({ noWaitAfter: true });
   expect(new URL((await again).url()).searchParams.get("code")).toBeTruthy();
+
+  // The phone is lost: an emailed code makes a new passkey and ends the old sign-in.
+  await phone.send("WebAuthn.clearCredentials", { authenticatorId });
+  await redirectSettled();
+  await page.goto(`${MCP_ORIGIN}/oauth/authorize?${query}`);
+  await page.getByRole("link", { name: "Lost your passkey?" }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Enter the code" })).toBeVisible();
+  await page
+    .getByLabel("6-digit code")
+    .fill(/code is (\d{6})/.exec(await lastMail())?.[1] ?? "");
+  await fits();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Make a new passkey" })).toBeVisible();
+  const recovered = page.waitForRequest((request) =>
+    request.url().startsWith(REDIRECT_URI),
+  );
+  await create.click({ noWaitAfter: true });
+  expect(new URL((await recovered).url()).searchParams.get("code")).toBeTruthy();
+  const old = await fetch(`${MCP_ORIGIN}/mcp`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${tokens.accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+  });
+  expect(old.status).toBe(401);
+  expect(await lastMail()).toContain("Your old passkeys no longer work");
 });

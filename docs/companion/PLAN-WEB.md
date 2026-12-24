@@ -200,7 +200,7 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       `subscription_required`; a retry after a crash at each step leaves one tenant; a name
       collision picks another address; the KV-lag case (fake KV returns null after a write)
       still works.
-- [ ] **W5.8 Lost passkey. E2E.** Spec 7.3.
+- [x] **W5.8 Lost passkey. E2E.** Spec 7.3.
       _Test:_ recovery revokes old sessions and tokens and sends the notice; a TOTP account
       is not recovered by email alone.
 

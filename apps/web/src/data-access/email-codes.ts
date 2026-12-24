@@ -222,3 +222,41 @@ export function alreadyJoinedEmail(): { subject: string; text: string } {
     ].join("\n"),
   };
 }
+
+export function recoverCodeEmail(code: string): { subject: string; text: string } {
+  return {
+    subject: `${code} is your Saldima recovery code`,
+    text: [
+      `Your code is ${code}`,
+      "",
+      "Enter it to make a new passkey for your Saldima account. It works for 10 minutes.",
+      "",
+      "Never share this code. Saldima will not ask you for it. If you didn't ask for it, ignore this email: your account is unchanged.",
+    ].join("\n"),
+  };
+}
+
+/** Sent in place of a recovery code when the address has no account. */
+export function noAccountEmail(): { subject: string; text: string } {
+  return {
+    subject: "No Saldima account for this address",
+    text: [
+      "Someone, probably you, tried to recover a Saldima account with this address, but it doesn't have one. You may have signed up with a different email.",
+      "",
+      "If this wasn't you, ignore this email.",
+    ].join("\n"),
+  };
+}
+
+export function passkeyReplacedEmail(): { subject: string; text: string } {
+  return {
+    subject: "Your Saldima passkey was replaced",
+    text: [
+      "A new passkey was just made for your Saldima account using a code sent to this address. Your old passkeys no longer work, and every device, app and assistant was signed out.",
+      "",
+      "If this was you, there is nothing more to do. Reconnect ChatGPT or Claude when you next use them.",
+      "",
+      'If it wasn\'t, someone may be able to read your email. Change your email password first, then use "Lost your passkey?" to take your account back, and contact us: https://saldima.com/support',
+    ].join("\n"),
+  };
+}

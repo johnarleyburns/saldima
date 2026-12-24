@@ -69,13 +69,23 @@ export interface NewAccount {
   readonly userId: string;
   readonly email: string;
   readonly bookName: string;
+  /** Just made here, so nothing is paid yet. */
+  readonly isNew?: boolean;
+}
+
+export interface OwnedBook {
+  readonly tenantId: string;
+  readonly host: string;
+  readonly name: string;
 }
 
 export interface SignupHost {
   /** The refusal for an authorize request that is not valid, else null. */
   refuseRequest(origin: string, search: string): Response | null;
-  /** Books already owned by this address, by tenant id. */
-  tenantsForEmail(email: string): Promise<readonly string[]>;
+  /** Books this address already owns. */
+  booksForEmail(email: string): Promise<readonly OwnedBook[]>;
+  /** A secret-gated call to one book. */
+  askBook(book: OwnedBook, path: string, body: object): Promise<Response>;
   /** Continues the authorize request as the new owner. */
   finish(origin: string, search: string, account: NewAccount): Promise<Response>;
   page(title: string, body: string): Response;
@@ -275,7 +285,7 @@ ${form}`,
         "We've sent several emails already. Check your inbox and spam folder, or try again in an hour.",
       );
     }
-    const joined = (await this.host.tenantsForEmail(email)).length > 0;
+    const joined = (await this.host.booksForEmail(email)).length > 0;
     const sender = smtpEmailPort(this.env);
     try {
       if (!sender) throw new Error("no email sender is configured");
@@ -431,7 +441,7 @@ ${form}`,
   ): Promise<NewAccount | null> {
     const { email, flowHash } = signup;
     const bookName = signup.bookName ?? "";
-    const known = await this.host.tenantsForEmail(email);
+    const known = (await this.host.booksForEmail(email)).map((book) => book.tenantId);
     // Read again after waiting, and settle the ids without waiting: a second
     // press of the button joins the first instead of starting another account.
     const latest = readSignup(this.sql, flowHash, nowMs) ?? signup;
@@ -490,7 +500,7 @@ ${form}`,
           `passkey:${userHandle}`,
           JSON.stringify({ tenantId, host, userId }),
         );
-        return { tenantId, host, userId, email, bookName };
+        return { tenantId, host, userId, email, bookName, isNew: true };
       } catch (error) {
         if (!(error instanceof TenantExistsError) || attempt >= ADDRESS_TRIES) {
           throw error;

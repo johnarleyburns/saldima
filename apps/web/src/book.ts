@@ -307,6 +307,7 @@ import {
   revokePresentedToken,
 } from "./data-access/oauth-family.ts";
 import {
+  deleteAllOauthTokensForUser,
   deleteOauthCode,
   deleteOauthToken,
   deleteOauthTokensForClient,
@@ -318,6 +319,7 @@ import {
 } from "./data-access/oauth-store.ts";
 import {
   CREATE_PASSKEY_TABLES,
+  deleteAllPasskeysForUser,
   deletePasskey,
   findPasskey,
   insertPasskey,
@@ -2975,6 +2977,8 @@ export class Book {
     app.post("/internal/passkey/authenticate", (c) =>
       this.internalPasskeyAuthenticate(c),
     );
+    app.post("/internal/passkey/recover-check", (c) => this.internalRecoverCheck(c));
+    app.post("/internal/passkey/recover", (c) => this.internalPasskeyRecover(c));
     app.post("/app/login/passkey-challenge", (c) =>
       passkeyChallenge(this.env, new URL(c.req.url), epochMs()),
     );
@@ -4319,29 +4323,10 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       if (!isValidMasterKey(this.env.MASTER_KEY)) {
         return c.text("Server is not configured for TOTP.", 503);
       }
-      if (!/^\d{6}$/.test(totpCode)) {
+      if (!(await this.consumeTotp(c, user.id, totpCode))) {
         this.recordLoginFailure(totpKey);
         return c.json({ error: "invalid_totp" }, 401);
       }
-      const secret = await decryptTotpSecret(
-        this.env.MASTER_KEY,
-        c.get("tenantId"),
-        credential.secret,
-      );
-      const matchedCounter = await totpMatchedCounter(secret, totpCode, epochMs());
-      const replayed =
-        matchedCounter !== null &&
-        credential.totp_last_counter !== null &&
-        matchedCounter <= credential.totp_last_counter;
-      if (matchedCounter === null || replayed) {
-        this.recordLoginFailure(totpKey);
-        return c.json({ error: "invalid_totp" }, 401);
-      }
-      this.sql.exec(
-        "UPDATE gcw_credentials SET totp_last_counter = ? WHERE user_id = ? AND kind = 'totp'",
-        matchedCounter,
-        user.id,
-      );
       this.clearLoginFailures(totpKey);
     }
     const book = this.rows<{ name: string }>(
@@ -4352,6 +4337,100 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       user: { id: user.id, email: user.email, name: user.name },
       bookName: book?.name ?? "My book",
     });
+  }
+
+  /** Accepts the user's current authenticator code, each code once. */
+  private async consumeTotp(
+    c: BookContext,
+    userId: string,
+    code: string,
+  ): Promise<boolean> {
+    const credential = this.credential(userId);
+    const key = this.env.MASTER_KEY;
+    if (!credential || !isValidMasterKey(key) || !/^\d{6}$/.test(code)) return false;
+    const secret = await decryptTotpSecret(key, c.get("tenantId"), credential.secret);
+    const counter = await totpMatchedCounter(secret, code, epochMs());
+    const last = credential.totp_last_counter;
+    if (counter === null || (last !== null && counter <= last)) return false;
+    this.sql.exec(
+      "UPDATE gcw_credentials SET totp_last_counter = ? WHERE user_id = ? AND kind = 'totp'",
+      counter,
+      userId,
+    );
+    return true;
+  }
+
+  /**
+   * The connector has proved, by emailed code, that someone holds this address.
+   * For an account with an authenticator app that is not enough: only a current
+   * code earns the `proof` that `internalPasskeyRecover` asks for.
+   */
+  private async internalRecoverCheck(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    const key = this.env.MASTER_KEY;
+    const body = (await c.req.json()) as { email: string; totp?: string };
+    const user = this.userByEmail(body.email);
+    if (!user || !isValidMasterKey(key)) return c.json({ error: "not_found" }, 404);
+    if (this.credential(user.id)) {
+      const totpKey = `mcp-totp:${user.email}`;
+      if (this.loginLocked(totpKey)) return c.json({ error: "locked" }, 429);
+      const code = (body.totp ?? "").replace(/\s/g, "");
+      if (!code) return c.json({ error: "totp_required" }, 401);
+      if (!(await this.consumeTotp(c, user.id, code))) {
+        this.recordLoginFailure(totpKey);
+        return c.json({ error: "invalid_totp" }, 401);
+      }
+      this.clearLoginFailures(totpKey);
+    }
+    return c.json({
+      userId: user.id,
+      userHandle: passkeyUserHandle(this.sql, user.id, await newSessionToken()),
+      proof: await mintChallenge(key, `recover:${user.id}`, epochMs()),
+    });
+  }
+
+  /** Replaces every passkey with a new one and signs the person out everywhere. */
+  private async internalPasskeyRecover(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    const key = this.env.MASTER_KEY;
+    const { userId, proof, passkey } = (await c.req.json()) as {
+      userId: string;
+      proof: string;
+      passkey: NewPasskey;
+    };
+    const user = this.userById(userId);
+    const forget = isoAfterSeconds(-2 * CHALLENGE_SECONDS);
+    if (
+      !user ||
+      !isValidMasterKey(key) ||
+      !(await challengeIsGenuine(key, `recover:${userId}`, proof, epochMs())) ||
+      !spendChallenge(this.sql, proof, nowIso(), forget)
+    ) {
+      return c.json({ error: "proof_required" }, 401);
+    }
+    deleteAllPasskeysForUser(this.sql, userId);
+    deleteAllSessionsForUser(this.sql, userId);
+    deleteAllOauthTokensForUser(this.sql, userId);
+    insertPasskey(this.sql, userId, passkeyName(""), passkey, nowIso());
+    this.logAudit(
+      c.get("bookId"),
+      { kind: "user", userId, label: user.email },
+      "recover_passkey",
+      "Replaced a lost passkey by emailed code and signed out everywhere",
+      null,
+    );
+    const book = this.rows<{ name: string }>(
+      "SELECT name FROM gcw_books ORDER BY created_at, id LIMIT 1",
+    )[0];
+    return c.json({ bookName: book?.name ?? "My book" });
   }
 
   /**

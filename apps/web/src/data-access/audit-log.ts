@@ -156,6 +156,7 @@ export const AUDIT_ACTIONS = [
   "change_password",
   "add_passkey",
   "remove_passkey",
+  "recover_passkey",
   "revoke_mcp_connection",
 ] as const;
 
