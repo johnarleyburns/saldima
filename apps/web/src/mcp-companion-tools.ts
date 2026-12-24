@@ -25,6 +25,8 @@ const LIVE_TOOL_TITLES: Readonly<Record<string, string>> = {
   delete_bank_link: "Unlink a bank account",
   get_subscription: "Get the subscription",
   redeem_app_store_purchase: "Redeem an App Store purchase",
+  create_export_link: "Get a download link for the book",
+  delete_saldima_account: "Delete the Saldima account",
 };
 
 interface ContractTool {
