@@ -61,7 +61,7 @@ Tests use disposable tenants only. Never a real or production book.
       `apple`, `auth`, `static`, `demo`, `reviewer-demo` to `RESERVED_NAMES`. Today someone
       could sign up as `mcp` and pay for an unreachable book.
       _Test:_ the page has the link; `validateName("mcp")` returns the reserved message.
-- [ ] **W1.2 Say that no money moves.** Reword `pay_invoice`, `pay_bill`,
+- [x] **W1.2 Say that no money moves.** Reword `pay_invoice`, `pay_bill`,
       `record_prepayment`, `refund_prepayment`, `apply_credit` and
       `record_interest_payment`: each "records" an entry and "does not move money". Match in
       `marketplace/openai/saldima/plugin.json`.

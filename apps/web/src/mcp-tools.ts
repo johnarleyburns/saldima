@@ -857,7 +857,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "record_interest_payment",
     description:
-      "Desktop GnuCash's Reconcile -> Enter Interest Payment: posts a balanced transaction between a bank/credit account and an income/expense account. Positive amount increases the bank account; negative decreases it.",
+      "Records an interest payment (desktop GnuCash's Reconcile -> Enter Interest Payment) as a balanced transaction between a bank/credit account and an income/expense account. It does not move money. Positive amount increases the bank account; negative decreases it.",
     inputSchema: schema(
       {
         account_id: {
@@ -3546,7 +3546,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "pay_invoice",
     description:
-      "Records a payment (full or partial) against a posted invoice: debits the payment account and credits Accounts Receivable with the invoice's GnuCash lot assignment, so aging and the invoice's outstanding balance update. With allow_overpayment true, any excess is held as a new customer prepayment lot shown by list_lots and applicable with apply_credit. Use dry_run to preview without posting.",
+      "Records a payment already received (full or partial) against a posted invoice; it does not move money. Debits the payment account and credits Accounts Receivable with the invoice's GnuCash lot assignment, so aging and the invoice's outstanding balance update. With allow_overpayment true, any excess is held as a new customer prepayment lot shown by list_lots and applicable with apply_credit. Use dry_run to preview without posting.",
     inputSchema: schema(
       {
         invoice_id: { type: "string", description: "From list_invoices." },
@@ -3579,7 +3579,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "record_prepayment",
     description:
-      "Records a customer or vendor prepayment: posts the cash/bank side and a real control-account lot (RECEIVABLE for customer, PAYABLE for vendor) that list_lots shows and apply_credit can apply later.",
+      "Records a customer or vendor prepayment; it does not move money. Posts the cash/bank side and a real control-account lot (RECEIVABLE for customer, PAYABLE for vendor) that list_lots shows and apply_credit can apply later.",
     inputSchema: schema(
       {
         kind: { type: "string", enum: ["customer", "vendor"] },
@@ -3605,7 +3605,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "apply_credit",
     description:
-      "Applies a posted customer/vendor credit note or a prepayment/overpayment lot to an invoice or bill on the same control account using a zero-net lot transfer transaction, updating both the document outstanding and the credit remaining.",
+      "Records applying a posted customer/vendor credit note or a prepayment/overpayment lot to an invoice or bill on the same control account using a zero-net lot transfer transaction, updating both the document outstanding and the credit remaining. It does not move money.",
     inputSchema: schema(
       {
         target_kind: { type: "string", enum: ["invoice", "bill"] },
@@ -3636,7 +3636,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "refund_prepayment",
     description:
-      "Refunds the remaining balance of a customer prepayment/credit lot or vendor prepayment lot back through a cash/bank account, zeroing that lot's balance.",
+      "Records a refund already made of the remaining balance of a customer prepayment/credit lot or vendor prepayment lot through a cash/bank account, zeroing that lot's balance. It does not move money.",
     inputSchema: schema(
       {
         lot_id: { type: "string", description: "Lot guid from list_lots." },
@@ -3659,7 +3659,7 @@ const RAW_TOOL_DEFINITIONS = [
   {
     name: "pay_bill",
     description:
-      "Records a payment (full or partial) against a posted vendor bill: debits Accounts Payable with the bill's GnuCash lot assignment and credits the payment account. With allow_overpayment true, any excess becomes a new vendor prepayment lot. Use dry_run to preview without posting.",
+      "Records a payment already made (full or partial) against a posted vendor bill; it does not move money. Debits Accounts Payable with the bill's GnuCash lot assignment and credits the payment account. With allow_overpayment true, any excess becomes a new vendor prepayment lot. Use dry_run to preview without posting.",
     inputSchema: schema(
       {
         bill_id: { type: "string", description: "From list_bills." },
