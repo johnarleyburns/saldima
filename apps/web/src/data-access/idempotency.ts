@@ -42,9 +42,13 @@ export function idempotentResponse(
   return row ? JSON.parse(row.response) : undefined;
 }
 
+interface SealLike extends SqlLike {
+  seal(text: string): string;
+}
+
 /** Stores a reply and drops the ones too old to be asked for again. */
 export function rememberResponse(
-  sql: SqlLike,
+  sql: SealLike,
   id: { readonly bookId: string; readonly tool: string; readonly key: string },
   response: unknown,
   now: string,
@@ -57,7 +61,7 @@ export function rememberResponse(
     id.bookId,
     id.tool,
     id.key,
-    JSON.stringify(response),
+    sql.seal(JSON.stringify(response)),
     now,
   );
 }

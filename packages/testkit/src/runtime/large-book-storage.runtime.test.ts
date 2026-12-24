@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /// <reference types="@cloudflare/vitest-plugin/types" />
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { totpCode } from "../../../../apps/web/src/auth.ts";
 
@@ -294,6 +294,48 @@ describe("large-book SQLite storage in the Book Durable Object", () => {
       await request(stub, "/app/accounts", { headers: { cookie } })
     ).text();
     expect(accountsReversed).toContain("1500.00");
+
+    // The database itself holds none of it in the clear, amounts included.
+    await runInDurableObject(
+      stub as unknown as Parameters<typeof runInDurableObject>[0],
+      (_instance: unknown, state: unknown) => {
+        const { sql } = (
+          state as {
+            storage: {
+              sql: { exec(query: string): Iterable<Record<string, unknown>> };
+            };
+          }
+        ).storage;
+        const sealed: ReadonlyArray<readonly [string, readonly string[]]> = [
+          ["gcw_lb_accounts", ["name", "code", "description"]],
+          ["gcw_lb_transactions", ["description", "notes", "void_reason"]],
+          ["gcw_lb_splits", ["value_num", "quantity_num"]],
+          ["gcw_lb_daily_balances", ["value_num"]],
+        ];
+        for (const [table, columns] of sealed) {
+          let rows = 0;
+          for (const row of sql.exec(`SELECT ${columns.join(", ")} FROM ${table}`)) {
+            rows += 1;
+            for (const column of columns) {
+              const value = row[column];
+              if (value === null || value === "" || value === "=") continue;
+              if (!String(value).startsWith("\u0001")) {
+                throw new Error(
+                  `${table}.${column} is readable: ${String(value).slice(0, 40)}`,
+                );
+              }
+            }
+          }
+          expect(rows, table).toBeGreaterThan(0);
+        }
+      },
+    );
+
+    // Search by account name and by nothing at all still works on sealed rows.
+    const byAccount = await (
+      await request(stub, "/app/journal?q=large+bank", { headers: { cookie } })
+    ).text();
+    expect(byAccount).toContain(`${transactionCount + 2} matches for`);
 
     const exportedResponse = await request(stub, "/app/export/xml", {
       headers: { cookie },

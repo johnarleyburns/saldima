@@ -24,6 +24,10 @@ interface ExecLike {
   exec(query: string, ...bindings: Array<string | number | null>): unknown;
 }
 
+interface SealLike extends ExecLike {
+  seal(text: string): string;
+}
+
 /**
  * Every real mutating action in this app, by any actor, in one place --
  * the vocabulary a `gcw_audit_log` row's `action` column is drawn from.
@@ -208,7 +212,7 @@ export interface AuditLogRow {
  * Appends one row to the write-only audit trail. See the module doc comment
  * above for the write-only guarantee this function is one layer of.
  */
-export function insertAuditLogEntry(sql: ExecLike, entry: AuditLogEntry): void {
+export function insertAuditLogEntry(sql: SealLike, entry: AuditLogEntry): void {
   sql.exec(
     `INSERT INTO gcw_audit_log
      (id, book_id, created_at, actor_kind, actor_user_id, actor_client_id, actor_label, action, description, ref_guid)
@@ -221,7 +225,7 @@ export function insertAuditLogEntry(sql: ExecLike, entry: AuditLogEntry): void {
     entry.actor.kind === "mcp" ? entry.actor.clientId : null,
     entry.actor.label,
     entry.action,
-    entry.description,
+    sql.seal(entry.description),
     entry.refGuid,
   );
 }
@@ -237,8 +241,6 @@ export interface AuditLogQueryOptions {
   readonly actor?: string;
   /** Exact match against `action`. */
   readonly action?: string;
-  /** Case-insensitive substring match against the description. */
-  readonly text?: string;
   /** Exact match against `ref_guid` (e.g. one transaction's full history). */
   readonly refGuid?: string;
   readonly limit?: number;
@@ -247,8 +249,7 @@ export interface AuditLogQueryOptions {
 
 /**
  * Builds the `(sql, bindings)` for listing `gcw_audit_log` rows for one
- * book, newest first by default, with optional actor/action/free-text
- * filters -- kept pure (no DB handle) so the filter logic is unit-testable
+ * book, newest first by default, with optional actor/action filters -- kept pure (no DB handle) so the filter logic is unit-testable
  * without workerd. A plain SQLite `LIKE`/`WHERE` is all this scale needs;
  * no search engine or FTS index.
  */
@@ -266,10 +267,6 @@ export function buildAuditLogQuery(options: AuditLogQueryOptions): {
     clauses.push("actor_label LIKE ? ESCAPE '\\'");
     bindings.push(`%${escapeLike(options.actor)}%`);
   }
-  if (options.text) {
-    clauses.push("description LIKE ? ESCAPE '\\'");
-    bindings.push(`%${escapeLike(options.text)}%`);
-  }
   if (options.refGuid) {
     clauses.push("ref_guid = ?");
     bindings.push(options.refGuid);
@@ -283,4 +280,35 @@ export function buildAuditLogQuery(options: AuditLogQueryOptions): {
      LIMIT ? OFFSET ?`;
   bindings.push(limit, offset);
   return { sql, bindings };
+}
+
+interface ReadLike {
+  exec(query: string, ...bindings: Array<string | number | null>): Iterable<unknown>;
+}
+
+/**
+ * One page of the trail. `text` is a case-insensitive substring of the
+ * description, which is sealed in the database, so it is matched here.
+ */
+export function readAuditLog(
+  sql: ReadLike,
+  options: AuditLogQueryOptions & { readonly text?: string },
+): AuditLogRow[] {
+  const { text, limit = 100, offset = 0, ...filters } = options;
+  const query = buildAuditLogQuery({
+    ...filters,
+    ...(text ? { limit: -1, offset: 0 } : { limit, offset }),
+  });
+  const rows = sql.exec(query.sql, ...query.bindings) as Iterable<AuditLogRow>;
+  if (!text) return [...rows];
+  const needle = text.toLowerCase();
+  const found: AuditLogRow[] = [];
+  let skipped = 0;
+  for (const row of rows) {
+    if (found.length >= limit) break;
+    if (!row.description.toLowerCase().includes(needle)) continue;
+    if (skipped < offset) skipped += 1;
+    else found.push(row);
+  }
+  return found;
 }

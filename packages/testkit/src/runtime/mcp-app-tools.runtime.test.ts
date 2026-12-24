@@ -40,11 +40,12 @@ async function book(tenant: string) {
   const accounts = await (
     await request(stub, "/app/accounts", { headers: { cookie } })
   ).text();
+  // As the server reads it, with sealed text opened.
   const sql = (query: string, ...bindings: unknown[]) =>
     runInDurableObject(
       stub as unknown as Parameters<typeof runInDurableObject>[0],
-      (_instance: unknown, state: unknown) =>
-        (state as SqlStateLike).storage.sql.exec(query, ...bindings).toArray(),
+      (instance: unknown) =>
+        (instance as SqlStateLike["storage"]).sql.exec(query, ...bindings).toArray(),
     ) as Promise<Array<Record<string, unknown>>>;
   const assistantToken = await mintAccessTokenForExistingOwner(stub, cookie);
   const appToken = await mintAccessTokenForExistingOwner(stub, cookie);
