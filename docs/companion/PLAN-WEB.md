@@ -78,14 +78,14 @@ This fixes a live data-loss bug. Do not reorder it behind anything else.
       `countByLink`. Create the table in `migrate()`.
       _Test:_ upserting twice adds nothing; a skipped or imported row is never reopened by
       an upsert.
-- [ ] **W2.2 Sync fills the queue. E2E.** `stageBankLinkSync` and the backfill step
+- [x] **W2.2 Sync fills the queue. E2E.** `stageBankLinkSync` and the backfill step
       upsert every fetched row, then build the web batch from **all** pending rows of that
       link. Cancelling a review leaves the rows pending.
       _Test first:_ copy `docs/companion/snippets/pending-bank.runtime.test.ts.txt` to
       `packages/testkit/src/runtime/pending-bank.runtime.test.ts`. It fails today on its
       last line. Existing bank-link tests must stay green; if one asserts a row count that
       now correctly includes earlier pending rows, change it and explain why in the PR.
-- [ ] **W2.3 Commit tags and resolves.** The web commit calls
+- [x] **W2.3 Commit tags and resolves.** The web commit calls
       `setTransactionSimplefinId` with the row's reference and marks the row `imported`.
       Rows left out as possible duplicates stay pending. A fetched id already in the book
       becomes `matched`.

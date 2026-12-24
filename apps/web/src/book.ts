@@ -166,6 +166,7 @@ import {
   verifyPassword,
 } from "./auth.ts";
 import { bookTotals, rolledUpTotals } from "./balances.ts";
+import { toFetchedBankRows, toImportRow } from "./bank-queue.ts";
 import {
   applyBillingUpdate,
   billingExemptPath,
@@ -286,7 +287,14 @@ import {
   markPasswordResetTokenUsed,
   upsertPasswordResetAttempt,
 } from "./data-access/password-resets.ts";
-import { createPendingBankTable } from "./data-access/pending-bank.ts";
+import {
+  countByLink as countPendingByLink,
+  createPendingBankTable,
+  deletePendingForLink,
+  listPending,
+  resolve as resolvePendingBankRow,
+  upsertFetched,
+} from "./data-access/pending-bank.ts";
 import { deleteSavedReport } from "./data-access/saved-reports.ts";
 import {
   insertStatementImport,
@@ -2386,9 +2394,21 @@ export class Book {
         target_account_guid TEXT NOT NULL,
         source TEXT NOT NULL,
         payload TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        link_id TEXT
       )`,
     );
+    // Added later; same pattern as `gcw_bank_links`' `earliest_synced_at`.
+    try {
+      this.sql.exec("ALTER TABLE gcw_import_batches ADD COLUMN link_id TEXT");
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes("duplicate column name")
+      ) {
+        throw error;
+      }
+    }
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS import_batches_book_idx ON gcw_import_batches(book_id)",
     );
@@ -11883,8 +11903,9 @@ ${this.renderAccountTree(node.children, depth + 1, balances, limitWarnings)}
         source: string;
         payload: string;
         created_at: string;
+        link_id: string | null;
       }>(
-        `SELECT id, book_id, target_account_guid, source, payload, created_at
+        `SELECT id, book_id, target_account_guid, source, payload, created_at, link_id
          FROM gcw_import_batches WHERE id = ? AND book_id = ? LIMIT 1`,
         id,
         bookId,
@@ -11897,8 +11918,97 @@ ${this.renderAccountTree(node.children, depth + 1, balances, limitWarnings)}
           source: row.source,
           payload: row.payload,
           createdAt: row.created_at,
+          linkId: row.link_id,
         }
       : null;
+  }
+
+  /**
+   * A staged import's rows. For a linked bank's batch, only those still
+   * waiting in the review queue: another tab, or an assistant over MCP, may
+   * have settled some since the page was opened.
+   */
+  private stagedImportRows(batch: StagedImport): ImportRow[] {
+    const rows = decodeImportRows(batch.payload);
+    if (!batch.linkId) return rows;
+    const waiting = this.waitingRowIds(batch.bookId, batch.linkId);
+    return rows.filter((row) => waiting.has(row.reference));
+  }
+
+  /** Queue row ids by SimpleFIN transaction id, for one link's waiting rows. */
+  private waitingRowIds(bookId: string, linkId: string): Map<string, string> {
+    return new Map(
+      listPending(this.sql, { bookId, linkId }).map((row) => [row.simplefinId, row.id]),
+    );
+  }
+
+  /**
+   * Puts freshly fetched bank rows in the review queue. Ids already tagged on
+   * a transaction in this account are settled as matched, including any row
+   * that was still waiting. Only this account's transactions count: SimpleFIN
+   * ids are unique within one bank account, not across banks.
+   */
+  private async queueBankRows(
+    bookId: string,
+    link: BankLink,
+    rows: readonly ImportRow[],
+  ): Promise<void> {
+    const document = await this.store.get(bookId);
+    const alreadyInBook = new Map<string, string>();
+    for (const transaction of document?.transactionsMatching({
+      accountGuid: link.targetAccountGuid,
+    }).transactions ?? []) {
+      if (transaction.simplefinId) {
+        alreadyInBook.set(transaction.simplefinId, transaction.guid);
+      }
+    }
+    const now = nowIso();
+    upsertFetched(this.sql, {
+      bookId,
+      linkId: link.id,
+      rows: toFetchedBankRows(rows),
+      alreadyInBook,
+      newId: newGuid,
+      now,
+    });
+    for (const [simplefinId, id] of this.waitingRowIds(bookId, link.id)) {
+      const transactionGuid = alreadyInBook.get(simplefinId);
+      if (transactionGuid === undefined) continue;
+      resolvePendingBankRow(this.sql, {
+        bookId,
+        id,
+        status: "matched",
+        transactionGuid,
+        now,
+      });
+    }
+  }
+
+  /** Stages every row waiting on this link for the web review page. */
+  private stageWaitingBankRows(
+    bookId: string,
+    link: BankLink,
+    target: AccountRow,
+    existingBatchId: string | null = null,
+  ): { batchId: string; rowCount: number } {
+    const rows = listPending(this.sql, { bookId, linkId: link.id }).map(toImportRow);
+    const payload = encodeImportRows(rows);
+    if (existingBatchId && this.stagedImport(existingBatchId, bookId)) {
+      updateImportBatchPayload(this.sql, existingBatchId, bookId, payload);
+      return { batchId: existingBatchId, rowCount: rows.length };
+    }
+    const batchId = newGuid();
+    deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
+    insertImportBatch(this.sql, {
+      id: batchId,
+      bookId,
+      targetAccountGuid: target.guid,
+      source: "simplefin",
+      payload,
+      createdAt: nowIso(),
+      linkId: link.id,
+    });
+    return { batchId, rowCount: rows.length };
   }
 
   private stagedIifImport(id: string, bookId: string): StagedIifImport | null {
@@ -15494,7 +15604,7 @@ ${
     }
     let rows: ImportRow[];
     try {
-      rows = decodeImportRows(batch.payload);
+      rows = this.stagedImportRows(batch);
     } catch {
       deleteImportBatch(this.sql, batch.id, bookId);
       return c.text("That staged import is no longer readable", 404);
@@ -15644,7 +15754,26 @@ ${
     );
   }
 
+  /** Imports being committed right now, so a double click cannot post twice. */
+  private readonly importsInFlight = new Set<string>();
+
   private async commitTransactions(c: BookContext): Promise<Response> {
+    const bookId = c.get("bookId");
+    const batch = this.stagedImport(c.req.param("id") ?? "", bookId);
+    const key = batch?.linkId ?? batch?.id;
+    if (key === undefined) return this.commitStagedTransactions(c);
+    if (this.importsInFlight.has(key)) {
+      return c.text("That import is already being saved.", 409);
+    }
+    this.importsInFlight.add(key);
+    try {
+      return await this.commitStagedTransactions(c);
+    } finally {
+      this.importsInFlight.delete(key);
+    }
+  }
+
+  private async commitStagedTransactions(c: BookContext): Promise<Response> {
     if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
     const session = await this.currentSession(c);
     if (!session) return c.redirect("/app/login");
@@ -15660,10 +15789,13 @@ ${
     }
     let rows: ImportRow[];
     try {
-      rows = decodeImportRows(batch.payload);
+      rows = this.stagedImportRows(batch);
     } catch {
       deleteImportBatch(this.sql, batch.id, bookId);
       return c.text("That staged import is no longer readable", 404);
+    }
+    if (rows.length === 0) {
+      return this.importMappingPage(c, "Nothing here is waiting to be imported.");
     }
     const body = await c.req.parseBody();
     const defaultGuid = formValue(body, "default_account");
@@ -15790,9 +15922,12 @@ ${
       guid: string;
       description: string;
       date: string;
+      reference: string;
     }> = [];
-    for (const transaction of planned) {
+    // `planImport` keeps the rows' order, one transaction each.
+    for (const [index, transaction] of planned.entries()) {
       const txGuid = newGuid();
+      const reference = selectedWithSuggestions[index]?.reference ?? "";
       document.postTransaction(
         {
           currency: { space: "CURRENCY", id: currency },
@@ -15809,6 +15944,9 @@ ${
           splits: transaction.splits.map(() => newGuid()),
         },
       );
+      if (batch.source === "simplefin" && reference) {
+        document.setTransactionSimplefinId(txGuid, reference);
+      }
       const matchingStatement = statementsForAccount.find(
         (statement) =>
           transaction.date >= statement.periodStart &&
@@ -15821,10 +15959,28 @@ ${
         guid: txGuid,
         description: transaction.description,
         date: transaction.date,
+        reference,
       });
     }
     await this.store.save(bookId, document, nowIso());
     const committedAt = nowIso();
+    if (batch.linkId) {
+      // After the save, never before: a row settled for a save that then
+      // failed would be lost. The other way round, the next sync finds the
+      // tagged transaction in the book and settles the row itself.
+      const waiting = this.waitingRowIds(bookId, batch.linkId);
+      for (const entry of posted) {
+        const id = waiting.get(entry.reference);
+        if (id === undefined) continue;
+        resolvePendingBankRow(this.sql, {
+          bookId,
+          id,
+          status: "imported",
+          transactionGuid: entry.guid,
+          now: committedAt,
+        });
+      }
+    }
     if (!this.statementImportById(batch.id, bookId)) {
       insertStatementImport(this.sql, {
         id: batch.id,
@@ -26175,10 +26331,8 @@ ${
     // live clock reading, so it partitions cleanly with no such risk.
     const rangeEnd = resuming ? existingEarliestSeconds : nowSeconds + 1;
 
-    const accumulatedRows: ImportRow[] = [];
-    const seenReferences = new Set<string>();
-    let batchId: string | null = null;
-    let createdAt = "";
+    let fetchedCount = 0;
+    let landed = false;
     let achievedEarliestSeconds = rangeEnd;
     let informationalWarning: string | undefined;
     let stoppedEarlyNote: string | undefined;
@@ -26209,7 +26363,7 @@ ${
           "simplefin_sync_accounts_list_failed",
           error instanceof Error ? error.message : String(error),
         );
-        if (batchId) {
+        if (landed) {
           stoppedEarlyNote = `Could not reach SimpleFIN to continue the backfill (an unexpected error); pulled history back to ${isoInstantFromEpochSeconds(achievedEarliestSeconds)} so far. ${SIMPLEFIN_BACKFILL_CONTINUE_HINT}`;
           break;
         }
@@ -26241,7 +26395,7 @@ ${
         (candidate) => candidate.id === link.simplefinAccountId,
       );
       if (!account) {
-        if (batchId) {
+        if (landed) {
           stoppedEarlyNote = `${informationalWarning ?? "SimpleFIN no longer lists that account for this connection."} Pulled history back to ${isoInstantFromEpochSeconds(achievedEarliestSeconds)} so far. ${SIMPLEFIN_BACKFILL_CONTINUE_HINT}`;
           break;
         }
@@ -26263,7 +26417,7 @@ ${
         );
         const detail =
           error instanceof SimplefinError ? error.message : "an unexpected error";
-        if (batchId) {
+        if (landed) {
           stoppedEarlyNote = `SimpleFIN returned transactions that could not be read (${detail}); pulled history back to ${isoInstantFromEpochSeconds(achievedEarliestSeconds)} so far. ${SIMPLEFIN_BACKFILL_CONTINUE_HINT}`;
           break;
         }
@@ -26273,39 +26427,12 @@ ${
         };
       }
 
-      // Merge this chunk's rows into the one running batch, deduping by
-      // SimpleFIN transaction id across chunks (belt-and-suspenders on top
-      // of the date-window math below, which shouldn't normally overlap,
-      // but a narrowed-and-retried window or an edge-of-day boundary could).
-      // This is in addition to, not instead of, the mapping screen's own
-      // amount+date `isLikelyDuplicate` check against already-*posted*
-      // history -- that one still runs once, on commit, exactly as before.
-      for (const row of rows) {
-        if (row.reference && seenReferences.has(row.reference)) continue;
-        if (row.reference) seenReferences.add(row.reference);
-        accumulatedRows.push(row);
-      }
-
-      if (!batchId) {
-        batchId = newGuid();
-        createdAt = nowIso();
-        deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
-        insertImportBatch(this.sql, {
-          id: batchId,
-          bookId,
-          targetAccountGuid: target.guid,
-          source: "simplefin",
-          payload: encodeImportRows(accumulatedRows),
-          createdAt,
-        });
-      } else {
-        updateImportBatchPayload(
-          this.sql,
-          batchId,
-          bookId,
-          encodeImportRows(accumulatedRows),
-        );
-      }
+      // Queued durably after every chunk, so a later chunk's failure loses
+      // nothing. The queue holds each SimpleFIN id once, which also settles
+      // any overlap between chunks.
+      await this.queueBankRows(bookId, link, rows);
+      fetchedCount += rows.length;
+      landed = true;
 
       // Did the bridge cap *this* request's range tighter than asked (see
       // `guessDateRangeCapDays`)? Trust whatever it did return as covering
@@ -26346,23 +26473,10 @@ ${
       cursor = effectiveStart;
     }
 
-    if (!batchId) {
-      // The whole requested range was already covered by an earlier sync
-      // or backfill (the resuming branch above found nothing left to
-      // fetch) -- stage an honest empty batch rather than doing nothing
-      // silently, matching what a normal zero-row sync already does.
-      batchId = newGuid();
-      createdAt = nowIso();
-      deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
-      insertImportBatch(this.sql, {
-        id: batchId,
-        bookId,
-        targetAccountGuid: target.guid,
-        source: "simplefin",
-        payload: encodeImportRows(accumulatedRows),
-        createdAt,
-      });
-    }
+    // The review page gets everything waiting on this link, not only what
+    // this sync fetched: rows from an earlier sync nobody reviewed are still
+    // there. With nothing waiting it is an honest empty batch.
+    const { batchId, rowCount } = this.stageWaitingBankRows(bookId, link, target);
 
     // Only advance the watermark when this sync actually found a real
     // transaction. PR #151 restored a 90-day lookback on a link's *first*
@@ -26386,15 +26500,15 @@ ${
     // watermark on a real find, and when it does, a later plain "Sync now"
     // correctly continues from this sync's own `createdAt` with the normal
     // 1-day overlap rather than re-requesting the wider window again.
-    if (accumulatedRows.length > 0) {
-      updateBankLinkSyncedAt(this.sql, link.id, bookId, createdAt || nowIso());
+    if (fetchedCount > 0) {
+      updateBankLinkSyncedAt(this.sql, link.id, bookId, nowIso());
     }
     const warning =
       [informationalWarning, stoppedEarlyNote].filter(Boolean).join(" ") || undefined;
     return {
       ok: true,
       batchId,
-      rowCount: accumulatedRows.length,
+      rowCount,
       ...(warning ? { warning } : {}),
     };
   }
@@ -26552,6 +26666,7 @@ ${
     const bookId = c.get("bookId");
     const id = c.req.param("id") ?? "";
     const link = this.bankLinksForBook(bookId).find((row) => row.id === id);
+    if (id) deletePendingForLink(this.sql, bookId, id);
     if (id) deleteBankLink(this.sql, id, bookId);
     if (link) deleteSimplefinConnectionIfOrphaned(this.sql, link.connectionId);
     if (link) {
@@ -26822,6 +26937,7 @@ ${this.backfillProgressFragment(link, job)}`,
       const successCount = doneSoFar.filter((r) => r.status === "success").length;
       const errorCount = doneSoFar.filter((r) => r.status === "error").length;
       const totalRows = doneSoFar.reduce((sum, r) => sum + (r.rowCount ?? 0), 0);
+      const waiting = countPendingByLink(this.sql, link.bookId).get(link.id) ?? 0;
       const historyGapCaveat = this.backfillLeadingHistoryGapCaveat(doneSoFar);
       return `<div id="backfill-progress">
 <progress value="${job.totalMonths}" max="${job.totalMonths}" style="width:100%"></progress>
@@ -26829,9 +26945,11 @@ ${this.backfillProgressFragment(link, job)}`,
 ${historyGapCaveat}
 <ul class="journal">${logRows}</ul>
 ${
-  job.batchId && totalRows > 0
-    ? `<p><a class="button" href="/app/import/transactions/${escapeHtml(job.batchId)}">Review and import ${totalRows} transaction${totalRows === 1 ? "" : "s"}</a></p>`
-    : `<p class="muted">No transactions found in this range.</p>`
+  totalRows === 0
+    ? `<p class="muted">No transactions found in this range.</p>`
+    : job.batchId && waiting > 0
+      ? `<p><a class="button" href="/app/import/transactions/${escapeHtml(job.batchId)}">Review and import ${waiting} transaction${waiting === 1 ? "" : "s"}</a></p>`
+      : `<p class="muted">Everything found in this range is already in your book.</p>`
 }
 </div>`;
     }
@@ -26985,61 +27103,6 @@ ${logRows ? `<ul class="journal">${logRows}</ul>` : ""}
   }
 
   /**
-   * Merges one month's newly-fetched rows into the job's one accumulating
-   * `gcw_import_batches` row -- the exact same staging table PR #156 built,
-   * never a second pipeline -- deduping by SimpleFIN transaction id against
-   * every row already merged in from an earlier month this same job
-   * processed (belt-and-suspenders on top of the calendar-month windows,
-   * which should not overlap, same reasoning as `stageBankLinkSync`'s own
-   * cross-chunk dedup). The batch is created lazily on whichever month
-   * first finds a real row, same "stage lazily" convention
-   * `stageBankLinkSync` already uses -- a job that finds nothing across
-   * every month never creates an empty batch at all.
-   */
-  private mergeBackfillMonthRows(
-    bookId: string,
-    target: AccountRow,
-    job: BackfillJob,
-    newRows: readonly ImportRow[],
-  ): string {
-    let existingRows: ImportRow[] = [];
-    if (job.batchId) {
-      const existingBatch = this.stagedImport(job.batchId, bookId);
-      if (existingBatch) {
-        try {
-          existingRows = decodeImportRows(existingBatch.payload);
-        } catch {
-          existingRows = [];
-        }
-      }
-    }
-    const seen = new Set(
-      existingRows.map((row) => row.reference).filter((reference) => reference),
-    );
-    const merged = existingRows.slice();
-    for (const row of newRows) {
-      if (row.reference && seen.has(row.reference)) continue;
-      if (row.reference) seen.add(row.reference);
-      merged.push(row);
-    }
-    if (job.batchId) {
-      updateImportBatchPayload(this.sql, job.batchId, bookId, encodeImportRows(merged));
-      return job.batchId;
-    }
-    const newBatchId = newGuid();
-    deleteStaleImportBatches(this.sql, bookId, isoAfterSeconds(-24 * 60 * 60));
-    insertImportBatch(this.sql, {
-      id: newBatchId,
-      bookId,
-      targetAccountGuid: target.guid,
-      source: "simplefin",
-      payload: encodeImportRows(merged),
-      createdAt: nowIso(),
-    });
-    return newBatchId;
-  }
-
-  /**
    * Processes exactly one month -- the real request this whole page's
    * `hx-trigger="load"` chain is built to drive, one real HTTP round trip
    * at a time, never a server-side loop over many months in one Worker
@@ -27148,10 +27211,16 @@ ${logRows ? `<ul class="journal">${logRows}</ul>` : ""}
           job.batchId,
         );
       } else {
-        const batchId =
-          outcome.rows.length > 0
-            ? this.mergeBackfillMonthRows(bookId, target, job, outcome.rows)
-            : job.batchId;
+        let batchId = job.batchId;
+        if (outcome.rows.length > 0) {
+          await this.queueBankRows(bookId, link, outcome.rows);
+          batchId = this.stageWaitingBankRows(
+            bookId,
+            link,
+            target,
+            job.batchId,
+          ).batchId;
+        }
         recordBackfillMonthResult(
           this.sql,
           job,

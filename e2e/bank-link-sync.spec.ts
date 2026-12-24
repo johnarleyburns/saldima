@@ -532,12 +532,10 @@ test("bank-link backfill: real click path -- a normal sync misses older history,
     await page.getByRole("link", { name: /Review and import/ }).click();
 
     await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
-    // Both transactions come back from the wider range, but the one
-    // already imported is flagged, not silently re-imported.
-    await expect(page.getByRole("cell", { name: "E2E Old Supplies" })).toBeVisible();
-    await expect(page.getByRole("cell", { name: "E2E Coffee Roasters" })).toBeVisible();
-    await expect(page.getByText("1 possible duplicate")).toBeVisible();
-    await page.getByRole("button", { name: /Import \d+ transaction/ }).click();
+    // The bank reports both again, but the one already imported is known by
+    // its id and not offered a second time.
+    await expect(page.getByText("E2E Coffee Roasters")).toHaveCount(0);
+    await page.getByRole("button", { name: "Import 1 transaction" }).click();
 
     await expect(page.getByRole("heading", { name: "Journal" })).toBeVisible();
     await expect(page.getByText("E2E Old Supplies")).toBeVisible();

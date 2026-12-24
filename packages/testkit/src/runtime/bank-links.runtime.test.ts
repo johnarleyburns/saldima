@@ -1335,7 +1335,10 @@ describe("SimpleFIN bank-account linking: dedup holds across every sync path", (
     const secondMappingHtml = await (
       await request(stub, secondLocation, { headers: { cookie } })
     ).text();
-    expect(secondMappingHtml).toContain("1 possible duplicate");
+    // Already imported, so not offered at all, rather than flagged.
+    expect(secondMappingHtml).toContain("Overlap Widget B");
+    expect(secondMappingHtml).not.toContain("Overlap Widget A</");
+    expect(secondMappingHtml).toContain("Import 1 transaction<");
     const committedSecond = await form(stub, secondLocation, cookie, {
       default_account: sales,
       category_0: sales,
@@ -1399,26 +1402,9 @@ describe("SimpleFIN bank-account linking: dedup holds across every sync path", (
     const today = new Date().toISOString().slice(0, 10);
     const from = new Date(Date.now() - 400 * 86400 * 1000).toISOString().slice(0, 10);
     const { finalHtml } = await runBackfill(stub, cookie, linkId, from, today);
-    const batchId = /\/app\/import\/transactions\/([0-9a-f]{32})/.exec(finalHtml)?.[1];
-    if (!batchId) throw new Error("missing batch id");
-    const mappingHtml = await (
-      await request(stub, `/app/import/transactions/${batchId}`, {
-        headers: { cookie },
-      })
-    ).text();
-    expect(mappingHtml).toContain("1 possible duplicate");
-    const committedBackfill = await form(
-      stub,
-      `/app/import/transactions/${batchId}`,
-      cookie,
-      { default_account: sales, category_0: sales },
-    );
-    // The only staged row is a possible duplicate and the checkbox was not
-    // ticked, so nothing new is selected to commit.
-    expect(committedBackfill.status).toBe(200);
-    expect(await committedBackfill.text()).toContain(
-      "Every row looks like a duplicate",
-    );
+    // Nothing new was found, and the page says so instead of offering it again.
+    expect(finalHtml).toContain("already in your book");
+    expect(finalHtml).not.toContain("Review and import");
 
     const journalHtml = await (
       await request(stub, "/app/journal", { headers: { cookie } })
