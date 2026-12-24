@@ -1,151 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /// <reference types="@cloudflare/vitest-plugin/types" />
-import { env, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runDeletionFollowUps } from "../../../../apps/web/src/backup-schedule.ts";
-import { tenantGatewayClientId } from "../../../../apps/web/src/mcp-gateway-shared.ts";
-import type { KvNamespaceLike } from "../../../../apps/web/src/ports/cloudflare-kv.ts";
 import { readBookXmlText } from "../../../../packages/gnucash/src/index.ts";
 import { expectMatchesContract } from "../companion-contract.ts";
-import { mcpClient } from "./mcp-client.ts";
-import { request, setUpVerifiedOwnerWithSecret } from "./mcp-oauth-helpers.ts";
+import { type Account, account, askToDelete, PASSWORD } from "./deletion-account.ts";
 
-interface NamespaceLike {
-  idFromName(name: string): unknown;
-  get(id: unknown): { fetch(request: Request): Promise<Response> };
-}
-declare module "cloudflare:test" {
-  interface ProvidedEnv {
-    BOOK: NamespaceLike;
-    KV: KvNamespaceLike;
-    PROVISION_SECRET: string;
-  }
-}
-interface SqlLike {
-  exec(query: string, ...bindings: unknown[]): { toArray(): unknown[] };
-}
-
-const PASSWORD = "correct horse battery staple";
 const DAY = 24 * 60 * 60 * 1000;
 
 beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => undefined));
 afterEach(() => vi.restoreAllMocks());
-
-/** A signed-in owner with an app connection, a mailbox and a stand-in Stripe. */
-async function account(name: string, flag = "on") {
-  const host = `${name}.saldima.com`;
-  const tenantId = `tenant-${name}`;
-  const email = `${name}@example.test`;
-  const stub = env.BOOK.get(env.BOOK.idFromName(tenantId));
-  const mail: Array<{ to: string; subject: string; text: string }> = [];
-  const stripe: string[] = [];
-  const fault = { mail: false, stripe: 0 };
-  const inside = <T>(run: (sql: SqlLike, instance: { env: object }) => T): Promise<T> =>
-    runInDurableObject(stub as never, (instance: unknown, state: unknown) =>
-      run((state as { storage: { sql: SqlLike } }).storage.sql, instance as never),
-    ) as Promise<T>;
-  await inside((_sql, instance) => {
-    instance.env = {
-      ...instance.env,
-      ACCOUNT_DELETION: flag,
-      STRIPE_SECRET_KEY: "sk_test",
-      APP_ORIGIN: "https://saldima.com",
-      EMAIL: {
-        send: async (message: (typeof mail)[number]) => {
-          if (fault.mail) throw new Error("smtp down");
-          mail.push(message);
-        },
-      },
-      FETCH: async (url: string, init?: RequestInit) => {
-        stripe.push(`${init?.method ?? "GET"} ${url}`);
-        return new Response("{}", { status: fault.stripe || 200 });
-      },
-    };
-  });
-  await env.KV.put(`host:${host}`, tenantId);
-  await env.KV.put(`tenant:${tenantId}`, JSON.stringify({ name, host, email }));
-  const { cookie } = await setUpVerifiedOwnerWithSecret(stub, email, Date.now(), host);
-  const send = (path: string, init: RequestInit = {}) =>
-    request(stub, path, init, host);
-  const internal = (path: string, body: object) =>
-    send(path, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${env.PROVISION_SECRET}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
-  const userId = await inside((sql) =>
-    String((sql.exec("SELECT id FROM gcw_users").toArray()[0] as { id: string }).id),
-  );
-  const { access_token: token } = (await (
-    await internal("/internal/mcp-gateway/issue-token", {
-      userId,
-      clientId: tenantGatewayClientId("saldima-ios"),
-      scope: "mcp",
-    })
-  ).json()) as { access_token: string };
-  const form = (path: string, values: Record<string, string>, headers = {}) =>
-    send(path, {
-      method: "POST",
-      headers: {
-        cookie,
-        "content-type": "application/x-www-form-urlencoded",
-        ...headers,
-      },
-      body: new URLSearchParams(values),
-    });
-  return {
-    host,
-    tenantId,
-    email,
-    mail,
-    stripe,
-    fault,
-    inside,
-    send,
-    internal,
-    form,
-    app: mcpClient(
-      {
-        fetch: (sent: Request) =>
-          stub.fetch(
-            new Request(sent.url.replace(/^https?:\/\/[^/]+/, `https://${host}`), sent),
-          ),
-      },
-      token,
-    ),
-    page: (path: string) => send(path, { headers: { cookie } }),
-    ping: async () =>
-      (
-        await send("/mcp", {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
-        })
-      ).status,
-    undoLink: () =>
-      /\/app\/account\/undo\?token=(\S+)/.exec(mail.at(-1)?.text ?? "")?.[1] ?? "",
-    /** Everything the owner has, to prove a request removes none of it. */
-    contents: () =>
-      inside((sql) =>
-        [
-          "SELECT * FROM gcw_users",
-          "SELECT * FROM gcw_books",
-          "SELECT kind FROM gcw_credentials",
-        ].map((query) => sql.exec(query).toArray()),
-      ),
-  };
-}
-
-type Account = Awaited<ReturnType<typeof account>>;
-const askToDelete = (t: Account, confirm = "DELETE", password = PASSWORD) =>
-  t.form("/app/settings/delete-account", { confirm, password });
 
 describe("the export link", () => {
   it("downloads the whole book once, without a subscription", async () => {
@@ -260,6 +126,21 @@ describe("asking to delete the account", () => {
     expect(await t.ping()).toBe(401);
   });
 
+  it("is refused for the public demo, which anyone can open", async () => {
+    for (const setting of ["DEMO_HOST", "REVIEWER_DEMO_HOST"]) {
+      const name = `del-${setting === "DEMO_HOST" ? "demo" : "reviewer"}`;
+      const t = await account(name, "on", undefined, {
+        [setting]: `${name}.saldima.com`,
+      });
+      expect(
+        await t.app.refused("delete_saldima_account", { confirm: "DELETE" }),
+      ).toMatchObject({ code: "conflict" });
+      expect((await askToDelete(t)).status).toBe(409);
+      expect(await t.ping()).toBe(200);
+      expect(await env.KV.get(`deletion:${t.tenantId}`)).toBeNull();
+    }
+  });
+
   it("is not there while switched off", async () => {
     const t = await account("del-off", "off");
     expect(await (await t.page("/app/settings")).text()).not.toContain(
@@ -321,6 +202,27 @@ describe("what it asks of others", () => {
     expect(t.stripe).toHaveLength(3);
     expect(t.mail).toHaveLength(1);
     expect(t.mail[0]?.text).toContain(`https://${t.host}/app/account/undo?token=`);
+    const undone = await t.form("/app/account/undo", { token: t.undoLink() });
+    expect(undone.status).toBe(200);
+  });
+
+  it("gives the full seven days from an email that went out late", async () => {
+    const t = await account("del-late-mail");
+    t.fault.mail = true;
+    await askToDelete(t);
+    await t.inside((sql) =>
+      sql.exec(
+        "UPDATE gcw_account_deletion SET purge_after = '2026-01-01T00:00:00.000Z'",
+      ),
+    );
+    t.fault.mail = false;
+    await runDeletionFollowUps(env as never);
+    const row = await t.inside(
+      (sql) => sql.exec("SELECT purge_after FROM gcw_account_deletion").toArray()[0],
+    );
+    const purgeAfter = (row as { purge_after: string }).purge_after;
+    expect(Date.parse(purgeAfter) - Date.now()).toBeGreaterThan(7 * DAY - 60_000);
+    expect(t.mail[0]?.subject).toContain(purgeAfter.slice(0, 10));
     const undone = await t.form("/app/account/undo", { token: t.undoLink() });
     expect(undone.status).toBe(200);
   });

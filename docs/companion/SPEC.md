@@ -327,14 +327,23 @@ has no delete path, and the audit log is kept forever. All three change.
 2. A Stripe subscription is cancelled at once. **Apple's cannot be cancelled by us**,
    so the app says so before deletion and opens Apple's subscription screen.
 3. After seven days the daily cron purges, in this order, and may safely be re-run:
-   primary R2 `tenants/<id>/`, the rotating backups, KV (`tenant:`, `host:`, `email:`,
-   `passkey:`, `stripe:customer:`, `apple:otid:`), then `storage.deleteAll()` in the
+   primary R2 `tenants/<storage id>/`, the rotating backups, KV (`tenant:`, `host:`, `email:`,
+   `passkey:`, `stripe:customer:`, `apple:otid:`), the address claim and the gateway's own
+   rows, then `storage.deleteAll()` in the
    Book DO. Then it sends the confirmation email and records completion.
 4. **Archive:** the main app keeps its write-only adapter. A second, very small Worker,
    `saldima-eraser`, has delete rights on the archive bucket and nothing else to do. It
-   deletes `monthly/*/tenants/<id>/` only for ids whose deletion record is more than
-   seven days old. An error in the main app still cannot erase the archive.
+   deletes `monthly/*/tenants/<storage id>/` only for ids whose deletion record (KV
+   `erase:<storage id>`, written by the purge) is more than seven days old. An error in
+   the main app still cannot erase the archive.
+
+   **The storage id is not the tenant id.** Files are kept under the Book object's own
+   id, 64 hex characters; KV uses `tenant-` plus 32 hex. Looking for files under the
+   tenant id finds nothing and reports success.
 5. What remains: a salted hash of the tenant id and the date. No personal data.
+6. The purge waits for the undo email to have gone out and for any card subscription to
+   be ended. A late email restarts the seven days. The shared demo accounts cannot be
+   deleted.
 
 The purge changes the "never delete primary data" rule in `CLAUDE.md` for this one
 case, so J turns it on (`OWNER-TASKS.md`).

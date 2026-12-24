@@ -3,7 +3,8 @@
 /**
  * Closing an account (`docs/companion/SPEC.md` section 9). Asking locks it at
  * once and starts a seven-day wait, during which an emailed link undoes it.
- * Nothing in this module removes any of the customer's data.
+ * Nothing in this module removes any of the customer's data;
+ * `account-purge.ts` does, once the wait is over.
  */
 
 import { escapeHtml, newSessionToken, sha256Hex } from "./auth.ts";
@@ -14,7 +15,7 @@ import {
   noteDeletionEmail,
   noteStripeCancelled,
   readDeletion,
-  replaceUndoHash,
+  restartWait,
 } from "./data-access/account-deletion.ts";
 import type { ProvisionEmail } from "./provision.ts";
 import { isoFromEpochMs } from "./time/system-clock.ts";
@@ -24,6 +25,21 @@ export const UNDO_PATH = "/app/account/undo";
 
 /** How the daily job finds accounts that are waiting. */
 export const deletionKey = (tenantId: string): string => `deletion:${tenantId}`;
+
+/** Written just before the book is emptied, and gone once that is finished. */
+export interface WipeNote {
+  readonly storageId: string;
+  readonly email: string;
+  readonly requestedAt: string;
+  readonly startedAt: string;
+  readonly applePays: boolean;
+}
+
+/** What `deletionKey` holds. */
+export interface DeletionMarker {
+  readonly host: string;
+  readonly wipe?: WipeNote;
+}
 
 export interface DeletionDeps {
   readonly sql: Parameters<typeof readDeletion>[0];
@@ -45,7 +61,8 @@ export function openWhileLocked(pathname: string): boolean {
     pathname === UNDO_PATH ||
     pathname === "/internal/billing" ||
     pathname === "/internal/apple/refresh" ||
-    pathname === "/internal/deletion/tick"
+    pathname === "/internal/deletion/tick" ||
+    pathname.startsWith("/internal/purge/")
   );
 }
 
@@ -78,16 +95,19 @@ export async function finishRequest(
   applePays: boolean,
   undoToken?: string,
 ): Promise<void> {
-  const row = readDeletion(deps.sql);
+  let row = readDeletion(deps.sql);
   if (!row) return;
   if (!row.emailSent) {
     try {
       if (!deps.email) throw new Error("no email sender is configured");
       let token = undoToken;
       if (!token) {
-        // Only the hash was kept, so a second try needs a new link.
+        // Only the hash was kept, so a second try needs a new link. The seven
+        // days start again too: until now there was no way to undo.
         token = await newSessionToken();
-        replaceUndoHash(deps.sql, await sha256Hex(token));
+        const purgeAfter = isoFromEpochMs(deps.nowMs + DELETION_WAIT_MS);
+        restartWait(deps.sql, await sha256Hex(token), purgeAfter);
+        row = { ...row, purgeAfter };
       }
       await deps.email.send({
         to: row.email,
@@ -98,11 +118,14 @@ export async function finishRequest(
       console.error("deletion_email_failed", error);
     }
   }
-  if (!row.stripeCancelled) {
+  // Asked once more when the wait is over, in case a payment that was already
+  // under way started a subscription after the first time.
+  if (!row.stripeCancelled || row.purgeAfter <= isoFromEpochMs(deps.nowMs)) {
     try {
       await cancelStripe(deps, stripe);
-      noteStripeCancelled(deps.sql);
+      noteStripeCancelled(deps.sql, true);
     } catch (error) {
+      noteStripeCancelled(deps.sql, false);
       console.error("deletion_stripe_cancel_failed", error);
     }
   }

@@ -123,10 +123,38 @@ export function noteDeletionEmail(sql: SqlLike): void {
   sql.exec("UPDATE gcw_account_deletion SET email_sent = 1 WHERE id = 1");
 }
 
-export function replaceUndoHash(sql: SqlLike, undoHash: string): void {
-  sql.exec("UPDATE gcw_account_deletion SET undo_hash = ? WHERE id = 1", undoHash);
+export function restartWait(sql: SqlLike, undoHash: string, purgeAfter: string): void {
+  sql.exec(
+    "UPDATE gcw_account_deletion SET undo_hash = ?, purge_after = ? WHERE id = 1",
+    undoHash,
+    purgeAfter,
+  );
 }
 
-export function noteStripeCancelled(sql: SqlLike): void {
-  sql.exec("UPDATE gcw_account_deletion SET stripe_cancelled = 1 WHERE id = 1");
+/** Where else the people in this book are mentioned. */
+export function readPeople(sql: SqlLike): {
+  readonly emails: readonly string[];
+  readonly passkeyHandles: readonly string[];
+} {
+  const column = (query: string) =>
+    sql
+      .exec(query)
+      .toArray()
+      .map((row) => String((row as { value: unknown }).value));
+  return {
+    emails: column("SELECT email AS value FROM gcw_users"),
+    passkeyHandles: column("SELECT user_handle AS value FROM gcw_passkey_users"),
+  };
+}
+
+/** Frees an address, if this account is the one holding it. */
+export function releaseHostClaim(sql: SqlLike, tenantId: string): void {
+  sql.exec("DELETE FROM gcw_host_claims WHERE tenant_id = ?", tenantId);
+}
+
+export function noteStripeCancelled(sql: SqlLike, cancelled: boolean): void {
+  sql.exec(
+    "UPDATE gcw_account_deletion SET stripe_cancelled = ? WHERE id = 1",
+    cancelled ? 1 : 0,
+  );
 }
