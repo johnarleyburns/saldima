@@ -105,8 +105,11 @@ jobs:
         # A download that stalls would otherwise hold the job for its full limit.
         run: |
           for attempt in 1 2 3; do
-            timeout --kill-after=10 180 pnpm exec playwright install --with-deps ${{ matrix.browser }} && exit 0
+            timeout --kill-after=10 300 pnpm exec playwright install --with-deps ${{ matrix.browser }} && exit 0
             echo "browser install attempt ${attempt} failed or stalled"
+            # A stopped installer can live on and hold the lock the next one needs.
+            sudo pkill -9 apt-get || true
+            sudo dpkg --configure -a || true
           done
           exit 1
       - name: Playwright
