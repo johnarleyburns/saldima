@@ -108,8 +108,8 @@ async function book(name: string, options: { flag?: string; free?: boolean } = {
         body: "plan=yearly",
       }),
     log: () =>
-      inside((sql) =>
-        sql
+      inside((_sql, book) =>
+        (book as unknown as { sql: Sql }).sql
           .exec(
             "SELECT description FROM gcw_audit_log WHERE action = 'update_subscription'",
           )

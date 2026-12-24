@@ -4,6 +4,10 @@ interface ExecLike {
   exec(query: string, ...bindings: Array<string | number | null>): unknown;
 }
 
+interface SealLike extends ExecLike {
+  seal(text: string): string;
+}
+
 export interface SimplefinConnection {
   readonly id: string;
   readonly encryptedAccessUrl: string;
@@ -52,7 +56,7 @@ export interface BankLink {
 
 /** One claimed SimpleFIN Access URL, encrypted at rest. */
 export function insertSimplefinConnection(
-  sql: ExecLike,
+  sql: SealLike,
   connection: SimplefinConnection,
 ): void {
   sql.exec(
@@ -62,7 +66,7 @@ export function insertSimplefinConnection(
     connection.id,
     connection.encryptedAccessUrl,
     connection.createdAt,
-    connection.accounts ? JSON.stringify(connection.accounts) : null,
+    connection.accounts ? sql.seal(JSON.stringify(connection.accounts)) : null,
     connection.setupTokenHash ?? null,
   );
 }
@@ -84,7 +88,7 @@ export function deleteSimplefinConnectionIfOrphaned(sql: ExecLike, id: string): 
 }
 
 /** One (connection, SimpleFIN account) -> target Saldima account pairing. */
-export function insertBankLink(sql: ExecLike, link: BankLink): void {
+export function insertBankLink(sql: SealLike, link: BankLink): void {
   sql.exec(
     `INSERT INTO gcw_bank_links
      (id, book_id, connection_id, simplefin_account_id, simplefin_account_name,
@@ -94,7 +98,7 @@ export function insertBankLink(sql: ExecLike, link: BankLink): void {
     link.bookId,
     link.connectionId,
     link.simplefinAccountId,
-    link.simplefinAccountName,
+    sql.seal(link.simplefinAccountName),
     link.targetAccountGuid,
     link.lastSyncedAt,
     link.earliestSyncedAt,
@@ -176,13 +180,13 @@ export function updateBankLinkCheckedAt(
 }
 
 export function updateSimplefinConnectionAccounts(
-  sql: ExecLike,
+  sql: SealLike,
   id: string,
   accounts: Readonly<Record<string, string>>,
 ): void {
   sql.exec(
     "UPDATE gcw_simplefin_connections SET accounts = ? WHERE id = ?",
-    JSON.stringify(accounts),
+    sql.seal(JSON.stringify(accounts)),
     id,
   );
 }

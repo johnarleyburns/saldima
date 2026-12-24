@@ -31,8 +31,7 @@ function withSql(name: string, body: (sql: Sql) => void): Promise<void> {
   const stub = env.BOOK.get(env.BOOK.idFromName(name));
   return runInDurableObject(
     stub as unknown as Parameters<typeof runInDurableObject>[0],
-    (_instance: unknown, state: unknown) =>
-      body((state as { storage: { sql: Sql } }).storage.sql),
+    (instance: unknown) => body((instance as { sql: Sql }).sql),
   );
 }
 

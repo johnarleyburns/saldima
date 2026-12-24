@@ -59,7 +59,10 @@ relevant plan.
   TOTP credentials, staged bank-import batches) in its own SQLite; every
   account/transaction/split lives in R2 as an **encrypted, versioned**
   object per book (`tenants/<tenantId>/books/<bookId>/<timestamp>-<nonce>.gnucash.gz.enc`,
-  AES-256-GCM, key derived from `MASTER_KEY` + tenant). Opening a book
+  AES-256-GCM, key derived from `MASTER_KEY` + tenant). Money details in the
+  live database are sealed too: write them with `sql.seal()` and list the
+  column in `sealed-sql.ts`; `storage-at-rest.runtime.test.ts` dumps the raw
+  database to check. Opening a book
   downloads and decrypts its latest version into the DO's in-memory working
   copy (cached for the DO's lifetime); every save re-encrypts and writes a
   _new_ version rather than overwriting, pruned to the most recent 30 so

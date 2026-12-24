@@ -4,6 +4,10 @@ interface ExecLike {
   exec(query: string, ...bindings: Array<string | number | null>): unknown;
 }
 
+interface SealLike extends ExecLike {
+  seal(text: string): string;
+}
+
 /**
  * A QuickBooks Desktop `.iif` upload staged between the upload screen and
  * the preview/confirm screen (`apps/web/src/book.ts`'s
@@ -23,12 +27,12 @@ export interface StagedIifImport {
   readonly createdAt: string;
 }
 
-export function insertIifImportBatch(sql: ExecLike, batch: StagedIifImport): void {
+export function insertIifImportBatch(sql: SealLike, batch: StagedIifImport): void {
   sql.exec(
     `INSERT INTO gcw_iif_imports (id, book_id, payload, created_at) VALUES (?, ?, ?, ?)`,
     batch.id,
     batch.bookId,
-    batch.payload,
+    sql.seal(batch.payload),
     batch.createdAt,
   );
 }

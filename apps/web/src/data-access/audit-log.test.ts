@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest";
 import {
   AUDIT_ACTIONS,
   type AuditLogEntry,
+  type AuditLogRow,
   buildAuditLogQuery,
   insertAuditLogEntry,
+  readAuditLog,
 } from "./audit-log.ts";
 
 class FakeSql {
@@ -15,6 +17,9 @@ class FakeSql {
     [];
   exec(query: string, ...bindings: Array<string | number | null>): void {
     this.calls.push({ query, bindings });
+  }
+  seal(text: string): string {
+    return `sealed ${text}`;
   }
 }
 
@@ -44,7 +49,7 @@ describe("insertAuditLogEntry", () => {
       null, // actor_client_id: null for a human session
       "owner@example.test",
       "create_account",
-      baseEntry.description,
+      `sealed ${baseEntry.description}`,
       baseEntry.refGuid,
     ]);
   });
@@ -70,7 +75,7 @@ describe("insertAuditLogEntry", () => {
       "client-1",
       "Claude Desktop (MCP)",
       "create_account",
-      baseEntry.description,
+      `sealed ${baseEntry.description}`,
       baseEntry.refGuid,
     ]);
   });
@@ -110,15 +115,6 @@ describe("buildAuditLogQuery", () => {
     expect(bindings).toEqual(["book-1", "%alice%", 100, 0]);
   });
 
-  it("adds a substring free-text filter against the description", () => {
-    const { sql, bindings } = buildAuditLogQuery({
-      bookId: "book-1",
-      text: "Checking",
-    });
-    expect(sql).toContain("description LIKE ? ESCAPE '\\'");
-    expect(bindings).toEqual(["book-1", "%Checking%", 100, 0]);
-  });
-
   it("adds an exact ref_guid filter for one transaction's audit history", () => {
     const { sql, bindings } = buildAuditLogQuery({
       bookId: "book-1",
@@ -128,8 +124,8 @@ describe("buildAuditLogQuery", () => {
     expect(bindings).toEqual(["book-1", "tx-guid-1", 100, 0]);
   });
 
-  it("escapes literal %, _ and \\ in a free-text filter so they match literally", () => {
-    const { bindings } = buildAuditLogQuery({ bookId: "book-1", text: "50%_off" });
+  it("escapes literal %, _ and \\ in the actor filter so they match literally", () => {
+    const { bindings } = buildAuditLogQuery({ bookId: "book-1", actor: "50%_off" });
     expect(bindings).toEqual(["book-1", "%50\\%\\_off%", 100, 0]);
   });
 
@@ -138,26 +134,61 @@ describe("buildAuditLogQuery", () => {
       bookId: "book-1",
       action: "create_transaction",
       actor: "bob",
-      text: "rent",
       limit: 10,
       offset: 20,
     });
     expect(sql).toContain("action = ?");
     expect(sql).toContain("actor_label LIKE ?");
-    expect(sql).toContain("description LIKE ?");
-    expect(bindings).toEqual([
-      "book-1",
-      "create_transaction",
-      "%bob%",
-      "%rent%",
-      10,
-      20,
-    ]);
+    expect(bindings).toEqual(["book-1", "create_transaction", "%bob%", 10, 20]);
   });
 
   it("always scopes to one book even with no other filters", () => {
     const { bindings } = buildAuditLogQuery({ bookId: "tenant-book-42" });
     expect(bindings[0]).toBe("tenant-book-42");
+  });
+});
+
+describe("readAuditLog", () => {
+  const rows = ["Rent paid", "Lunch", "RENT refund", "Rental car"].map(
+    (description) => ({ description }) as AuditLogRow,
+  );
+  const reader = () => {
+    const calls: unknown[][] = [];
+    return {
+      calls,
+      exec(query: string, ...bindings: unknown[]) {
+        calls.push([query, ...bindings]);
+        return rows;
+      },
+    };
+  };
+
+  it("matches text itself, whatever the case, because descriptions are sealed", () => {
+    const sql = reader();
+    const found = readAuditLog(sql, { bookId: "b", text: "rent" });
+    expect(found.map((row) => row.description)).toEqual([
+      "Rent paid",
+      "RENT refund",
+      "Rental car",
+    ]);
+    // Every row is read, so an old match is never cut off by the page size.
+    expect(sql.calls[0]?.slice(-2)).toEqual([-1, 0]);
+  });
+
+  it("pages over the matches, not over all rows", () => {
+    const page = readAuditLog(reader(), {
+      bookId: "b",
+      text: "rent",
+      limit: 1,
+      offset: 1,
+    });
+    expect(page.map((row) => row.description)).toEqual(["RENT refund"]);
+  });
+
+  it("leaves paging to the database without text", () => {
+    const sql = reader();
+    readAuditLog(sql, { bookId: "b", limit: 5, offset: 10 });
+    expect(sql.calls[0]?.slice(-2)).toEqual([5, 10]);
   });
 });
 

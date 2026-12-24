@@ -79,23 +79,20 @@ describe("AUDIT_LOG_EXPORT_LIMIT", () => {
     expect(AUDIT_LOG_EXPORT_LIMIT).toBeGreaterThan(200);
   });
 
-  it("combined with buildAuditLogQuery, honors every actor/action/text filter the HTML page supports while requesting the full export limit from offset 0 -- exactly the call book.ts's export route makes", () => {
+  it("combined with buildAuditLogQuery, honors every actor/action filter the HTML page supports while requesting the full export limit from offset 0 -- exactly the call book.ts's export route makes", () => {
     const { sql, bindings } = buildAuditLogQuery({
       bookId: "book-1",
       action: "void_transaction",
       actor: "alice",
-      text: "rent",
       limit: AUDIT_LOG_EXPORT_LIMIT,
       offset: 0,
     });
     expect(sql).toContain("action = ?");
     expect(sql).toContain("actor_label LIKE ?");
-    expect(sql).toContain("description LIKE ?");
     expect(bindings).toEqual([
       "book-1",
       "void_transaction",
       "%alice%",
-      "%rent%",
       AUDIT_LOG_EXPORT_LIMIT,
       0,
     ]);

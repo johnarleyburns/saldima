@@ -4,6 +4,10 @@ interface ExecLike {
   exec(query: string, ...bindings: Array<string | number | null>): unknown;
 }
 
+interface SealLike extends ExecLike {
+  seal(text: string): string;
+}
+
 export interface StagedImport {
   readonly id: string;
   readonly bookId: string;
@@ -16,7 +20,7 @@ export interface StagedImport {
 }
 
 /** Imports are staged between upload and the mapping screen. */
-export function insertImportBatch(sql: ExecLike, batch: StagedImport): void {
+export function insertImportBatch(sql: SealLike, batch: StagedImport): void {
   sql.exec(
     `INSERT INTO gcw_import_batches
      (id, book_id, target_account_guid, source, payload, created_at, link_id)
@@ -25,7 +29,7 @@ export function insertImportBatch(sql: ExecLike, batch: StagedImport): void {
     batch.bookId,
     batch.targetAccountGuid,
     batch.source,
-    batch.payload,
+    sql.seal(batch.payload),
     batch.createdAt,
     batch.linkId ?? null,
   );
@@ -41,14 +45,14 @@ export function insertImportBatch(sql: ExecLike, batch: StagedImport): void {
  * being lost along with the in-memory accumulator.
  */
 export function updateImportBatchPayload(
-  sql: ExecLike,
+  sql: SealLike,
   id: string,
   bookId: string,
   payload: string,
 ): void {
   sql.exec(
     "UPDATE gcw_import_batches SET payload = ? WHERE id = ? AND book_id = ?",
-    payload,
+    sql.seal(payload),
     id,
     bookId,
   );

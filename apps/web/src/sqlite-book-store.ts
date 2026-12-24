@@ -77,6 +77,8 @@ export interface BookSqlCursor {
 
 export interface BookSqlLike {
   exec(query: string, ...bindings: Array<string | number | null>): BookSqlCursor;
+  /** Encrypts text for storage (`sealed-sql.ts`); reads come back opened. */
+  seal(text: string): string;
   /**
    * Durable Object SQLite forbids raw BEGIN/COMMIT; `Book` supplies its
    * storage's transactionSync here so multi-statement writes stay atomic
@@ -338,15 +340,56 @@ function inTransaction<T>(sql: BookSqlLike, fn: () => T): T {
 }
 
 function rowsOf<T>(sql: BookSqlLike, query: string, ...bindings: SqlValue[]): T[] {
-  return sql.exec(query, ...bindings).toArray() as unknown as T[];
+  return sql
+    .exec(query, ...bindings)
+    .toArray()
+    .map(withQuantity) as unknown as T[];
 }
 
 function* iterateCursor(cursor: BookSqlCursor): Generator<Record<string, unknown>> {
   if (typeof cursor[Symbol.iterator] === "function") {
-    for (const row of cursor as Iterable<Record<string, unknown>>) yield row;
+    for (const row of cursor as Iterable<Record<string, unknown>>) {
+      yield withQuantity(row);
+    }
     return;
   }
-  for (const row of cursor.toArray()) yield row;
+  for (const row of cursor.toArray()) yield withQuantity(row);
+}
+
+/**
+ * A split's quantity nearly always equals its value. Sealing it twice would
+ * double the work on every row, so an equal one is stored as this mark.
+ */
+const SAME_AS_VALUE = "=";
+
+function withQuantity(row: Record<string, unknown>): Record<string, unknown> {
+  if (row.quantity_num === SAME_AS_VALUE) row.quantity_num = row.value_num;
+  if (row.s_quantity_num === SAME_AS_VALUE) row.s_quantity_num = row.s_value_num;
+  if (row.void_former_quantity_num === SAME_AS_VALUE) {
+    row.void_former_quantity_num = row.void_former_value_num;
+  }
+  if (row.s_void_former_quantity_num === SAME_AS_VALUE) {
+    row.s_void_former_quantity_num = row.s_void_former_value_num;
+  }
+  return row;
+}
+
+function sealOrNull(sql: BookSqlLike, text: string | null): string | null {
+  return text === null ? null : sql.seal(text);
+}
+
+/** `value_num, value_den, quantity_num, quantity_den` as stored. */
+function sealedAmounts(
+  sql: BookSqlLike,
+  value: Money,
+  quantity: Money,
+): [string, string, string, string] {
+  return [
+    sql.seal(value.num.toString()),
+    value.denom.toString(),
+    quantity.num === value.num ? SAME_AS_VALUE : sql.seal(quantity.num.toString()),
+    quantity.denom.toString(),
+  ];
 }
 
 function asString(value: unknown): string {
@@ -395,10 +438,6 @@ function serializeAttributes(attributes: Readonly<Record<string, string>>): stri
     out += ` ${key}="${value}"`;
   }
   return out;
-}
-
-function moneyRaw(value: Money): [string, string] {
-  return [value.num.toString(), value.denom.toString()];
 }
 
 function readMoney(num: unknown, denom: unknown): Money {
@@ -724,7 +763,7 @@ export async function importPlainXmlToSqlite(
         stagingId,
         accountOrd++,
         guid,
-        childText(node, "name"),
+        sql.seal(childText(node, "name")),
         childText(node, "type"),
         seen.has("parent") && childText(node, "parent")
           ? childText(node, "parent")
@@ -732,8 +771,8 @@ export async function importPlainXmlToSqlite(
         commoditySpace,
         commodityId,
         commodityScu,
-        childText(node, "code"),
-        childText(node, "description"),
+        sql.seal(childText(node, "code")),
+        sql.seal(childText(node, "description")),
         null,
         null,
         0,
@@ -873,10 +912,10 @@ export async function importPlainXmlToSqlite(
       txGuid,
       txHasCurrency ? txCurrencySpace : null,
       txHasCurrency ? txCurrencyId : null,
-      txNum,
+      sql.seal(txNum),
       txDatePosted,
       txDateEntered,
-      txDescription,
+      sql.seal(txDescription),
       null,
       null,
       null,
@@ -897,12 +936,11 @@ export async function importPlainXmlToSqlite(
         split.guid,
         txGuid,
         split.accountGuid,
-        split.memo,
+        sql.seal(split.memo),
         split.action,
         split.reconcileState,
         split.reconcileDate,
-        ...moneyRaw(split.value),
-        ...moneyRaw(split.quantity),
+        ...sealedAmounts(sql, split.value, split.quantity),
         null,
         null,
         null,
@@ -1239,7 +1277,7 @@ export async function importPlainXmlToSqlite(
           stagingId,
           accountGuid,
           day,
-          value.num.toString(),
+          sql.seal(value.num.toString()),
           value.den.toString(),
         ]);
       }
@@ -1424,6 +1462,8 @@ export class SqliteBookDocument extends GncXmlDocument {
   } | null = null;
   private closingGuidCache: Set<string> | null = null;
   private bookGuidCache: string | null = null;
+  /** Totals already added up, by account and day; emptied by any change. */
+  private readonly balanceCache = new Map<string, Money>();
   private transactionDepth = 0;
 
   constructor(
@@ -1442,6 +1482,12 @@ export class SqliteBookDocument extends GncXmlDocument {
       this.transactionDepth += 1;
       try {
         return fn();
+      } catch (error) {
+        // The rows roll back, so nothing read meanwhile may be kept.
+        this.accountsCache = null;
+        this.closingGuidCache = null;
+        this.balanceCache.clear();
+        throw error;
       } finally {
         this.transactionDepth -= 1;
       }
@@ -1774,15 +1820,15 @@ export class SqliteBookDocument extends GncXmlDocument {
       this.bookId,
       this.maxOrd("gcw_lb_accounts") + 1,
       guid,
-      input.name,
+      this.sql.seal(input.name),
       input.type,
       input.parentGuid,
       input.commodity.space,
       input.commodity.id,
       input.commodityScu ?? 100,
-      input.code ?? "",
-      input.description ?? "",
-      input.notes ?? null,
+      this.sql.seal(input.code ?? ""),
+      this.sql.seal(input.description ?? ""),
+      sealOrNull(this.sql, input.notes ?? null),
       input.color ?? null,
       input.hidden ? 1 : 0,
       input.placeholder ? 1 : 0,
@@ -1875,12 +1921,12 @@ export class SqliteBookDocument extends GncXmlDocument {
       `UPDATE gcw_lb_accounts
        SET name = ?, type = ?, parent_guid = ?, code = ?, description = ?, notes = ?, color = ?, hidden = ?, placeholder = ?, tax_related = ?, tax_us_code = ?, tax_us_payer_name_source = ?, tax_us_copy_number = ?, equity_type = ?, field_order = ?
        WHERE book_id = ? AND guid = ?`,
-      next.name,
+      this.sql.seal(next.name),
       next.type,
       next.parentGuid,
-      next.code,
-      next.description,
-      next.notes || null,
+      this.sql.seal(next.code),
+      this.sql.seal(next.description),
+      sealOrNull(this.sql, next.notes || null),
       next.color,
       next.hidden ? 1 : 0,
       next.placeholder ? 1 : 0,
@@ -2084,43 +2130,62 @@ export class SqliteBookDocument extends GncXmlDocument {
       filterBindings.push(toBound);
     }
     const needle = options.query.trim().toLowerCase();
-    filterParts.push(
-      `(instr(lower(t.description), ?) > 0 OR instr(lower(COALESCE(t.num, '')), ?) > 0 OR instr(lower(COALESCE(t.notes, '')), ?) > 0 OR EXISTS (
-        SELECT 1 FROM gcw_lb_splits s
-        LEFT JOIN gcw_lb_accounts a
-          ON a.book_id = s.book_id AND a.guid = s.account_guid
-        WHERE s.book_id = t.book_id AND s.tx_guid = t.guid
-          AND (instr(lower(s.memo), ?) > 0 OR instr(lower(COALESCE(a.name, '')), ?) > 0)
-      ))`,
-    );
-    filterBindings.push(needle, needle, needle, needle, needle);
-    if (options.limit === 0) {
-      const totalMatched = Number(
-        this.query<{ n: number }>(
-          `SELECT count(*) AS n FROM gcw_lb_transactions t WHERE ${filterParts.join(" AND ")}`,
-          ...filterBindings,
-        )[0]?.n ?? 0,
-      );
-      return { transactions: [], totalMatched };
+    // The text is sealed in the database, so it is matched here, row by row.
+    const bySplit = this.transactionsWithSplitText(needle);
+    const rows: TransactionRow[] = [];
+    let totalMatched = 0;
+    for (const raw of iterateCursor(
+      this.sql.exec(
+        `SELECT ${TRANSACTION_COLUMNS.split(", ")
+          .map((column) => `t.${column}`)
+          .join(", ")}
+         FROM gcw_lb_transactions t
+         WHERE ${filterParts.join(" AND ")}
+         ORDER BY t.date_posted DESC, t.guid ASC`,
+        ...filterBindings,
+      ),
+    )) {
+      const row = raw as unknown as TransactionRow;
+      const matches =
+        bySplit.has(row.guid) ||
+        [row.description, row.num, row.notes].some((text) =>
+          (text ?? "").toLowerCase().includes(needle),
+        );
+      if (!matches) continue;
+      totalMatched += 1;
+      if (options.limit === undefined || rows.length < options.limit) rows.push(row);
     }
-    const limitClause = options.limit === undefined ? "" : " LIMIT ?";
-    // Window count returns totalMatched from the same scan instead of
-    // running an identical count(*) query and then the row query twice.
-    const rows = this.query<TransactionRow & { total_matched: number }>(
-      `SELECT ${TRANSACTION_COLUMNS.split(", ")
-        .map((column) => `t.${column}`)
-        .join(", ")}, COUNT(*) OVER () AS total_matched
-       FROM gcw_lb_transactions t
-       WHERE ${filterParts.join(" AND ")}
-       ORDER BY t.date_posted DESC, t.guid ASC${limitClause}`,
-      ...(options.limit === undefined
-        ? filterBindings
-        : [...filterBindings, options.limit]),
+    return { transactions: this.transactionsFromRows(rows), totalMatched };
+  }
+
+  /** Transactions with a split whose memo or account name contains `needle`. */
+  private transactionsWithSplitText(needle: string): Set<string> {
+    const accounts = new Set(
+      this.accounts()
+        .filter((account) => account.name.toLowerCase().includes(needle))
+        .map((account) => account.guid),
     );
-    return {
-      transactions: this.transactionsFromRows(rows),
-      totalMatched: Number(rows[0]?.total_matched ?? 0),
-    };
+    const found = new Set<string>();
+    for (const accountGuid of accounts) {
+      for (const row of this.query<{ tx_guid: string }>(
+        "SELECT DISTINCT tx_guid FROM gcw_lb_splits WHERE book_id = ? AND account_guid = ?",
+        this.bookId,
+        accountGuid,
+      )) {
+        found.add(row.tx_guid);
+      }
+    }
+    for (const row of iterateCursor(
+      this.sql.exec(
+        "SELECT tx_guid, memo FROM gcw_lb_splits WHERE book_id = ? AND memo <> ''",
+        this.bookId,
+      ),
+    )) {
+      if (asString(row.memo).toLowerCase().includes(needle)) {
+        found.add(asString(row.tx_guid));
+      }
+    }
+    return found;
   }
 
   private closingGuids(): Set<string> {
@@ -2142,6 +2207,9 @@ export class SqliteBookDocument extends GncXmlDocument {
   }
 
   override accountBalanceAsOf(accountGuid: string, asOf?: string): Money {
+    const cacheKey = `${accountGuid} ${asOf?.slice(0, 10) ?? ""}`;
+    const cached = this.balanceCache.get(cacheKey);
+    if (cached) return cached;
     const rows =
       asOf === undefined
         ? this.query<{ value_num: string; value_den: string }>(
@@ -2159,6 +2227,7 @@ export class SqliteBookDocument extends GncXmlDocument {
     for (const row of rows) {
       total = addMoney(total, readMoney(row.value_num, row.value_den));
     }
+    this.balanceCache.set(cacheKey, total);
     return total;
   }
 
@@ -2171,6 +2240,7 @@ export class SqliteBookDocument extends GncXmlDocument {
   }
 
   private addDailyBalance(accountGuid: string, day: string, delta: Money): void {
+    this.balanceCache.clear();
     const existing = this.query<{ value_num: string; value_den: string }>(
       "SELECT value_num, value_den FROM gcw_lb_daily_balances WHERE book_id = ? AND account_guid = ? AND day = ? LIMIT 1",
       this.bookId,
@@ -2183,7 +2253,7 @@ export class SqliteBookDocument extends GncXmlDocument {
     if (existing) {
       this.sql.exec(
         "UPDATE gcw_lb_daily_balances SET value_num = ?, value_den = ? WHERE book_id = ? AND account_guid = ? AND day = ?",
-        next.num.toString(),
+        this.sql.seal(next.num.toString()),
         next.denom.toString(),
         this.bookId,
         accountGuid,
@@ -2195,7 +2265,7 @@ export class SqliteBookDocument extends GncXmlDocument {
         this.bookId,
         accountGuid,
         day,
-        next.num.toString(),
+        this.sql.seal(next.num.toString()),
         next.denom.toString(),
       );
     }
@@ -2261,11 +2331,11 @@ export class SqliteBookDocument extends GncXmlDocument {
         ids.transaction,
         input.currency.space,
         input.currency.id,
-        input.num ?? "",
+        this.sql.seal(input.num ?? ""),
         input.datePosted,
         input.dateEntered,
-        input.description,
-        input.notes ?? null,
+        this.sql.seal(input.description),
+        sealOrNull(this.sql, input.notes ?? null),
         null,
         null,
         null,
@@ -2292,14 +2362,11 @@ export class SqliteBookDocument extends GncXmlDocument {
           splitGuid,
           ids.transaction,
           split.accountGuid,
-          split.memo ?? "",
+          this.sql.seal(split.memo ?? ""),
           split.action ?? "",
           split.reconcileState ?? "n",
           null,
-          split.value.num.toString(),
-          split.value.denom.toString(),
-          quantity.num.toString(),
-          quantity.denom.toString(),
+          ...sealedAmounts(this.sql, split.value, quantity),
           split.lotGuid ?? null,
           null,
           null,
@@ -2416,11 +2483,11 @@ export class SqliteBookDocument extends GncXmlDocument {
          WHERE book_id = ? AND guid = ?`,
         currency.space,
         currency.id,
-        num,
+        this.sql.seal(num),
         datePosted,
         dateEntered,
-        description,
-        (input.notes ?? existing.notes) || null,
+        this.sql.seal(description),
+        sealOrNull(this.sql, (input.notes ?? existing.notes) || null),
         this.bookId,
         transactionGuid,
       );
@@ -2436,14 +2503,11 @@ export class SqliteBookDocument extends GncXmlDocument {
           split.splitGuid,
           transactionGuid,
           split.accountGuid,
-          split.memo,
+          this.sql.seal(split.memo),
           split.action,
           split.reconcileState,
           split.reconcileDate,
-          split.value.num.toString(),
-          split.value.denom.toString(),
-          split.quantity.num.toString(),
-          split.quantity.denom.toString(),
+          ...sealedAmounts(this.sql, split.value, split.quantity),
           split.lotGuid,
           null,
           null,
@@ -2501,7 +2565,11 @@ export class SqliteBookDocument extends GncXmlDocument {
   }
 
   override setTransactionDocLink(transactionGuid: string, uri: string | null): void {
-    this.updateTransactionColumn(transactionGuid, "doc_link", uri);
+    this.updateTransactionColumn(
+      transactionGuid,
+      "doc_link",
+      sealOrNull(this.sql, uri),
+    );
   }
 
   override setTransactionStatementGuid(
@@ -2582,15 +2650,16 @@ export class SqliteBookDocument extends GncXmlDocument {
           `UPDATE gcw_lb_splits
            SET value_num = ?, value_den = ?, quantity_num = ?, quantity_den = ?, reconcile_state = ?, void_former_value_num = ?, void_former_value_den = ?, void_former_quantity_num = ?, void_former_quantity_den = ?
            WHERE book_id = ? AND guid = ?`,
-          "0",
+          this.sql.seal("0"),
           split.value_den,
-          "0",
+          SAME_AS_VALUE,
           split.quantity_den,
           "v",
-          split.value_num,
-          split.value_den,
-          split.quantity_num,
-          split.quantity_den,
+          ...sealedAmounts(
+            this.sql,
+            value,
+            readMoney(split.quantity_num, split.quantity_den),
+          ),
           this.bookId,
           split.guid,
         );
@@ -2600,10 +2669,10 @@ export class SqliteBookDocument extends GncXmlDocument {
         `UPDATE gcw_lb_transactions
          SET voided = 1, notes = ?, void_reason = ?, void_time = ?, void_former_notes = ?
          WHERE book_id = ? AND guid = ?`,
-        "Voided transaction",
-        reason,
+        this.sql.seal("Voided transaction"),
+        this.sql.seal(reason),
         voidTime,
-        row.notes,
+        sealOrNull(this.sql, row.notes),
         this.bookId,
         transactionGuid,
       );
@@ -2641,10 +2710,7 @@ export class SqliteBookDocument extends GncXmlDocument {
           `UPDATE gcw_lb_splits
            SET value_num = ?, value_den = ?, quantity_num = ?, quantity_den = ?, reconcile_state = ?, void_former_value_num = NULL, void_former_value_den = NULL, void_former_quantity_num = NULL, void_former_quantity_den = NULL
            WHERE book_id = ? AND guid = ?`,
-          nextValue.num.toString(),
-          nextValue.denom.toString(),
-          nextQuantity.num.toString(),
-          nextQuantity.denom.toString(),
+          ...sealedAmounts(this.sql, nextValue, nextQuantity),
           "n",
           this.bookId,
           split.guid,
@@ -2661,7 +2727,7 @@ export class SqliteBookDocument extends GncXmlDocument {
         `UPDATE gcw_lb_transactions
          SET voided = 0, notes = ?, void_reason = NULL, void_time = NULL, void_former_notes = NULL
          WHERE book_id = ? AND guid = ?`,
-        row.void_former_notes,
+        sealOrNull(this.sql, row.void_former_notes),
         this.bookId,
         transactionGuid,
       );
@@ -2716,7 +2782,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       if (originalRow?.notes != null) {
         this.sql.exec(
           "UPDATE gcw_lb_transactions SET notes = ? WHERE book_id = ? AND guid = ?",
-          originalRow.notes,
+          this.sql.seal(originalRow.notes),
           this.bookId,
           reversed.guid,
         );
@@ -2803,7 +2869,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       input.time,
       "user:price-editor",
       input.type ?? "",
-      input.value.num.toString(),
+      this.sql.seal(input.value.num.toString()),
       input.value.denom.toString(),
     );
     return this.price(guid) as XmlPrice;
@@ -2838,7 +2904,7 @@ export class SqliteBookDocument extends GncXmlDocument {
       "UPDATE gcw_lb_prices SET time = ?, type = ?, value_num = ?, value_den = ? WHERE book_id = ? AND guid = ?",
       patch.time ?? row.time,
       patch.type === undefined ? row.type : patch.type,
-      value.num.toString(),
+      this.sql.seal(value.num.toString()),
       value.denom.toString(),
       this.bookId,
       guid,
@@ -2919,9 +2985,9 @@ export class SqliteBookDocument extends GncXmlDocument {
       input.accountGuid,
       input.periodStart,
       input.periodEnd,
-      input.beginningBalance.num.toString(),
+      this.sql.seal(input.beginningBalance.num.toString()),
       input.beginningBalance.denom.toString(),
-      input.endingBalance.num.toString(),
+      this.sql.seal(input.endingBalance.num.toString()),
       input.endingBalance.denom.toString(),
       input.source ?? "",
       input.createdAt,
@@ -2993,9 +3059,9 @@ export class SqliteBookDocument extends GncXmlDocument {
        WHERE book_id = ? AND guid = ?`,
       periodStart,
       periodEnd,
-      beginning.num.toString(),
+      this.sql.seal(beginning.num.toString()),
       beginning.denom.toString(),
-      ending.num.toString(),
+      this.sql.seal(ending.num.toString()),
       ending.denom.toString(),
       patch.source ?? current.source,
       reconciledAt,

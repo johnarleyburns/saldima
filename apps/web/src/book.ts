@@ -252,8 +252,8 @@ import {
   type AuditAction,
   type AuditActor,
   type AuditLogRow,
-  buildAuditLogQuery,
   insertAuditLogEntry,
+  readAuditLog,
 } from "./data-access/audit-log.ts";
 import {
   AUDIT_LOG_EXPORT_LIMIT,
@@ -379,6 +379,7 @@ import {
   upsertFetched,
 } from "./data-access/pending-bank.ts";
 import { deleteSavedReport } from "./data-access/saved-reports.ts";
+import { sealOldRows } from "./data-access/seal-old-rows.ts";
 import {
   insertStatementImport,
   markStatementImportCommitted,
@@ -684,6 +685,7 @@ import {
   transactionReport,
   trialBalanceFromTotals,
 } from "./reports.ts";
+import { SealedSql } from "./sealed-sql.ts";
 import type { SignupPlan } from "./signup.ts";
 import {
   type BookSqlLike,
@@ -2303,6 +2305,7 @@ export class Book {
   private readonly receipts: ReceiptStore;
   private readonly statements: StatementStore;
   private readonly vault: VaultStore;
+  private sealedSql: SealedSql | null = null;
   /** Emptied by a purge: there are no tables left to answer from. */
   private wiped = false;
 
@@ -2336,15 +2339,21 @@ export class Book {
     this.app = this.buildApp();
   }
 
-  private get sql(): SqlStorageLike {
-    return this.state.storage.sql;
+  private get sql(): SealedSql {
+    this.sealedSql ??= new SealedSql(
+      this.state.storage.sql,
+      this.env.MASTER_KEY ?? "",
+      this.state.id.toString(),
+    );
+    return this.sealedSql;
   }
 
   private sqliteBookSql(): BookSqlLike {
     const storage = this.state.storage;
     const state = this.state;
     return {
-      exec: (query, ...bindings) => storage.sql.exec(query, ...bindings),
+      exec: (query, ...bindings) => this.sql.exec(query, ...bindings),
+      seal: (text) => this.sql.seal(text),
       transactionSync<U>(closure: () => U): U {
         return storage.transactionSync ? storage.transactionSync(closure) : closure();
       },
@@ -2972,6 +2981,7 @@ export class Book {
       DEFAULT_BOOK_NAME,
       nowIso(),
     );
+    if (isValidMasterKey(this.env.MASTER_KEY)) sealOldRows(this.sql, nowIso());
   }
 
   private buildApp(): BookApp {
@@ -3903,8 +3913,7 @@ export class Book {
     limit?: number;
     offset?: number;
   }): AuditLogRow[] {
-    const { sql, bindings } = buildAuditLogQuery(options);
-    return this.rows<AuditLogRow>(sql, ...bindings);
+    return readAuditLog(this.sql, options);
   }
 
   private statementImportById(id: string, bookId: string): StatementImportRow | null {

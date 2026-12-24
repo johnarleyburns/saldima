@@ -13,6 +13,10 @@ interface SqlLike {
   exec(query: string, ...bindings: SqlValue[]): { toArray(): unknown[] };
 }
 
+interface SealLike extends SqlLike {
+  seal(text: string): string;
+}
+
 export type PendingBankStatus = "pending" | "imported" | "matched" | "skipped";
 
 /** One bank transaction as fetched. `amount` is a decimal string, never a number. */
@@ -67,7 +71,7 @@ export function createPendingBankTable(sql: SqlLike): void {
  * stored as `matched` and never offered.
  */
 export function upsertFetched(
-  sql: SqlLike,
+  sql: SealLike,
   input: {
     readonly bookId: string;
     readonly linkId: string;
@@ -93,9 +97,9 @@ export function upsertFetched(
         input.linkId,
         row.simplefinId,
         row.date,
-        row.amount,
-        row.payee,
-        row.memo,
+        sql.seal(row.amount),
+        sql.seal(row.payee),
+        sql.seal(row.memo),
         inBook === null ? "pending" : "matched",
         inBook,
         input.now,
