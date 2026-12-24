@@ -175,11 +175,11 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       `passkey:` KV map, `src/client/passkey.ts` in `build-client.mjs`, Settings, Security:
       add, name, remove. An account must keep at least one way to sign in.
       _Test:_ Playwright's virtual authenticator adds one; removing the last way is refused.
-- [ ] **W5.3 Passkey sign-in on the gateway. E2E.** "Continue with a passkey" first,
+- [x] **W5.3 Passkey sign-in on the gateway. E2E.** "Continue with a passkey" first,
       password form below.
       _Test:_ the virtual authenticator completes a full OAuth flow; a challenge used twice
       fails; the failure messages reveal nothing.
-- [ ] **W5.4 Passkey sign-in on the website. E2E.** On `/signin`, using the existing
+- [x] **W5.4 Passkey sign-in on the website. E2E.** On `/signin`, using the existing
       one-time handoff to the book host.
       _Test:_ lands signed in on Accounts with no TOTP step.
 - [ ] **W5.5 Email codes.** `email-codes.ts`: hashed codes, limits from spec 7.4. Give the

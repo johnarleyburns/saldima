@@ -15,6 +15,8 @@ export interface LoginHandoffRow {
   readonly token_hash: string;
   readonly user_id: string;
   readonly expires_at: string;
+  /** 1 when a passkey was used, so no 6-digit code is due. */
+  readonly verified: number;
 }
 
 export function insertLoginHandoff(
@@ -23,14 +25,16 @@ export function insertLoginHandoff(
   userId: string,
   expiresAt: string,
   createdAt: string,
+  verified = false,
 ): void {
   sql.exec(
-    `INSERT INTO gcw_login_handoffs (token_hash, user_id, expires_at, created_at)
-     VALUES (?, ?, ?, ?)`,
+    `INSERT INTO gcw_login_handoffs (token_hash, user_id, expires_at, created_at, verified)
+     VALUES (?, ?, ?, ?, ?)`,
     tokenHash,
     userId,
     expiresAt,
     createdAt,
+    verified ? 1 : 0,
   );
 }
 

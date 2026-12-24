@@ -57,7 +57,7 @@ test.describe("the logged-out marketing page", () => {
     // when an email maps to several books), behind its secondary disclosure.
     await page.getByText("Know your book address instead?").click();
     await page.getByLabel("Book address").fill("acme");
-    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page).toHaveURL(/^http:\/\/acme\.localhost:8789\//);
   });
 
@@ -71,13 +71,13 @@ test.describe("the logged-out marketing page", () => {
     await page.goto("/signin");
     await page.getByText("Know your book address instead?").click();
     await page.getByLabel("Book address").fill("acme.localhost:8789");
-    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page).toHaveURL(/^http:\/\/acme\.localhost:8789\//);
 
     await page.goto("/signin");
     await page.getByText("Know your book address instead?").click();
     await page.getByLabel("Book address").fill("http://acme.localhost:8789/app");
-    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page).toHaveURL(/^http:\/\/acme\.localhost:8789\//);
   });
 

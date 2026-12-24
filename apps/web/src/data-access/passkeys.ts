@@ -88,6 +88,47 @@ export function insertPasskey(
   );
 }
 
+/** The passkey an answer names, if it belongs to the person its handle names. */
+export function findPasskey(
+  sql: SqlLike,
+  userHandle: string,
+  credentialId: string,
+): PasskeyRow | null {
+  const owner = sql
+    .exec("SELECT user_id FROM gcw_passkey_users WHERE user_handle = ?", userHandle)
+    .toArray()[0];
+  if (!owner) return null;
+  return (
+    listPasskeys(sql, String(owner.user_id)).find(
+      (passkey) => passkey.credentialId === credentialId,
+    ) ?? null
+  );
+}
+
+/**
+ * Saves a sign-in. False if the counter moved while the answer was checked,
+ * which means the same answer, or a copy of the passkey, got there first.
+ */
+export function recordPasskeyUse(
+  sql: SqlLike,
+  passkey: PasskeyRow,
+  counter: number,
+  now: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        `UPDATE gcw_passkeys SET counter = ?, last_used_at = ?
+         WHERE credential_id = ? AND counter = ? RETURNING credential_id`,
+        counter,
+        now,
+        passkey.credentialId,
+        passkey.counter,
+      )
+      .toArray().length === 1
+  );
+}
+
 export function renamePasskey(
   sql: SqlLike,
   userId: string,

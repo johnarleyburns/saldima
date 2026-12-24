@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The browser's side of adding a passkey: ask the server for a challenge, let
- * the device make the key, send back the public half. Bundled to `/passkey.js`.
+ * The browser's side of passkeys, bundled to `/passkey.js`. Adding one: ask for a
+ * challenge, let the device make the key, send back the public half. Signing in:
+ * the same, but the answer goes back as an ordinary form post, so the server's
+ * redirects and pages work as they do for a password.
  */
 
 function toBase64Url(buffer: ArrayBuffer): string {
@@ -99,5 +101,65 @@ if (form && statusLine && button) {
       statusLine.textContent = explain(error);
       button.disabled = false;
     }
+  });
+}
+
+async function signIn(form: HTMLFormElement): Promise<void> {
+  const { challenge, rpId } = (await send(form.dataset.challenge ?? "", {})) as {
+    challenge: string;
+    rpId: string;
+  };
+  const credential = (await navigator.credentials.get({
+    publicKey: {
+      challenge: fromBase64Url(challenge),
+      rpId,
+      userVerification: "required",
+    },
+  })) as PublicKeyCredential | null;
+  const answer = credential?.response as AuthenticatorAssertionResponse | undefined;
+  if (!credential || !answer?.userHandle) {
+    throw new Error("No passkey was used. Try again, or use your password.");
+  }
+  const fields = {
+    challenge,
+    credentialId: credential.id,
+    userHandle: toBase64Url(answer.userHandle),
+    clientDataJSON: toBase64Url(answer.clientDataJSON),
+    authenticatorData: toBase64Url(answer.authenticatorData),
+    signature: toBase64Url(answer.signature),
+  };
+  for (const [name, value] of Object.entries(fields)) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    form.append(input);
+  }
+  form.submit();
+}
+
+const signInForm = document.querySelector<HTMLFormElement>("#passkey-signin");
+const signInStatus = document.querySelector<HTMLElement>("#passkey-signin-status");
+const signInButton = signInForm?.querySelector("button");
+if (signInForm && signInStatus && signInButton && window.PublicKeyCredential) {
+  signInForm.hidden = false;
+  signInForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    signInButton.disabled = true;
+    signInStatus.textContent = "Follow the steps on your device…";
+    try {
+      await signIn(signInForm);
+    } catch (error) {
+      signInStatus.textContent =
+        error instanceof Error && error.name !== "NotAllowedError"
+          ? error.message
+          : "No passkey was used. Try again, or use your password.";
+      signInButton.disabled = false;
+    }
+  });
+  // Coming back with the Back button restores the page as it was left.
+  window.addEventListener("pageshow", () => {
+    signInButton.disabled = false;
+    signInStatus.textContent = "";
   });
 }
