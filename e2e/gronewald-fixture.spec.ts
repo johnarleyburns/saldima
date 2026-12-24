@@ -51,7 +51,7 @@ async function setUpOwner(
 ): Promise<string> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -76,7 +76,7 @@ async function setUpOwner(
 async function clickNavLink(page: Page, name: string): Promise<void> {
   const toggle = page.locator(".nav-toggle-label");
   if (await toggle.isVisible()) await toggle.click();
-  const link = page.getByRole("navigation").getByRole("link", { name });
+  const link = page.getByRole("navigation").getByRole("link", { name, exact: true });
   if (!(await link.isVisible().catch(() => false))) {
     const group = page.locator(".nav-group", { hasText: name }).first();
     if ((await group.count()) > 0) await group.locator("summary").click();

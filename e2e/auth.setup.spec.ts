@@ -65,7 +65,7 @@ async function fillSetup(
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(token);
   if (template) await page.getByLabel("Chart of accounts").selectOption(template);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -95,7 +95,7 @@ async function enrollTotp(page: Page): Promise<string> {
 async function clickNavLink(page: Page, name: string): Promise<void> {
   const toggle = page.locator(".nav-toggle-label");
   if (await toggle.isVisible()) await toggle.click();
-  const link = page.getByRole("navigation").getByRole("link", { name });
+  const link = page.getByRole("navigation").getByRole("link", { name, exact: true });
   if (!(await link.isVisible().catch(() => false))) {
     const group = page.locator(".nav-group", { hasText: name }).first();
     if ((await group.count()) > 0) await group.locator("summary").click();
@@ -137,7 +137,7 @@ test("alice: wrong setup token is refused, then owner setup, TOTP, sign-out and 
   await clickNavLink(page, "Accounts");
   await expect(page.getByText("Premium Trust")).toBeVisible();
   await page.getByRole("link", { name: "Add account" }).click();
-  await page.getByLabel("Name").fill("Petty Cash");
+  await page.getByLabel("Name", { exact: true }).fill("Petty Cash");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText("Petty Cash")).toBeVisible();
@@ -147,7 +147,7 @@ test("alice: wrong setup token is refused, then owner setup, TOTP, sign-out and 
   // away via the register's own "Edit account" button.
   await page.getByRole("link", { name: "Petty Cash", exact: true }).click();
   await page.getByRole("link", { name: "Edit account" }).click();
-  await page.getByLabel("Name").fill("Petty Cash Box");
+  await page.getByLabel("Name", { exact: true }).fill("Petty Cash Box");
   await page.getByLabel("Hidden").check();
   await page.getByRole("button", { name: "Save account" }).click();
   await expect(page.getByText("Petty Cash Box")).toBeVisible();

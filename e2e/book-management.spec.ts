@@ -40,7 +40,12 @@ test("books: renaming the active company through Settings sticks across a book s
   const firstBook = page
     .locator("[data-book-id]")
     .filter({ hasText: "Ophelia Consulting" });
-  await firstBook.getByRole("button", { name: "Select" }).click();
+  await Promise.all([
+    page.waitForResponse((response) =>
+      /\/app\/books\/[^/]+\/select$/.test(response.url()),
+    ),
+    firstBook.getByRole("button", { name: "Select" }).click(),
+  ]);
   await clickNavLink(page, "Settings");
   await expect(page.getByText(/Active company: Ophelia Consulting/)).toBeVisible();
 });

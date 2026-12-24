@@ -69,7 +69,7 @@ test("billing: cancelling pauses the hosted app, keeps the data exportable, and 
 
   // 2. The owner sets up the provisioned book and records some real data.
   await page.goto(bookUrl("bill", testInfo, `/app/setup?token=${token}`));
-  await page.getByLabel("Name").fill("Billing Owner");
+  await page.getByLabel("Name", { exact: true }).fill("Billing Owner");
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
   await expect(page.getByRole("heading", { name: "Set up two-factor" })).toBeVisible();
@@ -199,7 +199,7 @@ test("billing: resubscribing a fully cancelled book restores the same book via a
   // above passes the bare "bill" rather than its own already-suffixed
   // `tenantName`.
   await page.goto(bookUrl("resub", testInfo, `/app/setup?token=${token}`));
-  await page.getByLabel("Name").fill("Resubscribe Owner");
+  await page.getByLabel("Name", { exact: true }).fill("Resubscribe Owner");
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
   await expect(page.getByRole("heading", { name: "Set up two-factor" })).toBeVisible();

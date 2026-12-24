@@ -50,7 +50,7 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -76,7 +76,7 @@ async function setUpOwnerAndSignIn(
 async function clickNavLink(page: Page, name: string): Promise<void> {
   const toggle = page.locator(".nav-toggle-label");
   if (await toggle.isVisible()) await toggle.click();
-  const link = page.getByRole("navigation").getByRole("link", { name });
+  const link = page.getByRole("navigation").getByRole("link", { name, exact: true });
   if (!(await link.isVisible().catch(() => false))) {
     const group = page.locator(".nav-group", { hasText: name }).first();
     if ((await group.count()) > 0) await group.locator("summary").click();
@@ -116,7 +116,9 @@ test("prices: create, edit and delete a manual exchange rate", async ({
     .locator("tr")
     .filter({ hasText: "EUR" })
     .filter({ hasText: "USD" });
-  await expect(updatedRow).toContainText("1.10");
+  // Rates are shown as exact values, without trailing zeros.
+  await expect(updatedRow).toContainText("1.1");
+  await expect(updatedRow).not.toContainText("1.08");
 
   await updatedRow.getByRole("link", { name: "Edit" }).click();
   await page.getByRole("button", { name: "Delete price" }).click();

@@ -50,7 +50,7 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -74,7 +74,7 @@ test("backups: every save keeps a version, and restoring brings a deleted accoun
   // Adding an account is a save, so it creates a new version on top of the
   // one the owner's setup already wrote.
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Petty Cash");
+  await page.getByLabel("Name", { exact: true }).fill("Petty Cash");
   await page.getByLabel("Type").selectOption("CASH");
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText("Petty Cash")).toBeVisible();
@@ -92,12 +92,19 @@ test("backups: every save keeps a version, and restoring brings a deleted accoun
   await page.getByText("Petty Cash").click();
   await page.getByRole("link", { name: "Edit account" }).click();
   await page.getByRole("button", { name: "Delete account" }).click();
+  await page.waitForURL(/\/app\/accounts$/);
   await expect(page.getByText("Petty Cash")).toHaveCount(0);
 
   // The version right before the delete (the first restorable one, since
   // the list is newest-first) is the one that still has Petty Cash.
   await page.goto(bookUrl(book, testInfo, "/app/settings/versions"));
-  await restoreButton.first().click();
+  // It redirects back to this same page, so wait for the save's own response.
+  await Promise.all([
+    page.waitForResponse((response) =>
+      /\/versions\/[^/]+\/restore$/.test(response.url()),
+    ),
+    restoreButton.first().click(),
+  ]);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts"));
   await expect(page.getByText("Petty Cash")).toBeVisible();

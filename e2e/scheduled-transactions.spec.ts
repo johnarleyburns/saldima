@@ -50,7 +50,7 @@ async function setUpOwnerAndSignIn(
 ): Promise<void> {
   await page.goto(bookUrl(book, testInfo, "/app/setup"));
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
-  await page.getByLabel("Name").fill(`Owner ${book}`);
+  await page.getByLabel("Name", { exact: true }).fill(`Owner ${book}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
@@ -83,19 +83,21 @@ test("scheduled transactions: auto-posts one schedule on journal open, and anoth
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Sched Bank");
+  await page.getByLabel("Name", { exact: true }).fill("Sched Bank");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Sched Income");
+  await page.getByLabel("Name", { exact: true }).fill("Sched Income");
   await page.getByLabel("Type").selectOption("INCOME");
   await page.getByRole("button", { name: "Add account" }).click();
+  await page.waitForURL((url) => !/\/(new|edit)$/.test(url.pathname));
 
   // An auto-created monthly schedule, starting safely in the past so its
   // first instance is already due the moment the journal next loads.
   await page.goto(bookUrl(book, testInfo, "/app/scheduled/new"));
-  await page.getByLabel("Name").fill("Auto Salary");
+  await page.getByLabel("Name", { exact: true }).fill("Auto Salary");
   await page.getByLabel("Description").fill("Monthly salary");
   await page.locator("#start").fill(recentPastDate(20));
   await page.locator("#period_type").selectOption("month");
@@ -112,7 +114,7 @@ test("scheduled transactions: auto-posts one schedule on journal open, and anoth
 
   // A manual-approval monthly schedule, also starting in the past.
   await page.goto(bookUrl(book, testInfo, "/app/scheduled/new"));
-  await page.getByLabel("Name").fill("Manual Rent");
+  await page.getByLabel("Name", { exact: true }).fill("Manual Rent");
   await page.getByLabel("Description").fill("Monthly rent");
   await page.locator("#start").fill(recentPastDate(15));
   await page.locator("#period_type").selectOption("month");

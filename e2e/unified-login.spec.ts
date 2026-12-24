@@ -93,7 +93,7 @@ test("unified login: apex email+password takes the owner straight into their ten
   await page.goto(
     bookUrl("unilogin", testInfo, `/app/setup?token=${encodeURIComponent(setupToken)}`),
   );
-  await page.getByLabel("Name").fill("Unified Login Owner");
+  await page.getByLabel("Name", { exact: true }).fill("Unified Login Owner");
   await page.getByLabel(/^Password/).fill(PASSWORD);
   await page.getByRole("button", { name: "Create owner" }).click();
   await expect(page.getByRole("heading", { name: "Set up two-factor" })).toBeVisible();

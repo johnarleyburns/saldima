@@ -5,7 +5,13 @@ export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 1 : 0,
+  // No retries: each test sets up its own book, and a second attempt would
+  // find that book already owned, so it could only ever fail again.
+  retries: 0,
+  // Every assertion waits for a real server round trip; five seconds is too
+  // tight on a loaded runner or a small laptop.
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
   reporter: process.env.CI ? [["github"], ["list"]] : "list",
   use: {
     baseURL: "http://localhost:8789",

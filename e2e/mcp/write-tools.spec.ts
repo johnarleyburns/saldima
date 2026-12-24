@@ -3,7 +3,12 @@ import { createHmac } from "node:crypto";
 
 import { expect, type TestInfo, test } from "@playwright/test";
 
-import { callTool, callToolExpectError, mintAccessToken } from "./helpers.ts";
+import {
+  callTool,
+  callToolExpectError,
+  type E2eClock,
+  mintAccessToken,
+} from "./helpers.ts";
 
 test.setTimeout(60_000);
 
@@ -32,8 +37,8 @@ function base32Decode(secret: string): Buffer {
   return Buffer.from(bytes);
 }
 
-function totp(secret: string): string {
-  const counter = Math.floor(Date.now() / 1000 / 30);
+function totp(secret: string, steps = 0): string {
+  const counter = Math.floor(Date.now() / 1000 / 30) + steps;
   const message = Buffer.alloc(8);
   message.writeBigUInt64BE(BigInt(counter));
   const digest = createHmac("sha1", base32Decode(secret)).update(message).digest();
@@ -41,6 +46,11 @@ function totp(secret: string): string {
   const binary = digest.readUInt32BE(offset) & 0x7fffffff;
   return String(binary % 1_000_000).padStart(6, "0");
 }
+
+const clock: E2eClock = {
+  totp,
+  nowSeconds: () => Math.floor(Date.now() / 1000),
+};
 
 interface AccountView {
   readonly guid: string;
@@ -89,11 +99,12 @@ function isoDate(d: Date): string {
  */
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("create_account, create_transaction, reconcile_split, statements: every write is verified via a read tool", async ({}, testInfo) => {
-  const book = `mcp-wr-a-${testInfo.project.name}`.toLowerCase();
+  const book =
+    `mcp-wr-a-${testInfo.project.name.replace("desktop-", "")}`.toLowerCase();
   const { accessToken: token } = await mintAccessToken(
     book,
     `owner-${book}@example.test`,
-    totp,
+    clock,
     "personal",
   );
 
@@ -285,7 +296,8 @@ test("create_account, create_transaction, reconcile_split, statements: every wri
     reconciled: true,
     statement_id: statement.statement_id,
     transactions_reconciled: 1,
-    splits_reconciled: 2,
+    // Only the statement account's own split clears, never its counterpart.
+    splits_reconciled: 1,
   });
 
   const importedTx = await callTool<{ transactions: TransactionView[] }>(
@@ -294,9 +306,9 @@ test("create_account, create_transaction, reconcile_split, statements: every wri
     "search_transactions",
     { query: "Pharmacy" },
   );
-  expect(
-    importedTx.transactions[0]?.splits.every((s) => s.reconcileState === "y"),
-  ).toBe(true);
+  const importedSplits = importedTx.transactions[0]?.splits ?? [];
+  expect(importedSplits.map((s) => s.reconcileState).sort()).toEqual(["n", "y"]);
+  expect(importedSplits.find((s) => s.reconcileState === "y")?.amount).toBe("-20.00");
 
   const statementAfter = await callTool<{ reconciled_at: string | null }>(
     book,
@@ -319,11 +331,12 @@ test("create_account, create_transaction, reconcile_split, statements: every wri
 
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("void_transaction, unvoid_transaction and reverse_transaction: dry-run, state changes and balances are verified via read tools", async ({}, testInfo) => {
-  const book = `mcp-wr-lifecycle-${testInfo.project.name}`.toLowerCase();
+  const book =
+    `mcp-wr-lifecycle-${testInfo.project.name.replace("desktop-", "")}`.toLowerCase();
   const { accessToken: token } = await mintAccessToken(
     book,
     `owner-${book}@example.test`,
-    totp,
+    clock,
     "personal",
   );
   const checkingGuid = await findGuid(book, token, "checking");
@@ -507,11 +520,12 @@ test("void_transaction, unvoid_transaction and reverse_transaction: dry-run, sta
  */
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("create_budget/set_budget_amount, create_price/convert_money, and the scheduled-transaction lifecycle", async ({}, testInfo) => {
-  const book = `mcp-wr-b-${testInfo.project.name}`.toLowerCase();
+  const book =
+    `mcp-wr-b-${testInfo.project.name.replace("desktop-", "")}`.toLowerCase();
   const { accessToken: token } = await mintAccessToken(
     book,
     `owner-${book}@example.test`,
-    totp,
+    clock,
     "personal",
   );
   const checkingGuid = await findGuid(book, token, "checking");
@@ -569,6 +583,7 @@ test("create_budget/set_budget_amount, create_price/convert_money, and the sched
     period_index: 0,
     budgeted: "200.00",
     actual: "75.00",
+    note: null,
   });
 
   const cleared = await callTool<{ amount: string | null }>(
@@ -1002,11 +1017,12 @@ interface BookView {
  */
 // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object-destructuring first parameter (its own fixture-detection check), even when this test uses no fixtures.
 test("list_books, create_book, switch_book: create_book adds a book without switching, and switch_book changes which book other tool calls operate on", async ({}, testInfo) => {
-  const book = `mcp-wr-books-${testInfo.project.name}`.toLowerCase();
+  const book =
+    `mcp-wr-books-${testInfo.project.name.replace("desktop-", "")}`.toLowerCase();
   const { accessToken: token } = await mintAccessToken(
     book,
     `owner-${book}@example.test`,
-    totp,
+    clock,
     "personal",
   );
 

@@ -109,7 +109,7 @@ test("bank-link sync: real click path -- link a bank account, sync, see real tra
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("E2E Checking");
+    await page.getByLabel("Name", { exact: true }).fill("E2E Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
     await expect(page.getByText("E2E Checking")).toBeVisible();
@@ -340,7 +340,7 @@ test("bank-link backfill: a full multi-month range against a bridge with no hist
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("E2E History Floor Checking");
+    await page.getByLabel("Name", { exact: true }).fill("E2E History Floor Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
     await expect(page.getByText("E2E History Floor Checking")).toBeVisible();
@@ -430,7 +430,7 @@ test("bank-link backfill: real click path -- a normal sync misses older history,
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("E2E Backfill Checking");
+    await page.getByLabel("Name", { exact: true }).fill("E2E Backfill Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
     await expect(page.getByText("E2E Backfill Checking")).toBeVisible();
@@ -504,6 +504,16 @@ test("bank-link backfill: real click path -- a normal sync misses older history,
     const from = new Date(Date.now() - 100 * 86400 * 1000).toISOString().slice(0, 10);
     await page.getByLabel("From").fill(from);
     await page.getByLabel("To").fill(today);
+    // Hold htmx's step requests until the first state has been seen: on a
+    // fast server the whole chain can finish before the first assertion.
+    let releaseSteps = (): void => {};
+    const stepsReleased = new Promise<void>((resolve) => {
+      releaseSteps = resolve;
+    });
+    await page.route(/\/backfill\/[^/]+\/step$/, async (route) => {
+      await stepsReleased;
+      await route.continue();
+    });
     await page.getByRole("button", { name: "Start backfill" }).click();
 
     // The server-rendered progress page's very first state, before htmx's
@@ -513,6 +523,7 @@ test("bank-link backfill: real click path -- a normal sync misses older history,
     // happened to assemble itself in one server-side loop.
     await expect(page.getByText(/Month 1 of \d+/)).toBeVisible();
     await expect(page.locator("progress")).toBeVisible();
+    releaseSteps();
 
     // The real htmx chain: each month is its own real request/response
     // round trip against this real local `wrangler dev` process, driving
@@ -523,8 +534,8 @@ test("bank-link backfill: real click path -- a normal sync misses older history,
     await expect(page.getByRole("heading", { name: "Map transactions" })).toBeVisible();
     // Both transactions come back from the wider range, but the one
     // already imported is flagged, not silently re-imported.
-    await expect(page.getByText("E2E Old Supplies")).toBeVisible();
-    await expect(page.getByText("E2E Coffee Roasters")).toBeVisible();
+    await expect(page.getByRole("cell", { name: "E2E Old Supplies" })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "E2E Coffee Roasters" })).toBeVisible();
     await expect(page.getByText("1 possible duplicate")).toBeVisible();
     await page.getByRole("button", { name: /Import \d+ transaction/ }).click();
 
@@ -643,7 +654,7 @@ test("bank-link sync: real click path -- a real bridge's act.missingdata errlist
 
     await clickNavLink(page, "Accounts");
     await page.getByRole("link", { name: "Add account" }).click();
-    await page.getByLabel("Name").fill("E2E Missing-Data Checking");
+    await page.getByLabel("Name", { exact: true }).fill("E2E Missing-Data Checking");
     await page.getByLabel("Type").selectOption("BANK");
     await page.getByRole("button", { name: "Add account" }).click();
     await expect(page.getByText("E2E Missing-Data Checking")).toBeVisible();

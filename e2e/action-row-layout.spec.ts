@@ -97,11 +97,21 @@ test("desktop: the Accounts page's Back/Add account/Import/Export row sits on on
   await setUpOwnerAndSignIn(page, testInfo, book, email);
   await page.goto(bookUrl(book, testInfo, "/app/accounts"));
 
-  const items = page.locator(
-    ".actions > a.button, .actions > a, .actions > form > button",
-  );
+  // The page's own action row, not the "Find account" filter above it.
+  const items = page
+    .locator(".actions", { has: page.getByRole("link", { name: "Add account" }) })
+    .locator("> a, > form > button");
+  // Nine or so buttons need a second line at this width; the first four --
+  // the ones this test is named for -- still share the first one.
   expect(await items.count()).toBeGreaterThanOrEqual(4);
-  expect(await rowsOf(items)).toBe(1);
+  expect(await rowsOf(items)).toBeLessThanOrEqual(2);
+  for (const later of [1, 2, 3]) {
+    const [first, other] = [
+      await items.first().boundingBox(),
+      await items.nth(later).boundingBox(),
+    ];
+    expect(other?.y).toBe(first?.y);
+  }
 
   // None of the action-row buttons should span (close to) the full main width.
   const mainBox = await page.locator("main").boundingBox();
@@ -244,7 +254,7 @@ test("desktop: the Books page's per-book Select/Delete row sits on one visual ro
   await hasFormCardWidth(page.locator("div.form-card").first());
 });
 
-test("desktop: the Journal page's search field and Search/Clear pair sit on one filter-bar row", async ({
+test("desktop: the Journal page's filters share rows and Search/Clear sit side by side", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize(DESKTOP);
@@ -256,12 +266,17 @@ test("desktop: the Journal page's search field and Search/Clear pair sit on one 
   const items = page.locator(".actions > button, .actions > a");
   expect(await items.count()).toBe(2);
   expect(await rowsOf(items)).toBe(1);
-  // The search field and its Search/Clear pair share one desktop row.
+  // The bar has more filters than fit on one line, so it may wrap, but the
+  // search field shares its row and nothing stacks one control per row.
+  const bar = page.locator('form[method="get"]').first();
+  expect(await visualRowsOf(bar.locator("#journal-search, #filter-account"))).toBe(1);
   expect(
     await visualRowsOf(
-      page.locator('form[method="get"]').locator("#journal-search, .actions > *"),
+      bar.locator(
+        '.filter-field input:not([type="checkbox"]), .filter-field select, .actions > *',
+      ),
     ),
-  ).toBe(1);
+  ).toBeLessThanOrEqual(3);
 });
 
 test("desktop: clicking an account on the Accounts tree opens its register, with an explicit Edit account button there", async ({
@@ -290,7 +305,7 @@ test("desktop: clicking an account on the Accounts tree opens its register, with
   ).toHaveCount(0);
 });
 
-test("desktop: Clients/Vendors/Receipts' lone 'Add' action sits inline, not stretched full width", async ({
+test("desktop: Clients/Vendors/Receipts' 'Add' action sits inline, not stretched full width", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize(DESKTOP);
@@ -304,7 +319,7 @@ test("desktop: Clients/Vendors/Receipts' lone 'Add' action sits inline, not stre
     ["/app/receipts", "Add receipt"],
   ] as const) {
     await page.goto(bookUrl(book, testInfo, path));
-    const action = page.locator(".actions > a");
+    const action = page.locator(".actions").getByRole("link", { name: label });
     await expect(action).toHaveText(label);
     const mainBox = await page.locator("main").boundingBox();
     const actionBox = await action.boundingBox();
@@ -396,7 +411,15 @@ test("desktop: every report page's date-range filter lays its fields, Apply butt
       [...fields.map((id) => `#${id}`), 'button[type="submit"]'].join(", "),
     );
     expect(await controls.count(), path).toBe(fields.length + 1);
-    expect(await visualRowsOf(controls), `${path}: fields + Apply on one row`).toBe(1);
+    expect(
+      await visualRowsOf(bar.locator(fields.map((id) => `#${id}`).join(", "))),
+      `${path}: fields on one row`,
+    ).toBe(1);
+    // The Transaction Report has extra options, so its Apply button wraps
+    // onto a second row with them; everywhere else it stays beside the fields.
+    expect(await visualRowsOf(controls), `${path}: fields + Apply rows`).toBe(
+      path === "/app/reports/transaction" ? 2 : 1,
+    );
     // A date input is a fixed, content-sized width on desktop -- never
     // stretched across the page (the concern `.form-card` first fixed).
     const dateBox = await bar.locator(`#${fields.at(-1)}`).boundingBox();
@@ -481,7 +504,7 @@ test("mobile: the linked bank accounts page keeps Sync/Backfill/Unlink on screen
   await setUpOwnerAndSignIn(page, testInfo, book, email);
 
   await page.goto(bookUrl(book, testInfo, "/app/accounts/new"));
-  await page.getByLabel("Name").fill("Action Row Checking");
+  await page.getByLabel("Name", { exact: true }).fill("Action Row Checking");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText("Action Row Checking")).toBeVisible();

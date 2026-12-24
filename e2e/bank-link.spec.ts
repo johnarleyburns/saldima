@@ -73,7 +73,7 @@ test("bank-link: the settings flow guards against no account and surfaces a real
 
   await page.getByRole("link", { name: "Add account" }).click();
   await expect(page.getByRole("heading", { name: "Add account" })).toBeVisible();
-  await page.getByLabel("Name").fill("E2E Linked Checking");
+  await page.getByLabel("Name", { exact: true }).fill("E2E Linked Checking");
   await page.getByLabel("Type").selectOption("BANK");
   await page.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText("E2E Linked Checking")).toBeVisible();

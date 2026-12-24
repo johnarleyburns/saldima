@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 import { expect } from "@playwright/test";
 
@@ -12,8 +12,10 @@ import { expect } from "@playwright/test";
  * `packages/testkit/src/runtime/mcp-oauth-helpers.ts`, which drives the same
  * protocol steps against a `BookStub` inside the same Vitest/workerd
  * process -- a real, strong test, but not an end-to-end one. The flow
- * mirrored here (setup -> TOTP -> DCR -> authorize -> approve -> token) is
- * intentionally the same sequence, so a bug that only shows up over a real
+ * mirrored here (provision -> setup -> TOTP -> DCR -> gateway sign-in ->
+ * approve -> token) is what a real assistant goes through at the one shared
+ * connector address (`MCP_HOST` in wrangler.jsonc; books no longer serve
+ * `/mcp` or `/oauth/*` themselves), so a bug that only shows up over a real
  * network boundary (routing, cookies, redirects, timing) has somewhere to
  * be caught that the runtime tests structurally cannot catch.
  *
@@ -24,27 +26,43 @@ import { expect } from "@playwright/test";
  */
 
 export const PORT = 8789;
-export const SETUP_TOKEN = process.env.E2E_SETUP_TOKEN ?? "local-setup-token";
 export const PASSWORD = "correct horse battery staple";
 
 /** A loopback redirect URI, the convention real local MCP clients register. */
 export const REDIRECT_URI = "http://127.0.0.1:4321/callback";
+
+/** The shared connector host every book is reached through. */
+export const MCP_ORIGIN = `http://mcp.localhost:${PORT}`;
+
+/** Matches the `STRIPE_WEBHOOK_SECRET` playwright.config.ts gives wrangler. */
+const WEBHOOK_SECRET = "whsec_e2e_local_only";
 
 export function bookOrigin(book: string): string {
   return `http://${book}.localhost:${PORT}`;
 }
 
 /**
- * A TOTP secret -> current 6-digit code function. Deliberately not
- * implemented here: computing it needs the real wall-clock time
- * (`Date.now()`), which this repo's AST gate (`scripts/gates/rules.mjs`'s
- * `direct-clock` rule) forbids outside a `.spec.ts`/`.test.ts` file or the
- * injected Clock port -- neither of which this plain helper module is.
- * Every `*.spec.ts` file in this suite defines its own `totp()` (the same
- * small, duplicated function every other `e2e/*.spec.ts` file in this repo
- * already defines locally, e.g. `e2e/auth.setup.spec.ts`) and passes it in.
+ * The wall-clock parts of the flow. Deliberately not implemented here: they
+ * need the real time (`Date.now()`), which this repo's AST gate
+ * (`scripts/gates/rules.mjs`'s `direct-clock` rule) forbids outside a
+ * `.spec.ts`/`.test.ts` file or the injected Clock port -- neither of which
+ * this plain helper module is. Every `*.spec.ts` file in this suite defines
+ * its own and passes it in.
  */
-export type TotpCode = (secret: string) => string;
+export interface E2eClock {
+  /** The 6-digit code `steps` 30-second windows from now (0 = current). */
+  readonly totp: (secret: string, steps?: number) => string;
+  readonly nowSeconds: () => number;
+}
+
+/** A provisioned book's owner, with what a sign-in at the connector needs. */
+export interface Owner {
+  readonly book: string;
+  readonly email: string;
+  readonly totpSecret: string;
+  /** The owner's web session at the book's own address. */
+  readonly cookie: string;
+}
 
 /** PKCE S256 code_challenge for a given verifier. */
 export function sha256Base64Url(input: string): string {
@@ -89,19 +107,68 @@ async function expectJson<T>(response: Response, expectedStatus: number): Promis
   return JSON.parse(text) as T;
 }
 
-/** Owner provisioning + TOTP enrollment over real HTTP; returns the session cookie. */
+/**
+ * Provisions the book the way a paid signup does -- a real, signed Stripe
+ * Checkout event -- and returns its setup token. The connector only knows
+ * books that were provisioned, so opening `<name>.localhost` is not enough.
+ */
+async function provisionBook(
+  book: string,
+  email: string,
+  clock: E2eClock,
+): Promise<string> {
+  const sessionId = `cs_${book}`;
+  const timestamp = clock.nowSeconds();
+  const payload = JSON.stringify({
+    id: `evt_${book}`,
+    type: "checkout.session.completed",
+    created: timestamp,
+    data: {
+      object: {
+        id: sessionId,
+        object: "checkout.session",
+        customer: `cus_${book}`,
+        subscription: `sub_${book}`,
+        customer_email: email,
+        metadata: { tenantName: book, plan: "monthly", email },
+      },
+    },
+  });
+  const signature = createHmac("sha256", WEBHOOK_SECRET)
+    .update(`${timestamp}.${payload}`)
+    .digest("hex");
+  const webhook = await fetch(`http://localhost:${PORT}/stripe/webhook`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "stripe-signature": `t=${timestamp},v1=${signature}`,
+    },
+    body: payload,
+  });
+  expect(webhook.status, await webhook.text()).toBe(200);
+
+  const success = await fetch(
+    `http://localhost:${PORT}/billing/success?session_id=${sessionId}`,
+  );
+  const token = /\/app\/setup\?token=([^"&]+)/.exec(await success.text())?.[1];
+  if (!token) throw new Error("missing setup token");
+  return decodeURIComponent(token);
+}
+
+/** Book provisioning, owner setup and TOTP enrollment over real HTTP. */
 export async function setUpVerifiedOwner(
   book: string,
   email: string,
-  totpCode: TotpCode,
+  clock: E2eClock,
   template?: string,
-): Promise<string> {
+): Promise<Owner> {
   const origin = bookOrigin(book);
+  const token = await provisionBook(book, email, clock);
   const setup = await request(origin, "/app/setup", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      token: SETUP_TOKEN,
+      token,
       name: `Owner ${book}`,
       email,
       password: PASSWORD,
@@ -117,19 +184,17 @@ export async function setUpVerifiedOwner(
   const verified = await request(origin, "/app/security/totp", {
     method: "POST",
     headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ code: totpCode(secret) }),
+    body: new URLSearchParams({ code: clock.totp(secret) }),
   });
   expect(verified.status).toBe(302);
-  return cookie;
+  return { book, email, totpSecret: secret, cookie };
 }
 
 export async function registerClient(
-  book: string,
   redirectUri: string = REDIRECT_URI,
   clientName = "Saldima MCP E2E client",
 ): Promise<string> {
-  const origin = bookOrigin(book);
-  const response = await request(origin, "/oauth/register", {
+  const response = await request(MCP_ORIGIN, "/oauth/register", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ client_name: clientName, redirect_uris: [redirectUri] }),
@@ -139,16 +204,18 @@ export async function registerClient(
   return body.client_id;
 }
 
-/** Drives GET+POST /oauth/authorize (real login/TOTP session, real consent form) to a code. */
+/**
+ * Signs in on the connector's own page (email, password, 6-digit code, book
+ * address), then approves the real consent form, returning the code.
+ */
 export async function authorizeAndApprove(
-  book: string,
-  cookie: string,
+  owner: Owner,
+  clock: E2eClock,
   clientId: string,
   codeChallenge: string,
   state: string,
   redirectUri: string = REDIRECT_URI,
 ): Promise<string> {
-  const origin = bookOrigin(book);
   const query = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
@@ -159,16 +226,28 @@ export async function authorizeAndApprove(
     code_challenge_method: "S256",
   }).toString();
 
-  const consentPage = await request(origin, `/oauth/authorize?${query}`, {
-    headers: { cookie },
-  });
-  expect(consentPage.status).toBe(200);
-  const handle = /name="handle" value="([^"]+)"/.exec(await consentPage.text())?.[1];
-  if (!handle) throw new Error("missing consent handle");
-
-  const decision = await request(origin, "/oauth/authorize", {
+  const consentPage = await request(MCP_ORIGIN, `/oauth/authorize?${query}`, {
     method: "POST",
-    headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      email: owner.email,
+      password: PASSWORD,
+      // Codes are single-use, and setup may have just used the current one.
+      totp: clock.totp(owner.totpSecret, 1),
+      book: `${owner.book}.localhost`,
+    }),
+  });
+  const consentHtml = await consentPage.text();
+  expect(consentPage.status, consentHtml).toBe(200);
+  const handle = /name="handle" value="([^"]+)"/.exec(consentHtml)?.[1];
+  if (!handle) {
+    const reason = /class="error">([^<]+)</.exec(consentHtml)?.[1] ?? "unknown reason";
+    throw new Error(`missing consent handle: ${reason}`);
+  }
+
+  const decision = await request(MCP_ORIGIN, "/oauth/authorize/decision", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ handle, decision: "approve" }),
   });
   expect(decision.status).toBe(302);
@@ -187,14 +266,12 @@ export interface TokenPair {
 }
 
 export async function exchangeCodeForTokens(
-  book: string,
   clientId: string,
   code: string,
   verifier: string,
   redirectUri: string = REDIRECT_URI,
 ): Promise<TokenPair> {
-  const origin = bookOrigin(book);
-  const response = await request(origin, "/oauth/token", {
+  const response = await request(MCP_ORIGIN, "/oauth/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -215,13 +292,8 @@ export async function exchangeCodeForTokens(
   return { accessToken: body.access_token, refreshToken: body.refresh_token };
 }
 
-export async function refreshTokens(
-  book: string,
-  clientId: string,
-  refreshToken: string,
-) {
-  const origin = bookOrigin(book);
-  return request(origin, "/oauth/token", {
+export async function refreshTokens(clientId: string, refreshToken: string) {
+  return request(MCP_ORIGIN, "/oauth/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -232,25 +304,25 @@ export async function refreshTokens(
   });
 }
 
-/** Full DCR -> authorize (real login/TOTP) -> approve -> code exchange, over real HTTP. */
+/** Provision -> DCR -> connector sign-in -> approve -> code exchange, over real HTTP. */
 export async function mintAccessToken(
   book: string,
   email: string,
-  totpCode: TotpCode,
+  clock: E2eClock,
   template?: string,
 ): Promise<TokenPair> {
-  const cookie = await setUpVerifiedOwner(book, email, totpCode, template);
-  const clientId = await registerClient(book);
+  const owner = await setUpVerifiedOwner(book, email, clock, template);
+  const clientId = await registerClient();
   const verifier = `${book}-pkce-verifier-0123456789abcdefghijklmnopqrstuvwxyz`;
   const challenge = sha256Base64Url(verifier);
   const code = await authorizeAndApprove(
-    book,
-    cookie,
+    owner,
+    clock,
     clientId,
     challenge,
     `state-${book}`,
   );
-  return exchangeCodeForTokens(book, clientId, code, verifier);
+  return exchangeCodeForTokens(clientId, code, verifier);
 }
 
 // MARK: - JSON-RPC / tools/call
@@ -262,13 +334,16 @@ export interface JsonRpcEnvelope {
   readonly params?: unknown;
 }
 
+/**
+ * `_book` only labels the call site: every book shares one address, and the
+ * access token alone decides which book the connector reaches.
+ */
 export async function mcpRequest(
-  book: string,
+  _book: string,
   accessToken: string,
   envelope: Partial<JsonRpcEnvelope> & { method: string },
 ): Promise<Response> {
-  const origin = bookOrigin(book);
-  return request(origin, "/mcp", {
+  return request(MCP_ORIGIN, "/mcp", {
     method: "POST",
     headers: {
       authorization: `Bearer ${accessToken}`,
@@ -349,7 +424,8 @@ export async function listTools(
  * server's own `tools/list` names this exact set -- never the other way
  * around -- so a new tool landing without matching E2E coverage fails loudly
  * here instead of silently shipping untested, and a tool renamed/removed
- * here is caught the same way.
+ * here is caught the same way. Tools that shipped without a call here are
+ * named in `UNEXERCISED_TOOL_NAMES` below, never silently ignored.
  */
 export const EXERCISED_TOOL_NAMES: readonly string[] = [
   "account_summary",
@@ -429,4 +505,112 @@ export const EXERCISED_TOOL_NAMES: readonly string[] = [
   "update_statement",
   "update_vendor",
   "void_transaction",
+];
+
+/**
+ * Live tools this suite does not call yet: they landed while the suite could
+ * not reach the shared connector, and are covered by Vitest only. This list
+ * may only shrink -- move a name to `EXERCISED_TOOL_NAMES` when a spec calls
+ * it. A new tool belongs in that list, with a real call, not in this one.
+ */
+export const UNEXERCISED_TOOL_NAMES: readonly string[] = [
+  "advanced_portfolio",
+  "aging_report",
+  "apply_credit",
+  "assign_split_lot",
+  "auto_clear_account",
+  "average_balance",
+  "balance_forecast",
+  "budget_balance_sheet",
+  "budget_chart",
+  "budget_flow",
+  "budget_income_statement",
+  "business_summary",
+  "capital_gains",
+  "cascade_account_properties",
+  "chart_report",
+  "check_and_repair",
+  "copy_budget",
+  "create_billing_term",
+  "create_employee",
+  "create_job",
+  "create_lot",
+  "create_opening_balance",
+  "create_security",
+  "create_tax_table",
+  "custom_multicolumn_report",
+  "customer_summary",
+  "dashboard_report",
+  "delete_billing_term",
+  "delete_employee",
+  "delete_job",
+  "delete_lot",
+  "delete_saved_report",
+  "delete_security",
+  "delete_tax_table",
+  "delete_transaction",
+  "due_reminders",
+  "duplicate_transaction",
+  "equity_statement",
+  "estimate_budget",
+  "fetch_quotes",
+  "financial_calculator",
+  "general_journal",
+  "general_ledger",
+  "get_book_options",
+  "get_transaction",
+  "ifrs_cost_basis",
+  "import_accounts",
+  "import_bills_invoices",
+  "import_customers_vendors",
+  "import_prices",
+  "income_gst_statement",
+  "investment_lots",
+  "list_billable_entries",
+  "list_billing_terms",
+  "list_employees",
+  "list_jobs",
+  "list_lots",
+  "list_saved_reports",
+  "list_securities",
+  "list_tax_tables",
+  "loan_repayment_schedule",
+  "multicolumn_report",
+  "owner_report",
+  "pay_bill",
+  "pay_invoice",
+  "portfolio_report",
+  "post_trading_exchange",
+  "postpone_scheduled_instance",
+  "price_scatter",
+  "pull_billable_entries",
+  "record_interest_payment",
+  "record_prepayment",
+  "refund_prepayment",
+  "register_report",
+  "renumber_subaccounts",
+  "sales_tax_summary",
+  "save_report",
+  "scrub_account",
+  "set_budget_amounts",
+  "set_budget_note",
+  "set_default_budget",
+  "stock_split",
+  "stock_transaction_assistant",
+  "transaction_breakdown",
+  "txf_export",
+  "unpost_bill",
+  "unpost_invoice",
+  "update_bill",
+  "update_bill_line",
+  "update_billing_term",
+  "update_book_options",
+  "update_employee",
+  "update_invoice",
+  "update_invoice_line",
+  "update_job",
+  "update_lot",
+  "update_security",
+  "update_tax_table",
+  "update_transaction",
 ];
