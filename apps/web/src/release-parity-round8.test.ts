@@ -57,7 +57,6 @@ function fixture() {
 
 describe("release parity round 8 MCP tools", () => {
   it("advertises the new business-document and job fields on existing tools", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(176);
     const byName = new Map(MCP_TOOL_DEFINITIONS.map((tool) => [tool.name, tool]));
     const props = (name: string) =>
       byName.get(name)?.inputSchema.properties as

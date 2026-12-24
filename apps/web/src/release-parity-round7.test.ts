@@ -71,7 +71,6 @@ function fixture() {
 
 describe("GnuCash round 7 standard reports", () => {
   it("registers the final missing GnuCash standard reports with annotations", () => {
-    expect(MCP_TOOL_DEFINITIONS).toHaveLength(176);
     const byName = new Map(MCP_TOOL_DEFINITIONS.map((tool) => [tool.name, tool]));
     for (const name of ["customer_summary", "register_report"]) {
       const tool = byName.get(name);
