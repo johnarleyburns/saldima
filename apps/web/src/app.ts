@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { type Context, Hono } from "hono";
+import { jwsPayload } from "./app-store-api.ts";
+import { appleOwnerKey } from "./apple-subscription.ts";
 import {
   bearerSecretMatches,
   isSameOrigin,
@@ -17,6 +19,7 @@ import { designCss } from "./design.ts";
 import { tryConsumeRateLimit } from "./edge-rate-limit.ts";
 import { smtpEmailPort } from "./email/port.ts";
 import { bookAddressEmailText, hostsForEmail } from "./email-lookup.ts";
+import { featureEnabled } from "./feature-flags.ts";
 import { appleAppSiteAssociation, IOS_CALLBACK_PAGE } from "./first-party-client.ts";
 import { guidePage } from "./guide.ts";
 import { legalFooter, privacyPage, termsPage } from "./legal.ts";
@@ -62,6 +65,7 @@ export interface AppBindings {
   OPENAI_APPS_CHALLENGE_TOKEN?: string;
   /** Apple Developer team that signs the iPhone app; unset until it exists. */
   APPLE_TEAM_ID?: string;
+  APPLE_BILLING?: string;
   MASTER_KEY?: string;
   PASSKEY_RP_ID?: string;
   /** One-time owner-only secret enabling the isolated reviewer/demo setup route. */
@@ -132,6 +136,7 @@ const CHECKOUT_TENANT_TTL_SECONDS = 7 * 24 * 60 * 60;
 // it. Keyed by the normalized target address, generously high (a real
 // owner mistyping or retrying a few times should never see this) but
 // low enough to make flooding a specific inbox meaningfully harder.
+const APPLE_NOTICES_PER_HOUR = 20;
 const SIGNIN_EMAIL_MAX_PER_WINDOW = 5;
 const SIGNIN_EMAIL_WINDOW_SECONDS = 60 * 60;
 
@@ -1496,6 +1501,49 @@ export function createApp(): Hono<AppEnv> {
       ),
       200,
     );
+  });
+
+  // Apple's notices are only a hint about which subscription to ask about: the
+  // body is not trusted, and the book stores what Apple answers. A forged notice
+  // can cause one extra question and nothing else.
+  app.post("/apple/notifications", async (c) => {
+    if (c.get("tenantId") || !featureEnabled(c.env, "APPLE_BILLING")) {
+      return c.text("Not found", 404);
+    }
+    const body = (await c.req.text()).slice(0, 128 * 1024);
+    let notice: Record<string, unknown> | null = null;
+    try {
+      notice = jwsPayload(
+        (JSON.parse(body) as { signedPayload?: unknown }).signedPayload,
+      );
+    } catch {
+      // Answered below like any other notice we cannot use.
+    }
+    const data = notice?.data as { signedTransactionInfo?: unknown } | undefined;
+    const id = jwsPayload(data?.signedTransactionInfo)?.originalTransactionId;
+    if (typeof id !== "string" || !/^\d{1,32}$/.test(id)) return c.body(null, 200);
+    const tenantId = await c.env.KV.get(appleOwnerKey(id));
+    if (!tenantId) return c.body(null, 200);
+    const allowed = await tryConsumeRateLimit(
+      c.env.KV,
+      `ratelimit:apple-notice:${id}`,
+      APPLE_NOTICES_PER_HOUR,
+      60 * 60,
+      epochMs(),
+    );
+    // Apple sends a refused notice again later, so a real one is only delayed.
+    if (!allowed) return c.body(null, 429);
+    const response = await c.env.BOOK.get(c.env.BOOK.idFromName(tenantId)).fetch(
+      new Request("https://book.internal/internal/apple/refresh", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${c.env.PROVISION_SECRET ?? ""}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ originalTransactionId: id, tenantId }),
+      }),
+    );
+    return c.body(null, response.ok ? 200 : 503);
   });
 
   app.post("/stripe/webhook", async (c) => {

@@ -97,7 +97,7 @@ async function book(name: string) {
             originalTransactionId: status === "pending" ? null : "2000000123",
             productId: status === "pending" ? null : "guru.parso.saldima.monthly",
             status,
-            expiresAt: "2026-02-01T00:00:00.000Z",
+            expiresAt: "2099-02-01T00:00:00.000Z",
             willRenew: true,
             environment: "Sandbox",
             appAccountToken: "5f0c1f0e-0000-4000-8000-000000000001",

@@ -82,3 +82,33 @@ export function writeAppleBilling(
     now,
   );
 }
+
+/** When Apple was last asked, or a purchase last saved. */
+export function appleCheckedAt(sql: SqlLike): string | null {
+  const row = sql
+    .exec("SELECT updated_at FROM gcw_billing_apple WHERE id = 1")
+    .toArray()[0];
+  return text(row?.updated_at);
+}
+
+export function touchAppleBilling(sql: SqlLike, now: string): void {
+  sql.exec("UPDATE gcw_billing_apple SET updated_at = ? WHERE id = 1", now);
+}
+
+/**
+ * The name this book is reached by, noted at sign-up. KV also has it, but can lag
+ * a minute behind a brand-new book, which is just when people subscribe.
+ */
+export const ADD_APPLE_TENANT_COLUMN =
+  "ALTER TABLE gcw_billing_apple ADD COLUMN tenant_id TEXT";
+
+export function noteTenantId(sql: SqlLike, tenantId: string): void {
+  sql.exec("UPDATE gcw_billing_apple SET tenant_id = ? WHERE id = 1", tenantId);
+}
+
+export function notedTenantId(sql: SqlLike): string | null {
+  const row = sql
+    .exec("SELECT tenant_id FROM gcw_billing_apple WHERE id = 1")
+    .toArray()[0];
+  return text(row?.tenant_id);
+}

@@ -141,7 +141,16 @@ import {
   filterAccountRowsForFind,
   hasDuplicateAccountPath,
 } from "./account-view.ts";
-import { hasAccess } from "./apple-billing.ts";
+import { type AppStoreEnv, AppStoreError } from "./app-store-api.ts";
+import { appleGrantsAccess, appleStatusNow, hasAccess } from "./apple-billing.ts";
+import { appleBillingCard } from "./apple-billing-page.ts";
+import {
+  type AppleDeps,
+  recheckDue,
+  redeemPurchase,
+  refreshSubscription,
+  subscriptionInfo,
+} from "./apple-subscription.ts";
 import {
   bearerSecretMatches,
   bytesToBase64,
@@ -266,7 +275,10 @@ import {
   writeBillingState,
 } from "./data-access/billing.ts";
 import {
+  ADD_APPLE_TENANT_COLUMN,
   CREATE_APPLE_BILLING_TABLE,
+  notedTenantId,
+  noteTenantId,
   readAppleBilling,
   writeAppleBilling,
 } from "./data-access/billing-apple.ts";
@@ -365,7 +377,7 @@ import {
 } from "./data-access/transaction-provenance.ts";
 import { designCss } from "./design.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
-import type { FeatureFlagEnv } from "./feature-flags.ts";
+import { type FeatureFlagEnv, featureEnabled } from "./feature-flags.ts";
 import {
   isReservedClientName,
   RESERVED_CLIENT_NAME_ERROR,
@@ -380,7 +392,7 @@ import {
   investmentLotsReport,
   priceScatterReport,
 } from "./investment-reports.ts";
-import { APP_TOOL_DEFINITIONS } from "./mcp-app-tools.ts";
+import { APP_TOOL_DEFINITIONS, appToolsFor } from "./mcp-app-tools.ts";
 import { accountActivity, overview } from "./mcp-companion.ts";
 import {
   BILLING_EXEMPT_TOOLS,
@@ -976,7 +988,7 @@ ${bodyHtml}
 </html>`;
 }
 
-export interface BookEnv extends FeatureFlagEnv {
+export interface BookEnv extends FeatureFlagEnv, AppStoreEnv {
   ENVIRONMENT?: string;
   SETUP_TOKEN?: string;
   PROVISION_SECRET?: string;
@@ -1709,6 +1721,12 @@ type BankLinkSyncOutcome =
  * unreachable from another tenant's Book DO instance -- there is no shared
  * KV or cross-tenant storage to isolate.
  */
+/** Changes Apple told us about, with nobody signed in. */
+const APP_STORE_ACTOR: AuditActor = {
+  kind: "user",
+  userId: "app-store",
+  label: "App Store",
+};
 const APP_CLIENT_ID = tenantGatewayClientId(FIRST_PARTY_CLIENT_ID);
 const OAUTH_PENDING_AUTHORIZATION_SECONDS = 10 * 60;
 const OAUTH_CODE_SECONDS = 60;
@@ -2457,6 +2475,7 @@ export class Book {
     // through `/internal/billing`; `billingGate` reads it on every request.
     this.sql.exec(CREATE_BILLING_TABLE);
     this.sql.exec(CREATE_APPLE_BILLING_TABLE);
+    addColumnIfMissing(this.sql, ADD_APPLE_TENANT_COLUMN);
     for (const statement of CREATE_PASSKEY_TABLES) this.sql.exec(statement);
     // Forgot-password reset tokens for a visitor who is NOT signed in --
     // same shape and never-deleted-rows convention as `gcw_totp_resets`
@@ -2971,6 +2990,7 @@ export class Book {
     app.post("/internal/app-signup", (c) => this.internalAppSignup(c));
     app.post("/internal/claim-host", (c) => this.internalClaimHost(c));
     app.post("/internal/billing", (c) => this.internalBilling(c));
+    app.post("/internal/apple/refresh", (c) => this.internalAppleRefresh(c));
     app.post("/internal/web-signin/authenticate", (c) =>
       this.internalWebSignInAuthenticate(c),
     );
@@ -4479,6 +4499,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       userHandle: string;
       passkey: NewPasskey;
       billingToken: string;
+      tenantId?: string;
     };
     const { userId, passkey } = signup;
     const someoneElse = () => this.userCount() > 0 && !this.userById(userId);
@@ -4498,6 +4519,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         },
         nowIso(),
       );
+      if (signup.tenantId) noteTenantId(this.sql, signup.tenantId);
     }
     if (!this.userById(userId)) {
       const template = templateById(signup.template);
@@ -4745,6 +4767,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
   private async billingGate(c: BookContext): Promise<Response | null> {
     const pathname = new URL(c.req.url).pathname;
     if (billingExemptPath(c.req.method, pathname)) return null;
+    await this.recheckAppleIfDue(c);
     if (this.bookHasAccess()) return null;
     if (await this.openToUnpaidApp(c, pathname)) return null;
     const state = readBillingState(this.sql);
@@ -4775,7 +4798,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
 <p>${
           state
             ? `Stripe reports this book's Saldima subscription as <strong>${escapeHtml(billingStatusLabel(state.status))}</strong>, so the hosted app is paused.`
-            : "This book needs a Saldima subscription, so the hosted app is paused."
+            : "This book needs a Saldima subscription, so the hosted app is paused. Subscribe in the iPhone app, or pay by card here."
         }</p>
 <div class="card">
 <p><strong>Nothing has been deleted.</strong> Every company, account, transaction and receipt is still stored, encrypted, exactly as you left it. You can download a complete .gnucash file of each company &mdash; desktop GnuCash opens it directly &mdash; with or without a subscription.</p>
@@ -4788,7 +4811,93 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
   }
 
   private bookHasAccess(): boolean {
-    return hasAccess(readBillingState(this.sql), readAppleBilling(this.sql));
+    const apple = readAppleBilling(this.sql);
+    return hasAccess(
+      readBillingState(this.sql),
+      apple && { status: appleStatusNow(apple, nowIso()) },
+    );
+  }
+
+  private appleDeps(actor: AuditActor, fetchImpl: typeof fetch): AppleDeps {
+    const { KV: kv } = this.env;
+    if (!kv) throw new Error("KV is not configured");
+    return {
+      sql: this.sql,
+      env: this.env,
+      kv,
+      fetch: fetchImpl,
+      nowMs: epochMs(),
+      audit: (description) =>
+        this.logAudit(
+          this.resolveMcpBookId(null),
+          actor,
+          "update_subscription",
+          description,
+          null,
+        ),
+    };
+  }
+
+  /** This book's own name in KV, where Apple's notices are looked up. */
+  private async ownTenantId(host: string): Promise<string> {
+    const id =
+      notedTenantId(this.sql) ?? (await this.env.KV?.get(`host:${host.toLowerCase()}`));
+    if (!id) throw new Error(`no tenant is recorded for ${host}`);
+    return id;
+  }
+
+  /**
+   * The account token for a book that has no App Store record yet. Worked out
+   * rather than saved, because saving a record would close a free book.
+   */
+  private async freshAccountToken(): Promise<string> {
+    const hash = await sha256Hex(`saldima-app-account:${this.state.id.toString()}`);
+    const variant = ((Number.parseInt(hash[16] ?? "0", 16) & 3) | 8).toString(16);
+    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  }
+
+  private async recheckAppleIfDue(c: BookContext): Promise<void> {
+    if (!featureEnabled(this.env, "APPLE_BILLING")) return;
+    if (!recheckDue(this.sql, epochMs())) return;
+    try {
+      await refreshSubscription(
+        this.appleDeps(APP_STORE_ACTOR, c.env.FETCH ?? fetch),
+        await this.ownTenantId(new URL(c.req.url).hostname),
+      );
+    } catch (error) {
+      // The last known state stands for a few days; see `appleStatusNow`.
+      console.error("app_store_recheck_failed", error);
+    }
+  }
+
+  /** Apple sent a notice about this book's subscription: ask what is true now. */
+  private async internalAppleRefresh(c: BookContext): Promise<Response> {
+    if (
+      !bearerSecretMatches(c.req.header("authorization"), this.env.PROVISION_SECRET)
+    ) {
+      return c.text("Forbidden", 403);
+    }
+    const body = (await c.req.json()) as {
+      originalTransactionId: string;
+      tenantId: string;
+    };
+    const state = readAppleBilling(this.sql);
+    if (state?.originalTransactionId !== body.originalTransactionId) {
+      return c.json({ checked: false });
+    }
+    try {
+      await refreshSubscription(
+        this.appleDeps(APP_STORE_ACTOR, c.env.FETCH ?? fetch),
+        body.tenantId,
+      );
+    } catch (error) {
+      if (!(error instanceof AppStoreError)) throw error;
+      console.error("app_store_refresh_failed", error.code, error.message);
+      if (error.code === "apple_unreachable") {
+        return c.json({ error: error.code }, 503);
+      }
+    }
+    return c.json({ checked: true });
   }
 
   /**
@@ -4889,6 +4998,15 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     const plan: SignupPlan =
       formValue(body, "plan") === "monthly" ? "monthly" : "yearly";
     const state = readBillingState(this.sql);
+    if (this.bookHasAccess()) {
+      return this.settingsPage(
+        c,
+        "",
+        "",
+        "You already have a subscription, so a second one wasn't started.",
+        409,
+      );
+    }
     try {
       const url = new URL(c.req.url);
       const checkout = await createResubscribeCheckout(
@@ -4922,6 +5040,27 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     const error = billingError
       ? `<p class="error">${escapeHtml(billingError)}</p>`
       : "";
+    const payByCard = (label: string) =>
+      stripeConfigured
+        ? `<form method="post" action="/app/settings/billing/resubscribe">
+<label for="resubscribe-plan">Plan</label>
+<select id="resubscribe-plan" name="plan"><option value="yearly">$50/year — 2 months free</option><option value="monthly">$5/month</option></select>
+<button type="submit">${label}</button>
+</form>`
+        : "";
+    const apple = readAppleBilling(this.sql);
+    const appleStatus = apple && appleStatusNow(apple, nowIso());
+    const applePays = appleStatus !== null && appleGrantsAccess(appleStatus);
+    const stripePays = state !== null && subscriptionGrantsAccess(state.status);
+    const appleCard =
+      apple?.originalTransactionId && appleStatus
+        ? appleBillingCard(apple, appleStatus, stripePays)
+        : "";
+    if (applePays && !stripePays) return `${error}${appleCard}`;
+    if (!state && apple) {
+      return `${appleCard}<section class="card form-card"><h2>${appleCard ? "Pay by card instead" : "Billing"}</h2>${error}
+<p>This book needs a subscription. Subscribe in the iPhone app, or pay by card.</p>${payByCard("Subscribe")}</section>`;
+    }
     if (!state) {
       if (!stripeConfigured && !billingError) return "";
       return `<section class="card form-card"><h2>Billing</h2>${error}
@@ -4937,13 +5076,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
           ? "Your subscription has ended."
           : `Your subscription isn't active (${escapeHtml(billingStatusLabel(state.status))}).`
       } The hosted app is paused, but nothing has been deleted: you can still <a href="/app/export/xml">download a full .gnucash file</a> of each company any time.</p>`;
-      if (stripeConfigured) {
-        resubscribe = `<form method="post" action="/app/settings/billing/resubscribe">
-<label for="resubscribe-plan">Plan</label>
-<select id="resubscribe-plan" name="plan"><option value="yearly">$50/year — 2 months free</option><option value="monthly">$5/month</option></select>
-<button type="submit">Resubscribe</button>
-</form>`;
-      }
+      resubscribe = payByCard("Resubscribe");
     } else if (state.status === "past_due") {
       summary = `<p class="error">Your last payment failed. Stripe will retry it; update your card under Manage billing to keep using Saldima.</p>`;
     } else if (state.cancelAt !== null) {
@@ -4958,14 +5091,16 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         ? `<form method="post" action="/app/settings/billing/portal"><button type="submit" class="secondary">Manage billing</button></form>
 <p class="muted">Opens Stripe's secure billing page, where you can update your card, see invoices, or cancel. Cancelling pauses the hosted app once the subscription ends; your data is never deleted and stays exportable.</p>`
         : "";
-    return `<section class="card form-card"><h2>Billing</h2>${error}${summary}${resubscribe}${manage}</section>`;
+    return `${appleCard}<section class="card form-card"><h2>Billing</h2>${error}${summary}${resubscribe}${manage}</section>`;
   }
 
   /** A one-line, app-wide notice while billing needs the owner's attention. */
   private billingBanner(): string {
     const state = readBillingState(this.sql);
     if (!state) return "";
-    if (state.status === "past_due") {
+    const apple = readAppleBilling(this.sql);
+    const applePays = apple && appleGrantsAccess(appleStatusNow(apple, nowIso()));
+    if (state.status === "past_due" && !applePays) {
       return `<p class="error" role="status">Your last payment failed. <a href="/app/settings">Update your card in Settings &rarr; Billing</a> to keep using Saldima.</p>`;
     }
     if (!this.bookHasAccess()) {
@@ -6398,7 +6533,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const mcpActor = this.actorForMcpToken(row.user_id, row.client_id);
     const firstParty = row.client_id === APP_CLIENT_ID;
     const tools = firstParty
-      ? [...MCP_TOOL_DEFINITIONS, ...APP_TOOL_DEFINITIONS]
+      ? [...MCP_TOOL_DEFINITIONS, ...appToolsFor(this.env)]
       : MCP_TOOL_DEFINITIONS;
     // This token's own book, independent of any `book` cookie -- see
     // `resolveMcpBookId` and `switch_book`.
@@ -6525,6 +6660,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         ) {
           throw new ToolError("app_only", "Only the Saldima iPhone app can do that.");
         }
+        if (firstParty && !tools.some((tool) => tool.name === toolName)) {
+          throw new UnknownMcpToolError(toolName);
+        }
         // Only the app gets this far without a subscription; see `billingGate`.
         if (!BILLING_EXEMPT_TOOLS.has(toolName) && !this.bookHasAccess()) {
           throw new ToolError(
@@ -6542,6 +6680,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
             url: string,
             init?: RequestInit,
           ) => Promise<Response>,
+          new URL(c.req.url).hostname,
         );
         return c.json({
           jsonrpc: "2.0",
@@ -6607,10 +6746,28 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     tokenAccessHash: string,
     actor: AuditActor,
     fetchImpl: (url: string, init?: RequestInit) => Promise<Response>,
+    host: string,
   ): Promise<unknown> {
     checkCompanionArguments(name, args);
     if (name === "list_books") {
       return toolListBooks(this.bookRows(), bookId);
+    }
+    if (name === "redeem_app_store_purchase") {
+      await redeemPurchase(
+        this.appleDeps(actor, fetchImpl as typeof fetch),
+        requiredStringArg(args, "transaction_id"),
+        () => this.ownTenantId(host),
+        readBillingState(this.sql),
+        await this.freshAccountToken(),
+      );
+    }
+    if (name === "redeem_app_store_purchase" || name === "get_subscription") {
+      return subscriptionInfo(
+        readBillingState(this.sql),
+        readAppleBilling(this.sql),
+        await this.freshAccountToken(),
+        nowIso(),
+      );
     }
     if (name === "create_book") {
       const dryRun = booleanArg(args, "dry_run") ?? false;

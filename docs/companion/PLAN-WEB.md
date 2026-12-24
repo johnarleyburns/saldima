@@ -211,13 +211,13 @@ Until W4.3 nothing can call the app tools except tests, which use the DO directl
       `APPLE_IAP_ISSUER_ID`. Add `FakeAppStore` to the testkit.
       _Test:_ verify the JWT with the public key; fallback order; 401, 429, 5xx and timeout
       become `apple_unreachable`; wrong bundle or product is `purchase_not_found`.
-- [ ] **W6.2 `get_subscription` and `redeem_app_store_purchase`,** behind `APPLE_BILLING`.
+- [x] **W6.2 `get_subscription` and `redeem_app_store_purchase`,** behind `APPLE_BILLING`.
       _Test:_ unlocks; token mismatch gives `purchase_belongs_elsewhere`; takeover works when
       the old owner was deleted; redeeming twice is harmless.
-- [ ] **W6.3 `/apple/notifications`.**
+- [x] **W6.3 `/apple/notifications`.**
       _Test:_ renewal, expiry, refund and grace update access from Apple's answer, not from
       the body; a forged body changes nothing; an unknown id is 200; repeats are limited.
-- [ ] **W6.4 Settings shows who bills you. E2E.** Apple customers see "Billed by Apple" with
+- [x] **W6.4 Settings shows who bills you. E2E.** Apple customers see "Billed by Apple" with
       a link to Apple's subscription page, never Stripe's portal. Block starting a second
       subscription while one is active.
       _Test:_ both cases.

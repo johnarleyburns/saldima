@@ -54,6 +54,20 @@ export function appleGrantsAccess(status: AppleStatus): boolean {
   return status === "active" || status === "grace";
 }
 
+/** How long an unconfirmed renewal is trusted if Apple cannot be reached. */
+const UNCONFIRMED_DAYS = 3;
+
+/** The status to act on: a paid period long over is not `active`, whatever is stored. */
+export function appleStatusNow(
+  state: Pick<AppleBillingState, "status" | "expiresAt">,
+  nowIso: string,
+): AppleStatus {
+  if (!appleGrantsAccess(state.status) || !state.expiresAt) return state.status;
+  const trustedUntil =
+    Date.parse(state.expiresAt) + UNCONFIRMED_DAYS * 24 * 60 * 60 * 1000;
+  return Date.parse(nowIso) > trustedUntil ? "expired" : state.status;
+}
+
 /**
  * Whether the book may be used. Either source is enough. A book with neither
  * record was never sold (self-hosted, local, or older than billing) and is

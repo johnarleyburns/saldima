@@ -23,6 +23,8 @@ const LIVE_TOOL_TITLES: Readonly<Record<string, string>> = {
   claim_simplefin_token: "Connect SimpleFIN",
   create_bank_link: "Link a bank account",
   delete_bank_link: "Unlink a bank account",
+  get_subscription: "Get the subscription",
+  redeem_app_store_purchase: "Redeem an App Store purchase",
 };
 
 interface ContractTool {
