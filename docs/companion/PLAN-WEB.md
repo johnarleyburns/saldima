@@ -49,7 +49,7 @@ Tests use disposable tenants only. Never a real or production book.
       Unknown failures become `internal` with a generic message.
       _Test:_ flag parsing; a `ToolError` produces the exact error shape; an ordinary throw
       leaks nothing.
-- [ ] **W0.5 Contract test.** `packages/testkit/src/companion-contract.ts` loads
+- [x] **W0.5 Contract test.** `packages/testkit/src/companion-contract.ts` loads
       `docs/companion/contract/tools.v1.json`. `expectMatchesContract(name, result)`
       validates against `outputSchema`. Use an MIT-licensed validator as a dev dependency.
       _Test:_ every example in the file validates; a broken example fails.
