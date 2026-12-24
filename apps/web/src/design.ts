@@ -125,6 +125,7 @@ a { color: var(--accent-strong); }
   max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .nav-group-items .nav-ai-link { display: block; line-height: 2.5rem; text-align: left; }
+.freshness { display: flex; flex-wrap: wrap; gap: 0 1rem; font-size: .85rem; }
 .nav-open-book { color: var(--accent-strong); cursor: default; }
 .nav-open-book::before { content: "✓"; margin-right: .4rem; }
 .nav-group-items {
@@ -438,10 +439,14 @@ code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(
 .accounts { list-style: none; margin: 0; padding: 0; }
 .accounts li { padding: .1rem 0; }
 .accounts details { margin: 0; }
-.accounts summary {
+.accounts summary, .accounts .account-row {
+  flex-wrap: wrap;
   list-style: none; display: flex; align-items: center; gap: .5rem;
   min-height: 2.75rem; cursor: pointer; border-bottom: 1px solid var(--border);
 }
+.accounts .account-row { cursor: default; padding-left: 1.4rem; }
+.accounts .freshness { flex-basis: 100%; order: 1; padding-bottom: .4rem; }
+.accounts summary .freshness { padding-left: 1.5rem; }
 .accounts summary::-webkit-details-marker { display: none; }
 .accounts summary::before {
   content: "▸"; color: var(--muted); width: 1rem; transition: transform .15s ease;
@@ -450,10 +455,6 @@ code { display: block; overflow-wrap: anywhere; padding: .8rem; background: var(
 .accounts summary a { color: var(--text); text-decoration: none; }
 .accounts summary a:hover strong { color: var(--accent-strong); }
 .accounts ul { list-style: none; margin: 0 0 0 1.5rem; padding: 0; }
-.accounts li > a, .accounts li > span.row {
-  display: flex; align-items: center; gap: .5rem; min-height: 2.75rem;
-  border-bottom: 1px solid var(--border);
-}
 .accounts a { color: var(--text); text-decoration: none; }
 .amount { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
 /*

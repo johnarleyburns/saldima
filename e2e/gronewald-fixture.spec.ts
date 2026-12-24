@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 
+import { clickNavLink } from "./helpers.ts";
+
 const PORT = 8789;
 const SETUP_TOKEN = process.env.E2E_SETUP_TOKEN ?? "local-setup-token";
 const PASSWORD = "correct horse battery staple";
@@ -62,26 +64,6 @@ async function setUpOwner(
   await page.getByRole("button", { name: "Enable two-factor" }).click();
   await expect(page.getByRole("heading", { name: "Accounts" })).toBeVisible();
   return secret;
-}
-
-/**
- * Nav links live behind a collapsed Menu toggle below the desktop
- * breakpoint, and -- since the hierarchical main menu (#136) -- most links
- * also live inside a `<details class="nav-group">` disclosure that starts
- * closed, so an unopened group's own links are present in the DOM but not
- * visible/clickable. Opens that link's own group first if needed (same
- * `.nav-group` + `<summary>` pattern `nav-hierarchy.spec.ts`/
- * `mobile-nav.spec.ts` use directly) before clicking it.
- */
-async function clickNavLink(page: Page, name: string): Promise<void> {
-  const toggle = page.locator(".nav-toggle-label");
-  if (await toggle.isVisible()) await toggle.click();
-  const link = page.getByRole("navigation").getByRole("link", { name, exact: true });
-  if (!(await link.isVisible().catch(() => false))) {
-    const group = page.locator(".nav-group", { hasText: name }).first();
-    if ((await group.count()) > 0) await group.locator("summary").click();
-  }
-  await link.click();
 }
 
 test("gronewald: bulk-imports a complex German SME ledger and the numbers tie out", async ({

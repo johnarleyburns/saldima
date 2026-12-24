@@ -4641,6 +4641,11 @@ export class GncXmlDocument {
     }
   }
 
+  /** The last day each account was reconciled on, by account guid. */
+  lastReconciled(): ReadonlyMap<string, string> {
+    return this.splitTable.lastReconciled();
+  }
+
   /** The `splitTable` row index of `splitGuid` among `txIndex`'s own splits, or `undefined`. */
   private findSplitIndex(txIndex: number, splitGuid: string): number | undefined {
     const start = this.transactionSplitStart.get(txIndex);

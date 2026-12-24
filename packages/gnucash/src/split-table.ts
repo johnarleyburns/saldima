@@ -207,6 +207,27 @@ export class SplitTable {
     this.reconcileDateId.set(index, date === null ? null : this.strings.intern(date));
   }
 
+  /** The last `YYYY-MM-DD` each account was reconciled on; absent if it never was. */
+  lastReconciled(): Map<string, string> {
+    const last = new Map<string, string>();
+    for (let index = 0; index < this.guidId.length; index++) {
+      const dateId = this.reconcileDateId.get(index);
+      if (dateId === null) continue;
+      const state = this.strings.get(this.reconcileStateId.get(index));
+      if (state !== "y" && state !== "f") continue;
+      // A deleted split's row stays behind, but its guid no longer leads to it.
+      const guid = this.guids.toHex(this.guidId.get(index));
+      if (this.indexByGuid.get(guid) !== index) continue;
+      const day = this.strings.get(dateId).slice(0, 10);
+      const accountGuid = this.accountGuids.toHex(this.accountGuidId.get(index));
+      // Desktop GnuCash writes 1970 where there is no date.
+      if (day > "1970-01-02" && day > (last.get(accountGuid) ?? "")) {
+        last.set(accountGuid, day);
+      }
+    }
+    return last;
+  }
+
   private assertValidIndex(index: number): void {
     if (!Number.isInteger(index) || index < 0 || index >= this.guidId.length) {
       throw new RangeError(`unknown split index: ${index}`);

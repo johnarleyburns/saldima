@@ -253,6 +253,7 @@ import {
   type AuditActor,
   type AuditLogRow,
   insertAuditLogEntry,
+  lastBookChange,
   readAuditLog,
 } from "./data-access/audit-log.ts";
 import {
@@ -377,6 +378,7 @@ import {
   resolve as resolvePendingBankRow,
   restore as restorePendingBankRow,
   upsertFetched,
+  waitingSinceByLink,
 } from "./data-access/pending-bank.ts";
 import { deleteSavedReport } from "./data-access/saved-reports.ts";
 import { sealOldRows } from "./data-access/seal-old-rows.ts";
@@ -409,6 +411,13 @@ import {
   balanceForecastReport,
   transactionBreakdownReport,
 } from "./forecast-reports.ts";
+import {
+  accountFreshness,
+  type BookFreshness,
+  type Freshness,
+  freshness,
+  freshnessLine,
+} from "./freshness.ts";
 import {
   advancedPortfolioReport,
   ifrsCostBasisReport,
@@ -11960,7 +11969,68 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         pending: countPendingRows(this.sql, bookId, "pending"),
         last_synced_at: checked.at(-1) ?? null,
       },
+      freshness: this.freshnessOf(bookId, document),
     });
+  }
+
+  /**
+   * How old each account's data is. A SimpleFIN link counts from when the bank
+   * last answered, not from when its rows were reviewed: reviewing on Friday
+   * what the bank said on Monday does not make it Friday's news.
+   */
+  private freshnessOf(
+    bookId: string,
+    document: GncXmlDocument,
+  ): { byAccount: ReadonlyMap<string, Freshness>; book: BookFreshness } {
+    const links = this.bankLinksForBook(bookId);
+    const answers = links.map((link) => ({
+      accountGuid: link.targetAccountGuid,
+      at: link.lastCheckedAt ?? link.lastSyncedAt,
+      by: "simplefin" as const,
+    }));
+    const statements = [...this.statementImportMap(bookId).values()]
+      .filter((entry) => entry.source !== "simplefin")
+      .map((entry) => ({
+        accountGuid: entry.target_account_guid,
+        at: entry.committed_at,
+        by: "statement" as const,
+      }));
+    const today = nowIso().slice(0, 10);
+    const latest = new Map<string, string>();
+    for (const { guid } of document.accounts()) {
+      const [newest] = document.transactionsMatching({
+        accountGuid: guid,
+        to: today,
+        limit: 1,
+      }).transactions;
+      if (newest) latest.set(guid, newest.datePosted.slice(0, 10));
+    }
+    const waitingByLink = waitingSinceByLink(this.sql, bookId);
+    const waiting = new Map<string, string>();
+    for (const link of links) {
+      const since = waitingByLink.get(link.id);
+      if (since) waiting.set(link.targetAccountGuid, since);
+    }
+    const { byAccount, book } = freshness(
+      [...answers, ...statements],
+      document.lastReconciled(),
+      latest,
+      waiting,
+    );
+    let closedThrough: string | null = null;
+    for (const guid of document.transactionGuids()) {
+      if (!document.transactionIsClosing(guid)) continue;
+      const day = document.transaction(guid)?.datePosted.slice(0, 10) ?? "";
+      if (day > (closedThrough ?? "")) closedThrough = day;
+    }
+    return {
+      byAccount,
+      book: {
+        ...book,
+        changed_at: lastBookChange(this.sql, bookId),
+        closed_through: closedThrough,
+      },
+    };
   }
 
   private async toolGetReceipt(
@@ -13115,8 +13185,11 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     depth = 0,
     balances: ReadonlyMap<string, Money> = new Map(),
     limitWarnings: ReadonlyMap<string, "above" | "below"> = new Map(),
+    fresh: ReadonlyMap<string, Freshness> = new Map(),
   ): string {
-    if (nodes.length === 0) return `<p class="muted">No accounts yet.</p>`;
+    if (nodes.length === 0) {
+      return depth === 0 ? `<p class="muted">No accounts yet.</p>` : "";
+    }
     const items = nodes
       .map((node) => {
         const flags = [
@@ -13140,14 +13213,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
         // report pages), not an edit form. Editing is still one click away,
         // just via journalPage's own "Edit account" button once filtered.
         const row = `<a href="/app/journal?account=${escapeHtml(node.guid)}"><strong>${escapeHtml(node.name)}</strong></a>
-<span class="chip type-${escapeHtml(node.account_type.toLowerCase())}">${escapeHtml(accountTypeLabel(node.account_type))}</span>${flags ? `<span class="muted">${flags}</span>` : ""}${limitChip}<span class="amount">${amount}</span>`;
+<span class="chip type-${escapeHtml(node.account_type.toLowerCase())}">${escapeHtml(accountTypeLabel(node.account_type))}</span>${flags ? `<span class="muted">${flags}</span>` : ""}${limitChip}${accountFreshness(fresh.get(node.guid))}<span class="amount">${amount}</span>`;
         const open = `<li data-account-guid="${escapeHtml(node.guid)}" data-account-name="${escapeHtml(node.name)}">
-${row}
-${this.renderAccountTree(node.children, depth + 1, balances, limitWarnings)}
+<div class="account-row">${row}</div>
 </li>`;
         const folded = `<li data-account-guid="${escapeHtml(node.guid)}" data-account-name="${escapeHtml(node.name)}">
 <details open><summary>${row}</summary>
-${this.renderAccountTree(node.children, depth + 1, balances, limitWarnings)}
+${this.renderAccountTree(node.children, depth + 1, balances, limitWarnings, fresh)}
 </details>
 </li>`;
         return node.children.length === 0 ? open : folded;
@@ -14740,12 +14812,15 @@ ${this.statementFormFields(accounts, statement, undefined, true)}
       }
     }
     const bankLinkCount = this.bankLinksForBook(bookId).length;
+    const document = await this.store.get(bookId);
+    const fresh = document ? this.freshnessOf(bookId, document) : null;
     return c.html(
       this.appPage(
         c,
         "Accounts",
         `<h1>Accounts</h1>
 <p class="muted">Company: <strong>${escapeHtml(book.name)}</strong> · Chart of accounts</p>
+${fresh ? freshnessLine(fresh.book, nowIso()) : ""}
 <form method="get" action="/app/accounts" class="card filter-bar" style="margin-bottom:1rem"><div class="filter-fields">
 <div class="filter-field wide"><label for="find-account">Find account</label>
 <input id="find-account" name="q" type="text" placeholder="Name, code, description or notes" value="${escapeHtml(findQuery)}"></div>
@@ -14776,7 +14851,7 @@ ${
 }
 </div>
 ${findQuery ? `<p class="muted">Showing ${rows.length} matching account row(s). <a href="/app/accounts">Clear find</a></p>` : ""}
-${rows.length === 0 && findQuery ? `<p class="muted">No accounts match "${escapeHtml(findQuery)}".</p>` : this.renderAccountTree(tree, 0, rolled, limitWarnings)}`,
+${rows.length === 0 && findQuery ? `<p class="muted">No accounts match "${escapeHtml(findQuery)}".</p>` : this.renderAccountTree(tree, 0, rolled, limitWarnings, fresh?.byAccount)}`,
       ),
       200,
     );
@@ -26582,15 +26657,14 @@ ${renderAccountPropertyFields()}
 
   /** The books in the menu: the open one ticked, the others one tap away. */
   private booksMenu(c: BookContext): string {
-    const books = this.bookRows();
-    if (books.length < 2) return `<a href="/app/books">Books</a>`;
-    const items = books.map((book) =>
+    const items = this.bookRows().map((book) =>
       book.id === c.get("bookId")
         ? `<span class="nav-ai-link nav-open-book" aria-current="true">${escapeHtml(book.name)}</span>`
         : `<form method="post" action="/app/books/${escapeHtml(book.id)}/select"><button type="submit" class="nav-ai-link">${escapeHtml(book.name)}</button></form>`,
     );
     return `<details class="nav-group"><summary>Books</summary><div class="nav-group-items">
 ${items.join("\n")}
+<a href="/app/books#new-book">Add a book</a>
 <a href="/app/books">Manage books</a>
 </div></details>`;
   }
@@ -26766,7 +26840,7 @@ ${
 <p class="muted">Each book is one company, like a GnuCash file. Importing or exporting touches only the active company.</p>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <ul style="list-style:none;padding:0">${rows}</ul>
-<div class="card form-card">
+<div class="card form-card" id="new-book">
 <h2 style="margin-top:0">New Book</h2>
 <form method="post" action="/app/books">
 <label for="book-name">Book name</label>

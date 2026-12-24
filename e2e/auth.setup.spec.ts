@@ -191,7 +191,9 @@ test("multi: companies can be created and switched without mixing charts", async
   await enrollTotp(page);
 
   await clickNavLink(page, "Books");
-  await expect(page.getByText("My book")).toBeVisible();
+  await expect(
+    page.locator("[data-book-id]").filter({ hasText: "My book" }),
+  ).toBeVisible();
   await page.getByLabel("Book name").fill("Second Co");
   await page.getByLabel("Chart of accounts").selectOption("small-business");
   await page.getByLabel("Currency").selectOption("EUR");

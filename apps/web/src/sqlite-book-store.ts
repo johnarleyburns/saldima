@@ -2548,6 +2548,19 @@ export class SqliteBookDocument extends GncXmlDocument {
     );
   }
 
+  override lastReconciled(): ReadonlyMap<string, string> {
+    return new Map(
+      this.query<{ account_guid: string; day: string }>(
+        `SELECT account_guid, MAX(substr(reconcile_date, 1, 10)) AS day
+         FROM gcw_lb_splits
+         WHERE book_id = ? AND reconcile_state IN ('y', 'f')
+           AND reconcile_date > '1970-01-02'
+         GROUP BY account_guid`,
+        this.bookId,
+      ).map((row) => [row.account_guid, row.day]),
+    );
+  }
+
   override setTransactionClosing(transactionGuid: string, closing: boolean): void {
     if (!this.transactionExists(transactionGuid)) {
       throw new GncXmlError(`unknown transaction ${transactionGuid}`);

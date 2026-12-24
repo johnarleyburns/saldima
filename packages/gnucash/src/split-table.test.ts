@@ -34,6 +34,31 @@ describe("SplitTable", () => {
     expect(table.size).toBe(1);
   });
 
+  it("knows the last day each account was reconciled, ignoring deleted splits", () => {
+    const table = new SplitTable();
+    const push = (digit: string, state: string, date: string | null, account = "5") =>
+      table.push({
+        ...baseRecord(),
+        guid: digit.repeat(32),
+        accountGuid: account.repeat(32),
+        reconcileState: state,
+        reconcileDate: date,
+      });
+    push("1", "y", "2026-01-31 10:59:00 +0000");
+    push("2", "y", "2025-12-31 10:59:00 +0000");
+    push("3", "c", null);
+    table.delete(push("4", "y", "2026-02-28 10:59:00 +0000"));
+    push("6", "f", "2025-11-30 10:59:00 +0000", "7");
+    // Desktop GnuCash writes this for "no date".
+    push("8", "y", "1970-01-01 00:00:00 +0000", "9");
+    expect(table.lastReconciled()).toEqual(
+      new Map([
+        ["5".repeat(32), "2026-01-31"],
+        ["7".repeat(32), "2025-11-30"],
+      ]),
+    );
+  });
+
   it("preserves non-empty memo/action and a set reconcile date", () => {
     const table = new SplitTable();
     const index = table.push({

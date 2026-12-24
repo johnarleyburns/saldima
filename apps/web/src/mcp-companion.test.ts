@@ -10,6 +10,7 @@ import {
 } from "@saldima/gnucash";
 import { describe, expect, it } from "vitest";
 import { expectMatchesContract } from "../../../packages/testkit/src/companion-contract.ts";
+import { freshness } from "./freshness.ts";
 import { accountActivity, overview } from "./mcp-companion.ts";
 import { toolBalanceSheet } from "./mcp-tools.ts";
 
@@ -71,6 +72,12 @@ function rows(document: GncXmlDocument) {
     }));
 }
 
+function fresh(document: GncXmlDocument) {
+  const none = new Map<string, string>();
+  const { byAccount, book } = freshness([], document.lastReconciled(), none, none);
+  return { byAccount, book: { ...book, changed_at: null, closed_through: null } };
+}
+
 function read(document: GncXmlDocument, linked: readonly string[] = []) {
   const result = overview(document, rows(document), {
     book: { id: "book-1", name: "Test", currency: "USD" },
@@ -78,6 +85,7 @@ function read(document: GncXmlDocument, linked: readonly string[] = []) {
     generatedAt: "2026-06-30T12:00:00.000Z",
     linkedAccounts: new Set(linked),
     bank: { links: linked.length, pending: 0, last_synced_at: null },
+    freshness: fresh(document),
   });
   expectMatchesContract("get_overview", result);
   return result;
@@ -192,6 +200,7 @@ describe("overview", () => {
       generatedAt: "2026-06-30T12:00:00.000Z",
       linkedAccounts: new Set(),
       bank: { links: 0, pending: 0, last_synced_at: null },
+      freshness: fresh(document),
     });
     expectMatchesContract("get_overview", result);
     expect(result.accounts.length).toBeGreaterThan(20);
