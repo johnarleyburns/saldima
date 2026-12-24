@@ -271,6 +271,62 @@ describe("SimpleFIN: a synced but unreviewed transaction is never lost", () => {
     expect(checking).toMatch(/^[0-9a-f]{32}$/);
   });
 
+  it("looks back 90 days once, to recover what earlier syncs lost", async () => {
+    const { linkId, sync, review, stub, accessUrl } = await linkedBook(
+      "tenant-pending-recovery",
+    );
+    const now = Math.floor(Date.now() / 1000);
+    const day = 86400;
+    // A link from before the queue existed, synced yesterday.
+    await runInDurableObject(
+      stub as unknown as Parameters<typeof runInDurableObject>[0],
+      (_instance: unknown, state: unknown) => {
+        const { sql } = (state as SqlStateLike).storage;
+        const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+        sql.exec(
+          `UPDATE gcw_bank_links
+           SET queue_started_at = NULL, last_synced_at = ?, earliest_synced_at = ?
+           WHERE id = ?`,
+          iso(now - day),
+          iso(now - 60 * day),
+          linkId,
+        );
+      },
+    );
+    fake.setAccounts(accessUrl, [
+      {
+        id: "acct-checking",
+        name: "Everyday Checking",
+        balance: "500.00",
+        transactions: [
+          { id: "lost", posted: now - 40 * day, amount: "-31.10", description: "LOST" },
+          { id: "new", posted: now - 3600, amount: "-12.00", description: "PARKING" },
+        ],
+      },
+    ]);
+    const startDates: number[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const start = new URL(
+        input instanceof Request ? input.url : input,
+      ).searchParams.get("start-date");
+      if (start) startDates.push(Number(start));
+      return real(input, init);
+    }) as typeof fetch;
+
+    const recovered = await review(await sync());
+    expect(recovered).toContain("LOST");
+    expect(recovered).toContain("PARKING");
+    expect(Math.min(...startDates)).toBeLessThanOrEqual(now - 90 * day + 60);
+    expect(Math.min(...startDates)).toBeGreaterThan(now - 91 * day);
+
+    // From then on, only the normal one-day overlap.
+    startDates.length = 0;
+    await sync();
+    expect(startDates.length).toBeGreaterThan(0);
+    expect(Math.min(...startDates)).toBeGreaterThan(now - 2 * day);
+  });
+
   it("posts once when the import button is pressed twice", async () => {
     const { cookie, checking, sync, stub } = await linkedBook("tenant-pending-double");
     const batch = (await sync()).headers.get("location") ?? "";
@@ -324,7 +380,7 @@ describe("SimpleFIN: a synced but unreviewed transaction is never lost", () => {
     const stub = env.BOOK.get(env.BOOK.idFromName(tenant));
     const { cookie, checking } = await setupTenant(stub);
     const now = Math.floor(Date.now() / 1000);
-    const { linkId } = await claimAndLink(stub, cookie, fake, checking, [
+    const { linkId, accessUrl } = await claimAndLink(stub, cookie, fake, checking, [
       {
         id: "acct-checking",
         name: "Everyday Checking",
@@ -346,6 +402,7 @@ describe("SimpleFIN: a synced but unreviewed transaction is never lost", () => {
       },
     ]);
     return {
+      accessUrl,
       stub,
       cookie,
       checking,
