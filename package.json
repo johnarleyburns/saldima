@@ -22,6 +22,7 @@
     "check:docs": "node scripts/check-docs.mjs",
     "accounting-bridge": "tsx packages/gnucash/src/cli.ts",
     "build:client": "node scripts/build-client.mjs",
+    "companion:contract": "tsx scripts/companion-contract.ts && COMPANION_RECORD=1 playwright test companion.spec --project=desktop-chromium && biome format --write fixtures/companion",
     "vectors": "tsx scripts/vectors.ts",
     "fixtures:gronewald": "tsx scripts/import-gronewald-fixture.ts",
     "check:workflows": "./scripts/check-workflows.sh",

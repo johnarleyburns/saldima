@@ -1,0 +1,915 @@
+{
+  "replies": [
+    {
+      "tool": "get_overview",
+      "isError": true,
+      "structuredContent": {
+        "error": {
+          "code": "subscription_required",
+          "message": "This book needs a Saldima subscription.",
+          "retryable": false
+        }
+      }
+    },
+    {
+      "tool": "list_bank_links",
+      "isError": true,
+      "structuredContent": {
+        "error": {
+          "code": "subscription_required",
+          "message": "This book needs a Saldima subscription.",
+          "retryable": false
+        }
+      }
+    },
+    {
+      "tool": "get_subscription",
+      "structuredContent": {
+        "access": false,
+        "app_account_token": "00000000-0000-4000-8000-000000000001",
+        "product_ids": ["guru.parso.saldima.monthly", "guru.parso.saldima.yearly"],
+        "source": "none",
+        "status": "pending",
+        "renews_at": null,
+        "will_renew": null,
+        "manage": null
+      }
+    },
+    {
+      "tool": "redeem_app_store_purchase",
+      "isError": true,
+      "structuredContent": {
+        "error": {
+          "code": "purchase_not_found",
+          "message": "Apple doesn't know that purchase yet. Try again in a moment.",
+          "retryable": true
+        }
+      }
+    },
+    {
+      "tool": "redeem_app_store_purchase",
+      "structuredContent": {
+        "access": true,
+        "app_account_token": "00000000-0000-4000-8000-000000000001",
+        "product_ids": ["guru.parso.saldima.monthly", "guru.parso.saldima.yearly"],
+        "source": "apple",
+        "status": "active",
+        "renews_at": "2026-01-15T12:00:00.000Z",
+        "will_renew": true,
+        "manage": "apple"
+      }
+    },
+    {
+      "tool": "get_overview",
+      "structuredContent": {
+        "contract_version": 1,
+        "book": {
+          "id": "main",
+          "name": "Alder Lane Insurance",
+          "currency": "USD"
+        },
+        "as_of": "2026-01-15",
+        "generated_at": "2026-01-15T12:00:00.000Z",
+        "totals": {
+          "assets": "0.00",
+          "liabilities": "0.00",
+          "net_worth": "0.00",
+          "complete": true
+        },
+        "accounts": [
+          {
+            "id": "00000000000000000000000000000003",
+            "parent_id": null,
+            "name": "Assets",
+            "path": "Assets",
+            "type": "ASSET",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000004",
+            "parent_id": "00000000000000000000000000000003",
+            "name": "Commissions Receivable",
+            "path": "Assets:Commissions Receivable",
+            "type": "RECEIVABLE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000005",
+            "parent_id": "00000000000000000000000000000003",
+            "name": "Trust",
+            "path": "Assets:Trust",
+            "type": "BANK",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000006",
+            "parent_id": "00000000000000000000000000000005",
+            "name": "Operating",
+            "path": "Assets:Trust:Operating",
+            "type": "BANK",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000007",
+            "parent_id": "00000000000000000000000000000005",
+            "name": "Premium Trust",
+            "path": "Assets:Trust:Premium Trust",
+            "type": "BANK",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000008",
+            "parent_id": null,
+            "name": "Equity",
+            "path": "Equity",
+            "type": "EQUITY",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000009",
+            "parent_id": "00000000000000000000000000000008",
+            "name": "Owner's Equity",
+            "path": "Equity:Owner's Equity",
+            "type": "EQUITY",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000010",
+            "parent_id": null,
+            "name": "Expenses",
+            "path": "Expenses",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000011",
+            "parent_id": "00000000000000000000000000000010",
+            "name": "E&O Insurance",
+            "path": "Expenses:E&O Insurance",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000012",
+            "parent_id": "00000000000000000000000000000010",
+            "name": "Licensing",
+            "path": "Expenses:Licensing",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000013",
+            "parent_id": "00000000000000000000000000000010",
+            "name": "Marketing",
+            "path": "Expenses:Marketing",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000014",
+            "parent_id": "00000000000000000000000000000010",
+            "name": "Office",
+            "path": "Expenses:Office",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000015",
+            "parent_id": null,
+            "name": "Income",
+            "path": "Income",
+            "type": "INCOME",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000016",
+            "parent_id": "00000000000000000000000000000015",
+            "name": "Commissions",
+            "path": "Income:Commissions",
+            "type": "INCOME",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000017",
+            "parent_id": "00000000000000000000000000000015",
+            "name": "Policy Fees",
+            "path": "Income:Policy Fees",
+            "type": "INCOME",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000018",
+            "parent_id": null,
+            "name": "Liabilities",
+            "path": "Liabilities",
+            "type": "LIABILITY",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000019",
+            "parent_id": "00000000000000000000000000000018",
+            "name": "Commissions Payable",
+            "path": "Liabilities:Commissions Payable",
+            "type": "PAYABLE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000020",
+            "parent_id": "00000000000000000000000000000018",
+            "name": "Premiums Payable",
+            "path": "Liabilities:Premiums Payable",
+            "type": "PAYABLE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          }
+        ],
+        "bank": {
+          "links": 0,
+          "pending": 0,
+          "last_synced_at": null
+        }
+      }
+    },
+    {
+      "tool": "create_receipt",
+      "structuredContent": {
+        "transaction_id": "00000000000000000000000000000021",
+        "possible_matches": [],
+        "dry_run": false
+      }
+    },
+    {
+      "tool": "create_receipt",
+      "structuredContent": {
+        "transaction_id": "00000000000000000000000000000021",
+        "possible_matches": [],
+        "dry_run": false
+      }
+    },
+    {
+      "tool": "claim_simplefin_token",
+      "structuredContent": {
+        "connection_id": "00000000000000000000000000000022",
+        "bank_accounts": [
+          {
+            "simplefin_account_id": "acct-1",
+            "name": "Business Checking 4417",
+            "linked": false
+          }
+        ],
+        "eligible_accounts": [
+          {
+            "account_id": "00000000000000000000000000000006",
+            "path": "Assets:Trust:Operating"
+          },
+          {
+            "account_id": "00000000000000000000000000000007",
+            "path": "Assets:Trust:Premium Trust"
+          },
+          {
+            "account_id": "00000000000000000000000000000005",
+            "path": "Assets:Trust"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "create_bank_link",
+      "structuredContent": {
+        "link_id": "00000000000000000000000000000023"
+      }
+    },
+    {
+      "tool": "sync_bank_links",
+      "structuredContent": {
+        "results": [
+          {
+            "link_id": "00000000000000000000000000000023",
+            "status": "synced",
+            "new": 3,
+            "message": null
+          }
+        ],
+        "pending": 3
+      }
+    },
+    {
+      "tool": "list_bank_links",
+      "structuredContent": {
+        "links": [
+          {
+            "id": "00000000000000000000000000000023",
+            "bank_account_name": "Business Checking 4417",
+            "account_id": "00000000000000000000000000000005",
+            "account_name": "Trust",
+            "last_synced_at": "2026-01-15T12:00:00.000Z",
+            "history_since": "2026-01-15T12:00:00.000Z",
+            "pending": 3
+          }
+        ]
+      }
+    },
+    {
+      "tool": "list_pending_bank_transactions",
+      "structuredContent": {
+        "items": [
+          {
+            "id": "00000000000000000000000000000024",
+            "link_id": "00000000000000000000000000000023",
+            "account_id": "00000000000000000000000000000005",
+            "date": "2026-01-14",
+            "amount": "-12.00",
+            "description": "NOT FOR THE BOOKS",
+            "memo": "",
+            "suggestion": null,
+            "possible_match": null
+          },
+          {
+            "id": "00000000000000000000000000000025",
+            "link_id": "00000000000000000000000000000023",
+            "account_id": "00000000000000000000000000000005",
+            "date": "2026-01-13",
+            "amount": "-84.17",
+            "description": "HARBOR OFFICE",
+            "memo": "",
+            "suggestion": {
+              "account_id": "00000000000000000000000000000010",
+              "source": "history"
+            },
+            "possible_match": {
+              "transaction_id": "00000000000000000000000000000021",
+              "date": "2026-01-11",
+              "description": "Harbor Office Supply",
+              "has_receipt": true
+            }
+          },
+          {
+            "id": "00000000000000000000000000000026",
+            "link_id": "00000000000000000000000000000023",
+            "account_id": "00000000000000000000000000000005",
+            "date": "2026-01-12",
+            "amount": "-46.20",
+            "description": "QUICK STOP FUEL 0231",
+            "memo": "",
+            "suggestion": null,
+            "possible_match": null
+          }
+        ],
+        "total": 3,
+        "next_cursor": null
+      }
+    },
+    {
+      "tool": "commit_pending_bank_transactions",
+      "structuredContent": {
+        "results": [
+          {
+            "id": "00000000000000000000000000000026",
+            "status": "imported",
+            "transaction_id": "00000000000000000000000000000027"
+          },
+          {
+            "id": "00000000000000000000000000000025",
+            "status": "matched",
+            "transaction_id": "00000000000000000000000000000021"
+          },
+          {
+            "id": "00000000000000000000000000000024",
+            "status": "skipped",
+            "transaction_id": null
+          }
+        ],
+        "pending": 0,
+        "dry_run": false
+      }
+    },
+    {
+      "tool": "attach_receipt",
+      "structuredContent": {
+        "transaction_id": "00000000000000000000000000000027",
+        "replaced": false
+      }
+    },
+    {
+      "tool": "get_receipt",
+      "structuredContent": {
+        "transaction_id": "00000000000000000000000000000027",
+        "mime_type": "image/png",
+        "size_bytes": 70
+      }
+    },
+    {
+      "tool": "get_transaction",
+      "structuredContent": {
+        "transaction": {
+          "guid": "00000000000000000000000000000027",
+          "date": "2026-01-12",
+          "dateEntered": "2026-12-21 10:59:00 +0000",
+          "description": "QUICK STOP FUEL 0231",
+          "num": "",
+          "notes": "",
+          "currency": "USD",
+          "docLink": "receipts/00000000-0000-4000-8000-000000000002.png",
+          "statementId": null,
+          "simplefinId": "t-fuel",
+          "voided": false,
+          "voidReason": null,
+          "voidTime": null,
+          "reversedBy": null,
+          "splits": [
+            {
+              "splitId": "00000000000000000000000000000028",
+              "accountGuid": "00000000000000000000000000000005",
+              "accountPath": "Assets:Trust",
+              "memo": "",
+              "action": "",
+              "amount": "-46.20",
+              "quantity": "-46.200000",
+              "reconcileState": "n",
+              "reconcileDate": null,
+              "lotGuid": null
+            },
+            {
+              "splitId": "00000000000000000000000000000029",
+              "accountGuid": "00000000000000000000000000000011",
+              "accountPath": "Expenses:E&O Insurance",
+              "memo": "",
+              "action": "",
+              "amount": "46.20",
+              "quantity": "46.200000",
+              "reconcileState": "n",
+              "reconcileDate": null,
+              "lotGuid": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool": "get_account_activity",
+      "structuredContent": {
+        "account_id": "00000000000000000000000000000005",
+        "currency": "USD",
+        "balance": "-130.37",
+        "credit_normal": false,
+        "entries": [
+          {
+            "transaction_id": "00000000000000000000000000000027",
+            "split_id": "00000000000000000000000000000028",
+            "date": "2026-01-12",
+            "description": "QUICK STOP FUEL 0231",
+            "amount": "-46.20",
+            "running_balance": "-130.37",
+            "reconcile_state": "n",
+            "counter_account": {
+              "id": "00000000000000000000000000000011",
+              "name": "E&O Insurance"
+            },
+            "has_receipt": true,
+            "voided": false
+          },
+          {
+            "transaction_id": "00000000000000000000000000000021",
+            "split_id": "00000000000000000000000000000030",
+            "date": "2026-01-11",
+            "description": "Harbor Office Supply",
+            "amount": "-84.17",
+            "running_balance": "-84.17",
+            "reconcile_state": "n",
+            "counter_account": {
+              "id": "00000000000000000000000000000010",
+              "name": "Expenses"
+            },
+            "has_receipt": true,
+            "voided": false
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "tool": "get_overview",
+      "structuredContent": {
+        "contract_version": 1,
+        "book": {
+          "id": "main",
+          "name": "Alder Lane Insurance",
+          "currency": "USD"
+        },
+        "as_of": "2026-01-15",
+        "generated_at": "2026-01-15T12:00:00.000Z",
+        "totals": {
+          "assets": "-130.37",
+          "liabilities": "0.00",
+          "net_worth": "-130.37",
+          "complete": true
+        },
+        "accounts": [
+          {
+            "id": "00000000000000000000000000000003",
+            "parent_id": null,
+            "name": "Assets",
+            "path": "Assets",
+            "type": "ASSET",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "-130.37",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000004",
+            "parent_id": "00000000000000000000000000000003",
+            "name": "Commissions Receivable",
+            "path": "Assets:Commissions Receivable",
+            "type": "RECEIVABLE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000005",
+            "parent_id": "00000000000000000000000000000003",
+            "name": "Trust",
+            "path": "Assets:Trust",
+            "type": "BANK",
+            "currency": "USD",
+            "balance": "-130.37",
+            "total": "-130.37",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": true
+          },
+          {
+            "id": "00000000000000000000000000000006",
+            "parent_id": "00000000000000000000000000000005",
+            "name": "Operating",
+            "path": "Assets:Trust:Operating",
+            "type": "BANK",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000007",
+            "parent_id": "00000000000000000000000000000005",
+            "name": "Premium Trust",
+            "path": "Assets:Trust:Premium Trust",
+            "type": "BANK",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000008",
+            "parent_id": null,
+            "name": "Equity",
+            "path": "Equity",
+            "type": "EQUITY",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000009",
+            "parent_id": "00000000000000000000000000000008",
+            "name": "Owner's Equity",
+            "path": "Equity:Owner's Equity",
+            "type": "EQUITY",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000010",
+            "parent_id": null,
+            "name": "Expenses",
+            "path": "Expenses",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "84.17",
+            "total": "130.37",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000011",
+            "parent_id": "00000000000000000000000000000010",
+            "name": "E&O Insurance",
+            "path": "Expenses:E&O Insurance",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "46.20",
+            "total": "46.20",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000012",
+            "parent_id": "00000000000000000000000000000010",
+            "name": "Licensing",
+            "path": "Expenses:Licensing",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000013",
+            "parent_id": "00000000000000000000000000000010",
+            "name": "Marketing",
+            "path": "Expenses:Marketing",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000014",
+            "parent_id": "00000000000000000000000000000010",
+            "name": "Office",
+            "path": "Expenses:Office",
+            "type": "EXPENSE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": false,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000015",
+            "parent_id": null,
+            "name": "Income",
+            "path": "Income",
+            "type": "INCOME",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000016",
+            "parent_id": "00000000000000000000000000000015",
+            "name": "Commissions",
+            "path": "Income:Commissions",
+            "type": "INCOME",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000017",
+            "parent_id": "00000000000000000000000000000015",
+            "name": "Policy Fees",
+            "path": "Income:Policy Fees",
+            "type": "INCOME",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000018",
+            "parent_id": null,
+            "name": "Liabilities",
+            "path": "Liabilities",
+            "type": "LIABILITY",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000019",
+            "parent_id": "00000000000000000000000000000018",
+            "name": "Commissions Payable",
+            "path": "Liabilities:Commissions Payable",
+            "type": "PAYABLE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          },
+          {
+            "id": "00000000000000000000000000000020",
+            "parent_id": "00000000000000000000000000000018",
+            "name": "Premiums Payable",
+            "path": "Liabilities:Premiums Payable",
+            "type": "PAYABLE",
+            "currency": "USD",
+            "balance": "0.00",
+            "total": "0.00",
+            "credit_normal": true,
+            "placeholder": false,
+            "hidden": false,
+            "bank_linked": false
+          }
+        ],
+        "bank": {
+          "links": 1,
+          "pending": 0,
+          "last_synced_at": "2026-01-15T12:00:00.000Z"
+        }
+      }
+    },
+    {
+      "tool": "delete_bank_link",
+      "structuredContent": {
+        "deleted": true,
+        "discarded_pending": 0
+      }
+    },
+    {
+      "tool": "list_bank_links",
+      "structuredContent": {
+        "links": []
+      }
+    },
+    {
+      "tool": "create_export_link",
+      "structuredContent": {
+        "url": "https://book.example/app/export/once/x",
+        "expires_at": "2026-01-15T12:00:00.000Z",
+        "filename": "Alder-Lane-Insurance.gnucash"
+      }
+    },
+    {
+      "tool": "delete_saldima_account",
+      "isError": true,
+      "structuredContent": {
+        "error": {
+          "code": "invalid_argument",
+          "message": "Check \"arguments\": Instance does not have required property \"confirm\".",
+          "retryable": false
+        }
+      }
+    },
+    {
+      "tool": "delete_saldima_account",
+      "structuredContent": {
+        "purge_after": "2026-01-15T12:00:00.000Z",
+        "apple_subscription_active": true
+      }
+    }
+  ]
+}
