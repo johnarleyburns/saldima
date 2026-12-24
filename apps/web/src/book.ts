@@ -294,6 +294,13 @@ import {
   insertLoginHandoff,
 } from "./data-access/login-handoffs.ts";
 import {
+  APP_REFRESH_RETRY_SECONDS,
+  APP_REFRESH_SECONDS,
+  insertAppTokens,
+  refreshAppTokens,
+  revokePresentedToken,
+} from "./data-access/oauth-family.ts";
+import {
   deleteOauthCode,
   deleteOauthToken,
   deleteOauthTokensForClient,
@@ -340,6 +347,10 @@ import {
 import { designCss } from "./design.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
 import type { FeatureFlagEnv } from "./feature-flags.ts";
+import {
+  isReservedClientName,
+  RESERVED_CLIENT_NAME_ERROR,
+} from "./first-party-client.ts";
 import {
   balanceForecastReport,
   transactionBreakdownReport,
@@ -1645,6 +1656,7 @@ type BankLinkSyncOutcome =
  * unreachable from another tenant's Book DO instance -- there is no shared
  * KV or cross-tenant storage to isolate.
  */
+const APP_CLIENT_ID = tenantGatewayClientId(FIRST_PARTY_CLIENT_ID);
 const OAUTH_PENDING_AUTHORIZATION_SECONDS = 10 * 60;
 const OAUTH_CODE_SECONDS = 60;
 const OAUTH_ACCESS_TOKEN_SECONDS = 60 * 60;
@@ -2831,6 +2843,15 @@ export class Book {
     this.sql.exec(
       "UPDATE gcw_oauth_tokens SET first_granted_at = created_at WHERE first_granted_at IS NULL",
     );
+    // Set only for the iPhone app; see `./data-access/oauth-family.ts`.
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_oauth_tokens ADD COLUMN family_id TEXT",
+    );
+    addColumnIfMissing(
+      this.sql,
+      "ALTER TABLE gcw_oauth_tokens ADD COLUMN superseded_at TEXT",
+    );
     this.sql.exec(
       `INSERT INTO gcw_books (id, name, template_id, currency, created_at)
        SELECT ?, ?, 'personal', 'USD', ?
@@ -3499,6 +3520,7 @@ export class Book {
     app.post("/oauth/authorize", (c) => this.oauthAuthorizeDecision(c));
     app.post("/oauth/register", (c) => this.oauthRegisterClient(c));
     app.post("/oauth/token", (c) => this.oauthToken(c));
+    app.post("/oauth/revoke", (c) => this.oauthRevoke(c));
     app.all("/oauth/userinfo", (c) => this.oauthUserinfo(c));
     app.all("/mcp", (c) => this.mcp(c));
     return app;
@@ -4250,6 +4272,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
        FROM gcw_oauth_tokens t
        JOIN gcw_users u ON u.id = t.user_id
        WHERE t.access_token_hash = ? AND t.access_expires_at > ?
+         AND t.superseded_at IS NULL
        LIMIT 1`,
       tokenHash,
       nowIso(),
@@ -5429,6 +5452,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       authorization_endpoint: `${origin}/oauth/authorize`,
       token_endpoint: `${origin}/oauth/token`,
       registration_endpoint: `${origin}/oauth/register`,
+      revocation_endpoint: `${origin}/oauth/revoke`,
+      revocation_endpoint_auth_methods_supported: ["none"],
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
@@ -5641,6 +5666,8 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       typeof payload.client_name === "string" && payload.client_name.trim()
         ? payload.client_name.trim().slice(0, 200)
         : "MCP client";
+    if (isReservedClientName(clientName))
+      return c.json(RESERVED_CLIENT_NAME_ERROR, 400);
     // Opportunistic, not a separate scheduled job: bounds total storage
     // under sustained registration abuse by sweeping stale, never-
     // authorized clients every time a new one registers.
@@ -5766,10 +5793,12 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     const clientId = formValue(body, "client_id");
     if (!refreshToken || !clientId) return c.json({ error: "invalid_request" }, 400);
     const refreshHash = await sha256Hex(refreshToken);
+    if (clientId === APP_CLIENT_ID) return this.refreshAppSignIn(c, refreshHash);
     const row = this.rows<OauthTokenRow>(
       `SELECT access_token_hash, refresh_token_hash, client_id, user_id, scope,
               current_book_id, refresh_expires_at, first_granted_at
-       FROM gcw_oauth_tokens WHERE refresh_token_hash = ? LIMIT 1`,
+       FROM gcw_oauth_tokens
+       WHERE refresh_token_hash = ? AND family_id IS NULL LIMIT 1`,
       refreshHash,
     )[0];
     // Rotate: the old access/refresh pair is dead either way once presented.
@@ -5797,6 +5826,71 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     );
   }
 
+  /** A fresh pair for the iPhone app, hashed before any row is read or written. */
+  private async newAppTokenPair() {
+    const accessToken = await newSessionToken();
+    const refreshToken = await newSessionToken();
+    const accessHash = await sha256Hex(accessToken);
+    const refreshHash = await sha256Hex(refreshToken);
+    return {
+      stored: {
+        accessHash,
+        refreshHash,
+        now: nowIso(),
+        accessExpiresAt: isoAfterSeconds(OAUTH_ACCESS_TOKEN_SECONDS),
+        refreshExpiresAt: isoAfterSeconds(APP_REFRESH_SECONDS),
+      },
+      reply: (scope: string) => ({
+        access_token: accessToken,
+        token_type: "Bearer",
+        expires_in: OAUTH_ACCESS_TOKEN_SECONDS,
+        refresh_token: refreshToken,
+        scope,
+      }),
+    };
+  }
+
+  private async refreshAppSignIn(
+    c: BookContext,
+    refreshHash: string,
+  ): Promise<Response> {
+    const pair = await this.newAppTokenPair();
+    const granted = refreshAppTokens(
+      this.sql,
+      refreshHash,
+      APP_CLIENT_ID,
+      pair.stored,
+      isoAfterSeconds(-APP_REFRESH_RETRY_SECONDS),
+    );
+    return granted
+      ? c.json(pair.reply(granted.scope))
+      : c.json({ error: "invalid_grant" }, 400);
+  }
+
+  /** RFC 7009. Always 200, so it never says whether a token was real. */
+  private async oauthRevoke(c: BookContext): Promise<Response> {
+    const body = (await c.req.parseBody()) as Record<string, unknown>;
+    const token = formValue(body, "token");
+    const clientId = formValue(body, "client_id");
+    if (token && clientId) {
+      const signedOut = revokePresentedToken(
+        this.sql,
+        await sha256Hex(token),
+        clientId,
+      );
+      if (signedOut) {
+        this.logAudit(
+          this.resolveMcpBookId(signedOut.bookId),
+          this.actorForMcpToken(signedOut.userId, clientId),
+          "revoke_mcp_connection",
+          `"${this.oauthClientById(clientId)?.client_name ?? clientId}" signed itself out`,
+          null,
+        );
+      }
+    }
+    return c.body(null, 200);
+  }
+
   private async issueOauthTokens(
     c: BookContext,
     clientId: string,
@@ -5805,6 +5899,22 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     currentBookId: string | null = null,
     firstGrantedAt: string = nowIso(),
   ): Promise<Response> {
+    if (clientId === APP_CLIENT_ID) {
+      const pair = await this.newAppTokenPair();
+      insertAppTokens(
+        this.sql,
+        {
+          familyId: newGuid(),
+          clientId,
+          userId,
+          scope,
+          bookId: currentBookId,
+          firstGrantedAt,
+        },
+        pair.stored,
+      );
+      return c.json(pair.reply(scope));
+    }
     const accessToken = await newSessionToken();
     const refreshToken = await newSessionToken();
     const accessHash = await sha256Hex(accessToken);
@@ -5908,7 +6018,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
       client_id: string;
       current_book_id: string | null;
     }>(
-      "SELECT access_expires_at, user_id, client_id, current_book_id FROM gcw_oauth_tokens WHERE access_token_hash = ? LIMIT 1",
+      "SELECT access_expires_at, user_id, client_id, current_book_id FROM gcw_oauth_tokens WHERE access_token_hash = ? AND superseded_at IS NULL LIMIT 1",
       tokenHash,
     )[0];
     if (!row || row.access_expires_at <= nowIso()) {
@@ -5936,7 +6046,7 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     }
 
     const mcpActor = this.actorForMcpToken(row.user_id, row.client_id);
-    const firstParty = row.client_id === tenantGatewayClientId(FIRST_PARTY_CLIENT_ID);
+    const firstParty = row.client_id === APP_CLIENT_ID;
     const tools = firstParty
       ? [...MCP_TOOL_DEFINITIONS, ...APP_TOOL_DEFINITIONS]
       : MCP_TOOL_DEFINITIONS;

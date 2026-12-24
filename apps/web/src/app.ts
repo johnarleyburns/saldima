@@ -12,6 +12,7 @@ import { designCss } from "./design.ts";
 import { tryConsumeRateLimit } from "./edge-rate-limit.ts";
 import { sendSmtpEmail } from "./email/smtp.ts";
 import { bookAddressEmailText, hostsForEmail } from "./email-lookup.ts";
+import { appleAppSiteAssociation, IOS_CALLBACK_PAGE } from "./first-party-client.ts";
 import { guidePage } from "./guide.ts";
 import { legalFooter, privacyPage, termsPage } from "./legal.ts";
 import { llmsTxt, mcpLandingPage } from "./mcp-landing.ts";
@@ -47,6 +48,8 @@ export interface AppBindings {
   MCP_HOST?: string;
   MCP_PUBLIC_URL?: string;
   OPENAI_APPS_CHALLENGE_TOKEN?: string;
+  /** Apple Developer team that signs the iPhone app; unset until it exists. */
+  APPLE_TEAM_ID?: string;
   /** One-time owner-only secret enabling the isolated reviewer/demo setup route. */
   DEMO_ADMIN_TOKEN?: string;
   /** Exact hostname of the isolated reviewer/demo tenant (password-only gateway login). */
@@ -1681,6 +1684,23 @@ export function createApp(): Hono<AppEnv> {
     );
   });
   app.all("/mcp", gatewayOnly);
+  // Apple reads this from the site itself and follows no redirect. It must be
+  // registered before the gateway-only `/.well-known/*` below.
+  app.get("/.well-known/apple-app-site-association", (c) => {
+    const file =
+      c.get("tenantId") || c.get("gatewayHost")
+        ? null
+        : appleAppSiteAssociation(c.env.APPLE_TEAM_ID);
+    if (!file) return c.text("Not found", 404);
+    return c.body(file, 200, { "content-type": "application/json" });
+  });
+  app.get("/ios/callback", (c) => {
+    if (c.get("tenantId")) return c.text("Not found", 404);
+    return c.html(IOS_CALLBACK_PAGE, 200, {
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+    });
+  });
   app.all("/oauth/*", gatewayOnly);
   app.all("/.well-known/*", gatewayOnly);
 

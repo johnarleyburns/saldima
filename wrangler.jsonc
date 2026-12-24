@@ -10,7 +10,8 @@
     "ENVIRONMENT": "local",
     "MCP_HOST": "mcp.localhost",
     "MCP_PUBLIC_URL": "http://mcp.localhost:8787/mcp",
-    "DEMO_HOST": "demo.localhost"
+    "DEMO_HOST": "demo.localhost",
+    "APPLE_TEAM_ID": "LOCALTEAM1"
   },
   "assets": { "directory": "apps/web/static", "binding": "ASSETS" },
   "kv_namespaces": [{ "binding": "KV", "id": "saldima-local-kv" }],

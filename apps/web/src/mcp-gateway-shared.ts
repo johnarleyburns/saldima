@@ -25,10 +25,10 @@ export const GATEWAY_DEFAULT_SCOPE = "mcp openid email";
 
 const TENANT_ID = /^tenant-[a-zA-Z0-9-]{1,100}$/;
 
-/** The tenant-side OAuth client id derived from a gateway DCR client id. */
 /** The iPhone app's fixed OAuth client; see `docs/companion/SPEC.md` section 7.1. */
 export const FIRST_PARTY_CLIENT_ID = "saldima-ios";
 
+/** The tenant-side OAuth client id derived from a gateway client id. */
 export function tenantGatewayClientId(gatewayClientId: string): string {
   return `${GATEWAY_TOKEN_PREFIX}${gatewayClientId}`.slice(0, 200);
 }
