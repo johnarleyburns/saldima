@@ -152,6 +152,31 @@ async function verifyBackup(
   return toBase64(decrypted) === toBase64(current);
 }
 
+/**
+ * Runs one button's work at a time and clears its last answer first, so an old
+ * result is never read as the new one, nor overwrites it by finishing late.
+ */
+function onClick(
+  buttonId: string,
+  resultId: string,
+  attribute: string,
+  busy: string,
+  work: (result: HTMLParagraphElement) => Promise<void>,
+): void {
+  const button = byId<HTMLButtonElement>(buttonId);
+  button.addEventListener("click", async () => {
+    const result = byId<HTMLParagraphElement>(resultId);
+    button.disabled = true;
+    result.removeAttribute(attribute);
+    result.textContent = busy;
+    try {
+      await work(result);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
 function renderVaultApp(container: HTMLElement, bookId: string): void {
   container.innerHTML = `
 <section class="card form-card">
@@ -198,55 +223,70 @@ function renderVaultApp(container: HTMLElement, bookId: string): void {
       setStatus.setAttribute("data-vault-exists", "unknown");
     });
 
-  byId<HTMLButtonElement>("vault-setup-button").addEventListener("click", async () => {
-    const result = byId<HTMLParagraphElement>("vault-setup-result");
-    try {
-      const passphrase = byId<HTMLInputElement>("vault-setup-passphrase").value;
-      const { recoveryCode } = await setUpVault(passphrase);
-      result.textContent = `Vault set up. Save this recovery code now -- it is shown only once and we cannot recover it for you: ${recoveryCode}`;
-      result.setAttribute("data-recovery-code", recoveryCode);
-      result.setAttribute("data-vault-setup-result", "ok");
-      showVaultStatus(true);
-    } catch (error) {
-      result.textContent = `Vault setup failed: ${error instanceof Error ? error.message : String(error)}`;
-      result.setAttribute("data-vault-setup-result", "error");
-    }
-  });
+  onClick(
+    "vault-setup-button",
+    "vault-setup-result",
+    "data-vault-setup-result",
+    "Setting up…",
+    async (result) => {
+      try {
+        const passphrase = byId<HTMLInputElement>("vault-setup-passphrase").value;
+        const { recoveryCode } = await setUpVault(passphrase);
+        result.textContent = `Vault set up. Save this recovery code now -- it is shown only once and we cannot recover it for you: ${recoveryCode}`;
+        result.setAttribute("data-recovery-code", recoveryCode);
+        result.setAttribute("data-vault-setup-result", "ok");
+        showVaultStatus(true);
+      } catch (error) {
+        result.textContent = `Vault setup failed: ${error instanceof Error ? error.message : String(error)}`;
+        result.setAttribute("data-vault-setup-result", "error");
+      }
+    },
+  );
 
-  byId<HTMLButtonElement>("vault-backup-button").addEventListener("click", async () => {
-    const result = byId<HTMLParagraphElement>("vault-backup-result");
-    try {
-      const passphrase = byId<HTMLInputElement>("vault-backup-passphrase").value;
-      const dek = await unwrapVaultDek("passphrase", passphrase);
-      const { snapshotId } = await createBackup(bookId, dek);
-      result.textContent = `Backup created. Snapshot id: ${snapshotId}`;
-      result.setAttribute("data-snapshot-id", snapshotId);
-      result.setAttribute("data-vault-backup-result", "ok");
-    } catch (error) {
-      result.textContent = `Backup failed: ${error instanceof Error ? error.message : String(error)}`;
-      result.setAttribute("data-vault-backup-result", "error");
-    }
-  });
+  onClick(
+    "vault-backup-button",
+    "vault-backup-result",
+    "data-vault-backup-result",
+    "Backing up…",
+    async (result) => {
+      try {
+        const passphrase = byId<HTMLInputElement>("vault-backup-passphrase").value;
+        const dek = await unwrapVaultDek("passphrase", passphrase);
+        const { snapshotId } = await createBackup(bookId, dek);
+        result.textContent = `Backup created. Snapshot id: ${snapshotId}`;
+        result.setAttribute("data-snapshot-id", snapshotId);
+        result.setAttribute("data-vault-backup-result", "ok");
+      } catch (error) {
+        result.textContent = `Backup failed: ${error instanceof Error ? error.message : String(error)}`;
+        result.setAttribute("data-vault-backup-result", "error");
+      }
+    },
+  );
 
-  byId<HTMLButtonElement>("vault-verify-button").addEventListener("click", async () => {
-    const result = byId<HTMLParagraphElement>("vault-verify-result");
-    try {
-      const snapshotId = byId<HTMLInputElement>("vault-verify-snapshot").value;
-      const secretKind = byId<HTMLSelectElement>("vault-verify-secret-kind").value as
-        | "passphrase"
-        | "recovery";
-      const secret = byId<HTMLInputElement>("vault-verify-secret").value;
-      const dek = await unwrapVaultDek(secretKind, secret);
-      const matches = await verifyBackup(bookId, snapshotId, dek);
-      result.textContent = matches
-        ? "Match: the decrypted backup is identical to the current export."
-        : "Mismatch: the decrypted backup does not match the current export.";
-      result.setAttribute("data-verify-result", matches ? "match" : "mismatch");
-    } catch (error) {
-      result.textContent = `Verification failed: ${error instanceof Error ? error.message : String(error)}`;
-      result.setAttribute("data-verify-result", "error");
-    }
-  });
+  onClick(
+    "vault-verify-button",
+    "vault-verify-result",
+    "data-verify-result",
+    "Checking…",
+    async (result) => {
+      try {
+        const snapshotId = byId<HTMLInputElement>("vault-verify-snapshot").value;
+        const secretKind = byId<HTMLSelectElement>("vault-verify-secret-kind").value as
+          | "passphrase"
+          | "recovery";
+        const secret = byId<HTMLInputElement>("vault-verify-secret").value;
+        const dek = await unwrapVaultDek(secretKind, secret);
+        const matches = await verifyBackup(bookId, snapshotId, dek);
+        result.textContent = matches
+          ? "Match: the decrypted backup is identical to the current export."
+          : "Mismatch: the decrypted backup does not match the current export.";
+        result.setAttribute("data-verify-result", matches ? "match" : "mismatch");
+      } catch (error) {
+        result.textContent = `Verification failed: ${error instanceof Error ? error.message : String(error)}`;
+        result.setAttribute("data-verify-result", "error");
+      }
+    },
+  );
 }
 
 function init(): void {
