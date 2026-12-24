@@ -15,7 +15,7 @@ import {
 import { compareWavePage } from "./compare-wave.ts";
 import { designCss } from "./design.ts";
 import { tryConsumeRateLimit } from "./edge-rate-limit.ts";
-import { sendSmtpEmail } from "./email/smtp.ts";
+import { smtpEmailPort } from "./email/port.ts";
 import { bookAddressEmailText, hostsForEmail } from "./email-lookup.ts";
 import { appleAppSiteAssociation, IOS_CALLBACK_PAGE } from "./first-party-client.ts";
 import { guidePage } from "./guide.ts";
@@ -769,25 +769,6 @@ function billingRecorder(env: AppBindings) {
       }),
     );
     if (!response.ok) throw new Error(`Billing update failed (${response.status})`);
-  };
-}
-
-// The one place that builds a real SMTP-backed sender from env secrets --
-// reused by the Stripe webhook's provisioning email and by /signin/email
-// below, rather than each growing its own copy. `env.EMAIL` is a test-only
-// override (see AppBindings); production never sets it. Returns undefined
-// (not an error) when this deployment has no SMTP configured, same as
-// book.ts's analogous totpResetEmailPort().
-function smtpEmailPort(env: AppBindings): ProvisionEmail | undefined {
-  if (env.EMAIL) return env.EMAIL;
-  const host = env.SMTP_HOST;
-  const user = env.SMTP_USER;
-  const pass = env.SMTP_PASS;
-  if (!host || !user || !pass) return undefined;
-  const port = Number(env.SMTP_PORT ?? "587");
-  const from = env.FROM_EMAIL ?? user;
-  return {
-    send: (message) => sendSmtpEmail({ host, port, user, pass, from }, message),
   };
 }
 
