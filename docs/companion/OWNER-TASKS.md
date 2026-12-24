@@ -39,6 +39,13 @@ Edit this table before the phase begins. The agent follows whatever it says.
 | Auto-lock                            | 5 minutes                                      | I1    |
 | Default assistant                    | Ask the first time                             | I4    |
 
+## Read the new wording (O6)
+
+Turning `ACCOUNT_DELETION` on changes the privacy, terms and home pages with it. To give your
+attorney the text first, run the app locally with the flag on and open `/privacy#retention` and
+`/terms`. In the PR that turns the flag on, also change the date `EFFECTIVE` in
+`apps/web/src/legal.ts`.
+
 ## First deploy of the archive eraser (O6)
 
 Once, from your own machine, in the repo:

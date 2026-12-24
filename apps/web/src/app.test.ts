@@ -701,6 +701,39 @@ describe("links to the Terms and Privacy pages", () => {
   });
 });
 
+describe("what the public pages say about deleting an account", () => {
+  const read = async (path: string, flag?: string) => {
+    const bindings = { ...env(), ...(flag && { ACCOUNT_DELETION: flag }) };
+    const url = `http://localhost${path}`;
+    return (await createApp().request(url, {}, bindings)).text();
+  };
+
+  it("promises nothing while owners cannot do it", async () => {
+    for (const flag of [undefined, "off"]) {
+      const privacy = await read("/privacy", flag);
+      expect(privacy).toContain("no self-service way to delete a whole account yet");
+      expect(privacy).toContain("a monthly archive bucket kept indefinitely");
+      expect(await read("/terms", flag)).not.toContain("Delete account");
+      const home = await read("/", flag);
+      expect(home.split("archive bucket retained indefinitely")).toHaveLength(3);
+    }
+  });
+
+  it("describes it once they can", async () => {
+    const privacy = await read("/privacy", "on");
+    expect(privacy).not.toContain("no self-service");
+    expect(privacy).not.toContain("kept indefinitely");
+    for (const fact of ["seven days", "30 days", "with Apple", "until you delete"]) {
+      expect(privacy).toContain(fact);
+    }
+    expect(await read("/terms", "on")).toContain("Delete account");
+    const home = await read("/", "on");
+    expect(home).not.toContain("retained indefinitely");
+    expect(home.split("retained until you delete your account")).toHaveLength(3);
+    for (const page of [privacy, home]) expect(page).not.toContain("${");
+  });
+});
+
 describe("the public getting-started guide", () => {
   it("serves /guide on every host (the apex and a book's own) with real, current instructions grounded in the real routes", async () => {
     for (const url of ["http://localhost/guide", "http://alice.localhost/guide"]) {

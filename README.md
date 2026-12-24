@@ -154,7 +154,13 @@ early-stage foundation. As of this writing, the app has:
 - **Monthly archive:** a `04:00 UTC` monthly cron copies each book's latest
   encrypted version to a separate `BOOK_ARCHIVE` R2 bucket. The app receives
   only a `put`-only adapter (no read/list/delete path), there is no expiry
-  lifecycle rule, and copies are **retained indefinitely**.
+  lifecycle rule, and copies are **retained indefinitely**, unless the owner
+  deletes the account.
+- **Deleting an account** (built, switched off by `ACCOUNT_DELETION` and
+  `ACCOUNT_PURGE`): the account is locked at once and can be undone for seven
+  days. Then `account-purge.ts` removes its files, daily backups and lookup
+  entries, and empties its book. A separate Worker, `apps/eraser`, removes its
+  monthly archive copies; it is the only code that can delete from the archive.
 - **Never plaintext:** backups are byte-for-byte copies of the encrypted
   primary book snapshots (AES-256-GCM, per-tenant `MASTER_KEY`-derived key).
   Restoring writes a **new** primary version and never overwrites or deletes
