@@ -141,6 +141,7 @@ import {
   filterAccountRowsForFind,
   hasDuplicateAccountPath,
 } from "./account-view.ts";
+import { hasAccess } from "./apple-billing.ts";
 import {
   bearerSecretMatches,
   bytesToBase64,
@@ -264,6 +265,10 @@ import {
   readBillingState,
   writeBillingState,
 } from "./data-access/billing.ts";
+import {
+  CREATE_APPLE_BILLING_TABLE,
+  readAppleBilling,
+} from "./data-access/billing-apple.ts";
 import { deleteBook } from "./data-access/books.ts";
 import {
   deleteCheckFormat,
@@ -363,7 +368,10 @@ import {
 } from "./investment-reports.ts";
 import { APP_TOOL_DEFINITIONS } from "./mcp-app-tools.ts";
 import { accountActivity, overview } from "./mcp-companion.ts";
-import { checkCompanionArguments } from "./mcp-companion-tools.ts";
+import {
+  BILLING_EXEMPT_TOOLS,
+  checkCompanionArguments,
+} from "./mcp-companion-tools.ts";
 import { isExpectedToolError, ToolError, toolErrorResult } from "./mcp-errors.ts";
 import {
   FIRST_PARTY_CLIENT_ID,
@@ -2399,6 +2407,7 @@ export class Book {
     // The tenant's Stripe subscription state, written only by the webhook
     // through `/internal/billing`; `billingGate` reads it on every request.
     this.sql.exec(CREATE_BILLING_TABLE);
+    this.sql.exec(CREATE_APPLE_BILLING_TABLE);
     // Forgot-password reset tokens for a visitor who is NOT signed in --
     // same shape and never-deleted-rows convention as `gcw_totp_resets`
     // above, see `password-reset.ts`'s file doc comment for why this is a
@@ -4427,8 +4436,9 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
   private async billingGate(c: BookContext): Promise<Response | null> {
     const pathname = new URL(c.req.url).pathname;
     if (billingExemptPath(c.req.method, pathname)) return null;
+    if (this.bookHasAccess()) return null;
+    if (await this.openToUnpaidApp(c, pathname)) return null;
     const state = readBillingState(this.sql);
-    if (!state || subscriptionGrantsAccess(state.status)) return null;
     if (pathname !== "/app" && !pathname.startsWith("/app/")) {
       return c.json(
         {
@@ -4453,7 +4463,11 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
         "Subscription inactive",
         `<a class="brand" href="/app/accounts">Saldima</a>
 <h1>This book's subscription isn't active</h1>
-<p>Stripe reports this book's Saldima subscription as <strong>${escapeHtml(billingStatusLabel(state.status))}</strong>, so the hosted app is paused.</p>
+<p>${
+          state
+            ? `Stripe reports this book's Saldima subscription as <strong>${escapeHtml(billingStatusLabel(state.status))}</strong>, so the hosted app is paused.`
+            : "This book needs a Saldima subscription, so the hosted app is paused."
+        }</p>
 <div class="card">
 <p><strong>Nothing has been deleted.</strong> Every company, account, transaction and receipt is still stored, encrypted, exactly as you left it. You can download a complete .gnucash file of each company &mdash; desktop GnuCash opens it directly &mdash; with or without a subscription.</p>
 <div class="actions">${resubscribe}<a class="button" href="/app/export/xml">Download .gnucash file</a> <a class="button secondary" href="/app/books">Choose company</a> <a class="button secondary" href="/app/settings">Manage billing</a></div>
@@ -4462,6 +4476,33 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
       ),
       402,
     );
+  }
+
+  private bookHasAccess(): boolean {
+    return hasAccess(readBillingState(this.sql), readAppleBilling(this.sql));
+  }
+
+  /**
+   * The iPhone app must be able to sign in, stay signed in and reach the paywall
+   * before anyone has paid. `mcpDispatch` still refuses every tool that is not
+   * billing-exempt. Other clients keep their 402. Signing out is always open.
+   */
+  private async openToUnpaidApp(c: BookContext, pathname: string): Promise<boolean> {
+    if (pathname === "/oauth/revoke") return true;
+    if (pathname === "/oauth/token") {
+      const body = (await c.req.parseBody()) as Record<string, unknown>;
+      return formValue(body, "client_id") === APP_CLIENT_ID;
+    }
+    if (pathname !== "/mcp") return false;
+    const token = /^Bearer\s+(.+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+    if (!token) return false;
+    const owner = this.rows<{ client_id: string }>(
+      "SELECT client_id FROM gcw_oauth_tokens WHERE access_token_hash = ?",
+      await sha256Hex(token.trim()),
+    )[0];
+    // A token this book does not know goes through to be answered 401, so a
+    // phone that was signed out elsewhere asks to sign in, not to pay.
+    return owner === undefined || owner.client_id === APP_CLIENT_ID;
   }
 
   /**
@@ -4618,7 +4659,7 @@ ${continueTarget ? `<input type="hidden" name="continue" value="${escapeHtml(con
     if (state.status === "past_due") {
       return `<p class="error" role="status">Your last payment failed. <a href="/app/settings">Update your card in Settings &rarr; Billing</a> to keep using Saldima.</p>`;
     }
-    if (!subscriptionGrantsAccess(state.status)) {
+    if (!this.bookHasAccess()) {
       return `<p class="error" role="status">This book's subscription isn't active. <a href="/app/export/xml">Download your .gnucash file</a> or <a href="/app/settings">manage billing</a>.</p>`;
     }
     return "";
@@ -6174,6 +6215,13 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
           APP_TOOL_DEFINITIONS.some((tool) => tool.name === toolName)
         ) {
           throw new ToolError("app_only", "Only the Saldima iPhone app can do that.");
+        }
+        // Only the app gets this far without a subscription; see `billingGate`.
+        if (!BILLING_EXEMPT_TOOLS.has(toolName) && !this.bookHasAccess()) {
+          throw new ToolError(
+            "subscription_required",
+            "This book needs a Saldima subscription.",
+          );
         }
         const value = await this.callMcpTool(
           toolName,

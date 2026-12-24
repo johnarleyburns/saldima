@@ -28,6 +28,7 @@ const LIVE_TOOL_TITLES: Readonly<Record<string, string>> = {
 interface ContractTool {
   readonly name: string;
   readonly visibility: string;
+  readonly billing_exempt: boolean;
   readonly description: string;
   readonly annotations: McpToolDefinition["annotations"];
   readonly inputSchema: McpToolDefinition["inputSchema"];
@@ -36,6 +37,13 @@ interface ContractTool {
 
 const LIVE_TOOLS = (contract.tools as unknown as readonly ContractTool[]).filter(
   (tool) => LIVE_TOOL_TITLES[tool.name] !== undefined,
+);
+
+/** Tools that work before paying, so that paying, exporting and leaving can. */
+export const BILLING_EXEMPT_TOOLS: ReadonlySet<string> = new Set(
+  (contract.tools as unknown as readonly ContractTool[])
+    .filter((tool) => tool.billing_exempt)
+    .map((tool) => tool.name),
 );
 
 const INPUT_VALIDATORS = new Map(
