@@ -13,12 +13,12 @@ import { resolve } from "node:path";
 import { build } from "esbuild";
 
 await build({
-  entryPoints: ["apps/web/src/client/vault.ts"],
+  entryPoints: ["apps/web/src/client/vault.ts", "apps/web/src/client/passkey.ts"],
   bundle: true,
   minify: true,
   format: "esm",
   target: "es2022",
-  outfile: "apps/web/static/vault.js",
+  outdir: "apps/web/static",
   logLevel: "info",
 });
 

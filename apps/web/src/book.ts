@@ -316,6 +316,15 @@ import {
   touchOauthTokenLastUsed,
 } from "./data-access/oauth-store.ts";
 import {
+  CREATE_PASSKEY_TABLES,
+  deletePasskey,
+  insertPasskey,
+  listPasskeys,
+  passkeyUserHandle,
+  renamePasskey,
+  spendChallenge,
+} from "./data-access/passkeys.ts";
+import {
   insertPasswordResetToken,
   markPasswordResetTokenUsed,
   upsertPasswordResetAttempt,
@@ -571,6 +580,14 @@ import {
   salesTaxSummaryReport,
 } from "./parity-reports.ts";
 import {
+  isLastWayIn,
+  MAX_PASSKEYS,
+  NO_PASSWORD,
+  passkeyName,
+  passkeyRpId,
+  passkeysPageBody,
+} from "./passkeys.ts";
+import {
   confirmPasswordReset,
   type PasswordResetDeps,
   type PasswordResetEmailPort,
@@ -651,6 +668,14 @@ import {
   searchTransactions,
 } from "./transaction-search.ts";
 import { VaultStore } from "./vault-store.ts";
+import {
+  CHALLENGE_SECONDS,
+  challengeIsGenuine,
+  mintChallenge,
+  type NewPasskey,
+  PasskeyError,
+  verifyNewPasskey,
+} from "./webauthn.ts";
 
 // MARK: - Report period presets
 //
@@ -941,6 +966,12 @@ export interface BookEnv extends FeatureFlagEnv {
   ENVIRONMENT?: string;
   SETUP_TOKEN?: string;
   PROVISION_SECRET?: string;
+  /** Site id shared by every book's passkeys; see `passkeyRpId`. */
+  PASSKEY_RP_ID?: string;
+  KV?: {
+    get(key: string): Promise<string | null>;
+    put(key: string, value: string): Promise<void>;
+  };
   MASTER_KEY?: string;
   /** Same Worker secret app.ts's Checkout uses; here for Settings -> Manage
    * billing's Customer Portal session (`billingPortal`) and a lapsed
@@ -2408,6 +2439,7 @@ export class Book {
     // through `/internal/billing`; `billingGate` reads it on every request.
     this.sql.exec(CREATE_BILLING_TABLE);
     this.sql.exec(CREATE_APPLE_BILLING_TABLE);
+    for (const statement of CREATE_PASSKEY_TABLES) this.sql.exec(statement);
     // Forgot-password reset tokens for a visitor who is NOT signed in --
     // same shape and never-deleted-rows convention as `gcw_totp_resets`
     // above, see `password-reset.ts`'s file doc comment for why this is a
@@ -2970,6 +3002,11 @@ export class Book {
     app.post("/app/setup", (c) => this.setup(c));
     app.get("/app/settings", (c) => this.settingsPage(c));
     app.post("/app/settings/password", (c) => this.changePassword(c));
+    app.get("/app/settings/passkeys", (c) => this.passkeysPage(c));
+    app.post("/app/settings/passkeys/options", (c) => this.passkeyOptions(c));
+    app.post("/app/settings/passkeys", (c) => this.addPasskey(c));
+    app.post("/app/settings/passkeys/:id/rename", (c) => this.renamePasskey(c));
+    app.post("/app/settings/passkeys/:id/remove", (c) => this.removePasskey(c));
     app.post("/app/settings/business", (c) => this.updateBookBusinessInfoRoute(c));
     app.get("/app/settings/preferences", (c) => this.preferencesPage(c));
     app.post("/app/settings/preferences", (c) => this.savePreferencesRoute(c));
@@ -26222,6 +26259,7 @@ ${(
 <p><a href="/app/settings/versions">Backups and version history</a></p>
 <p><a href="/app/settings/bank-accounts">Linked bank accounts</a></p>
 <p><a href="/app/settings/mcp-connections">MCP connections</a></p>
+<p><a href="/app/settings/passkeys">Passkeys</a></p>
 <p>Two-factor authentication is enabled.</p>
 <form method="post" action="/app/settings/password" class="card form-card" autocomplete="off">
 <h2>Change password</h2>
@@ -26413,6 +26451,179 @@ ${passwordNotice ? `<p class="notice">${escapeHtml(passwordNotice)}</p>` : ""}
       "",
       "Password changed. Every other session on this account has been signed out.",
     );
+  }
+
+  /** The signed-in owner for a passkey page or call, or null. */
+  private async passkeyOwner(c: BookContext) {
+    const session = await this.currentSession(c);
+    if (session?.totp_verified !== 1) return null;
+    const user = this.userById(session.user_id);
+    return user ? { session, user } : null;
+  }
+
+  private async passkeysPage(
+    c: BookContext,
+    error = "",
+    status: 200 | 409 = 200,
+  ): Promise<Response> {
+    const owner = await this.passkeyOwner(c);
+    if (!owner) return c.redirect("/app/login");
+    let notice = "";
+    if (c.req.query("added")) notice = "Passkey added.";
+    if (c.req.query("removed")) {
+      notice =
+        "Passkey removed. You may also want to delete it in your device's password settings.";
+    }
+    return c.html(
+      this.appPage(
+        c,
+        "Passkeys",
+        passkeysPageBody({
+          passkeys: listPasskeys(this.sql, owner.user.id),
+          needsPassword: owner.user.password_hash !== NO_PASSWORD,
+          notice: error ? "" : notice,
+          error,
+        }),
+      ),
+      status,
+    );
+  }
+
+  /**
+   * Starts adding a passkey. The password is asked for again, as it is to change
+   * the password itself: a passkey outlives the session that adds it. Only
+   * someone who passes gets a challenge, so the challenge carries that proof.
+   */
+  private async passkeyOptions(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.json({ error: "Forbidden" }, 403);
+    const owner = await this.passkeyOwner(c);
+    if (!owner) return c.json({ error: "Sign in again to add a passkey." }, 401);
+    if (!isValidMasterKey(this.env.MASTER_KEY)) {
+      return c.json({ error: "Passkeys are not set up on this server." }, 503);
+    }
+    const body = (await c.req.json().catch(() => null)) as {
+      password?: unknown;
+    } | null;
+    const password = typeof body?.password === "string" ? body.password : "";
+    const { user } = owner;
+    if (
+      user.password_hash !== NO_PASSWORD &&
+      !(await verifyPassword(password, user.password_hash))
+    ) {
+      return c.json({ error: "Your current password is incorrect." }, 403);
+    }
+    const existing = listPasskeys(this.sql, user.id);
+    if (existing.length >= MAX_PASSKEYS) {
+      return c.json({ error: "Remove a passkey before adding another." }, 409);
+    }
+    return c.json({
+      challenge: await mintChallenge(this.env.MASTER_KEY, `add:${user.id}`, epochMs()),
+      rpId: passkeyRpId(new URL(c.req.url).hostname, this.env.PASSKEY_RP_ID),
+      userHandle: passkeyUserHandle(this.sql, user.id, await newSessionToken()),
+      userName: user.email,
+      existing: existing.map((passkey) => passkey.credentialId),
+    });
+  }
+
+  private async addPasskey(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.json({ error: "Forbidden" }, 403);
+    const owner = await this.passkeyOwner(c);
+    if (!owner) return c.json({ error: "Sign in again to add a passkey." }, 401);
+    const { user, session } = owner;
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const challenge = typeof body.challenge === "string" ? body.challenge : "";
+    const key = this.env.MASTER_KEY;
+    const genuine =
+      isValidMasterKey(key) &&
+      (await challengeIsGenuine(key, `add:${user.id}`, challenge, epochMs()));
+    const forget = isoAfterSeconds(-2 * CHALLENGE_SECONDS);
+    if (!genuine || !spendChallenge(this.sql, challenge, nowIso(), forget)) {
+      return c.json({ error: "That took too long. Try again." }, 400);
+    }
+    const url = new URL(c.req.url);
+    let passkey: NewPasskey;
+    try {
+      passkey = await verifyNewPasskey(
+        {
+          clientDataJSON: body.clientDataJSON,
+          attestationObject: body.attestationObject,
+        },
+        {
+          challenge,
+          origins: [url.origin],
+          rpId: passkeyRpId(url.hostname, this.env.PASSKEY_RP_ID),
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof PasskeyError)) throw error;
+      console.error("passkey_add_refused", error.message);
+      return c.json({ error: "That passkey could not be added. Try again." }, 400);
+    }
+    // Sign-in starts with no email, so the handle must lead back to this book
+    // before the passkey counts.
+    const tenantId = await this.env.KV?.get(`host:${url.hostname.toLowerCase()}`);
+    if (!this.env.KV || !tenantId) {
+      return c.json({ error: "Passkeys are not set up on this server." }, 503);
+    }
+    const handle = passkeyUserHandle(this.sql, user.id, await newSessionToken());
+    await this.env.KV.put(
+      `passkey:${handle}`,
+      JSON.stringify({ tenantId, userId: user.id }),
+    );
+    if (listPasskeys(this.sql, user.id).length >= MAX_PASSKEYS) {
+      return c.json({ error: "Remove a passkey before adding another." }, 409);
+    }
+    const name = passkeyName(body.name);
+    if (!insertPasskey(this.sql, user.id, name, passkey, nowIso())) {
+      return c.json({ error: "That passkey is already added." }, 409);
+    }
+    this.logAudit(
+      c.get("bookId"),
+      this.actorForSession(session),
+      "add_passkey",
+      `Added passkey "${name}"`,
+      null,
+    );
+    return c.json({ added: true }, 201);
+  }
+
+  private async renamePasskey(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const owner = await this.passkeyOwner(c);
+    if (!owner) return c.redirect("/app/login");
+    const name = passkeyName(formValue(await c.req.parseBody(), "name"));
+    renamePasskey(this.sql, owner.user.id, c.req.param("id") ?? "", name);
+    return c.redirect("/app/settings/passkeys");
+  }
+
+  private async removePasskey(c: BookContext): Promise<Response> {
+    if (!isSameOrigin(c.req.raw)) return c.text("Forbidden", 403);
+    const owner = await this.passkeyOwner(c);
+    if (!owner) return c.redirect("/app/login");
+    const { user, session } = owner;
+    const passkeys = listPasskeys(this.sql, user.id);
+    const passkey = passkeys.find((row) => row.credentialId === c.req.param("id"));
+    if (!passkey) return c.redirect("/app/settings/passkeys");
+    const hasTotp = this.credential(user.id) !== null;
+    if (isLastWayIn(passkeys.length, user.password_hash, hasTotp)) {
+      return this.passkeysPage(
+        c,
+        "This is your only way to sign in. Add another passkey before removing it.",
+        409,
+      );
+    }
+    deletePasskey(this.sql, user.id, passkey.credentialId);
+    this.logAudit(
+      c.get("bookId"),
+      this.actorForSession(session),
+      "remove_passkey",
+      `Removed passkey "${passkey.name}"`,
+      null,
+    );
+    return c.redirect("/app/settings/passkeys?removed=1");
   }
 
   /**

@@ -214,7 +214,8 @@ web already lists and revokes clients; the app shows up there as "Saldima for iP
 ### 7.3 Passkeys
 
 - RP id `saldima.com`, so one passkey works on `mcp.saldima.com`, `saldima.com` and
-  each book host. Locally it is `localhost`.
+  each book host, set by `PASSKEY_RP_ID`. Unset, it is the page's own host: browsers
+  refuse a shared id under `localhost`.
 - User verification **required**. A verified passkey counts as both factors, so it
   starts a fully verified session. `totp_verified` is set directly.
 - Discoverable credentials: no email to type. The user handle is 32 random bytes,
