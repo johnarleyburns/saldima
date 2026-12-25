@@ -731,6 +731,28 @@ describe("what the public pages say about deleting an account", () => {
     expect(home.split("retained until you delete your account")).toHaveLength(3);
     for (const page of [privacy, home]) expect(page).not.toContain("${");
   });
+
+  it("says how Apple billing and the iPhone app work only once they are on", async () => {
+    const read = async (path: string, flag: string) =>
+      (
+        await createApp().request(
+          `http://localhost${path}`,
+          {},
+          { ...env(), APPLE_BILLING: flag },
+        )
+      ).text();
+    for (const path of ["/terms", "/privacy"]) {
+      expect(await read(path, "off")).not.toContain("Apple Account");
+    }
+    const terms = await read("/terms", "on");
+    expect(terms).toContain("Subscribing in the iPhone app");
+    expect(terms).toContain("at least 24 hours before");
+    // Our own refund rule cannot bind Apple.
+    expect(terms).toContain("Apple decides on refunds");
+    const privacy = await read("/privacy", "on");
+    expect(privacy).toContain("<td>Apple (only if you subscribe in the app)</td>");
+    expect(privacy).toContain("On your iPhone");
+  });
 });
 
 describe("the public getting-started guide", () => {

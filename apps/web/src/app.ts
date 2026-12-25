@@ -1039,10 +1039,22 @@ export function createApp(): Hono<AppEnv> {
   // Served on every host (the apex and each book's own address), so the
   // signed-in app's footer can link to them without leaving the book.
   app.get("/terms", (c) =>
-    c.html(termsPage(featureEnabled(c.env, "ACCOUNT_DELETION")), 200),
+    c.html(
+      termsPage(
+        featureEnabled(c.env, "ACCOUNT_DELETION"),
+        featureEnabled(c.env, "APPLE_BILLING"),
+      ),
+      200,
+    ),
   );
   app.get("/privacy", (c) =>
-    c.html(privacyPage(featureEnabled(c.env, "ACCOUNT_DELETION")), 200),
+    c.html(
+      privacyPage(
+        featureEnabled(c.env, "ACCOUNT_DELETION"),
+        featureEnabled(c.env, "APPLE_BILLING"),
+      ),
+      200,
+    ),
   );
   // Same every-host convention: a logged-out visitor reaches it from the
   // marketing page below, and a signed-in owner reaches the identical page
