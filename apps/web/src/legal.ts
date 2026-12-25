@@ -55,6 +55,18 @@ const DELETE_TERMS =
 
 const SELF_DELETE = `In Settings &rarr; Delete account, or in the iPhone app. Your account is locked at once and a card subscription is cancelled; Apple subscriptions can only be cancelled by you, with Apple. For seven days, a link we email you undoes it. After that your companies, receipts, settings, change history and daily backups are deleted, and then the monthly archive copies, all within 30 days of your request. This can't be undone. We keep only the date and a scrambled code that doesn't identify you. Stripe, Apple and our email provider keep their own records of payments and messages. If you can't sign in, write to ${CONTACT}.`;
 
+/** Section 3 of the terms, once people can subscribe through Apple. */
+const APPLE_TERMS = `
+<li><strong>Subscribing in the iPhone app.</strong> You can subscribe through Apple instead. The app shows the price in your currency before you buy, and it can differ from the price on this website. Apple charges your Apple Account when you confirm, and again for each new period unless you cancel at least 24 hours before the current one ends. Manage or cancel it in your Apple Account settings: we can't cancel an Apple subscription for you, and deleting your Saldima account doesn't cancel it. Apple decides on refunds for what it sold; ask at reportaproblem.apple.com. If a renewal fails, your book stays usable during Apple's grace period and then pauses as described above. One subscription, from Apple or by card, covers the app and the website.</li>`;
+
+/** The privacy policy's additions for the iPhone app and Apple's billing. */
+const APPLE_BILLING_STATUS =
+  " If you subscribed in the iPhone app: Apple's identifier for the subscription, which plan it is, its status and when it renews.";
+const APPLE_ROW = `
+<tr><td>Apple (only if you subscribe in the app)</td><td>Sells the subscription and takes the payment, using your Apple Account. We give Apple a random code that stands for your Saldima account, so that a purchase finds it. Apple tells us whether the subscription is active and when it renews, never your card number, name or email address.</td></tr>`;
+const ON_IPHONE = `
+<li><strong>On your iPhone.</strong> The app keeps the last balances and recently opened accounts it showed you, and a receipt you haven't saved yet, encrypted on the phone, so that it opens at once and works offline. The key opens only with Face ID, Touch ID or your passcode. None of it goes into backups, and signing out erases it. Receipts are read on the phone; the photo is sent to us when you save it.</li>`;
+
 export function legalFooter(): string {
   return `<footer class="appfoot">
 <span>AGPL-3.0-only. Compatible with GnuCash; not affiliated with the GnuCash project.</span>
@@ -72,8 +84,9 @@ export function legalFooter(): string {
 /**
  * What the pages say depends on whether owners can really delete an account
  * themselves, so turning `ACCOUNT_DELETION` on changes the words with it.
+ * `APPLE_BILLING` does the same for what is said about Apple and the app.
  */
-export function termsPage(selfDelete = false): string {
+export function termsPage(selfDelete = false, applePays = false): string {
   return legalPage(
     "Terms of Service",
     "Terms of Service for the hosted Saldima service.",
@@ -99,7 +112,7 @@ export function termsPage(selfDelete = false): string {
 <li><strong>Cancelling.</strong> Cancel any time from <strong>Settings &rarr; Billing &rarr; Manage billing</strong>, which opens Stripe's own secure billing page, where you can also update your card and see invoices. When the subscription ends, the hosted app pauses for that book.</li>
 <li><strong>What "paused" means.</strong> Nothing is deleted when a subscription ends. You can still sign in, open Settings, choose a company, and download a complete .gnucash file of each company (plus per-account QIF and CSV exports) &mdash; with or without a subscription. Everything else, including the AI connector, stops until the subscription is active again; reactivating gives you back the same book exactly as you left it.</li>
 <li><strong>Failed payments.</strong> If a renewal payment fails, Stripe retries it. While it's retrying, your book stays fully usable and Saldima shows a notice asking you to update your card. If the payment still isn't recovered and Stripe marks the subscription unpaid or cancelled, the hosted app pauses in the same way.</li>
-<li><strong>Refunds.</strong> All payments are final. We don't offer refunds, including for a partial billing period after you cancel.</li>
+<li><strong>Refunds.</strong> All payments are final. We don't offer refunds, including for a partial billing period after you cancel.</li>${applePays ? APPLE_TERMS : ""}
 </ul>
 
 <h2 id="your-data">4. Your data is yours</h2>
@@ -153,7 +166,7 @@ export function termsPage(selfDelete = false): string {
   );
 }
 
-export function privacyPage(selfDelete = false): string {
+export function privacyPage(selfDelete = false, applePays = false): string {
   return legalPage(
     "Privacy Policy",
     "Privacy Policy for the hosted Saldima service.",
@@ -166,7 +179,7 @@ export function privacyPage(selfDelete = false): string {
 <ul>
 <li><strong>No analytics, no ads, no trackers.</strong> Saldima loads no analytics, advertising, tracking pixels, third-party scripts or third-party fonts &mdash; in the app or on this website. Every page loads only from Saldima's own address.</li>
 <li><strong>Encrypted at rest, but not zero-knowledge while you work.</strong> Your books are encrypted whenever they're stored. To show and change them, the server decrypts what it needs in memory while you use it. The optional Backup vault is different: it's encrypted in your browser and we can't read it.</li>
-<li><strong>Few third parties, each for one job:</strong> Cloudflare (hosting), Stripe (payments), an email provider (account emails), and &mdash; only if you choose to use them &mdash; SimpleFIN (bank links) and the AI assistant you connect.</li>
+<li><strong>Few third parties, each for one job:</strong> Cloudflare (hosting), Stripe${applePays ? " or Apple" : ""} (payments), an email provider (account emails), and &mdash; only if you choose to use them &mdash; SimpleFIN (bank links) and the AI assistant you connect.</li>
 <li><strong>Always exportable.</strong> You can download your whole book as a real GnuCash file at any time, including after your subscription ends. Cancelling doesn't delete anything.</li>
 </ul>
 
@@ -177,7 +190,7 @@ export function privacyPage(selfDelete = false): string {
 <tr><td>Your account</td><td>Your name and email address. Your password is stored only as a salted PBKDF2-SHA256 hash (100,000 iterations), never in a readable form. Your two-factor secret is stored encrypted. Sign-in sessions are stored only as hashes of their tokens.</td></tr>
 <tr><td>Your books</td><td>Each company's accounts, transactions, customers, vendors, invoices, bills, budgets, prices and scheduled transactions, stored as a GnuCash XML file. Receipt images you upload.</td></tr>
 <tr><td>Your book's address</td><td>The web address made for you at signup, your email and your plan, plus an index from your email to that address so you can sign in with your email alone.</td></tr>
-<tr><td>Billing status</td><td>Your Stripe customer and subscription identifiers and the subscription's status (for example active, past due or cancelled). No card details: Stripe keeps those.</td></tr>
+<tr><td>Billing status</td><td>Your Stripe customer and subscription identifiers and the subscription's status (for example active, past due or cancelled). No card details: Stripe keeps those.${applePays ? APPLE_BILLING_STATUS : ""}</td></tr>
 <tr><td>Change history</td><td>An audit log of every change made to a book: when, which action, who made it (you, or a connected AI assistant by name), and a short description that can include details like an account name or an amount.</td></tr>
 <tr><td>Bank links (optional)</td><td>Only if you link a bank: the SimpleFIN access address that lets Saldima fetch your bank data, stored encrypted, and which Saldima account each bank account feeds. The bank transactions it fetches (date, amount, payee and memo) are stored too, encrypted, including after you've imported or skipped them, so the same one is never offered twice. Unlinking the bank account deletes them.</td></tr>
 <tr><td>Work in progress</td><td>Files you've uploaded to import but not finished reviewing, and, if you use the iPhone app, recent replies to it, kept so that a lost connection can't record something twice. Both are stored encrypted.</td></tr>
@@ -201,7 +214,7 @@ export function privacyPage(selfDelete = false): string {
 <li><strong>Inside the live database.</strong> The names, descriptions, notes, memos and amounts in these are encrypted the same way before they're stored: bank transactions, imports in progress, change-history descriptions, and books whose file is 16 MB or larger, which are kept in the database while in use. Dates, account types, currencies, reconciliation marks, internal ids and the links between records are not; for those, as for your name, email address and company names, we rely on Cloudflare's own disk encryption. So do change-history descriptions written before December 24, 2026, because that log can't be edited. Cloudflare also keeps a recovery history of the database for 30 days.</li>
 <li><strong>Not zero-knowledge for everyday use &mdash; plainly stated.</strong> Because the service holds that master key, it can decrypt your books, and it does so every time you use the app: the current version is decrypted into server memory to show pages and make changes, then re-encrypted when saved. That decrypted working copy is cleared after about two and a half minutes without activity, and when you sign out. For a book of 16 MB or larger, only the parts a page needs are decrypted. In practice this means we, as the operator, are technically able to read your books, the same as with most hosted accounting software. We only actually look at a customer's book when you ask us to for troubleshooting or support, or where the law requires it.</li>
 <li><strong>Backup vault: genuinely zero-knowledge.</strong> The optional Backup vault encrypts a backup copy of your book in your browser, with a key protected by your passphrase (PBKDF2-SHA256, 600,000 iterations) and a separate recovery code. Your passphrase, your recovery code and the vault key never leave your browser; we store only the encrypted backups and the encrypted key, so we can't read vault backups &mdash; and can't recover them if you lose both your passphrase and your recovery code. The vault is a backup copy only: your live book is still stored and decrypted by the service as described above.</li>
-<li><strong>Sign-in.</strong> Two-factor authentication is required for every book. Sessions expire after 30 days at most and after an hour of inactivity, and changing your password signs out every other session.</li>
+<li><strong>Sign-in.</strong> Two-factor authentication is required for every book. Sessions expire after 30 days at most and after an hour of inactivity, and changing your password signs out every other session.</li>${applePays ? ON_IPHONE : ""}
 </ul>
 
 <h2 id="third-parties">4. Who else sees your data</h2>
@@ -209,7 +222,7 @@ export function privacyPage(selfDelete = false): string {
 <thead><tr><th>Who</th><th>Why, and what they see</th></tr></thead>
 <tbody>
 <tr><td>Cloudflare</td><td>Runs the whole service: Workers (the app), Durable Objects (the live database: accounts, sessions and the details listed in section 3), R2 (encrypted books, receipts and vault backups), Workers KV (book-address lookup, signup records and rate-limit counters) and Workers Logs (error logs). Requests, and the in-memory working copy of your book while you use it, are processed on Cloudflare's infrastructure. Your data isn't currently restricted to a particular country or region; an EU-only storage option is planned but not available yet.</td></tr>
-<tr><td>Stripe</td><td>Takes payments and manages your subscription. Stripe receives your email address, your business name, your book's address and your plan when you check out. You enter card details only on Stripe's own pages (Checkout and the billing page behind Manage billing); Saldima never receives your card number.</td></tr>
+<tr><td>Stripe</td><td>Takes payments and manages your subscription. Stripe receives your email address, your business name, your book's address and your plan when you check out. You enter card details only on Stripe's own pages (Checkout and the billing page behind Manage billing); Saldima never receives your card number.</td></tr>${applePays ? APPLE_ROW : ""}
 <tr><td>Our email provider</td><td>Sends the emails Saldima needs to send you: your setup link, password and two-factor resets, and account-recovery codes. It receives your email address and the message. Our production email provider is Zoho Mail (Zoho Corporation), used directly over SMTP for the hosted service.</td></tr>
 <tr><td>SimpleFIN Bridge (only if you link a bank)</td><td>You sign up with SimpleFIN yourself and paste in a one-time token. Saldima then uses it to fetch account balances and transactions &mdash; only when you press Sync or Backfill; nothing syncs on its own. Your relationship with SimpleFIN is under their terms.</td></tr>
 <tr><td>An AI assistant (only if you connect one)</td><td>An assistant you approve can read and change every company in your account. What it reads goes to that assistant's provider under their terms. Saldima itself never sends your data to any AI provider. Revoke a connection at any time in Settings &rarr; MCP connections.</td></tr>

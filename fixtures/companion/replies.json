@@ -84,7 +84,7 @@
           "expenses": "0.00",
           "net_profit": "0.00",
           "imbalance": "0.00",
-          "income_from": "2025-01-23"
+          "income_from": "2026-01-01"
         },
         "accounts": [
           {
@@ -620,7 +620,7 @@
         "transaction": {
           "guid": "00000000000000000000000000000028",
           "date": "2026-01-12",
-          "dateEntered": "2026-12-21 10:59:00 +0000",
+          "dateEntered": "2026-01-12 10:59:00 +0000",
           "description": "QUICK STOP FUEL 0231",
           "num": "",
           "notes": "",
@@ -789,7 +789,7 @@
           "expenses": "130.37",
           "net_profit": "-130.37",
           "imbalance": "0.00",
-          "income_from": "2025-01-23"
+          "income_from": "2026-01-01"
         },
         "accounts": [
           {
@@ -1236,7 +1236,7 @@
           "expenses": "0.00",
           "net_profit": "0.00",
           "imbalance": "0.00",
-          "income_from": "2025-01-23"
+          "income_from": "2026-01-01"
         },
         "accounts": [
           {
@@ -1758,7 +1758,7 @@
           "expenses": "130.37",
           "net_profit": "-130.37",
           "imbalance": "0.00",
-          "income_from": "2025-01-23"
+          "income_from": "2026-01-01"
         },
         "accounts": [
           {
