@@ -6,6 +6,12 @@ Cloudflare, server-rendered with Hono + JSX + htmx, one Durable Object per
 customer book, and real `.gnucash` files in and out. The product is **Saldima**.
 Say "compatible with GnuCash"; never use GnuCash as our product name or logo.
 
+**The hosted service is closed (2026-12-24).** `SITE_CLOSED` in `wrangler.jsonc` keeps every request
+and nightly job away from the app; see `docs/ops/closing.md`. Nothing stored was deleted, and nothing
+may be without the owner's explicit word. The product goes on as a standalone iPhone app in
+`johnarleyburns/saldima-ios` (`docs/PLAN.md` there). This code stays as the reference that the app's
+accounting is ported from and checked against.
+
 This file is the contract for coding agents on the **web** track. The iPhone
 track lives in `johnarleyburns/saldima-ios`: a companion app to a hosted book.
 MCP is the only app interface; there is no separate app API. The app reads the

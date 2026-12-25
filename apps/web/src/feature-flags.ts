@@ -10,6 +10,7 @@ export const FEATURE_FLAGS = [
   "APPLE_BILLING",
   "ACCOUNT_DELETION",
   "ACCOUNT_PURGE",
+  "SITE_CLOSED",
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];

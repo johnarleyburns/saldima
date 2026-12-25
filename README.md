@@ -2,6 +2,10 @@
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
+> **The hosted service is closed (2026-12-24).** Saldima goes on as an iPhone app that keeps the book
+> on the phone: [`saldima-ios`](https://github.com/johnarleyburns/saldima-ios). This repository stays
+> as the reference for its accounting. What follows describes the service as it ran.
+
 Saldima is a hosted, GnuCash-compatible accounting app: TypeScript end to end on
 Cloudflare, mobile-first, with lossless `.gnucash` upload and download.
 
