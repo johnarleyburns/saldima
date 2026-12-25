@@ -39,6 +39,9 @@
       "name": "saldima-dev",
       "vars": {
         "ENVIRONMENT": "production",
+        // The owner closed the hosted service on 2026-12-24. Nothing stored was
+        // deleted: remove this line and it opens again as it was.
+        "SITE_CLOSED": "on",
         "MCP_HOST": "mcp.saldima.com",
         // Public: Apple serves it with every app this team signs.
         "APPLE_TEAM_ID": "3264Y8YUGV",
